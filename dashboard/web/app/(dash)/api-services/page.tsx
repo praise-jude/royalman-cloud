@@ -1,0 +1,115 @@
+"use client";
+import { useState } from "react";
+import { api, useApi } from "@/lib/api";
+import { C, Card, Loading, Tabs, useActions } from "@/components/ui";
+import { useCan } from "@/components/shell";
+
+const ST: Record<string, [string, string]> = { on: ["CONNECTED", C.ok], todo: ["NOT SET", C.dim], warn: ["CHECK", C.warn] };
+const CATS = ["All", "Payments", "Trading", "AI", "Data & auth", "KYC", "Messaging", "Infrastructure"];
+const API_C: Record<string, string> = { LIVE: C.ok, BETA: C.gold, STAGING: C.warn };
+const compact = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k" : String(n));
+
+export default function ApiServices() {
+  const [tab, setTab] = useState("int");
+  const [cat, setCat] = useState("All");
+  const { data: ints, reload: reloadInts } = useApi<any[]>("/api/integrations");
+  const { data: gw, reload: reloadGw } = useApi<any>(tab === "gw" ? "/api/gateway" : null, { interval: 30000 });
+  const can = useCan();
+  const { setModal, modalEl, toast } = useActions();
+  const [shown, setShown] = useState<{ key: string; hmac?: string } | null>(null);
+
+  const setKey = (a: any) => setModal({
+    title: `${a.status === "todo" ? "Add" : "Rotate"} ${a.envKey}`, cta: "Save encrypted",
+    body: <>Paste the value once. It's encrypted with age, written only to: <b>{a.apps.join(", ")}</b>, and never shown again.</>,
+    fields: [{ key: "value", label: a.envKey, type: "password" }, { key: "redeploy", label: "Redeploy those apps now?", options: ["yes", "no"] }],
+    run: async (v) => {
+      const r = await api("PUT", `/api/integrations/${a.id}`, { value: v.value, redeploy: v.redeploy !== "no" });
+      toast(r.redeploy?.pending ? `${a.name} key saved · redeploy waiting for approval` : r.redeploy?.redeployed?.length ? `${a.name} key saved · redeploying ${r.redeploy.redeployed.join(", ")}` : `${a.name} key saved · applies on next deploy`);
+      reloadInts();
+    },
+  });
+  const issue = () => setModal({
+    title: "Issue API key", cta: "Issue key",
+    body: "The key is shown once. Only a SHA-256 hash is stored, so it can't be recovered — issue a new one if it's lost.",
+    fields: [{ key: "label", label: "Who is it for", placeholder: "Partner · LendX" }, { key: "scopes", label: "Scopes (comma-separated)", placeholder: "forex:read" }, { key: "rate", label: "Rate limit per minute", placeholder: "60" }, { key: "env", label: "Environment", options: ["live", "test"] }, { key: "hmac", label: "Require HMAC-signed requests", options: ["no", "yes"] }],
+    run: async (v) => {
+      const r = await api("POST", "/api/gateway/keys", { label: v.label, scopes: v.scopes.split(",").map((s) => s.trim()).filter(Boolean), ratePerMin: Number(v.rate) || 60, env: v.env || "live", hmac: v.hmac === "yes" });
+      setShown({ key: r.key, hmac: r.hmacSecret ?? undefined });
+      reloadGw();
+    },
+  });
+  const revoke = (k: any) => setModal({ title: `Revoke key for ${k.who}?`, body: `Requests with ${k.prefix} start failing with 401 within 30 seconds. This can't be undone — issue a new key instead.`, cta: "Revoke", danger: true, word: "revoke",
+    run: async () => { await api("POST", `/api/gateway/keys/${k.id}/revoke`, { confirm: "revoke" }); toast(`${k.prefix} revoked`); reloadGw(); } });
+
+  const list = (ints ?? []).filter((a) => cat === "All" || a.cat === cat);
+  return (
+    <div className="screen">
+      <Tabs value={tab} onChange={setTab} tabs={[["int", "Integrations (APIs you use)"], ["gw", "API gateway (APIs you offer)"]]} />
+      {tab === "int" && <>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{CATS.map((c) => <button key={c} className={`chip round ${cat === c ? "on" : ""}`} onClick={() => setCat(c)}>{c}</button>)}</div>
+        {!ints ? <Loading /> : (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(280px,1fr))", gap: 12 }}>
+            {list.map((a) => {
+              const [label, color] = ST[a.status];
+              return (
+                <div key={a.id} className="card" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                    <div style={{ display: "flex", gap: 10, alignItems: "center", minWidth: 0 }}>
+                      <span style={{ width: 32, height: 32, flex: "none", borderRadius: 8, background: "rgba(233,185,73,.12)", color: C.gold, fontSize: 12, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center" }}>{a.ini}</span>
+                      <span style={{ minWidth: 0 }}><span style={{ display: "block", fontSize: 13, fontWeight: 700 }}>{a.name}</span><span className="note" style={{ marginTop: 1 }}>{a.cat}</span></span>
+                    </div>
+                    <span className="status" style={{ fontSize: 10.5, fontWeight: 700, color, flex: "none" }}><span className="dot" style={{ width: 6, height: 6, background: color }} />{label}</span>
+                  </div>
+                  <div className="small" style={{ color: "rgba(236,237,239,.6)", lineHeight: 1.5 }}>{a.what}{a.expiresInDays !== null && a.expiresInDays <= 30 && <span style={{ color: C.warn }}> · key expires in {a.expiresInDays} days</span>}</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>{a.apps.map((p: string) => <span key={p} className="tag" style={{ fontSize: 10.5, fontWeight: 400, letterSpacing: 0, background: "rgba(255,255,255,.06)", color: "rgba(236,237,239,.7)" }}>{p}</span>)}</div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, paddingTop: 9, borderTop: "1px solid var(--line)" }}>
+                    <span className="mono" style={{ fontSize: 10.5, color: C.dim, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.envKey} · {a.hasValue ? "••••" : "not set"}</span>
+                    {can("integrations.manage") && <button className="btn sm" onClick={() => setKey(a)}>{a.status === "todo" ? "Add key" : a.status === "warn" ? "Fix" : "Rotate"}</button>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <div className="footnote">Keys are stored encrypted, injected only into the apps listed on each card, and never shown again after saving. Webhooks are verified by signature on the server.</div>
+      </>}
+
+      {tab === "gw" && (!gw ? <Loading /> : <>
+        {shown && (
+          <div className="card gold">
+            <div className="title">Copy this key now — it won't be shown again</div>
+            <div className="code" style={{ marginTop: 10, userSelect: "all" }}><div>{shown.key}</div>{shown.hmac && <div style={{ color: C.gold }}>HMAC secret: {shown.hmac}</div>}</div>
+            <button className="btn sm" style={{ marginTop: 10 }} onClick={() => { navigator.clipboard?.writeText(shown.key); toast("Copied"); }}>Copy key</button> <button className="btn sm" onClick={() => setShown(null)}>Done</button>
+          </div>
+        )}
+        <div className="grid g200">
+          {[
+            { label: "Requests today", value: compact(gw.totals.callsToday), note: "through the gateway" },
+            { label: "Rejected", value: gw.totals.callsToday ? ((gw.totals.rejectedToday / (gw.totals.callsToday + gw.totals.rejectedToday)) * 100).toFixed(2) + "%" : "0%", note: "401 / 403 / 429 today" },
+            { label: "Active keys", value: gw.totals.activeKeys, note: "partners + mobile apps" },
+            { label: "Rate-limited", value: compact(gw.totals.rejectedToday), note: "rejected requests today" },
+          ].map((s) => <div key={s.label} className="card" style={{ padding: "14px 16px" }}><div className="label">{s.label}</div><div className="mono" style={{ fontSize: 22, fontWeight: 700, letterSpacing: "-.02em", marginTop: 6 }}>{s.value}</div><div className="note" style={{ marginTop: 4 }}>{s.note}</div></div>)}
+        </div>
+        <Card flush title="Your public APIs" note="Served through Caddy · api.<domain>/<product>/v1 · forward_auth to the gateway">
+          {gw.apis.map((g: any) => (
+            <div key={g.id} className="trow collapse" style={{ gridTemplateColumns: "minmax(160px,1.5fr) minmax(0,1fr) 90px 80px" }}>
+              <span><span style={{ display: "block", fontWeight: 600 }}>{g.name}</span><span className="mono note">{g.path}{g.scope ? ` · ${g.scope}` : ""}</span></span>
+              <span className="small soft">{g.auth}</span><span className="mono small">{g.rate}</span>
+              <span style={{ fontSize: 11, fontWeight: 700, color: API_C[g.status] ?? C.dim }}>{g.status}</span>
+            </div>
+          ))}
+        </Card>
+        <Card flush title="API keys issued" action={can("gateway.manage") && <button className="btn primary" style={{ height: 30, fontSize: 11.5 }} onClick={issue}>+ Issue key</button>}>
+          {gw.keys.map((k: any) => (
+            <div key={k.id} className="row" style={{ opacity: k.revoked ? 0.45 : 1 }}>
+              <span style={{ flex: 1, minWidth: 160 }}><span style={{ display: "block", fontSize: 12.5, fontWeight: 600 }}>{k.who}{k.revoked && " · revoked"}</span><span className="mono note">{k.prefix} · {k.scope}{k.hmac ? " · HMAC" : ""} · {k.ratePerMin}/min</span></span>
+              <span className="mono note" style={{ marginTop: 0, color: "rgba(236,237,239,.55)" }}>{compact(k.callsToday)} today</span>
+              {can("gateway.manage") && !k.revoked && <button className="btn sm danger" onClick={() => revoke(k)}>Revoke</button>}
+            </div>
+          ))}
+        </Card>
+      </>)}
+      {modalEl}
+    </div>
+  );
+}

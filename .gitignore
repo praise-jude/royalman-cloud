@@ -1,0 +1,25 @@
+# Secrets — never commit (see README rule 6)
+.env
+.env.*
+!.env.example
+.secrets/
+.db-secrets.local
+*.key
+*.pem
+.cloudflared/
+ROYALMAN-MOVE-PASSWORD.txt
+*.age
+
+# Runtime data and logs
+.data/
+.logs/
+restored-config/
+scripts/windows/.move-tools/
+
+# Dependencies and build output
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+.venv/
+__pycache__/

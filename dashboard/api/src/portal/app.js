@@ -1,0 +1,53 @@
+// Public customer API (my.<domain> / the storefront). Separate process and DB role from the VPN-only admin API;
+// it never loads admin routes and holds no Docker, registrar or provider credentials.
+//   { public: true }    anyone (rate limited per route)
+//   { customer: true }  signed-in customer; data is always filtered by req.customer.id
+import Fastify from "fastify";
+import cookie from "@fastify/cookie";
+import { sha256 } from "../lib/crypto.js";
+import { createContext } from "../context.js";
+import { MUTATING, errorHandler, logger, routeTableHook } from "../app.js";
+import portalRoutes from "./routes.js";
+import paystackWebhook from "../routes/paystack-webhook.js";
+
+export async function buildPortalApp(cfg, deps = {}) {
+  cfg = { ...cfg, service: "portal" };
+  const app = Fastify({ logger: deps.logger ?? logger(cfg), trustProxy: true, bodyLimit: 256 * 1024 });
+  const ctx = deps.ctx ?? (await createContext(cfg, deps, app.log));
+  app.decorate("ctx", ctx);
+  app.decorateRequest("customer", null);
+  app.decorateRequest("sessionId", null);
+  await app.register(cookie);
+
+  routeTableHook(app, (c, methods, url) => {
+    if (!c.public && !c.customer) throw new Error(`portal route ${methods} ${url} must be public or customer`);
+  });
+
+  const origins = new Set([new URL(cfg.portalUrl).origin, ...cfg.allowedOrigins]);
+  app.addHook("onRequest", async (req, reply) => {
+    const c = req.routeOptions.config || {};
+    if (!req.routeOptions.url) return;
+    if (MUTATING.has(req.method) && req.url !== "/api/billing/paystack/webhook") {
+      const origin = req.headers.origin;
+      if (origin && !origins.has(origin)) return reply.code(403).send({ error: "origin not allowed" });
+    }
+    if (c.public) return;
+    const token = req.cookies[cfg.portalCookieName];
+    if (!token || token.startsWith("mfa:")) return reply.code(401).send({ error: token ? "enter your 2-step code" : "please sign in" });
+    const { rows: [row] } = await ctx.db.query(
+      "SELECT s.id AS session_id, c.* FROM customer_sessions s JOIN customers c ON c.id = s.customer_id WHERE s.token_hash = $1 AND s.expires_at > now()", [sha256(token)]);
+    if (!row || row.status === "closed") return reply.code(401).send({ error: "session expired — please sign in" });
+    if (row.status === "suspended" && MUTATING.has(req.method) && !req.url.startsWith("/api/account/tickets") && req.url !== "/api/account/logout") {
+      return reply.code(403).send({ error: "your account is suspended — contact support" });
+    }
+    req.customer = row;
+    req.sessionId = row.session_id;
+  });
+
+  app.setErrorHandler(errorHandler(cfg));
+  app.get("/api/health", { config: { public: true } }, async () => { await ctx.db.query("SELECT 1"); return { ok: true }; });
+  await app.register(portalRoutes, { ctx });
+  await app.register(paystackWebhook, { ctx });
+  app.addHook("onClose", async () => { if (!deps.ctx) await ctx.close(); });
+  return app;
+}

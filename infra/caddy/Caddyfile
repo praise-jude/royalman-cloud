@@ -1,0 +1,196 @@
+# Royalman Cloud edge. Domains come from infra/.env ({$APP_DOMAIN} etc.).
+# DNS for each site must be approved and pointed at this server BEFORE its block is enabled,
+# otherwise Let's Encrypt issuance fails (and rate-limits). Blocks for products not yet migrated stay commented.
+{
+	email {$ACME_EMAIL}
+	servers {
+		protocols h1 h2 h3
+		metrics
+	}
+}
+
+(secure) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	encode zstd gzip
+	log {
+		output file /data/logs/{args[0]}.log {
+			roll_size 20mb
+			roll_keep 5
+		}
+		format json
+	}
+}
+
+# Admin surfaces: reachable only from the WireGuard subnet.
+(vpn_only) {
+	@notvpn not remote_ip 10.8.0.0/24
+	respond @notvpn 403
+}
+
+# Prometheus scrapes Caddy here (monitoring network only; not published).
+:2020 {
+	@notmon not remote_ip 172.31.250.0/24
+	respond @notmon 403
+	metrics /metrics
+}
+
+# ---------------- Storefront (royalmancloud.com) ----------------
+
+www.{$APP_DOMAIN} {
+	redir https://{$APP_DOMAIN}{uri} permanent
+}
+
+{$APP_DOMAIN} {
+	import secure storefront
+	request_body {
+		max_size 1MB
+	}
+	# Customer API (public, separate service from the admin API).
+	handle /api/* {
+		reverse_proxy portal-api:8090
+	}
+	handle {
+		reverse_proxy portal-web:3100
+	}
+}
+
+# ---------------- Platform ----------------
+
+cloud.{$APP_DOMAIN} {
+	import secure cloud
+	import vpn_only
+	handle /api/* {
+		reverse_proxy dashboard-api:8080
+	}
+	handle {
+		reverse_proxy dashboard-web:3000
+	}
+}
+
+grafana.{$APP_DOMAIN} {
+	import secure grafana
+	import vpn_only
+	reverse_proxy grafana:3000
+}
+
+# Customer portal (Phase 10). Only the Paystack webhook reaches the dashboard API from the internet;
+# it is verified with HMAC-SHA512 before anything happens.
+my.{$APP_DOMAIN} {
+	import secure portal
+	handle /api/billing/paystack/webhook {
+		reverse_proxy dashboard-api:8080
+	}
+	handle /api/github/webhook {
+		reverse_proxy dashboard-api:8080
+	}
+	handle {
+		respond "Customer portal coming soon" 200
+	}
+}
+
+# Your public APIs: every request is checked by the gateway (key, scope, HMAC, rate limit, metering).
+api.{$APP_DOMAIN} {
+	import secure api
+	request_body {
+		max_size 10MB
+	}
+	forward_auth dashboard-api:8080 {
+		uri /api/gateway/verify
+		copy_headers X-Key-Id X-Key-Scopes
+	}
+	handle_path /forex/v1/* {
+		reverse_proxy forex-api:8000
+	}
+	handle_path /fraudshield/v1/* {
+		reverse_proxy fraudshield-web:8000
+	}
+	handle_path /vidora/v1/* {
+		reverse_proxy vidora-web:3000
+	}
+	handle_path /inventra/v1/* {
+		reverse_proxy inventra-api:4000
+	}
+	respond 404
+}
+
+# Phase 6 end-to-end test site.
+test.{$APP_DOMAIN} {
+	import secure test
+	reverse_proxy test-web:8080
+}
+
+# ---------------- Products (uncomment one at a time at cutover, after DNS approval) ----------------
+
+# {$COMPANY_DOMAIN}, www.{$COMPANY_DOMAIN} {
+# 	import secure company
+# 	reverse_proxy company-web:3000
+# }
+
+# {$INVENTRA_DOMAIN} {
+# 	import secure inventra
+# 	reverse_proxy inventra-web:3000 {
+# 		health_uri /api/health
+# 	}
+# }
+
+# api.{$INVENTRA_DOMAIN} {
+# 	import secure inventra-api
+# 	request_body {
+# 		max_size 25MB
+# 	}
+# 	reverse_proxy inventra-api:4000 {
+# 		health_uri /health
+# 	}
+# }
+
+# forex-ai.{$APP_DOMAIN} {
+# 	import secure forex
+# 	# WebSockets are proxied automatically.
+# 	reverse_proxy forex-api:8000
+# }
+
+# wealthora.{$APP_DOMAIN} {
+# 	import secure wealthora
+# 	reverse_proxy wealthora-web:3000
+# }
+
+# fraudshield.{$APP_DOMAIN} {
+# 	import secure fraudshield
+# 	reverse_proxy fraudshield-web:8000
+# }
+
+# vidora.{$APP_DOMAIN} {
+# 	import secure vidora
+# 	request_body {
+# 		max_size 500MB
+# 	}
+# 	reverse_proxy vidora-web:3000
+# }
+
+# ---------------- Home server (Phase 15) ----------------
+
+# files.{$APP_DOMAIN} {
+# 	import secure files
+# 	request_body {
+# 		max_size 10GB
+# 	}
+# 	redir /.well-known/carddav /remote.php/dav 301
+# 	redir /.well-known/caldav /remote.php/dav 301
+# 	reverse_proxy nextcloud:80
+# }
+
+# media.{$APP_DOMAIN} {
+# 	import secure media
+# 	reverse_proxy jellyfin:8096
+# }
+
+# community.{$APP_DOMAIN} {
+# 	import secure community
+# 	reverse_proxy host.docker.internal:8090
+# }

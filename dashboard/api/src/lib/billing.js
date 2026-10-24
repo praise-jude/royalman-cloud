@@ -1,0 +1,341 @@
+// Billing engine: server-side pricing, idempotent orders/invoices, payment confirmation, and the provisioning
+// worker that turns paid order items into real registrar actions. A payment never means "registered": a domain
+// becomes active only after the registrar confirms it, and uncertain outcomes are reconciled before any retry.
+import crypto from "node:crypto";
+import { RegistrarError, UncertainError } from "./registrar.js";
+
+// Wholesale costs are stored in kobo. Convert to the registrar balance's currency for float checks.
+export function koboToBalanceCurrency(kobo, currency, fx) {
+  if (String(currency).toUpperCase() === "NGN") return kobo / 100;
+  return fx ? kobo / 100 / fx : null;
+}
+
+export const naira = (kobo) => "₦" + (Number(kobo) / 100).toLocaleString("en-NG", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const DOMAIN_RE = /^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.((?:[a-z]{2,24}\.)?[a-z]{2,24})$/;
+
+export function parseDomain(input) {
+  const d = String(input || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
+  const m = DOMAIN_RE.exec(d);
+  return m ? { domain: d, label: m[1], tld: m[2] } : null;
+}
+export const bad = (msg, code = 400) => Object.assign(new Error(msg), { statusCode: code });
+
+// Retail price must keep at least min_markup_pct over wholesale; a promo may cut margin but never below wholesale.
+export function validatePriceRow(p) {
+  const errs = [];
+  for (const k of ["register", "renew", "transfer"]) {
+    const w = Number(p[`wholesale_${k}`]), r = Number(p[`retail_${k}`]);
+    if (r < Math.ceil(w * (1 + Number(p.min_markup_pct) / 100))) errs.push(`${k}: retail ${naira(r)} is below wholesale ${naira(w)} + ${p.min_markup_pct}% minimum markup`);
+  }
+  if (p.promo_register !== null && p.promo_register !== undefined && Number(p.promo_register) < Number(p.wholesale_register)) errs.push("promo price is below wholesale cost");
+  return errs;
+}
+
+export function promoActive(p, now = new Date()) {
+  return p.promo_register !== null && p.promo_register !== undefined && (!p.promo_ends_at || new Date(p.promo_ends_at) > now);
+}
+
+// First year may be on promo; additional years always at the renewal price (shown to the customer separately).
+export function domainPrice(p, kind, years) {
+  if (kind === "domain_register") {
+    const first = promoActive(p) ? Number(p.promo_register) : Number(p.retail_register);
+    return { amount: first + Number(p.retail_renew) * (years - 1), wholesale: Number(p.wholesale_register) + Number(p.wholesale_renew) * (years - 1) };
+  }
+  if (kind === "domain_renew") return { amount: Number(p.retail_renew) * years, wholesale: Number(p.wholesale_renew) * years };
+  return { amount: Number(p.retail_transfer), wholesale: Number(p.wholesale_transfer) };
+}
+
+export function createBilling(ctx) {
+  const { db } = ctx;
+
+  async function priceRow(tld, q = db) {
+    const { rows: [p] } = await q.query(
+      "SELECT p.*, e.enabled, e.min_years, e.max_years, e.transfer_supported FROM domain_prices p JOIN domain_extensions e ON e.tld = p.tld WHERE p.tld = $1 AND p.currency = 'NGN'", [tld]);
+    return p ?? null;
+  }
+
+  async function createOrder(customer, items, idempotencyKey) {
+    if (!/^[\w-]{8,80}$/.test(idempotencyKey || "")) throw bad("idempotencyKey required");
+    const { rows: [existing] } = await db.query("SELECT * FROM orders WHERE idempotency_key = $1", [idempotencyKey]);
+    if (existing) {
+      if (existing.customer_id !== customer.id) throw bad("idempotency key already used", 409);
+      return getOrder(customer.id, existing.id);
+    }
+    if (!items.length || items.length > 20) throw bad("1–20 items per order");
+    if (items.some((i) => i.kind !== "hosting")) {
+      const paused = (await db.query("SELECT value FROM settings WHERE key = 'domain_sales_paused'")).rows[0]?.value;
+      if (paused?.paused) throw bad("domain registration is briefly unavailable — please try again later", 503);
+    }
+    const lines = [];
+    for (const it of items) {
+      if (it.kind === "domain_register" || it.kind === "domain_transfer") {
+        const d = parseDomain(it.domain);
+        if (!d) throw bad(`invalid domain ${it.domain}`);
+        const p = await priceRow(d.tld);
+        if (!p || !p.enabled) throw bad(`.${d.tld} is not offered`);
+        if (it.kind === "domain_transfer" && !p.transfer_supported) throw bad(`.${d.tld} transfers are not supported`);
+        const years = it.kind === "domain_transfer" ? 1 : Number(it.years || 1);
+        if (!Number.isInteger(years) || years < p.min_years || years > p.max_years) throw bad(`.${d.tld}: ${p.min_years}–${p.max_years} years`);
+        const { rows: [taken] } = await db.query("SELECT 1 FROM customer_domains WHERE name = $1 AND status NOT IN ('failed')", [d.domain]);
+        if (taken) throw bad(`${d.domain} is already registered here`);
+        if (it.kind === "domain_register") {
+          if (!ctx.registrar) throw bad("domain registration is temporarily unavailable", 503);
+          const [r] = await ctx.registrar.check(d.label, [d.tld]);
+          if (!r.available) throw bad(`${d.domain} is not available`);
+        } else if (!/^[\x21-\x7e]{4,64}$/.test(it.authCode || "")) throw bad("transfer authorization (EPP) code required");
+        const price = domainPrice(p, it.kind, years);
+        const tax = Math.round((price.amount * Number(p.tax_pct)) / 100);
+        lines.push({ kind: it.kind, description: `${it.kind === "domain_register" ? "Register" : "Transfer"} ${d.domain}${it.kind === "domain_register" ? ` · ${years} year${years > 1 ? "s" : ""}` : " (+1 year)"}`,
+          ref: { domain: d.domain, tld: d.tld, years, ...(it.authCode ? { authCodeProvided: true } : {}) }, secret: it.authCode, amount: price.amount, wholesale: price.wholesale, tax });
+      } else if (it.kind === "domain_renew") {
+        const { rows: [dom] } = await db.query("SELECT * FROM customer_domains WHERE name = $1 AND customer_id = $2", [String(it.domain).toLowerCase(), customer.id]);
+        if (!dom || !["active", "renewal_due", "expired"].includes(dom.status)) throw bad("you can only renew your own active or recently expired domains");
+        const p = await priceRow(dom.tld);
+        const years = Number(it.years || 1);
+        if (!Number.isInteger(years) || years < 1 || years > (p?.max_years ?? 10)) throw bad("invalid years");
+        const price = domainPrice(p, "domain_renew", years);
+        lines.push({ kind: "domain_renew", description: `Renew ${dom.name} · ${years} year${years > 1 ? "s" : ""}`, ref: { domain: dom.name, domainId: dom.id, years }, amount: price.amount, wholesale: price.wholesale, tax: Math.round((price.amount * Number(p.tax_pct)) / 100) });
+      } else if (it.kind === "hosting") {
+        const { rows: [plan] } = await db.query("SELECT * FROM hosting_plans WHERE id = $1 AND active", [it.planId]);
+        if (!plan) throw bad("unknown hosting plan");
+        const cycle = it.cycle === "annual" ? "annual" : "monthly";
+        const amount = Number(cycle === "annual" ? plan.price_annual : plan.price_monthly);
+        const d = it.domain ? parseDomain(it.domain) : null;
+        if (it.domain && !d) throw bad("invalid domain for hosting");
+        lines.push({ kind: "hosting", description: `${plan.name} hosting · ${cycle}${d ? ` · ${d.domain}` : ""}`, ref: { planId: plan.id, cycle, domain: d?.domain ?? null }, amount, wholesale: null, tax: 0 });
+      } else throw bad(`unknown item kind ${it.kind}`);
+    }
+    const subtotal = lines.reduce((s, l) => s + l.amount, 0);
+    const tax = lines.reduce((s, l) => s + l.tax, 0);
+    const orderId = await db.tx(async (t) => {
+      const { rows: [{ n }] } = await t.query("SELECT nextval('order_number_seq') AS n");
+      const { rows: [o] } = await t.query("INSERT INTO orders (number, customer_id, subtotal, tax, total, idempotency_key) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+        [`RC-${n}`, customer.id, subtotal, tax, subtotal + tax, idempotencyKey]);
+      for (const l of lines) {
+        await t.query("INSERT INTO order_items (order_id, kind, description, ref, unit_price, amount, wholesale_cost) VALUES ($1,$2,$3,$4,$5,$5,$6)",
+          [o.id, l.kind, l.description, JSON.stringify({ ...l.ref, ...(l.secret ? { authCodeEnc: await ctx.sealer.seal(l.secret) } : {}) }), l.amount, l.wholesale]);
+      }
+      const { rows: [{ n: inv }] } = await t.query("SELECT nextval('invoice_number_seq') AS n");
+      await t.query("INSERT INTO invoices (customer_id, order_id, number, amount_kobo, tax_kobo, reference, due_at) VALUES ($1,$2,$3,$4,$5,$6, now() + interval '3 days')",
+        [customer.id, o.id, `INV-${inv}`, subtotal + tax, tax, `rc_${crypto.randomBytes(10).toString("hex")}`]);
+      return o.id;
+    });
+    return getOrder(customer.id, orderId);
+  }
+
+  async function getOrder(customerId, orderId) {
+    const { rows: [o] } = await db.query("SELECT * FROM orders WHERE id = $1 AND ($2::uuid IS NULL OR customer_id = $2)", [orderId, customerId]).catch(() => ({ rows: [] }));
+    if (!o) throw bad("order not found", 404);
+    const { rows: items } = await db.query("SELECT id, kind, description, ref - 'authCodeEnc' AS ref, amount, status, result FROM order_items WHERE order_id = $1 ORDER BY description", [o.id]);
+    const { rows: [invoice] } = await db.query("SELECT id, number, amount_kobo, tax_kobo, status, reference, due_at, paid_at, created_at FROM invoices WHERE order_id = $1", [o.id]);
+    return { ...o, items, invoice };
+  }
+
+  // Called by the verified webhook AND by the server-side verify after redirect. Idempotent: first one wins.
+  async function confirmPayment({ reference, amount, currency, providerTxnId, source, raw }) {
+    const out = await db.tx(async (t) => {
+      const { rows: [inv] } = await t.query("SELECT * FROM invoices WHERE reference = $1 FOR UPDATE", [reference]);
+      if (!inv) return { ignored: "unknown reference" };
+      if (inv.status === "paid") return { duplicate: true, invoice: inv };
+      if (Number(amount) !== Number(inv.amount_kobo) || (currency && currency !== inv.currency)) {
+        await t.query("INSERT INTO payments (invoice_id, event, reference, amount_kobo, raw, status) VALUES ($1,$2,$3,$4,$5,'amount_mismatch') ON CONFLICT DO NOTHING",
+          [inv.id, `${source}:mismatch`, reference, amount, JSON.stringify(raw ?? {})]);
+        return { error: "amount mismatch", invoice: inv };
+      }
+      await t.query("UPDATE invoices SET status = 'paid', paid_at = now() WHERE id = $1", [inv.id]);
+      await t.query("INSERT INTO payments (invoice_id, event, reference, amount_kobo, raw, status, provider_txn_id, verified_at) VALUES ($1,$2,$3,$4,$5,'verified',$6, now()) ON CONFLICT DO NOTHING",
+        [inv.id, `${source}:charge.success`, reference, amount, JSON.stringify(raw ?? {}), providerTxnId ?? null]);
+      if (inv.order_id) {
+        await t.query("UPDATE orders SET status = 'paid', paid_at = now() WHERE id = $1 AND status = 'pending_payment'", [inv.order_id]);
+        const { rows: items } = await t.query("SELECT i.*, o.customer_id FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.order_id = $1", [inv.order_id]);
+        for (const it of items) {
+          if (it.kind === "domain_register" || it.kind === "domain_transfer") {
+            await t.query(`INSERT INTO customer_domains (customer_id, name, tld, provider_id, status) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (name) DO NOTHING`,
+              [it.customer_id, it.ref.domain, it.ref.tld, ctx.cfg.registrar.provider, it.kind === "domain_register" ? "registration_pending" : "transfer_pending"]);
+          }
+          if (it.kind === "hosting") {
+            const { rows: [svc] } = await t.query("INSERT INTO hosting_services (customer_id, plan_id, domain_name, status, billing_cycle) VALUES ($1,$2,$3,'pending_provisioning',$4) RETURNING id",
+              [it.customer_id, it.ref.planId, it.ref.domain, it.ref.cycle]);
+            await t.query("UPDATE order_items SET ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ serviceId: svc.id })]);
+          }
+          await t.query("INSERT INTO provisioning_jobs (order_item_id, kind) VALUES ($1, $2) ON CONFLICT (order_item_id) DO NOTHING", [it.id, it.kind]);
+        }
+      }
+      return { ok: true, invoice: inv };
+    });
+    if (out.ok && out.invoice.vps_id) await ctx.hooks?.onVpsPaid?.(out.invoice);
+    if (out.ok && out.invoice.order_id) {
+      await notify(out.invoice.customer_id, "payment_receipt", `Payment received · ${out.invoice.number ?? out.invoice.reference}`,
+        `We received ${naira(out.invoice.amount_kobo)}. Your order is being processed; you'll get another email when each item is active.`, `receipt:${out.invoice.id}`);
+    }
+    return out;
+  }
+
+  async function notify(customerId, kind, subject, body, dedupeKey) {
+    const { rows } = await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id", [customerId, kind, subject, body, dedupeKey ?? null]);
+    if (rows.length) await ctx.mailer?.deliver(rows[0].id).catch(() => {});
+  }
+
+  async function refreshOrderStatus(orderId) {
+    const { rows } = await db.query("SELECT status FROM order_items WHERE order_id = $1", [orderId]);
+    const s = rows.map((r) => r.status);
+    const status = s.every((x) => x === "done") ? "completed" : s.every((x) => x === "failed" || x === "refunded") ? "failed"
+      : s.some((x) => x === "failed" || x === "refunded") && s.every((x) => ["done", "failed", "refunded"].includes(x)) ? "partially_failed" : "fulfilling";
+    await db.query("UPDATE orders SET status = $2 WHERE id = $1 AND status NOT IN ('cancelled','refunded')", [orderId, status]);
+  }
+
+  async function failItem(job, item, order, reason) {
+    await db.query("UPDATE provisioning_jobs SET status = 'failed', last_error = $2, updated_at = now() WHERE id = $1", [job.id, reason]);
+    await db.query("UPDATE order_items SET status = 'failed', result = $2 WHERE id = $1", [item.id, JSON.stringify({ error: reason })]);
+    if (item.ref.domain) await db.query("UPDATE customer_domains SET status = 'failed', updated_at = now() WHERE name = $1 AND customer_id = $2 AND status IN ('registration_pending','transfer_pending')", [item.ref.domain, order.customer_id]);
+    const { rows: [inv] } = await db.query("SELECT id FROM invoices WHERE order_id = $1", [order.id]);
+    const { rows: [rf] } = await db.query("INSERT INTO refunds (order_item_id, invoice_id, amount, reason, requested_by) VALUES ($1,$2,$3,$4,'automation') RETURNING id", [item.id, inv.id, item.amount, reason]);
+    await ctx.automation?.request({ kind: "billing.refund", title: `Refund ${naira(item.amount)} · ${item.description}`, summary: `${order.number}: ${reason}. Refunds go back to the customer's original payment method via Paystack.`, payload: { refundId: rf.id }, dedupeKey: `billing.refund:${item.id}`, source: "automation" });
+    await notify(order.customer_id, "provisioning_failed", `Problem with ${item.description}`, `We couldn't complete "${item.description}": ${reason}. Our team has been notified and a refund has been requested.`, `failed:${item.id}`);
+    await refreshOrderStatus(order.id);
+  }
+
+  async function domainContact(order) {
+    const { rows: [c] } = await db.query("SELECT * FROM domain_contacts WHERE customer_id = $1 ORDER BY is_default DESC, created_at LIMIT 1", [order.customer_id]);
+    if (!c) throw new RegistrarError("no registrant contact on file");
+    const { rows: [cust] } = await db.query("SELECT * FROM customers WHERE id = $1", [order.customer_id]);
+    const providerCustomerId = await ctx.registrar.ensureCustomer({ ...cust, address: cust.address ?? c.address, phone: cust.phone ?? c.phone });
+    let providerContactId = c.provider_contact_id;
+    if (!providerContactId) {
+      providerContactId = await ctx.registrar.ensureContact(c, providerCustomerId);
+      await db.query("UPDATE domain_contacts SET provider_contact_id = $2, provider_id = $3 WHERE id = $1", [c.id, providerContactId, ctx.cfg.registrar.provider]);
+    }
+    return { providerCustomerId, providerContactId, contactId: c.id };
+  }
+
+  async function activateDomain(item, order, st, contactId) {
+    await db.query(
+      `UPDATE customer_domains SET status = 'active', provider_order_id = $3, registered_at = COALESCE(registered_at, now()), expires_at = $4, nameservers = $5, locked = COALESCE($6, locked), contact_id = COALESCE($7, contact_id), updated_at = now()
+       WHERE name = $1 AND customer_id = $2`, [item.ref.domain, order.customer_id, st.orderId, st.expiresAt, st.nameservers ?? [], st.locked, contactId ?? null]);
+    const { rows: [dom] } = await db.query("SELECT id FROM customer_domains WHERE name = $1", [item.ref.domain]);
+    await db.query(`INSERT INTO subscriptions (customer_id, kind, ref_id, period_start, period_end, status) VALUES ($1,'domain',$2, now(), $3, 'active')
+                    ON CONFLICT (kind, ref_id) DO UPDATE SET period_end = EXCLUDED.period_end, status = 'active'`, [order.customer_id, dom.id, st.expiresAt]);
+  }
+
+  // The registrar charges our prepaid balance at registration time. If it can't cover this item, wait for a
+  // top-up instead of failing the customer's order (they've paid; the admin is alerted).
+  async function ensureFloat(item) {
+    // Test mode spends no money at the registrar, so the float only matters live.
+    if (!ctx.registrar?.balance || !item.wholesale_cost || ctx.registrar.mode !== "live") return;
+    const b = await ctx.registrar.balance().catch(() => null);
+    const needed = b ? koboToBalanceCurrency(Number(item.wholesale_cost), b.currency, ctx.cfg.pricing?.fx) : null;
+    if (needed === null) return;
+    if (b.available < needed) {
+      const e = new Error(`waiting for a reseller balance top-up: need ${needed.toFixed(2)} ${b.currency}, available ${b.available.toFixed(2)}`);
+      e.wait = true;
+      throw e;
+    }
+  }
+
+  // New domains get the registrar transfer lock on by default (customers can unlock to transfer away).
+  async function protect(st, domain) {
+    if (st.locked === false && st.orderId) {
+      await ctx.registrar.lock(st.orderId, true, domain).then(() => db.query("UPDATE customer_domains SET locked = true WHERE name = $1", [domain]), () => {});
+    }
+  }
+
+  // One provisioning pass. Hosting items wait for the hosting provisioner (phase H7) and are skipped here.
+  async function runJobs(limit = 10) {
+    if (!ctx.registrar) return { skipped: "registrar not configured" };
+    const { rows: jobs } = await db.query(
+      `UPDATE provisioning_jobs SET status = 'running', attempts = attempts + 1, updated_at = now()
+       WHERE id IN (SELECT id FROM provisioning_jobs WHERE status IN ('queued','uncertain') AND next_run_at <= now() AND kind <> 'hosting' ORDER BY next_run_at LIMIT $1 FOR UPDATE SKIP LOCKED)
+       RETURNING *`, [limit]);
+    const results = [];
+    for (const job of jobs) {
+      const { rows: [item] } = await db.query("SELECT * FROM order_items WHERE id = $1", [job.order_item_id]);
+      const { rows: [order] } = await db.query("SELECT * FROM orders WHERE id = $1", [item.order_id]);
+      await db.query("UPDATE order_items SET status = 'provisioning' WHERE id = $1 AND status IN ('pending','uncertain')", [item.id]);
+      try {
+        const r = await runOne(job, item, order);
+        await db.query("UPDATE provisioning_jobs SET status = 'done', last_error = NULL, updated_at = now() WHERE id = $1", [job.id]);
+        await db.query("UPDATE order_items SET status = 'done', result = $2 WHERE id = $1", [item.id, JSON.stringify(r)]);
+        await notify(order.customer_id, "provisioned", `${item.description} — done`, `${item.description} is complete.${r.expiresAt ? ` It now expires on ${new Date(r.expiresAt).toDateString()}.` : ""}`, `done:${item.id}`);
+        await refreshOrderStatus(order.id);
+        results.push({ job: job.id, status: "done" });
+      } catch (e) {
+        if (e.wait) {
+          await db.query("UPDATE provisioning_jobs SET status = 'queued', attempts = GREATEST(attempts - 1, 0), last_error = $2, next_run_at = now() + interval '15 minutes', updated_at = now() WHERE id = $1", [job.id, e.message]);
+          await db.query("UPDATE order_items SET status = 'pending' WHERE id = $1", [item.id]);
+          await ctx.automation?.notify?.(`🟠 Paid order waiting: ${item.description} (${order.number}). ${e.message}. Top up your ResellerClub balance.`);
+          results.push({ job: job.id, status: "waiting", error: e.message });
+        } else if (e instanceof UncertainError || e.uncertain) {
+          const wait = Math.min(60, 2 * job.attempts);
+          await db.query("UPDATE provisioning_jobs SET status = 'uncertain', last_error = $2, next_run_at = now() + make_interval(mins => $3), updated_at = now() WHERE id = $1", [job.id, e.message, wait]);
+          await db.query("UPDATE order_items SET status = 'uncertain' WHERE id = $1", [item.id]);
+          if (job.attempts === 6) await ctx.automation?.notify?.(`🟠 Registrar outcome still unknown after 6 checks: ${item.description} (${order.number}). It keeps reconciling every hour — check the registrar panel.`);
+          results.push({ job: job.id, status: "uncertain" });
+        } else if (e instanceof RegistrarError) {
+          await failItem(job, item, order, e.message);
+          results.push({ job: job.id, status: "failed", error: e.message });
+        } else {
+          // Our own bug or DB problem: don't guess — retry later, keep the error visible to admins.
+          await db.query("UPDATE provisioning_jobs SET status = 'queued', last_error = $2, next_run_at = now() + interval '10 minutes', updated_at = now() WHERE id = $1", [job.id, e.message]);
+          results.push({ job: job.id, status: "retry", error: e.message });
+        }
+      }
+    }
+    return { processed: results.length, results };
+  }
+
+  async function runOne(job, item, order) {
+    const reg = ctx.registrar;
+    const { domain, tld, years } = item.ref;
+    const label = domain?.slice(0, -(tld?.length ?? 0) - 1);
+    const { rows: [owned] } = domain ? await db.query("SELECT * FROM customer_domains WHERE name = $1", [domain]) : { rows: [] };
+    if (domain && owned && owned.customer_id !== order.customer_id) throw new RegistrarError(`${domain} belongs to another account`);
+
+    if (item.kind === "domain_register") {
+      // Any earlier attempt for this item? Then the registrar is the source of truth: reconcile before retrying.
+      const { rows: [prior] } = await db.query("SELECT 1 FROM provider_transactions WHERE idempotency_key = $1 AND op LIKE '%register%' LIMIT 1", [item.id]);
+      if (prior || job.attempts > 1) {
+        const st = await reg.status(domain);
+        if (st.exists && st.active) { await activateDomain(item, order, st); await protect(st, domain); return { orderId: st.orderId, expiresAt: st.expiresAt, reconciled: true }; }
+        if (st.exists) throw new UncertainError("registered, waiting for the registry to confirm");
+      }
+      const [avail] = await reg.check(label, [tld]);
+      if (!avail.available) throw new RegistrarError(`${domain} is no longer available (${avail.status})`);
+      await ensureFloat(item);
+      const who = await domainContact(order);
+      await db.query("INSERT INTO provider_transactions (provider_id, op, idempotency_key, subject, ok) VALUES ($1,'register:attempt',$2,$3,true)", [ctx.cfg.registrar.provider, item.id, domain]);
+      const r = await reg.register({ domain, years, nameservers: [], ...who, idemKey: item.id });
+      // Accepted is not the same as active: only the registrar's status says "active". Expiry may arrive later.
+      const st = await reg.status(domain).catch(() => null);
+      if (!st?.exists || !st.active) throw new UncertainError(`registration accepted (order ${r.orderId}), waiting for the registry to confirm`);
+      await activateDomain(item, order, st, who.contactId);
+      await protect(st, domain);
+      return { orderId: r.orderId, expiresAt: st.expiresAt ?? null };
+    }
+
+    if (item.kind === "domain_renew") {
+      const st = await reg.status(domain);
+      if (!st.exists) throw new RegistrarError(`${domain} not found at the registrar`);
+      const from = item.result?.fromExpiry ?? st.expiresAt;
+      if (!item.result?.fromExpiry) await db.query("UPDATE order_items SET result = $2 WHERE id = $1", [item.id, JSON.stringify({ fromExpiry: from })]);
+      else if (new Date(st.expiresAt) > new Date(from)) { await activateDomain(item, order, st); return { expiresAt: st.expiresAt, reconciled: true }; }
+      await reg.renew({ orderId: st.orderId, years, expiresAt: from, idemKey: item.id, domain });
+      const after = await reg.status(domain);
+      if (!(new Date(after.expiresAt) > new Date(from))) throw new UncertainError("renewal sent but expiry date has not moved yet");
+      await activateDomain(item, order, after);
+      return { expiresAt: after.expiresAt };
+    }
+
+    if (item.kind === "domain_transfer") {
+      const st = await reg.status(domain);
+      if (st.exists) { await db.query("UPDATE customer_domains SET provider_order_id = $2, updated_at = now() WHERE name = $1", [domain, st.orderId]); return { orderId: st.orderId, note: "transfer in progress at the registrar" }; }
+      const who = await domainContact(order);
+      const authCode = await ctx.sealer.open(item.ref.authCodeEnc);
+      const r = await reg.transferIn({ domain, authCode, ...who, idemKey: item.id });
+      await db.query("UPDATE customer_domains SET provider_order_id = $2, contact_id = $3, updated_at = now() WHERE name = $1", [domain, r.orderId, who.contactId]);
+      return { orderId: r.orderId, note: "transfer started — usually completes in 5–7 days" };
+    }
+    throw new Error(`no provisioner for ${item.kind}`);
+  }
+
+  return { createOrder, getOrder, confirmPayment, runJobs, refreshOrderStatus, notify, priceRow };
+}

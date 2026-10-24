@@ -1,0 +1,75 @@
+"use client";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCart } from "@/lib/cart";
+import { api, STATUS } from "@/lib/api";
+
+const NAV = [["/domains", "Domains"], ["/hosting", "Hosting"], ["/ssl", "SSL"], ["/migration", "Migration"], ["/kb", "Help"], ["/contact", "Contact"]];
+
+function ThemeToggle() {
+  const [theme, setTheme] = useState<string | null>(null);
+  useEffect(() => { try { setTheme(localStorage.getItem("rc_theme")); } catch {} }, []);
+  const next = () => {
+    const dark = theme ? theme === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    const t = dark ? "light" : "dark";
+    document.documentElement.dataset.theme = t;
+    try { localStorage.setItem("rc_theme", t); } catch {}
+    setTheme(t);
+  };
+  return <button className="icon-btn" onClick={next} aria-label="Switch light or dark theme" title="Light / dark">◐</button>;
+}
+
+export function Header() {
+  const path = usePathname();
+  const items = useCart();
+  const [open, setOpen] = useState(false);
+  const [me, setMe] = useState<{ name: string } | null>(null);
+  useEffect(() => { api("GET", "/api/account/me").then((r) => setMe(r.customer)).catch(() => setMe(null)); }, [path]);
+  useEffect(() => setOpen(false), [path]);
+  return (
+    <header className="hdr">
+      <div className="wrap in">
+        <Link href="/" className="brand"><img src="/logo-icon.png" alt="" width={34} height={34} className="mark-img" /><span>Royalman Cloud</span></Link>
+        <nav className={`nav ${open ? "open" : ""}`} aria-label="Main">
+          {NAV.map(([h, l]) => <Link key={h} href={h} className={path.startsWith(h) ? "on" : ""}>{l}</Link>)}
+        </nav>
+        <div className="right">
+          <ThemeToggle />
+          <Link href="/cart" className="icon-btn" aria-label={`Cart, ${items.length} items`}>🛒{items.length > 0 && <span className="badge">{items.length}</span>}</Link>
+          {me ? <Link href="/account" className="btn sm">My account</Link> : <><Link href="/login" className="btn sm ghost">Sign in</Link><Link href="/register" className="btn sm primary">Sign up</Link></>}
+          <button className="icon-btn menu" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>☰</button>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+export function Footer() {
+  return (
+    <footer className="foot">
+      <div className="wrap grid g4">
+        <div><div className="brand" style={{ marginBottom: 10 }}><img src="/logo-icon.png" alt="" width={34} height={34} className="mark-img" />Royalman Cloud</div><p className="muted small">Your Domains. Your Hosting. Your Cloud.<br />A service of Royalman Digital Concepts.</p></div>
+        <div><h4>Products</h4><Link href="/domains">Domain search</Link><Link href="/domains/pricing">Domain pricing</Link><Link href="/hosting">Web hosting</Link><Link href="/hosting/wordpress">WordPress</Link><Link href="/vps">VPS</Link><Link href="/email">Business email</Link><Link href="/ssl">SSL certificates</Link></div>
+        <div><h4>Company</h4><Link href="/about">About us</Link><Link href="/contact">Contact & support</Link><Link href="/kb">Knowledge base</Link><Link href="/migration">Website migration</Link><Link href="/status">Service status</Link></div>
+        <div><h4>Legal</h4><Link href="/legal/terms">Terms of service</Link><Link href="/legal/privacy">Privacy policy</Link><Link href="/legal/aup">Acceptable use</Link><Link href="/legal/refunds">Refunds & cancellation</Link><Link href="/contact?topic=abuse">Report abuse</Link></div>
+      </div>
+      <div className="wrap muted xs" style={{ marginTop: 24 }}>© {new Date().getFullYear()} Royalman Digital Concepts. Prices in Nigerian naira (₦).</div>
+    </footer>
+  );
+}
+
+// ---------- toast ----------
+const ToastCtx = createContext<(m: string) => void>(() => {});
+export const useToast = () => useContext(ToastCtx);
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [msg, setMsg] = useState<string | null>(null);
+  const t = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const show = useCallback((m: string) => { clearTimeout(t.current); setMsg(m); t.current = setTimeout(() => setMsg(null), 3500); }, []);
+  return <ToastCtx.Provider value={show}>{children}{msg && <div className="toast" role="status">{msg}</div>}</ToastCtx.Provider>;
+}
+
+export function Status({ s }: { s: string }) {
+  const [label, kind] = STATUS[s] ?? [s.replace(/_/g, " "), ""];
+  return <span className={`tag ${kind}`}>{label}</span>;
+}

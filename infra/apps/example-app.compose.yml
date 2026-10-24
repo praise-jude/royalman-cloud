@@ -1,0 +1,34 @@
+# Copy per product: infra/apps/<app>.compose.yml
+# docker compose -p <app> -f infra/apps/<app>.compose.yml up -d
+name: vidora
+
+services:
+  vidora-web:
+    image: ghcr.io/praise-jude/vidora-ai:${TAG:-current}   # dashboard re-tags :previous on each deploy
+    env_file: ../env/vidora.env                            # chmod 600, never committed
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    networks: [edge, vidora, data]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 10s
+      retries: 3
+    deploy: { resources: { limits: { cpus: "1", memory: 1G } } }
+
+  vidora-worker:
+    image: ghcr.io/praise-jude/vidora-ai:${TAG:-current}
+    command: ["node", "worker.js"]
+    env_file: ../env/vidora.env
+    user: "1000:1000"
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    networks: [vidora, data]       # no edge: not reachable from the proxy
+    deploy: { resources: { limits: { cpus: "4", memory: 4G } } }
+
+networks:
+  edge: { external: true }
+  data: { external: true }
+  vidora: {}

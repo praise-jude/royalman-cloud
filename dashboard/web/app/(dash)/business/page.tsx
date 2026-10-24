@@ -1,0 +1,134 @@
+"use client";
+import { useState } from "react";
+import { api, ago, useApi } from "@/lib/api";
+import { BADGE, C, Card, Loading, Tabs, useActions } from "@/components/ui";
+import { useCan } from "@/components/shell";
+
+const ngn = (k?: number | string | null) => (k === null || k === undefined ? "—" : "₦" + (Number(k) / 100).toLocaleString("en-NG", { maximumFractionDigits: 0 }));
+const ST: Record<string, string> = { completed: "ok", done: "ok", paid: "ok", active: "ok", fulfilling: "gold", provisioning: "gold", pending_payment: "warn", pending: "dim", uncertain: "gold", partially_failed: "warn", failed: "bad", refunded: "dim", cancelled: "dim", open: "gold", awaiting_staff: "warn", awaiting_customer: "dim", closed: "dim" };
+function S({ s }: { s: string }) { const [bg, fg] = BADGE[ST[s] ?? "dim"]; return <span className="tag" style={{ background: bg, color: fg }}>{s.replace(/_/g, " ").toUpperCase()}</span>; }
+
+export default function Business() {
+  const [tab, setTab] = useState("overview");
+  const [order, setOrder] = useState<string | null>(null);
+  const [ticket, setTicket] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const { data: ov, error } = useApi<any>("/api/billing/overview", { interval: 30000 });
+  const { data: orders, reload: reloadOrders } = useApi<any[]>(tab === "orders" ? "/api/billing/orders" : null, { interval: 15000 });
+  const { data: od, reload: reloadOrder } = useApi<any>(order ? `/api/billing/orders/${order}` : null);
+  const { data: customers } = useApi<any[]>(tab === "customers" ? `/api/billing/customers?q=${encodeURIComponent(q)}` : null);
+  const { data: tickets, reload: reloadTickets } = useApi<any[]>(tab === "support" ? "/api/billing/tickets" : null, { interval: 30000 });
+  const { data: td, reload: reloadTicket } = useApi<any>(ticket ? `/api/billing/tickets/${ticket}` : null);
+  const can = useCan();
+  const { run, setModal, modalEl, toast } = useActions();
+  if (!ov) return <Loading error={error} />;
+  const k = ov.kpis;
+
+  const reply = () => setModal({
+    title: `Reply to ${td.number}`, cta: "Send reply", body: `Emailed to ${td.email} and shown in their account.`,
+    fields: [{ key: "body", label: "Message" }, { key: "close", label: "Close the ticket after replying?", options: ["no", "yes"] }],
+    run: async (v) => { await api("POST", `/api/billing/tickets/${td.id}/reply`, { body: v.body, close: v.close === "yes" }); toast("Reply sent"); reloadTicket(); reloadTickets(); },
+  });
+
+  return (
+    <div className="screen">
+      {ov.registrar.mode !== "live" && <div className="banner">Test mode: registrar <b>{ov.registrar.provider}</b> ({ov.registrar.mode ?? "off"}) · payments <b>{ov.payments.provider ?? "off"}</b>{ov.payments.testMode ? " (test)" : ""} · email {ov.mail.configured ? "on" : "not configured — emails are recorded but not sent"}.</div>}
+      <Tabs value={tab} onChange={(t) => { setTab(t); setOrder(null); setTicket(null); }} tabs={[["overview", "Overview"], ["orders", "Orders"], ["customers", "Customers"], ["support", "Support tickets"]]} />
+
+      {tab === "overview" && <>
+        <div className="grid g200">
+          {[
+            ["Customers", k.customers, `${k.new_customers} new this month`], ["Active domains", k.active_domains, `${k.renewals_30d} renew in 30 days`],
+            ["Revenue this month", ngn(k.revenue_month), `refunds ${ngn(k.refunds_month)}`], ["Est. gross margin", ngn(k.est_margin_month), "this month · estimate"],
+            ["Pending orders", k.pending_orders, "waiting for payment"], ["Failed registrations", k.failed_registrations, k.uncertain_items ? `${k.uncertain_items} being reconciled` : "all clear"],
+            ["Renewal liability", ngn(k.renewal_liability_90d), "registrar cost, next 90 days"], ["Active hosting", k.active_hosting, "hosting sales not open yet"],
+            ["Registrar balance", ov.balance && !ov.balance.error && ov.balance.available !== undefined ? `${Number(ov.balance.available).toFixed(2)} ${ov.balance.currency}` : "unknown",
+              ov.salesPaused ? "DOMAIN SALES PAUSED — top up" : ov.balance?.error ? ov.balance.error.slice(0, 80) : ov.balance?.low ? "low — top up soon" : "prepaid float at the registrar"],
+          ].map(([l, v, n]) => (
+            <div key={l} className="card"><div className="label">{l}</div><div className="mono" style={{ fontSize: 24, fontWeight: 700, margin: "8px 0 4px", color: l === "Failed registrations" && Number(v) > 0 ? C.bad : undefined }}>{v}</div><div className="note">{n}</div></div>
+          ))}
+        </div>
+        <Card title="Provisioning queue">
+          <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>{["queued", "running", "uncertain", "done", "failed"].map((s) => <span key={s} className="small"><S s={s} /> <b className="mono">{ov.provisioning[s] ?? 0}</b></span>)}</div>
+          <div className="note" style={{ marginTop: 10 }}>{ov.note}</div>
+        </Card>
+        <Card title="Exports" note="CSV for your accountant">
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{["orders", "payments", "refunds", "renewals"].map((x) => <a key={x} className="btn sm" href={`/api/billing/export/${x}.csv`}>{x}.csv</a>)}</div>
+        </Card>
+      </>}
+
+      {tab === "orders" && !order && (
+        <Card flush title="Orders" note="Newest first">
+          {!orders && <Loading />}
+          {orders?.length === 0 && <div className="empty">No orders yet.</div>}
+          {orders?.map((o) => (
+            <button key={o.id} className="trow collapse" onClick={() => setOrder(o.id)} style={{ gridTemplateColumns: "100px minmax(0,1.6fr) minmax(0,2fr) 110px 130px 80px", width: "100%", background: "none", border: 0, borderBottom: "1px solid var(--line)", color: "var(--text)", textAlign: "left" }}>
+              <span className="mono">{o.number}</span>
+              <span className="small">{o.customer_name}<span className="note" style={{ display: "block" }}>{o.email}</span></span>
+              <span className="small" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{(o.items ?? []).map((i: any) => i.description).join(", ")}</span>
+              <span className="mono">{ngn(o.total)}</span><S s={o.status} /><span className="note" style={{ marginTop: 0 }}>{ago(o.created_at)}</span>
+            </button>
+          ))}
+        </Card>
+      )}
+
+      {tab === "orders" && order && (!od ? <Loading /> : <>
+        <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => { setOrder(null); reloadOrders(); }}>← All orders</button>
+        <Card title={<>Order <span className="mono">{od.number}</span> <S s={od.status} /></>} note={`${ngn(od.total)} · invoice ${od.invoice?.number} ${od.invoice?.status} · placed ${ago(od.created_at)}`}>
+          {od.items.map((i: any) => {
+            const job = od.jobs.find((j: any) => j.order_item_id === i.id);
+            return (
+              <div key={i.id} className="li" style={{ alignItems: "center", flexWrap: "wrap" }}>
+                <span style={{ flex: 1, minWidth: 200 }}><b style={{ fontWeight: 600 }}>{i.description}</b>{(i.result?.error || job?.last_error) && <span className="note" style={{ display: "block", color: C.bad }}>{i.result?.error ?? job.last_error}</span>}</span>
+                <span className="mono small">{ngn(i.amount)}</span><S s={i.status} />
+                {job && <span className="note" style={{ marginTop: 0 }}>job {job.status} · {job.attempts} tries</span>}
+                {can("billing.manage") && ["failed", "uncertain"].includes(i.status) && <button className="btn sm" onClick={() => run(async () => { await api("POST", `/api/billing/items/${i.id}/retry`, {}); reloadOrder(); }, "Queued — the worker checks with the registrar before acting again")}>Retry</button>}
+              </div>
+            );
+          })}
+        </Card>
+        <div className="grid g340">
+          <Card title="Payments">{od.payments.length === 0 ? <div className="note">None received.</div> : od.payments.map((p: any, n: number) => <div key={n} className="li"><span className="mono small" style={{ flex: 1 }}>{p.event}</span><span className="mono small">{ngn(p.amount_kobo)}</span><S s={p.status === "verified" ? "paid" : p.status} /></div>)}</Card>
+          <Card title="Registrar calls" note="Every call to the provider, for reconciliation">{od.providerTransactions.length === 0 ? <div className="note">None yet.</div> : od.providerTransactions.map((t: any, n: number) => <div key={n} className="li"><span className="mono small" style={{ flex: 1 }}>{t.op}</span><span className="small">{t.subject}</span><span style={{ color: t.ok ? C.ok : C.bad, fontWeight: 700 }} className="small">{t.ok ? "OK" : `ERR ${t.http_status ?? ""}`}</span><span className="note" style={{ marginTop: 0 }}>{ago(t.created_at)}</span></div>)}</Card>
+        </div>
+      </>)}
+
+      {tab === "customers" && (
+        <Card flush title="Customers" action={<input className="input" style={{ width: 240, height: 32 }} placeholder="Search name or email" value={q} onChange={(e) => setQ(e.target.value)} />}>
+          {!customers && <Loading />}
+          {customers?.length === 0 && <div className="empty">No customers found.</div>}
+          {customers?.map((c) => (
+            <div key={c.id} className="trow collapse" style={{ gridTemplateColumns: "minmax(0,2fr) 80px 80px 120px 90px 100px" }}>
+              <span><b style={{ fontWeight: 600 }}>{c.name}</b><span className="note" style={{ display: "block" }}>{c.email}{c.verified ? "" : " · email not confirmed"}</span></span>
+              <span className="small">{c.domains} domains</span><span className="small">{c.hosting} hosting</span><span className="mono small">{ngn(c.paid)} paid</span><S s={c.status} /><span className="note" style={{ marginTop: 0 }}>joined {ago(c.created_at)}</span>
+            </div>
+          ))}
+        </Card>
+      )}
+
+      {tab === "support" && !ticket && (
+        <Card flush title="Support tickets" note="Waiting on us first">
+          {!tickets && <Loading />}
+          {tickets?.length === 0 && <div className="empty">No tickets.</div>}
+          {tickets?.map((t) => (
+            <button key={t.id} className="trow collapse" onClick={() => setTicket(t.id)} style={{ gridTemplateColumns: "80px minmax(0,2fr) minmax(0,1.2fr) 90px 150px 80px", width: "100%", background: "none", border: 0, borderBottom: "1px solid var(--line)", color: "var(--text)", textAlign: "left" }}>
+              <span className="mono">{t.number}</span><span>{t.subject}</span><span className="note" style={{ marginTop: 0 }}>{t.email}</span><span className="small" style={{ color: t.priority === "high" ? C.warn : undefined }}>{t.priority}</span><S s={t.status} /><span className="note" style={{ marginTop: 0 }}>{ago(t.updated_at)}</span>
+            </button>
+          ))}
+        </Card>
+      )}
+      {tab === "support" && ticket && (!td ? <Loading /> : <>
+        <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => setTicket(null)}>← All tickets</button>
+        <Card title={<>{td.subject} <S s={td.status} /></>} note={`${td.number} · ${td.customer_name} <${td.email}>`} action={can("billing.manage") && td.status !== "closed" && <button className="btn primary sm" onClick={reply}>Reply</button>}>
+          {td.messages.map((m: any, n: number) => (
+            <div key={n} className="li" style={{ flexDirection: "column", gap: 4 }}>
+              <span className="note" style={{ marginTop: 0 }}><b style={{ color: m.author_kind === "staff" ? C.gold : "var(--text)" }}>{m.author_name}</b> · {new Date(m.created_at).toLocaleString()}</span>
+              <span style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>{m.body}</span>
+            </div>
+          ))}
+        </Card>
+      </>)}
+      {modalEl}
+    </div>
+  );
+}

@@ -1,0 +1,128 @@
+// All runtime configuration comes from the environment (env/dashboard.env on the server).
+// Nothing here has a production secret default: missing secrets mean the feature is off.
+import path from "node:path";
+
+const env = process.env;
+const bool = (v, d = false) => (v === undefined || v === "" ? d : ["1", "true", "yes", "on"].includes(String(v).toLowerCase()));
+const int = (v, d) => (v === undefined || v === "" ? d : Number.parseInt(v, 10));
+const list = (v) => (v ? String(v).split(",").map((s) => s.trim()).filter(Boolean) : []);
+
+export function loadConfig(overrides = {}) {
+  const dataDir = env.DATA_DIR || path.resolve(process.cwd(), ".data");
+  const cfg = {
+    env: env.NODE_ENV || "development",
+    port: int(env.PORT, 8080),
+    host: env.HOST || "0.0.0.0",
+    dataDir,
+
+    // Postgres. Unset → embedded PGlite (local development and tests only).
+    databaseUrl: env.DATABASE_URL || "",
+    pgliteDir: env.PGLITE_DIR || "", // "" = in-memory
+
+    // Demo mode fills the database with the design's sample data and uses mock Docker/providers.
+    demo: bool(env.DEMO_MODE, !env.DATABASE_URL),
+
+    // Sessions
+    cookieName: "rc_session",
+    cookieSecure: bool(env.COOKIE_SECURE, env.NODE_ENV === "production"),
+    sessionHours: int(env.SESSION_HOURS, 12),
+    // Authenticator codes for Admins. Turn off ONLY while the admin dashboard is reachable from this PC alone;
+    // the API refuses to start with it off if the admin API listens on a non-loopback address.
+    adminMfaRequired: bool(env.ADMIN_MFA_REQUIRED, true),
+    allowedOrigins: list(env.ALLOWED_ORIGINS),
+
+    // Secrets at rest: age identity file (AGE-SECRET-KEY-1…). Generated in DATA_DIR in dev.
+    ageIdentityFile: env.AGE_IDENTITY_FILE || path.join(dataDir, "age.key"),
+
+    // Docker via tecnativa/docker-socket-proxy only — never the raw socket.
+    dockerHost: env.DOCKER_HOST || "",
+    edgeNetwork: env.EDGE_NETWORK || "edge",
+    imagePrefix: env.IMAGE_PREFIX || "royalman",
+    workDir: env.WORK_DIR || path.join(dataDir, "work"),
+    appEnvDir: env.APP_ENV_DIR || path.join(dataDir, "env"),
+
+    // GitHub App (deploys)
+    github: {
+      appId: env.GITHUB_APP_ID || "",
+      privateKeyPath: env.GITHUB_APP_PRIVATE_KEY_PATH || "",
+      webhookSecret: env.GITHUB_WEBHOOK_SECRET || "",
+    },
+
+    // Host agent (WireGuard peers, DB restores, backup reports) authenticates with this token.
+    internalToken: env.INTERNAL_TOKEN || "",
+
+    // Server facts used for DNS diagnosis.
+    server: {
+      name: env.SERVER_NAME || "prod-01",
+      description: env.SERVER_DESCRIPTION || "",
+      os: env.SERVER_OS || "Ubuntu 24.04 LTS",
+      ipv4: env.SERVER_IPV4 || "",
+      ipv6: env.SERVER_IPV6 || "",
+      wgSubnet: env.WG_SUBNET || "10.8.0.0/24",
+      wgEndpoint: env.WG_ENDPOINT || "",
+      wgServerPublicKey: env.WG_SERVER_PUBLIC_KEY || "",
+      wgDns: env.WG_DNS || "10.8.0.1",
+    },
+    dnsResolvers: list(env.DNS_RESOLVERS).length ? list(env.DNS_RESOLVERS) : ["1.1.1.1", "8.8.8.8", "9.9.9.9", "208.67.222.222"],
+
+    prometheusUrl: env.PROMETHEUS_URL || "",
+    redisUrl: env.REDIS_URL || "",
+
+    litellm: { url: env.LITELLM_URL || "", masterKey: env.LITELLM_MASTER_KEY || "" },
+
+    providers: {
+      proxmox: { url: env.PROXMOX_API_URL || "", tokenId: env.PROXMOX_TOKEN_ID || "", tokenSecret: env.PROXMOX_TOKEN_SECRET || "", node: env.PROXMOX_NODE || "", pool: env.PROXMOX_POOL || "customers", caFile: env.PROXMOX_CA_FILE || "",
+        // "Ubuntu 24.04=9000,Debian 12=9001" — cloud-init template VM ids per OS
+        templates: Object.fromEntries(list(env.PROXMOX_TEMPLATES).map((p) => p.split("=").map((s) => s.trim()))) },
+      hetzner: { token: env.HETZNER_API_TOKEN || "" },
+      digitalocean: { token: env.DIGITALOCEAN_TOKEN || "" },
+    },
+    paystackSecret: env.PAYSTACK_SECRET_KEY || "",
+
+    home: {
+      jellyfin: { url: env.JELLYFIN_URL || "", apiKey: env.JELLYFIN_API_KEY || "", publicUrl: env.JELLYFIN_PUBLIC_URL || "" },
+      nextcloud: { url: env.NEXTCLOUD_URL || "", user: env.NEXTCLOUD_USER || "", appPassword: env.NEXTCLOUD_APP_PASSWORD || "", publicUrl: env.NEXTCLOUD_PUBLIC_URL || "" },
+      discourse: { url: env.DISCOURSE_URL || "", apiKey: env.DISCOURSE_API_KEY || "", apiUser: env.DISCOURSE_API_USER || "system", publicUrl: env.DISCOURSE_PUBLIC_URL || "" },
+    },
+
+    // Approval and alert notifications (optional).
+    telegram: { token: env.TELEGRAM_BOT_TOKEN || "", chatId: env.TELEGRAM_CHAT_ID || "" },
+    dashboardUrl: env.DASHBOARD_URL || "",
+    automationIntervalMs: int(env.AUTOMATION_INTERVAL_MS, 60_000),
+
+    // Which service this process runs: "admin" (VPN-only dashboard API), "portal" (public customer API),
+    // or "all" (both in one process — local development only, they share the in-memory database).
+    service: env.SERVICE || (env.DATABASE_URL ? "admin" : "all"),
+    portalPort: int(env.PORTAL_PORT, 8090),
+    portalUrl: env.PORTAL_URL || "http://localhost:3100",
+    portalCookieName: "rc_customer",
+    // Portal → admin calls (registrar actions). The portal never holds registrar credentials.
+    serviceToken: env.SERVICE_TOKEN || (env.DATABASE_URL ? "" : "local-dev-service-token"),
+    adminInternalUrl: env.ADMIN_INTERNAL_URL || "http://dashboard-api:8080",
+
+    // Domain registrar. "simulator" is refused in production.
+    registrar: {
+      provider: env.REGISTRAR_PROVIDER || "simulator",
+      mode: env.REGISTRAR_MODE === "live" ? "live" : "sandbox",
+      userId: env.RESELLERCLUB_USER_ID || "",
+      apiKey: env.RESELLERCLUB_API_KEY || "",
+      lowBalance: Number(env.REGISTRAR_LOW_BALANCE) || null, // in the reseller account's currency; default ₦40,000 or $30
+    },
+    // Pricing policy (optional): retail = cost × fx × (1 + markup), rounded up. Applied at startup and from the admin Pricing screen.
+    pricing: { fx: Number(env.PRICING_FX_NGN_PER_USD) || 0, markupPct: env.PRICING_MARKUP_PCT === undefined ? null : Number(env.PRICING_MARKUP_PCT), roundTo: int(env.PRICING_ROUND_TO_NGN, 100) },
+    mail: { resendApiKey: env.RESEND_API_KEY || "", from: env.MAIL_FROM || "Royalman Cloud <billing@royalmancloud.com>", staffAddress: env.STAFF_EMAIL || "" },
+
+    // The dashboard can never switch live order execution on; this only mirrors the env flag.
+    forexExecutionEnabled: bool(env.FOREX_EXECUTION_ENABLED, false),
+
+    ...overrides,
+  };
+  if (!cfg.adminMfaRequired && !["127.0.0.1", "localhost", "::1"].includes(cfg.host)) {
+    throw new Error("ADMIN_MFA_REQUIRED=false is only allowed when HOST is 127.0.0.1 (admin dashboard not on the internet)");
+  }
+  if (cfg.env === "production") {
+    if (!cfg.databaseUrl) throw new Error("DATABASE_URL is required in production");
+    if (cfg.demo) throw new Error("DEMO_MODE must be off in production");
+  }
+  return cfg;
+}

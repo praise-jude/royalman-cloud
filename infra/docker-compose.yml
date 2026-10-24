@@ -1,0 +1,222 @@
+# Core platform. Product apps live in infra/apps/*.compose.yml, home server in infra/home/, AI gateway in infra/ai/.
+# Pin versions; review before upgrading. Only Caddy publishes public ports (80/443). WireGuard runs on the host (51820/udp).
+#   cd /srv/royalman/infra && docker compose --env-file .env up -d
+name: royalman-core
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+services:
+  caddy:
+    <<: *hardening
+    image: caddy:2.8-alpine
+    ports: ["80:80", "443:443", "443:443/udp"]
+    env_file: ./.env              # ACME_EMAIL, APP_DOMAIN, …
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    extra_hosts: ["host.docker.internal:host-gateway"]   # Discourse runs via its own launcher on the host
+    networks: [edge, monitoring]
+    deploy: { resources: { limits: { cpus: "1", memory: 512M } } }
+
+  postgres:
+    <<: *hardening
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERPASS}
+      DASHBOARD_DB_PASSWORD: ${DASHBOARD_DB_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro   # creates the dashboard role + db on first start
+    networks: [data]          # no ports: never published
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_SUPERUSER}"], interval: 10s, retries: 5 }
+    deploy: { resources: { limits: { cpus: "2", memory: 4G } } }
+
+  redis:
+    <<: *hardening
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"]
+    volumes: [redis_data:/data]
+    networks: [data]
+    healthcheck: { test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep PONG"], interval: 10s, retries: 5 }
+    environment: { REDIS_PASSWORD: "${REDIS_PASSWORD}" }
+    deploy: { resources: { limits: { cpus: "1", memory: 1G } } }
+
+  minio:
+    <<: *hardening
+    image: minio/minio:RELEASE.2024-10-13T13-34-11Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes: [minio_data:/data]
+    networks: [data]          # add edge only if Caddy must serve signed public URLs
+    deploy: { resources: { limits: { cpus: "1", memory: 1G } } }
+
+  # The ONLY path to Docker. The dashboard API gets exactly the endpoint groups its deploy engine uses:
+  # list/inspect/start/stop/restart/create/remove containers, build/tag images, connect/disconnect networks.
+  # No exec, no volumes, no swarm, no secrets. The socket is mounted read-only into this container only.
+  docker-proxy:
+    <<: *hardening
+    image: tecnativa/docker-socket-proxy:0.3.0
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      BUILD: 1
+      NETWORKS: 1
+      INFO: 1
+      POST: 1
+      ALLOW_START: 1
+      ALLOW_STOP: 1
+      ALLOW_RESTARTS: 1
+      EXEC: 0
+      VOLUMES: 0
+      SWARM: 0
+      SECRETS: 0
+      SERVICES: 0
+      TASKS: 0
+      NODES: 0
+      SYSTEM: 0
+      AUTH: 0
+      PLUGINS: 0
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    networks: [control]
+
+  dashboard-api:
+    <<: *hardening
+    build: ../dashboard/api
+    image: royalman/dashboard-api:current
+    env_file: ./env/dashboard.env           # chmod 600 · see dashboard/api/.env.example
+    environment:
+      DOCKER_HOST: tcp://docker-proxy:2375
+      DATABASE_URL: postgres://dashboard:${DASHBOARD_DB_PASSWORD}@postgres:5432/dashboard
+      PROMETHEUS_URL: http://prometheus:9090
+      APP_ENV_DIR: /srv/env
+      WORK_DIR: /work
+    volumes:
+      - ./secrets/dashboard-age.key:/run/secrets/dashboard-age.key:ro
+      - ./secrets/github-app.pem:/run/secrets/github-app.pem:ro
+      - ./env/apps:/srv/env               # per-app env files written at deploy time (600)
+      - dashboard_work:/work              # shallow clones for builds
+    # Loopback only, for scripts/host-agent.sh on the host. Never bind this to a public address.
+    ports: ["127.0.0.1:8081:8080"]
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp"]
+    networks: [control, data, edge, monitoring]
+    depends_on:
+      postgres: { condition: service_healthy }
+      docker-proxy: { condition: service_started }
+    deploy: { resources: { limits: { cpus: "1", memory: 768M } } }
+
+  dashboard-web:
+    <<: *hardening
+    build: ../dashboard/web
+    image: royalman/dashboard-web:current
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp"]
+    networks: [edge]
+    depends_on: [dashboard-api]
+    deploy: { resources: { limits: { cpus: "1", memory: 512M } } }
+
+  # Public customer API (storefront + customer panel at royalmancloud.com). Same image as dashboard-api,
+  # SERVICE=portal: no admin routes, no Docker, no registrar or provider credentials. Registrar actions go
+  # to dashboard-api over the private `billing` network with SERVICE_TOKEN.
+  portal-api:
+    <<: *hardening
+    image: royalman/dashboard-api:current
+    env_file: ./env/portal.env              # PAYSTACK_SECRET_KEY, RESEND_API_KEY, SERVICE_TOKEN, PORTAL_URL (chmod 600)
+    environment:
+      SERVICE: portal
+      PORTAL_PORT: "8090"
+      DATABASE_URL: postgres://dashboard:${DASHBOARD_DB_PASSWORD}@postgres:5432/dashboard
+      ADMIN_INTERNAL_URL: http://dashboard-api:8080
+    volumes: ["./secrets/dashboard-age.key:/run/secrets/dashboard-age.key:ro"]
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp"]
+    networks: [edge, data]
+    depends_on: [dashboard-api]
+    deploy: { resources: { limits: { cpus: "1", memory: 512M } } }
+
+  portal-web:
+    <<: *hardening
+    build: ../portal/web
+    image: royalman/portal-web:current
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp"]
+    networks: [edge]
+    depends_on: [portal-api]
+    deploy: { resources: { limits: { cpus: "1", memory: 512M } } }
+
+  prometheus:
+    <<: *hardening
+    image: prom/prometheus:v2.54.1
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prom_data:/prometheus
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d"]
+    networks: [monitoring]
+
+  alertmanager:
+    <<: *hardening
+    image: prom/alertmanager:v0.27.0
+    volumes: ["./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro", "./secrets:/run/secrets:ro"]
+    networks: [monitoring, egress]
+
+  # HTTPS probes for every public domain: up/down and certificate expiry.
+  blackbox:
+    <<: *hardening
+    image: prom/blackbox-exporter:v0.25.0
+    volumes: ["./monitoring/blackbox.yml:/etc/blackbox_exporter/config.yml:ro"]
+    networks: [monitoring, egress]
+
+  grafana:
+    <<: *hardening
+    image: grafana/grafana:11.2.2
+    environment: { GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD}", GF_USERS_ALLOW_SIGN_UP: "false", GF_SERVER_ROOT_URL: "https://grafana.${APP_DOMAIN}" }
+    volumes: [grafana_data:/var/lib/grafana]
+    networks: [monitoring, edge]
+
+  node-exporter:
+    <<: *hardening
+    image: prom/node-exporter:v1.8.2
+    pid: host
+    volumes: ["/:/host:ro,rslave", "/var/lib/node_exporter:/textfile:ro"]
+    command: ["--path.rootfs=/host", "--collector.textfile.directory=/textfile"]   # backup.sh writes royalman_backup_* here
+    networks: [monitoring]
+
+  cadvisor:
+    <<: *hardening
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    volumes: ["/:/rootfs:ro", "/var/run:/var/run:ro", "/sys:/sys:ro", "/var/lib/docker/:/var/lib/docker:ro"]
+    devices: ["/dev/kmsg"]
+    networks: [monitoring]
+
+networks:
+  edge: { name: edge }
+  data: { name: data, internal: true }
+  control: { internal: true }
+  monitoring:
+    internal: true
+    ipam: { config: [{ subnet: 172.31.250.0/24 }] }   # Caddy's metrics endpoint only answers this subnet
+  egress: {}                                          # outbound only (alert delivery, HTTPS probes)
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}
+  pg_data: {}
+  redis_data: {}
+  minio_data: {}
+  prom_data: {}
+  grafana_data: {}
+  dashboard_work: {}

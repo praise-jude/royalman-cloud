@@ -1,0 +1,81 @@
+// Shared service context for the admin and portal services.
+import { createDb, migrate } from "./db.js";
+import { createSealer } from "./lib/crypto.js";
+import { createLimiter } from "./lib/ratelimit.js";
+import { createDocker } from "./docker/index.js";
+import { createDeployer } from "./deploy/pipeline.js";
+import { createGitSource, createMockSource } from "./deploy/source.js";
+import { createProviders } from "./adapters/vps.js";
+import { createAutomation } from "./lib/automation.js";
+import { createRegistrar } from "./lib/registrar.js";
+import { createPayments } from "./lib/payments.js";
+import { createMailer } from "./lib/mailer.js";
+import { createBilling } from "./lib/billing.js";
+
+export async function createContext(cfg, deps = {}, log) {
+  const db = deps.db ?? (await createDb(cfg));
+  if (!deps.skipMigrate) await migrate(db);
+  const sealer = deps.sealer ?? (await createSealer(cfg));
+  let redis = deps.redis ?? null;
+  if (!redis && cfg.redisUrl) {
+    const { default: Redis } = await import("ioredis");
+    redis = new Redis(cfg.redisUrl, { lazyConnect: false, maxRetriesPerRequest: 2 });
+  }
+  const ctx = { cfg, db, sealer, redis, log, hooks: {}, ownsDb: !deps.db };
+  ctx.limiter = createLimiter(redis);
+  ctx.mailer = createMailer(cfg, db);
+  ctx.payments = deps.payments !== undefined ? deps.payments : createPayments(cfg);
+
+  if (cfg.service !== "portal") {
+    const docker = deps.docker ?? createDocker(cfg);
+    const source = deps.source ?? (docker.kind === "mock" ? createMockSource() : createGitSource(cfg));
+    // Env for one app: its own vars + integration keys whose `apps` list names it. Decrypted only here.
+    ctx.envFor = async (a) => {
+      const out = {};
+      for (const r of (await db.query("SELECT key, value_enc FROM env_vars WHERE app_id = $1", [a.id])).rows) out[r.key] = await sealer.open(r.value_enc);
+      const names = [a.id, a.name].map((s) => s.toLowerCase());
+      for (const r of (await db.query("SELECT env_key, apps, value_enc FROM integrations WHERE value_enc IS NOT NULL")).rows) {
+        if (r.apps.some((x) => x.toLowerCase() === "all apps" || names.includes(x.toLowerCase()))) out[r.env_key] ??= await sealer.open(r.value_enc);
+      }
+      return out;
+    };
+    ctx.docker = docker;
+    ctx.providers = deps.providers ?? createProviders(cfg);
+    ctx.deployer = createDeployer({ db, docker, source, cfg, envFor: ctx.envFor, log });
+    ctx.registrar = deps.registrar !== undefined ? deps.registrar : createRegistrar(cfg, db);
+    // Make sure the configured provider exists as a row (domains reference it).
+    await db.query("INSERT INTO domain_providers (id, name, kind, mode, enabled) VALUES ($1,$2,$1,$3,true) ON CONFLICT (id) DO UPDATE SET mode = EXCLUDED.mode",
+      [cfg.registrar.provider, cfg.registrar.provider === "resellerclub" ? "ResellerClub" : "Local simulator", cfg.registrar.mode]).catch(() => {});
+    ctx.automation = createAutomation(ctx);
+  } else {
+    // The public portal holds no registrar credentials: it asks the admin service over the private network.
+    ctx.registrar = deps.registrar !== undefined ? deps.registrar : remoteRegistrar(cfg);
+  }
+  ctx.billing = createBilling(ctx);
+  ctx.close = async () => { ctx.automation?.stop(); await redis?.quit?.().catch(() => {}); if (ctx.ownsDb) await db.close(); };
+  return ctx;
+}
+
+// Registrar facade used by the portal: every call goes to the admin service, which re-checks ownership.
+export function remoteRegistrar(cfg) {
+  if (!cfg.serviceToken) return null;
+  const call = async (op, args, customerId) => {
+    const res = await fetch(`${cfg.adminInternalUrl}/api/service/registrar`, {
+      method: "POST", headers: { "content-type": "application/json", "x-service-token": cfg.serviceToken },
+      body: JSON.stringify({ op, args, customerId }), signal: AbortSignal.timeout(30000),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(j.error || `registrar service ${res.status}`), { statusCode: res.status >= 500 ? 502 : res.status });
+    return j.result;
+  };
+  return {
+    kind: "remote",
+    check: (label, tlds) => call("check", { label, tlds }),
+    forCustomer: (customerId) => ({
+      setNameservers: (domain, ns) => call("setNameservers", { domain, ns }, customerId),
+      lock: (domain, on) => call("lock", { domain, on }, customerId),
+      authCode: (domain) => call("authCode", { domain }, customerId),
+      status: (domain) => call("status", { domain }, customerId),
+    }),
+  };
+}

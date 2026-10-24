@@ -1,0 +1,71 @@
+"use client";
+import { useState } from "react";
+import QRCode from "qrcode";
+import { api, useApi } from "@/lib/api";
+import { ContactForm } from "@/components/contact-form";
+import { useToast } from "@/components/site";
+import { PasswordInput } from "@/components/password-input";
+
+export default function Settings() {
+  const { data: me, reload } = useApi<any>("/api/account/me");
+  const { data: contacts, reload: reloadContacts } = useApi<any[]>("/api/account/contacts");
+  const toast = useToast();
+  const [profile, setProfile] = useState<{ name?: string; phone?: string; company?: string }>({});
+  const [pw, setPw] = useState({ current: "", next: "" });
+  const [totp, setTotp] = useState<{ qr: string; secret: string } | null>(null);
+  const [code, setCode] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [addContact, setAddContact] = useState(false);
+  if (!me) return <p className="muted">Loading…</p>;
+  const c = me.customer;
+  const act = async (fn: () => Promise<any>, ok: string) => { setErr(null); try { await fn(); toast(ok); reload(); } catch (x: any) { setErr(x.message); } };
+
+  return (
+    <>
+      <h1 style={{ fontSize: 30 }}>Settings</h1>
+      {err && <div className="err" role="alert">{err}</div>}
+      <form className="card stack" onSubmit={(e) => { e.preventDefault(); act(() => api("PATCH", "/api/account/profile", profile), "Profile saved"); }}>
+        <h3>Profile</h3>
+        <div className="grid g3" style={{ gap: 12 }}>
+          <label className="field">Name<input className="input" defaultValue={c.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} /></label>
+          <label className="field">Phone<input className="input" defaultValue={c.phone ?? ""} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} /></label>
+          <label className="field">Company<input className="input" defaultValue={c.company ?? ""} onChange={(e) => setProfile({ ...profile, company: e.target.value })} /></label>
+        </div>
+        <div className="small muted">Email: {c.email} {c.emailVerified ? "· confirmed" : "· not confirmed yet"}</div>
+        <div><button className="btn primary sm">Save profile</button></div>
+      </form>
+
+      <div className="card stack">
+        <div className="row between"><h3>Registrant contacts</h3><button className="btn sm" onClick={() => setAddContact(!addContact)}>+ Add contact</button></div>
+        {contacts?.length === 0 && <p className="muted small">None yet — you need one before registering domains.</p>}
+        {contacts?.map((x) => <div key={x.id} className="small soft">{x.name} · {x.email} · {x.phone} · {x.address?.city}{x.is_default && <span className="tag gold" style={{ marginLeft: 8 }}>Default</span>}</div>)}
+        {addContact && <ContactForm defaults={{ name: c.name, email: c.email, phone: c.phone }} onSaved={() => { setAddContact(false); reloadContacts(); toast("Contact saved"); }} />}
+      </div>
+
+      <form className="card stack" onSubmit={(e) => { e.preventDefault(); act(() => api("POST", "/api/account/password", pw), "Password changed — other sessions signed out"); }}>
+        <h3>Password</h3>
+        <div className="grid g3" style={{ gap: 12 }}>
+          <label className="field">Current password<PasswordInput autoComplete="current-password" required value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></label>
+          <label className="field">New password<PasswordInput autoComplete="new-password" minLength={10} required value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} /></label>
+        </div>
+        <div><button className="btn sm">Change password</button></div>
+      </form>
+
+      <div className="card stack">
+        <h3>Two-step sign-in</h3>
+        <p className="soft small">{c.totpEnabled ? "On. You'll be asked for a code from your authenticator app when you sign in." : "Add a code from an authenticator app (Google Authenticator, Authy…) to your sign-in."}</p>
+        {!c.totpEnabled && !totp && <div><button className="btn sm" onClick={async () => { try { const r = await api("POST", "/api/account/totp/setup", {}); setTotp({ secret: r.secret, qr: await QRCode.toDataURL(r.otpauthUrl, { margin: 1, width: 200 }) }); } catch (x: any) { setErr(x.message); } }}>Turn on</button></div>}
+        {totp && <div className="row" style={{ alignItems: "flex-start" }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={totp.qr} width={160} height={160} alt="Scan with your authenticator app" style={{ borderRadius: 8 }} />
+          <div className="stack" style={{ flex: 1, minWidth: 200 }}>
+            <span className="mono xs muted" style={{ wordBreak: "break-all" }}>{totp.secret}</span>
+            <input className="input mono" inputMode="numeric" maxLength={6} placeholder="6-digit code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
+            <div><button className="btn primary sm" onClick={() => act(async () => { await api("POST", "/api/account/totp/enable", { code }); setTotp(null); setCode(""); }, "Two-step sign-in is on")}>Confirm</button></div>
+          </div>
+        </div>}
+        {c.totpEnabled && <div className="row"><input className="input mono" style={{ maxWidth: 160 }} inputMode="numeric" maxLength={6} placeholder="Current code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} /><button className="btn sm danger" onClick={() => act(async () => { await api("POST", "/api/account/totp/disable", { code }); setCode(""); }, "Two-step sign-in turned off")}>Turn off</button></div>}
+      </div>
+    </>
+  );
+}

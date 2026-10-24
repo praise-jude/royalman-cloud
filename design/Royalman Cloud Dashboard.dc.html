@@ -1,0 +1,1296 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet data-dc-atomics><style>
+body{margin:0;background:#0C0D10;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;color:#ECEDEF}
+*{box-sizing:border-box}
+a{color:#E9B949;text-decoration:none}a:hover{color:#F4CF74}
+@keyframes rpulse{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes rin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+input{font-family:inherit}
+</style></helmet>
+
+<div style="min-height:100vh;display:flex;background:#0C0D10">
+
+<aside style="width:224px;flex:none;border-right:1px solid rgba(255,255,255,.07);background:#0F1014;display:flex;flex-direction:column;padding:18px 12px;position:sticky;top:0;height:100vh;overflow-y:auto">
+<div style="display:flex;align-items:center;gap:10px;padding:4px 8px 22px">
+<div style="width:30px;height:30px;border-radius:8px;background:#E9B949;color:#17130A;font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center">R</div>
+<div><div style="font-size:13.5px;font-weight:700;letter-spacing:-.01em">Royalman Cloud</div><div style="font-size:10.5px;color:rgba(236,237,239,.45)">cloud.royalman · prod-01</div></div>
+</div>
+<nav style="display:flex;flex-direction:column;gap:2px">
+<sc-for list="{{ nav }}" as="n" hint-placeholder-count="8">
+<button onClick="{{ n.go }}" style="display:flex;align-items:center;justify-content:space-between;flex:none;height:32px;padding:0 10px;border:0;border-radius:8px;background:{{ n.bg }};color:{{ n.fg }};font-size:13px;font-weight:600;cursor:pointer;text-align:left" style-hover="background:rgba(255,255,255,.05)">
+<span style="display:flex;align-items:center;gap:10px"><span style="width:7px;height:7px;border-radius:2px;background:{{ n.dot }}"></span>{{ n.label }}</span>
+<span style="font-size:10.5px;font-family:ui-monospace,Menlo,monospace;color:{{ n.badgeFg }}">{{ n.badge }}</span>
+</button>
+</sc-for>
+</nav>
+<div style="margin-top:auto;flex:none;margin-bottom:0;padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="display:flex;align-items:center;gap:7px;font-size:11.5px;font-weight:600"><span style="width:7px;height:7px;border-radius:50%;background:#3DDC97"></span>WireGuard session</div>
+<div style="font-size:10.5px;color:rgba(236,237,239,.45);margin-top:4px;line-height:1.45">Admin · MFA verified · 10.8.0.2</div>
+</div>
+</aside>
+
+<main style="flex:1;min-width:0;display:flex;flex-direction:column">
+<header style="height:60px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 28px;border-bottom:1px solid rgba(255,255,255,.07);background:rgba(12,13,16,.9);backdrop-filter:blur(10px);position:sticky;top:0;z-index:5">
+<div style="min-width:0"><div style="font-size:16px;font-weight:700;letter-spacing:-.02em">{{ title }}</div><div style="font-size:11.5px;color:rgba(236,237,239,.45);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ subtitle }}</div></div>
+<div style="display:flex;align-items:center;gap:8px;flex:none">
+<span style="display:flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:15px;border:1px solid rgba(61,220,151,.3);background:rgba(61,220,151,.08);font-size:11.5px;font-weight:600;color:#3DDC97"><span style="width:6px;height:6px;border-radius:50%;background:#3DDC97;animation:rpulse 2s infinite"></span>All systems operational</span>
+<span style="height:30px;padding:0 11px;border-radius:15px;border:1px solid rgba(255,255,255,.1);font-size:11.5px;font-weight:600;color:rgba(236,237,239,.7);display:flex;align-items:center">Ubuntu 24.04 LTS</span>
+</div>
+</header>
+
+<div style="padding:24px 28px 48px;display:flex;flex-direction:column;gap:20px">
+
+<sc-if value="{{ isOverview }}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;flex-direction:column;gap:20px;animation:rin .25s ease both">
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px">
+<sc-for list="{{ stats }}" as="s" hint-placeholder-count="4">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:rgba(236,237,239,.45)">{{ s.label }}</div>
+<div style="display:flex;align-items:baseline;gap:6px;margin:8px 0 12px"><span style="font-size:26px;font-weight:700;letter-spacing:-.03em;font-family:ui-monospace,Menlo,monospace">{{ s.value }}</span><span style="font-size:11.5px;color:rgba(236,237,239,.45)">{{ s.unit }}</span></div>
+<div style="height:5px;border-radius:3px;background:rgba(255,255,255,.07);overflow:hidden"><div style="height:100%;border-radius:3px;width:{{ s.pct }};background:{{ s.color }}"></div></div>
+<div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:8px">{{ s.note }}</div>
+</div>
+</sc-for>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px"><div style="font-size:13.5px;font-weight:700">CPU · last 24h</div><div style="font-size:11px;color:rgba(236,237,239,.45);font-family:ui-monospace,Menlo,monospace">peak 81% · 14:20</div></div>
+<div style="height:120px;display:flex;align-items:flex-end;gap:3px">
+<sc-for list="{{ cpuBars }}" as="b" hint-placeholder-count="48">
+<div style="flex:1;border-radius:2px 2px 0 0;height:{{ b.h }};background:{{ b.c }}"></div>
+</sc-for>
+</div>
+<div style="display:flex;justify-content:space-between;font-size:10px;color:rgba(236,237,239,.35);font-family:ui-monospace,Menlo,monospace;margin-top:6px"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>now</span></div>
+</div>
+
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:13.5px;font-weight:700;margin-bottom:10px">Needs attention</div>
+<sc-for list="{{ alerts }}" as="a" hint-placeholder-count="3">
+<button onClick="{{ a.go }}" style="width:100%;display:flex;gap:11px;align-items:flex-start;padding:10px 0;border:0;border-top:1px solid rgba(255,255,255,.05);background:none;cursor:pointer;text-align:left;color:#ECEDEF">
+<span style="width:8px;height:8px;margin-top:5px;flex:none;border-radius:50%;background:{{ a.c }}"></span>
+<span style="flex:1;min-width:0"><span style="display:block;font-size:12.5px;font-weight:600">{{ a.title }}</span><span style="display:block;font-size:11.5px;color:rgba(236,237,239,.5);margin-top:2px;line-height:1.4">{{ a.body }}</span></span>
+<span style="font-size:11px;color:#E9B949;font-weight:600;flex:none;padding-top:2px">{{ a.cta }}</span>
+</button>
+</sc-for>
+</div>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:13.5px;font-weight:700;margin-bottom:6px">Recent deployments</div>
+<sc-for list="{{ recentDeploys }}" as="d" hint-placeholder-count="4">
+<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid rgba(255,255,255,.05);font-size:12.5px">
+<span style="height:20px;padding:0 7px;border-radius:5px;display:flex;align-items:center;font-size:10px;font-weight:700;letter-spacing:.04em;background:{{ d.bg }};color:{{ d.fg }}">{{ d.status }}</span>
+<span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><b style="font-weight:600">{{ d.app }}</b> <span style="color:rgba(236,237,239,.45);font-family:ui-monospace,Menlo,monospace;font-size:11px">{{ d.sha }}</span></span>
+<span style="font-size:11px;color:rgba(236,237,239,.45);flex:none">{{ d.when }}</span>
+</div>
+</sc-for>
+</div>
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:13.5px;font-weight:700;margin-bottom:6px">Resource use by application</div>
+<sc-for list="{{ appUsage }}" as="u" hint-placeholder-count="6">
+<div style="display:grid;grid-template-columns:120px 1fr 64px;gap:10px;align-items:center;padding:7px 0;font-size:12px">
+<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600">{{ u.name }}</span>
+<span style="height:6px;border-radius:3px;background:rgba(255,255,255,.07);overflow:hidden"><span style="display:block;height:100%;width:{{ u.pct }};background:{{ u.c }};border-radius:3px"></span></span>
+<span style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:rgba(236,237,239,.55);text-align:right">{{ u.ram }}</span>
+</div>
+</sc-for>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isStack }}">
+<div style="display:flex;flex-direction:column;gap:16px;animation:rin .25s ease both">
+<div style="font-size:12.5px;color:rgba(236,237,239,.5);line-height:1.5;max-width:720px">Pick the stack for each new project. Everything runs in its own container, so one site can use Apache + PHP + MySQL while another uses Nginx + Node.js + PostgreSQL on the same server.</div>
+
+<sc-for list="{{ stackGroups }}" as="g" hint-placeholder-count="4">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+<div><div style="font-size:13.5px;font-weight:700">{{ g.title }}</div><div style="font-size:11.5px;color:rgba(236,237,239,.5);margin-top:3px">{{ g.desc }}</div></div>
+<span style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:rgba(236,237,239,.4)">{{ g.mode }}</span>
+</div>
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:9px">
+<sc-for list="{{ g.opts }}" as="o" hint-placeholder-count="3">
+<button onClick="{{ o.pick }}" style="text-align:left;padding:12px;border-radius:10px;border:1px solid {{ o.bd }};background:{{ o.bg }};color:#ECEDEF;cursor:pointer;display:flex;flex-direction:column;gap:6px" style-hover="border-color:rgba(233,185,73,.5)">
+<span style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span style="font-size:13px;font-weight:700">{{ o.name }}</span><span style="width:16px;height:16px;border-radius:5px;border:1px solid {{ o.bd }};background:{{ o.tick }};color:#17130A;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center">{{ o.mark }}</span></span>
+<span style="font-size:10.5px;font-family:ui-monospace,Menlo,monospace;color:#E9B949">{{ o.ver }}</span>
+<span style="font-size:11.5px;line-height:1.45;color:rgba(236,237,239,.55)">{{ o.use }}</span>
+</button>
+</sc-for>
+</div>
+</div>
+</sc-for>
+
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:13.5px;font-weight:700;margin-bottom:4px">Security &amp; maintenance</div>
+<div style="font-size:11.5px;color:rgba(236,237,239,.5);margin-bottom:12px">Always on for every stack — not optional.</div>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:9px">
+<sc-for list="{{ maint }}" as="x" hint-placeholder-count="4">
+<button onClick="{{ x.go }}" style="text-align:left;padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.02);color:#ECEDEF;cursor:pointer" style-hover="border-color:rgba(233,185,73,.5)">
+<span style="display:flex;align-items:center;gap:7px;font-size:13px;font-weight:700"><span style="width:7px;height:7px;border-radius:50%;background:#3DDC97"></span>{{ x.name }}</span>
+<span style="display:block;font-size:11.5px;line-height:1.45;color:rgba(236,237,239,.55);margin-top:5px">{{ x.what }}</span>
+<span style="display:block;font-size:10.5px;font-family:ui-monospace,Menlo,monospace;color:rgba(236,237,239,.4);margin-top:6px">{{ x.tool }}</span>
+</button>
+</sc-for>
+</div>
+</div>
+
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+<div><div style="font-size:13.5px;font-weight:700">Your stack</div><div style="font-size:11.5px;color:rgba(236,237,239,.5);margin-top:3px">{{ stackSummary }}</div></div>
+<button onClick="{{ applyStack }}" style="height:34px;padding:0 15px;border-radius:9px;border:0;background:#E9B949;color:#17130A;font-size:12.5px;font-weight:700;cursor:pointer" style-hover="background:#F4CF74">Create project with this stack</button>
+</div>
+<div style="border-radius:9px;background:#08090B;padding:12px 14px;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;line-height:1.75;overflow-x:auto">
+<sc-for list="{{ stackLines }}" as="l" hint-placeholder-count="6">
+<div style="white-space:pre;color:{{ l.c }}">{{ l.t }}</div>
+</sc-for>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isVps }}">
+<div style="display:flex;flex-direction:column;gap:16px;animation:rin .25s ease both">
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px">
+<sc-for list="{{ vpsPools }}" as="p" hint-placeholder-count="3">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px"><div><div style="font-size:13.5px;font-weight:700">{{ p.name }}</div><div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:3px;font-family:ui-monospace,Menlo,monospace">{{ p.kind }}</div></div><span style="height:20px;padding:0 7px;border-radius:5px;display:flex;align-items:center;font-size:10px;font-weight:700;letter-spacing:.04em;background:{{ p.bg }};color:{{ p.fg }}">{{ p.tag }}</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px;color:rgba(236,237,239,.5);margin:14px 0 6px"><span>{{ p.usedLabel }}</span><span style="font-family:ui-monospace,Menlo,monospace">{{ p.pctLabel }}</span></div>
+<div style="height:5px;border-radius:3px;background:rgba(255,255,255,.07);overflow:hidden"><div style="height:100%;border-radius:3px;width:{{ p.pct }};background:{{ p.c }}"></div></div>
+<div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:8px">{{ p.note }}</div>
+</div>
+</sc-for>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;display:flex;flex-direction:column;gap:14px">
+<div style="font-size:13.5px;font-weight:700">Create a VPS</div>
+<sc-for list="{{ vpsPickers }}" as="g" hint-placeholder-count="4">
+<div>
+<div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:rgba(236,237,239,.45);margin-bottom:7px">{{ g.label }}</div>
+<div style="display:flex;flex-wrap:wrap;gap:6px">
+<sc-for list="{{ g.opts }}" as="o" hint-placeholder-count="4">
+<button onClick="{{ o.pick }}" style="height:30px;padding:0 11px;border-radius:8px;border:1px solid {{ o.bd }};background:{{ o.bg }};color:{{ o.fg }};font-size:11.5px;font-weight:600;cursor:pointer">{{ o.name }}</button>
+</sc-for>
+</div>
+</div>
+</sc-for>
+<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:12px;border-top:1px solid rgba(255,255,255,.06)">
+<div><div style="font-size:12.5px;font-weight:600">{{ vpsSummary }}</div><div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:2px">{{ vpsPriceNote }}</div></div>
+<button onClick="{{ createVps }}" style="height:34px;padding:0 15px;border-radius:9px;border:0;background:#E9B949;color:#17130A;font-size:12.5px;font-weight:700;cursor:pointer" style-hover="background:#F4CF74">Create VPS</button>
+</div>
+</div>
+
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;gap:8px;flex-wrap:wrap"><div style="font-size:13.5px;font-weight:700">VPS plans you sell</div><div style="font-size:11px;color:rgba(236,237,239,.45)">Billed monthly via Paystack</div></div>
+<sc-for list="{{ vpsPlans }}" as="p" hint-placeholder-count="4">
+<div style="display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid rgba(255,255,255,.05)">
+<span><span style="display:block;font-size:12.5px;font-weight:600">{{ p.name }}</span><span style="display:block;font-size:11px;color:rgba(236,237,239,.45);margin-top:2px;font-family:ui-monospace,Menlo,monospace">{{ p.spec }}</span></span>
+<span style="font-size:13px;font-weight:700;font-family:ui-monospace,Menlo,monospace">{{ p.price }}</span>
+<span style="font-size:11px;color:rgba(236,237,239,.5);width:64px;text-align:right">{{ p.count }}</span>
+</div>
+</sc-for>
+<div style="font-size:11px;color:rgba(236,237,239,.4);margin-top:10px;line-height:1.5">Prices are placeholders. The charge amount is looked up on the server from the plan ID, never sent by the browser.</div>
+</div>
+</div>
+
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="padding:12px 16px;font-size:13.5px;font-weight:700;border-bottom:1px solid rgba(255,255,255,.06)">Virtual servers</div>
+<sc-for list="{{ vpsList }}" as="v" hint-placeholder-count="6">
+<div style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.05);flex-wrap:wrap">
+<span style="flex:1;min-width:170px"><span style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600"><span style="width:7px;height:7px;border-radius:50%;background:{{ v.c }}"></span>{{ v.name }}</span><span style="display:block;font-size:11px;color:rgba(236,237,239,.45);margin-top:3px;font-family:ui-monospace,Menlo,monospace">{{ v.ip }} · {{ v.os }}</span></span>
+<span style="min-width:120px;font-size:11.5px;color:rgba(236,237,239,.65);line-height:1.45">{{ v.plan }}<br><span style="color:rgba(236,237,239,.4)">{{ v.where }}</span></span>
+<span style="height:22px;padding:0 8px;border-radius:6px;display:flex;align-items:center;font-size:10.5px;font-weight:700;background:{{ v.obg }};color:{{ v.ofg }}">{{ v.owner }}</span>
+<span style="display:flex;gap:5px;flex-wrap:wrap">
+<sc-for list="{{ v.actions }}" as="a" hint-placeholder-count="6">
+<button onClick="{{ a.run }}" style="height:28px;padding:0 9px;border-radius:7px;border:1px solid rgba(255,255,255,.12);background:none;color:{{ a.fg }};font-size:11px;font-weight:600;cursor:pointer" style-hover="border-color:#E9B949;color:#E9B949">{{ a.label }}</button>
+</sc-for>
+</span>
+</div>
+</sc-for>
+</div>
+<div style="font-size:11.5px;color:rgba(236,237,239,.4);line-height:1.5">Customers see only their own servers in a separate customer portal (console, reboot, reinstall, snapshots, billing). Each VPS gets a nightly snapshot kept 7 days.</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isVpn }}">
+<div style="display:flex;flex-direction:column;gap:16px;animation:rin .25s ease both">
+<div style="display:flex;gap:4px;border-bottom:1px solid rgba(255,255,255,.07)">
+<sc-for list="{{ vpnTabs }}" as="t" hint-placeholder-count="2">
+<button onClick="{{ t.go }}" style="height:38px;padding:0 14px;border:0;border-bottom:2px solid {{ t.line }};background:none;color:{{ t.fg }};font-size:12.5px;font-weight:600;cursor:pointer;margin-bottom:-1px">{{ t.label }}</button>
+</sc-for>
+</div>
+
+<sc-if value="{{ vpnCustomer }}">
+<div style="display:flex;flex-direction:column;gap:16px">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(233,185,73,.3);background:rgba(233,185,73,.06)">
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13.5px;font-weight:700">Royal-VPN app backend <span style="height:20px;padding:0 7px;border-radius:5px;display:flex;align-items:center;font-size:10px;font-weight:700;letter-spacing:.04em;background:rgba(233,185,73,.14);color:#E9B949">CONNECTED</span></div>
+<div style="font-size:11.5px;color:rgba(236,237,239,.6);margin-top:6px;line-height:1.55">praise-jude/Royal-VPN · <span style="font-family:ui-monospace,Menlo,monospace">server/index.js</span> · Express + Postgres + Paystack. Exit nodes below feed its <span style="font-family:ui-monospace,Menlo,monospace">REAL_SERVERS</span> list and <span style="font-family:ui-monospace,Menlo,monospace">GET /servers</span>; devices register through <span style="font-family:ui-monospace,Menlo,monospace">POST /vpn/server-config</span>.</div>
+</div>
+
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.06);flex-wrap:wrap"><div style="font-size:13.5px;font-weight:700">Exit nodes</div><button onClick="{{ addNode }}" style="height:30px;padding:0 12px;border-radius:8px;border:0;background:#E9B949;color:#17130A;font-size:11.5px;font-weight:700;cursor:pointer">+ Add location</button></div>
+<sc-for list="{{ vpnNodes }}" as="n" hint-placeholder-count="6">
+<div style="display:grid;grid-template-columns:minmax(140px,1.4fr) minmax(0,1fr) 80px 90px;gap:12px;align-items:center;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.05);font-size:12.5px">
+<span><span style="display:block;font-weight:600">{{ n.city }}</span><span style="display:block;font-size:11px;color:rgba(236,237,239,.45);margin-top:2px;font-family:ui-monospace,Menlo,monospace">{{ n.id }}</span></span>
+<span style="font-size:11.5px;color:rgba(236,237,239,.6)">{{ n.host }}</span>
+<span style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px">{{ n.peers }}</span>
+<span style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:{{ n.c }}"><span style="width:7px;height:7px;border-radius:50%;background:{{ n.c }}"></span>{{ n.status }}</span>
+</div>
+</sc-for>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px">
+<sc-for list="{{ vpnPlans }}" as="p" hint-placeholder-count="3">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:13.5px;font-weight:700">{{ p.name }}</span><span style="font-size:14px;font-weight:700;font-family:ui-monospace,Menlo,monospace">{{ p.price }}</span></div>
+<div style="font-size:11.5px;color:rgba(236,237,239,.55);margin-top:6px;line-height:1.5">{{ p.limits }}</div>
+<div style="font-size:11px;color:rgba(236,237,239,.4);margin-top:8px;font-family:ui-monospace,Menlo,monospace">{{ p.env }} · {{ p.subs }}</div>
+</div>
+</sc-for>
+</div>
+<div style="font-size:11.5px;color:rgba(236,237,239,.4);line-height:1.5">Free and VIP plans and prices come from the app today (VIP ₦20,000/month). Data limits are new — they need a usage column and enforcement on the exit nodes before you sell them.</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ vpnTeam }}">
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px">
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.06)"><div style="font-size:13.5px;font-weight:700">Devices</div><div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:2px">Team access to SSH, dashboard and private services</div></div>
+<sc-for list="{{ vpnDevices }}" as="d" hint-placeholder-count="5">
+<div style="display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.05);flex-wrap:wrap">
+<span style="flex:1;min-width:150px"><span style="display:block;font-size:12.5px;font-weight:600">{{ d.name }}</span><span style="display:block;font-size:11px;color:rgba(236,237,239,.45);margin-top:2px;font-family:ui-monospace,Menlo,monospace">{{ d.ip }} · {{ d.seen }}</span></span>
+<span style="width:110px"><span style="display:block;height:5px;border-radius:3px;background:rgba(255,255,255,.07);overflow:hidden"><span style="display:block;height:100%;width:{{ d.pct }};background:{{ d.bar }}"></span></span><span style="display:block;font-size:10.5px;color:rgba(236,237,239,.45);margin-top:4px;font-family:ui-monospace,Menlo,monospace">{{ d.usage }}</span></span>
+<button onClick="{{ d.revoke }}" style="height:28px;padding:0 10px;border-radius:7px;border:1px solid {{ d.bd }};background:none;color:{{ d.fg }};font-size:11px;font-weight:600;cursor:pointer">{{ d.cta }}</button>
+</div>
+</sc-for>
+</div>
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;display:flex;flex-direction:column;gap:12px">
+<div style="font-size:13.5px;font-weight:700">Add a device</div>
+<div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap">
+<div style="width:132px;height:132px;flex:none;border-radius:10px;background:repeating-linear-gradient(45deg,#1C1F25 0 6px,#16181D 6px 12px);border:1px solid rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center;font-family:ui-monospace,Menlo,monospace;font-size:10px;color:rgba(236,237,239,.4);text-align:center">WireGuard<br>QR code</div>
+<div style="flex:1;min-width:150px;font-size:11.5px;color:rgba(236,237,239,.6);line-height:1.6">1. Install the WireGuard app<br>2. Tap + → Scan QR code<br>3. The key is generated on the device; only the public key reaches the server<br><span style="color:rgba(236,237,239,.4)">The QR is shown once and expires after 10 minutes.</span></div>
+</div>
+<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding-top:12px;border-top:1px solid rgba(255,255,255,.06)">
+<div><div style="font-size:12.5px;font-weight:600">Kill switch</div><div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:2px">Block traffic if the tunnel drops (AllowedIPs 0.0.0.0/0)</div></div>
+<button onClick="{{ toggleKill }}" style="width:44px;height:24px;flex:none;border-radius:12px;border:0;background:{{ killBg }};cursor:pointer;position:relative;padding:0"><span style="position:absolute;top:3px;left:{{ killX }};width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s"></span></button>
+</div>
+</div>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ isForex }}">
+<div style="display:flex;flex-direction:column;gap:16px;animation:rin .25s ease both">
+<div style="padding:14px 16px;border-radius:12px;border:1px solid rgba(233,185,73,.3);background:rgba(233,185,73,.06);font-size:12px;line-height:1.6;color:rgba(236,237,239,.75)"><b style="color:#F4CF74">How this works:</b> MetaAPI is a cloud service you connect to, not software you install. Your server runs the Forex AI workers that hold a live connection to MetaAPI, which talks to your MT4/MT5 broker accounts. If you want no third party, run your own MT5 terminals on a Windows VPS (option B).</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px">
+<sc-for list="{{ fxModes }}" as="m" hint-placeholder-count="2">
+<button onClick="{{ m.pick }}" style="text-align:left;padding:16px;border-radius:12px;border:1px solid {{ m.bd }};background:{{ m.bg }};color:#ECEDEF;cursor:pointer;display:flex;flex-direction:column;gap:8px">
+<span style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span style="font-size:13.5px;font-weight:700">{{ m.name }}</span><span style="font-size:10px;font-weight:700;letter-spacing:.04em;color:{{ m.tagC }}">{{ m.tag }}</span></span>
+<span style="font-size:11.5px;color:rgba(236,237,239,.6);line-height:1.5">{{ m.desc }}</span>
+<span style="font-size:10.5px;font-family:ui-monospace,Menlo,monospace;color:rgba(236,237,239,.4)">{{ m.flow }}</span>
+</button>
+</sc-for>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px">
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.06);font-size:13.5px;font-weight:700">Trading accounts</div>
+<sc-for list="{{ fxAccounts }}" as="a" hint-placeholder-count="3">
+<div style="display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.05);flex-wrap:wrap">
+<span style="flex:1;min-width:150px"><span style="display:block;font-size:12.5px;font-weight:600">{{ a.name }}</span><span style="display:block;font-size:11px;color:rgba(236,237,239,.45);margin-top:2px;font-family:ui-monospace,Menlo,monospace">{{ a.meta }}</span></span>
+<span style="font-size:11px;color:rgba(236,237,239,.6)">{{ a.region }}</span>
+<span style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:{{ a.c }}"><span style="width:7px;height:7px;border-radius:50%;background:{{ a.c }}"></span>{{ a.status }}</span>
+</div>
+</sc-for>
+</div>
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:13.5px;font-weight:700;margin-bottom:6px">Forex AI services on this server</div>
+<sc-for list="{{ fxServices }}" as="s" hint-placeholder-count="4">
+<div style="display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid rgba(255,255,255,.05);font-size:12px">
+<span><span style="display:block;font-weight:600;font-family:ui-monospace,Menlo,monospace">{{ s.name }}</span><span style="display:block;font-size:11px;color:rgba(236,237,239,.5);margin-top:2px">{{ s.what }}</span></span>
+<span style="font-size:11px;font-weight:700;color:{{ s.c }};flex:none">{{ s.status }}</span>
+</div>
+</sc-for>
+</div>
+</div>
+
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:13.5px;font-weight:700;margin-bottom:6px">Safety rules</div>
+<sc-for list="{{ fxRules }}" as="r" hint-placeholder-count="5">
+<div style="display:flex;gap:10px;padding:8px 0;border-top:1px solid rgba(255,255,255,.05);font-size:12px;line-height:1.5"><span style="color:#3DDC97;font-weight:800">✓</span><span style="color:rgba(236,237,239,.75)">{{ r }}</span></div>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isApi }}">
+<div style="display:flex;flex-direction:column;gap:16px;animation:rin .25s ease both">
+<div style="display:flex;gap:4px;border-bottom:1px solid rgba(255,255,255,.07)">
+<sc-for list="{{ apiTabs }}" as="t" hint-placeholder-count="2">
+<button onClick="{{ t.go }}" style="height:38px;padding:0 14px;border:0;border-bottom:2px solid {{ t.line }};background:none;color:{{ t.fg }};font-size:12.5px;font-weight:600;cursor:pointer;margin-bottom:-1px">{{ t.label }}</button>
+</sc-for>
+</div>
+
+<sc-if value="{{ apiInt }}">
+<div style="display:flex;flex-direction:column;gap:14px">
+<div style="display:flex;gap:6px;flex-wrap:wrap">
+<sc-for list="{{ apiCats }}" as="c" hint-placeholder-count="7">
+<button onClick="{{ c.pick }}" style="height:30px;padding:0 12px;border-radius:15px;border:1px solid {{ c.bd }};background:{{ c.bg }};color:{{ c.fg }};font-size:11.5px;font-weight:600;cursor:pointer">{{ c.name }}</button>
+</sc-for>
+</div>
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px">
+<sc-for list="{{ apiList }}" as="a" hint-placeholder-count="9">
+<div style="padding:14px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+<div style="display:flex;gap:10px;align-items:center;min-width:0">
+<span style="width:32px;height:32px;flex:none;border-radius:8px;background:rgba(233,185,73,.12);color:#E9B949;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center">{{ a.ini }}</span>
+<span style="min-width:0"><span style="display:block;font-size:13px;font-weight:700">{{ a.name }}</span><span style="display:block;font-size:11px;color:rgba(236,237,239,.45);margin-top:1px">{{ a.cat }}</span></span>
+</div>
+<span style="display:flex;align-items:center;gap:5px;font-size:10.5px;font-weight:700;color:{{ a.c }};flex:none"><span style="width:6px;height:6px;border-radius:50%;background:{{ a.c }}"></span>{{ a.status }}</span>
+</div>
+<div style="font-size:11.5px;color:rgba(236,237,239,.6);line-height:1.5">{{ a.what }}</div>
+<div style="display:flex;flex-wrap:wrap;gap:5px">
+<sc-for list="{{ a.apps }}" as="p" hint-placeholder-count="2">
+<span style="height:20px;padding:0 7px;border-radius:5px;display:flex;align-items:center;font-size:10.5px;background:rgba(255,255,255,.06);color:rgba(236,237,239,.7)">{{ p }}</span>
+</sc-for>
+</div>
+<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:9px;border-top:1px solid rgba(255,255,255,.05)">
+<span style="font-size:10.5px;font-family:ui-monospace,Menlo,monospace;color:rgba(236,237,239,.45);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ a.key }}</span>
+<button onClick="{{ a.act }}" style="height:27px;padding:0 10px;flex:none;border-radius:7px;border:1px solid rgba(255,255,255,.12);background:none;color:rgba(236,237,239,.8);font-size:11px;font-weight:600;cursor:pointer" style-hover="border-color:#E9B949;color:#E9B949">{{ a.cta }}</button>
+</div>
+</div>
+</sc-for>
+</div>
+<div style="font-size:11.5px;color:rgba(236,237,239,.4);line-height:1.5">Keys are stored encrypted, injected only into the apps listed on each card, and never shown again after saving. Webhooks are verified by signature on the server.</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ apiGw }}">
+<div style="display:flex;flex-direction:column;gap:14px">
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px">
+<sc-for list="{{ gwStats }}" as="s" hint-placeholder-count="4">
+<div style="padding:14px 16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B"><div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:rgba(236,237,239,.45)">{{ s.label }}</div><div style="font-size:22px;font-weight:700;letter-spacing:-.02em;font-family:ui-monospace,Menlo,monospace;margin-top:6px">{{ s.value }}</div><div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:4px">{{ s.note }}</div></div>
+</sc-for>
+</div>
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.06)"><div style="font-size:13.5px;font-weight:700">Your public APIs</div><div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:2px">Served through Caddy · api.&lt;domain&gt;/&lt;product&gt;/v1</div></div>
+<sc-for list="{{ gwApis }}" as="g" hint-placeholder-count="5">
+<div style="display:grid;grid-template-columns:minmax(160px,1.5fr) minmax(0,1fr) 90px 80px;gap:12px;align-items:center;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.05);font-size:12.5px">
+<span><span style="display:block;font-weight:600">{{ g.name }}</span><span style="display:block;font-size:11px;color:rgba(236,237,239,.45);margin-top:2px;font-family:ui-monospace,Menlo,monospace">{{ g.path }}</span></span>
+<span style="font-size:11.5px;color:rgba(236,237,239,.6)">{{ g.auth }}</span>
+<span style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px">{{ g.rate }}</span>
+<span style="font-size:11px;font-weight:700;color:{{ g.c }}">{{ g.status }}</span>
+</div>
+</sc-for>
+</div>
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.06);flex-wrap:wrap"><div style="font-size:13.5px;font-weight:700">API keys issued</div><button onClick="{{ issueKey }}" style="height:30px;padding:0 12px;border-radius:8px;border:0;background:#E9B949;color:#17130A;font-size:11.5px;font-weight:700;cursor:pointer">+ Issue key</button></div>
+<sc-for list="{{ gwKeys }}" as="k" hint-placeholder-count="4">
+<div style="display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.05);flex-wrap:wrap">
+<span style="flex:1;min-width:160px"><span style="display:block;font-size:12.5px;font-weight:600">{{ k.who }}</span><span style="display:block;font-size:11px;color:rgba(236,237,239,.45);margin-top:2px;font-family:ui-monospace,Menlo,monospace">{{ k.prefix }} · {{ k.scope }}</span></span>
+<span style="font-size:11px;color:rgba(236,237,239,.55);font-family:ui-monospace,Menlo,monospace">{{ k.calls }}</span>
+<button onClick="{{ k.revoke }}" style="height:27px;padding:0 10px;border-radius:7px;border:1px solid rgba(255,255,255,.12);background:none;color:rgba(236,237,239,.75);font-size:11px;font-weight:600;cursor:pointer" style-hover="border-color:rgba(255,107,91,.5);color:#FF8A7D">Revoke</button>
+</div>
+</sc-for>
+</div>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ isAi }}">
+<div style="display:flex;flex-direction:column;gap:16px;animation:rin .25s ease both">
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px">
+<sc-for list="{{ aiStats }}" as="s" hint-placeholder-count="4">
+<div style="padding:14px 16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:rgba(236,237,239,.45)">{{ s.label }}</div>
+<div style="font-size:22px;font-weight:700;letter-spacing:-.02em;font-family:ui-monospace,Menlo,monospace;margin-top:6px">{{ s.value }}</div>
+<div style="height:5px;border-radius:3px;background:rgba(255,255,255,.07);overflow:hidden;margin-top:10px"><div style="height:100%;border-radius:3px;width:{{ s.pct }};background:{{ s.c }}"></div></div>
+<div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:7px">{{ s.note }}</div>
+</div>
+</sc-for>
+</div>
+
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:12px"><div><div style="font-size:13.5px;font-weight:700">Models</div><div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:2px">Cloud providers through one AI gateway, plus models you run on your own GPU</div></div><button onClick="{{ addModel }}" style="height:30px;padding:0 12px;border-radius:8px;border:0;background:#E9B949;color:#17130A;font-size:11.5px;font-weight:700;cursor:pointer">+ Add model</button></div>
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px">
+<sc-for list="{{ aiModels }}" as="m" hint-placeholder-count="7">
+<div style="padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.02);display:flex;flex-direction:column;gap:7px">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span style="font-size:12.5px;font-weight:700">{{ m.name }}</span><span style="height:18px;padding:0 6px;border-radius:5px;display:flex;align-items:center;font-size:9.5px;font-weight:700;letter-spacing:.04em;background:{{ m.bg }};color:{{ m.fg }}">{{ m.where }}</span></div>
+<div style="font-size:11px;color:rgba(236,237,239,.55);line-height:1.45">{{ m.use }}</div>
+<div style="display:flex;justify-content:space-between;font-size:10.5px;font-family:ui-monospace,Menlo,monospace;color:rgba(236,237,239,.45)"><span>{{ m.lat }}</span><span style="display:flex;align-items:center;gap:5px;color:{{ m.c }}"><span style="width:6px;height:6px;border-radius:50%;background:{{ m.c }}"></span>{{ m.status }}</span></div>
+</div>
+</sc-for>
+</div>
+</div>
+
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.06)"><div style="font-size:13.5px;font-weight:700">Routing &amp; budgets per product</div><div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:2px">If the primary model fails or is slow, the gateway retries on the fallback. Hard stop at 100% of budget.</div></div>
+<sc-for list="{{ aiRoutes }}" as="r" hint-placeholder-count="5">
+<div style="display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,1.3fr) minmax(0,1.1fr) 150px;gap:12px;align-items:center;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.05);font-size:12px">
+<span style="font-weight:600">{{ r.app }}</span>
+<span style="min-width:0"><span style="display:block;font-size:11.5px">{{ r.primary }}</span><span style="display:block;font-size:10.5px;color:rgba(236,237,239,.45);margin-top:2px">fallback: {{ r.fallback }}</span></span>
+<span style="font-size:11px;color:rgba(236,237,239,.55)">{{ r.task }}</span>
+<span><span style="display:block;height:5px;border-radius:3px;background:rgba(255,255,255,.07);overflow:hidden"><span style="display:block;height:100%;width:{{ r.pct }};background:{{ r.c }}"></span></span><span style="display:block;font-size:10.5px;font-family:ui-monospace,Menlo,monospace;color:rgba(236,237,239,.5);margin-top:4px">{{ r.spend }}</span></span>
+</div>
+</sc-for>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:13.5px;font-weight:700;margin-bottom:6px">AI job queues</div>
+<sc-for list="{{ aiQueues }}" as="q" hint-placeholder-count="5">
+<div style="display:grid;grid-template-columns:minmax(0,1fr) 60px 60px 70px;gap:10px;align-items:center;padding:9px 0;border-top:1px solid rgba(255,255,255,.05);font-size:12px">
+<span><span style="display:block;font-weight:600;font-family:ui-monospace,Menlo,monospace;font-size:11.5px">{{ q.name }}</span><span style="display:block;font-size:10.5px;color:rgba(236,237,239,.45);margin-top:2px">{{ q.app }}</span></span>
+<span style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:rgba(236,237,239,.65)">{{ q.waiting }}</span>
+<span style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:rgba(236,237,239,.65)">{{ q.avg }}</span>
+<span style="font-size:10.5px;font-weight:700;color:{{ q.c }};text-align:right">{{ q.status }}</span>
+</div>
+</sc-for>
+</div>
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:13.5px;font-weight:700;margin-bottom:6px">AI safety &amp; privacy rules</div>
+<sc-for list="{{ aiRules }}" as="r" hint-placeholder-count="6">
+<div style="display:flex;gap:10px;padding:8px 0;border-top:1px solid rgba(255,255,255,.05);font-size:12px;line-height:1.5"><span style="color:#3DDC97;font-weight:800">✓</span><span style="color:rgba(236,237,239,.75)">{{ r }}</span></div>
+</sc-for>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isHome }}">
+<div style="display:flex;flex-direction:column;gap:16px;animation:rin .25s ease both">
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px">
+<sc-for list="{{ homeApps }}" as="h" hint-placeholder-count="3">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+<div style="display:flex;gap:11px;align-items:center"><span style="width:36px;height:36px;border-radius:9px;background:rgba(233,185,73,.12);color:#E9B949;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center">{{ h.ini }}</span><span><span style="display:block;font-size:14px;font-weight:700">{{ h.name }}</span><span style="display:block;font-size:11px;color:rgba(236,237,239,.45);margin-top:2px;font-family:ui-monospace,Menlo,monospace">{{ h.app }}</span></span></div>
+<span style="display:flex;align-items:center;gap:5px;font-size:10.5px;font-weight:700;color:#3DDC97"><span style="width:6px;height:6px;border-radius:50%;background:#3DDC97"></span>RUNNING</span>
+</div>
+<div style="font-size:11.5px;color:rgba(236,237,239,.6);line-height:1.5">{{ h.what }}</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;padding-top:10px;border-top:1px solid rgba(255,255,255,.05)">
+<sc-for list="{{ h.stats }}" as="s" hint-placeholder-count="3">
+<div><div style="font-size:10.5px;color:rgba(236,237,239,.45)">{{ s.k }}</div><div style="font-size:13px;font-family:ui-monospace,Menlo,monospace;margin-top:2px">{{ s.v }}</div></div>
+</sc-for>
+</div>
+<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+<span style="font-size:11px;font-family:ui-monospace,Menlo,monospace;color:#E9B949;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ h.url }}</span>
+<button onClick="{{ h.open }}" style="height:28px;padding:0 11px;flex:none;border-radius:7px;border:1px solid rgba(255,255,255,.12);background:none;color:rgba(236,237,239,.8);font-size:11px;font-weight:600;cursor:pointer" style-hover="border-color:#E9B949;color:#E9B949">Manage</button>
+</div>
+</div>
+</sc-for>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px">
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.06)"><div style="font-size:13.5px;font-weight:700">Media libraries</div><div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:2px">Only your own or properly licensed media</div></div>
+<sc-for list="{{ mediaLibs }}" as="m" hint-placeholder-count="4">
+<div style="display:grid;grid-template-columns:minmax(0,1fr) 80px 70px;gap:12px;align-items:center;padding:10px 16px;border-bottom:1px solid rgba(255,255,255,.05);font-size:12px">
+<span><span style="display:block;font-weight:600">{{ m.name }}</span><span style="display:block;font-size:10.5px;color:rgba(236,237,239,.45);margin-top:2px;font-family:ui-monospace,Menlo,monospace">{{ m.path }}</span></span>
+<span style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:rgba(236,237,239,.7)">{{ m.items }}</span>
+<span style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:rgba(236,237,239,.7);text-align:right">{{ m.size }}</span>
+</div>
+</sc-for>
+</div>
+
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.06);flex-wrap:wrap"><div><div style="font-size:13.5px;font-weight:700">Shared links</div><div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:2px">Expire automatically · password optional</div></div><button onClick="{{ newShare }}" style="height:30px;padding:0 12px;border-radius:8px;border:0;background:#E9B949;color:#17130A;font-size:11.5px;font-weight:700;cursor:pointer">+ Share files</button></div>
+<sc-for list="{{ shares }}" as="x" hint-placeholder-count="4">
+<div style="display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid rgba(255,255,255,.05);flex-wrap:wrap">
+<span style="flex:1;min-width:150px"><span style="display:block;font-size:12.5px;font-weight:600">{{ x.name }}</span><span style="display:block;font-size:10.5px;color:rgba(236,237,239,.45);margin-top:2px">{{ x.who }} · {{ x.exp }}</span></span>
+<span style="font-size:10.5px;font-weight:700;color:{{ x.c }}">{{ x.mode }}</span>
+<button onClick="{{ x.stop }}" style="height:27px;padding:0 10px;border-radius:7px;border:1px solid rgba(255,255,255,.12);background:none;color:rgba(236,237,239,.75);font-size:11px;font-weight:600;cursor:pointer" style-hover="border-color:rgba(255,107,91,.5);color:#FF8A7D">Stop sharing</button>
+</div>
+</sc-for>
+</div>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px">
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.06)"><div style="font-size:13.5px;font-weight:700">Community · latest topics</div><div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:2px">community.royalman · moderated</div></div>
+<sc-for list="{{ topics }}" as="t" hint-placeholder-count="5">
+<div style="display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid rgba(255,255,255,.05)">
+<span style="height:20px;padding:0 7px;flex:none;border-radius:5px;display:flex;align-items:center;font-size:10px;font-weight:700;background:rgba(255,255,255,.06);color:rgba(236,237,239,.7)">{{ t.cat }}</span>
+<span style="flex:1;min-width:0;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ t.title }}</span>
+<span style="font-size:11px;color:rgba(236,237,239,.45);font-family:ui-monospace,Menlo,monospace;flex:none">{{ t.replies }}</span>
+</div>
+</sc-for>
+</div>
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:13.5px;font-weight:700;margin-bottom:6px">Home server rules</div>
+<sc-for list="{{ homeRules }}" as="r" hint-placeholder-count="5">
+<div style="display:flex;gap:10px;padding:8px 0;border-top:1px solid rgba(255,255,255,.05);font-size:12px;line-height:1.5"><span style="color:#3DDC97;font-weight:800">✓</span><span style="color:rgba(236,237,239,.75)">{{ r }}</span></div>
+</sc-for>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isApps }}">
+<div style="display:flex;flex-direction:column;gap:14px;animation:rin .25s ease both">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+<div style="font-size:12.5px;color:rgba(236,237,239,.5)">Each app runs in its own container, network, env file and database credentials.</div>
+<button onClick="{{ openNewApp }}" style="height:36px;padding:0 14px;border-radius:9px;border:0;background:#E9B949;color:#17130A;font-size:12.5px;font-weight:700;cursor:pointer" style-hover="background:#F4CF74">+ New application</button>
+</div>
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="display:grid;grid-template-columns:minmax(150px,2fr) minmax(0,1.4fr) 64px 72px 96px;gap:12px;padding:10px 16px;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:rgba(236,237,239,.4);border-bottom:1px solid rgba(255,255,255,.06)"><span>Application</span><span>Domain</span><span>CPU</span><span>RAM</span><span>Status</span></div>
+<sc-for list="{{ apps }}" as="a" hint-placeholder-count="7">
+<button onClick="{{ a.open }}" style="width:100%;display:grid;grid-template-columns:minmax(150px,2fr) minmax(0,1.4fr) 64px 72px 96px;gap:12px;align-items:center;padding:12px 16px;border:0;border-bottom:1px solid rgba(255,255,255,.05);background:none;color:#ECEDEF;cursor:pointer;text-align:left" style-hover="background:rgba(255,255,255,.025)">
+<span style="min-width:0"><span style="display:block;font-size:13px;font-weight:600">{{ a.name }}</span><span style="display:block;font-size:11px;color:rgba(236,237,239,.45);margin-top:2px;font-family:ui-monospace,Menlo,monospace">{{ a.stack }} · {{ a.branch }}</span></span>
+<span style="font-size:12px;color:rgba(236,237,239,.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ a.domain }}</span>
+<span style="font-size:12px;font-family:ui-monospace,Menlo,monospace">{{ a.cpu }}</span>
+<span style="font-size:12px;font-family:ui-monospace,Menlo,monospace">{{ a.ram }}</span>
+<span style="display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;color:{{ a.c }}"><span style="width:7px;height:7px;border-radius:50%;background:{{ a.c }}"></span>{{ a.status }}</span>
+</button>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isApp }}">
+<div style="display:flex;flex-direction:column;gap:16px;animation:rin .25s ease both">
+<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div>
+<div style="display:flex;align-items:center;gap:10px"><span style="font-size:19px;font-weight:700;letter-spacing:-.02em">{{ app.name }}</span><span style="display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;color:{{ app.c }}"><span style="width:7px;height:7px;border-radius:50%;background:{{ app.c }}"></span>{{ app.status }}</span></div>
+<div style="font-size:12px;color:rgba(236,237,239,.5);margin-top:5px;font-family:ui-monospace,Menlo,monospace">{{ app.repo }} · {{ app.branch }} · {{ app.domain }}</div>
+</div>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button onClick="{{ askRestart }}" style="height:34px;padding:0 13px;border-radius:9px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#ECEDEF;font-size:12px;font-weight:600;cursor:pointer" style-hover="background:rgba(255,255,255,.09)">Restart</button>
+<button onClick="{{ askStop }}" style="height:34px;padding:0 13px;border-radius:9px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#ECEDEF;font-size:12px;font-weight:600;cursor:pointer" style-hover="border-color:rgba(255,107,91,.5);color:#FF8A7D">Stop</button>
+<button onClick="{{ askRollback }}" style="height:34px;padding:0 13px;border-radius:9px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#ECEDEF;font-size:12px;font-weight:600;cursor:pointer" style-hover="background:rgba(255,255,255,.09)">Roll back</button>
+<button onClick="{{ deploy }}" style="height:34px;padding:0 15px;border-radius:9px;border:0;background:#E9B949;color:#17130A;font-size:12.5px;font-weight:700;cursor:pointer" style-hover="background:#F4CF74">Deploy main</button>
+</div>
+</div>
+
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px;gap:10px;flex-wrap:wrap"><div style="font-size:13.5px;font-weight:700">Deployment pipeline</div><div style="font-size:11.5px;color:rgba(236,237,239,.5)">{{ pipeNote }}</div></div>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px">
+<sc-for list="{{ pipe }}" as="p" hint-placeholder-count="8">
+<div style="padding:10px;border-radius:9px;border:1px solid {{ p.bd }};background:{{ p.bg }}">
+<div style="font-size:10px;font-family:ui-monospace,Menlo,monospace;color:{{ p.fg }}">{{ p.no }} · {{ p.state }}</div>
+<div style="font-size:12px;font-weight:600;margin-top:4px">{{ p.label }}</div>
+</div>
+</sc-for>
+</div>
+</div>
+
+<div style="display:flex;gap:4px;border-bottom:1px solid rgba(255,255,255,.07)">
+<sc-for list="{{ appTabs }}" as="t" hint-placeholder-count="4">
+<button onClick="{{ t.go }}" style="height:38px;padding:0 14px;border:0;border-bottom:2px solid {{ t.line }};background:none;color:{{ t.fg }};font-size:12.5px;font-weight:600;cursor:pointer;margin-bottom:-1px">{{ t.label }}</button>
+</sc-for>
+</div>
+
+<sc-if value="{{ tabLogs }}">
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#08090B;padding:14px 16px;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;line-height:1.75;overflow-x:auto">
+<sc-for list="{{ logs }}" as="l" hint-placeholder-count="10">
+<div style="white-space:pre;color:{{ l.c }}"><span style="color:rgba(236,237,239,.3)">{{ l.t }}</span>  {{ l.text }}</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ tabHistory }}">
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<sc-for list="{{ history }}" as="h" hint-placeholder-count="5">
+<div style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.05);flex-wrap:wrap">
+<span style="height:20px;padding:0 7px;border-radius:5px;display:flex;align-items:center;font-size:10px;font-weight:700;letter-spacing:.04em;background:{{ h.bg }};color:{{ h.fg }}">{{ h.status }}</span>
+<span style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#E9B949">{{ h.sha }}</span>
+<span style="flex:1;min-width:160px;font-size:12.5px">{{ h.msg }}</span>
+<span style="font-size:11px;color:rgba(236,237,239,.45)">{{ h.when }} · {{ h.dur }}</span>
+<button onClick="{{ askRollback }}" style="height:28px;padding:0 10px;border-radius:7px;border:1px solid rgba(255,255,255,.12);background:none;color:rgba(236,237,239,.75);font-size:11px;font-weight:600;cursor:pointer">{{ h.cta }}</button>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ tabEnv }}">
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="padding:12px 16px;font-size:11.5px;color:rgba(236,237,239,.5);border-bottom:1px solid rgba(255,255,255,.06);line-height:1.5">Encrypted at rest (age). Values are write-only — never shown again after saving. Changes take effect on next deploy.</div>
+<sc-for list="{{ env }}" as="e" hint-placeholder-count="6">
+<div style="display:grid;grid-template-columns:minmax(160px,1fr) minmax(140px,1.4fr) 90px;gap:12px;align-items:center;padding:10px 16px;border-bottom:1px solid rgba(255,255,255,.05);font-family:ui-monospace,Menlo,monospace;font-size:12px">
+<span>{{ e.k }}</span><span style="color:rgba(236,237,239,.4)">{{ e.v }}</span><span style="font-family:inherit;font-size:10.5px;color:{{ e.c }}">{{ e.scope }}</span>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ tabSettings }}">
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px">
+<sc-for list="{{ settings }}" as="s" hint-placeholder-count="4">
+<div style="padding:14px 16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:rgba(236,237,239,.45);margin-bottom:10px">{{ s.group }}</div>
+<sc-for list="{{ s.rows }}" as="r" hint-placeholder-count="3">
+<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid rgba(255,255,255,.05);font-size:12.5px"><span style="color:rgba(236,237,239,.6)">{{ r.k }}</span><span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;text-align:right">{{ r.v }}</span></div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ isDomains }}">
+<div style="display:flex;flex-direction:column;gap:14px;animation:rin .25s ease both">
+<div style="padding:12px 14px;border-radius:10px;border:1px solid rgba(233,185,73,.3);background:rgba(233,185,73,.07);font-size:12px;line-height:1.5;color:#F4CF74">DNS is read and diagnosed here, never changed automatically. Production cutovers require an approved change request.</div>
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="display:grid;grid-template-columns:minmax(140px,2fr) minmax(0,1.2fr) 100px 96px 80px;gap:12px;padding:10px 16px;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:rgba(236,237,239,.4);border-bottom:1px solid rgba(255,255,255,.06)"><span>Domain</span><span>Routes to</span><span>DNS</span><span>SSL</span><span></span></div>
+<sc-for list="{{ domains }}" as="d" hint-placeholder-count="8">
+<div style="display:grid;grid-template-columns:minmax(140px,2fr) minmax(0,1.2fr) 100px 96px 80px;gap:12px;align-items:center;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.05);font-size:12.5px">
+<span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ d.host }}</span>
+<span style="color:rgba(236,237,239,.7)">{{ d.target }}</span>
+<span style="display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;color:{{ d.dnsC }}"><span style="width:7px;height:7px;border-radius:50%;background:{{ d.dnsC }}"></span>{{ d.dns }}</span>
+<span style="font-size:11.5px;color:{{ d.sslC }}">{{ d.ssl }}</span>
+<button onClick="{{ d.check }}" style="height:28px;border-radius:7px;border:1px solid rgba(255,255,255,.12);background:none;color:rgba(236,237,239,.75);font-size:11px;font-weight:600;cursor:pointer" style-hover="border-color:#E9B949;color:#E9B949">Diagnose</button>
+</div>
+</sc-for>
+</div>
+<sc-if value="{{ hasDiag }}">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;animation:rin .25s ease both">
+<div style="font-size:13.5px;font-weight:700;margin-bottom:4px">Diagnosis · {{ diag.host }}</div>
+<div style="font-size:12px;color:rgba(236,237,239,.55);margin-bottom:12px;line-height:1.5">{{ diag.summary }}</div>
+<div style="border-radius:9px;background:#08090B;padding:12px 14px;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;line-height:1.8">
+<sc-for list="{{ diag.records }}" as="r" hint-placeholder-count="3">
+<div style="display:flex;gap:14px;flex-wrap:wrap"><span style="width:52px;color:#E9B949">{{ r.type }}</span><span style="min-width:180px">{{ r.name }}</span><span style="color:rgba(236,237,239,.6)">{{ r.value }}</span><span style="color:{{ r.c }}">{{ r.ok }}</span></div>
+</sc-for>
+</div>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ isDatabases }}">
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;animation:rin .25s ease both">
+<sc-for list="{{ dbs }}" as="d" hint-placeholder-count="5">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+<div><div style="font-size:13.5px;font-weight:700">{{ d.name }}</div><div style="font-size:11px;color:rgba(236,237,239,.45);margin-top:3px;font-family:ui-monospace,Menlo,monospace">{{ d.engine }} · {{ d.app }}</div></div>
+<span style="height:20px;padding:0 7px;border-radius:5px;display:flex;align-items:center;font-size:10px;font-weight:700;letter-spacing:.04em;background:{{ d.bg }};color:{{ d.fg }}">{{ d.where }}</span>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+<div><div style="font-size:10.5px;color:rgba(236,237,239,.45)">Size</div><div style="font-size:13px;font-family:ui-monospace,Menlo,monospace;margin-top:2px">{{ d.size }}</div></div>
+<div><div style="font-size:10.5px;color:rgba(236,237,239,.45)">Conns</div><div style="font-size:13px;font-family:ui-monospace,Menlo,monospace;margin-top:2px">{{ d.conns }}</div></div>
+<div><div style="font-size:10.5px;color:rgba(236,237,239,.45)">Backup</div><div style="font-size:13px;font-family:ui-monospace,Menlo,monospace;margin-top:2px">{{ d.backup }}</div></div>
+</div>
+<div style="font-size:11.5px;color:rgba(236,237,239,.5);line-height:1.45">{{ d.note }}</div>
+<div style="display:flex;gap:8px">
+<button style="flex:1;height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#ECEDEF;font-size:11.5px;font-weight:600;cursor:pointer">Users &amp; access</button>
+<button onClick="{{ d.restore }}" style="flex:1;height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#ECEDEF;font-size:11.5px;font-weight:600;cursor:pointer" style-hover="border-color:rgba(255,107,91,.5);color:#FF8A7D">Restore…</button>
+</div>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ isBackups }}">
+<div style="display:flex;flex-direction:column;gap:14px;animation:rin .25s ease both">
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px">
+<sc-for list="{{ policies }}" as="p" hint-placeholder-count="4">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:rgba(236,237,239,.45)">{{ p.label }}</div>
+<div style="font-size:18px;font-weight:700;letter-spacing:-.02em;margin:8px 0 4px">{{ p.value }}</div>
+<div style="font-size:11.5px;color:rgba(236,237,239,.5);line-height:1.45">{{ p.note }}</div>
+</div>
+</sc-for>
+</div>
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<div style="padding:12px 16px;font-size:13.5px;font-weight:700;border-bottom:1px solid rgba(255,255,255,.06)">Recent runs</div>
+<sc-for list="{{ runs }}" as="r" hint-placeholder-count="6">
+<div style="display:grid;grid-template-columns:minmax(130px,1.4fr) minmax(0,1fr) 72px 90px 86px;gap:12px;align-items:center;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.05);font-size:12.5px">
+<span style="font-weight:600">{{ r.what }}</span>
+<span style="color:rgba(236,237,239,.6);font-size:12px">{{ r.dest }}</span>
+<span style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px">{{ r.size }}</span>
+<span style="font-size:11.5px;font-weight:600;color:{{ r.c }}">{{ r.status }}</span>
+<span style="font-size:11px;color:rgba(236,237,239,.45)">{{ r.when }}</span>
+</div>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isSecurity }}">
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;animation:rin .25s ease both">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:13.5px;font-weight:700;margin-bottom:6px">Hardening checklist</div>
+<sc-for list="{{ checks }}" as="c" hint-placeholder-count="10">
+<div style="display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid rgba(255,255,255,.05)">
+<span style="width:18px;height:18px;flex:none;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;background:{{ c.bg }};color:{{ c.fg }}">{{ c.mark }}</span>
+<span style="flex:1"><span style="display:block;font-size:12.5px;font-weight:600">{{ c.title }}</span><span style="display:block;font-size:11px;color:rgba(236,237,239,.5);margin-top:2px;font-family:ui-monospace,Menlo,monospace">{{ c.detail }}</span></span>
+</div>
+</sc-for>
+</div>
+<div style="display:flex;flex-direction:column;gap:14px">
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:13.5px;font-weight:700;margin-bottom:10px">Public exposure</div>
+<sc-for list="{{ ports }}" as="p" hint-placeholder-count="5">
+<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid rgba(255,255,255,.05);font-size:12px"><span style="font-family:ui-monospace,Menlo,monospace">{{ p.port }}</span><span style="color:rgba(236,237,239,.6);flex:1">{{ p.what }}</span><span style="font-weight:600;color:{{ p.c }}">{{ p.state }}</span></div>
+</sc-for>
+</div>
+<div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B">
+<div style="font-size:13.5px;font-weight:700;margin-bottom:6px">Audit log</div>
+<sc-for list="{{ audit }}" as="a" hint-placeholder-count="5">
+<div style="display:flex;gap:10px;padding:8px 0;border-top:1px solid rgba(255,255,255,.05);font-size:12px"><span style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:rgba(236,237,239,.4);flex:none;width:44px">{{ a.t }}</span><span style="flex:1;line-height:1.45"><b style="font-weight:600">{{ a.who }}</b> <span style="color:rgba(236,237,239,.65)">{{ a.what }}</span></span></div>
+</sc-for>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isTeam }}">
+<div style="display:flex;flex-direction:column;gap:14px;animation:rin .25s ease both">
+<div style="border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B;overflow:hidden">
+<sc-for list="{{ users }}" as="u" hint-placeholder-count="4">
+<div style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.05);flex-wrap:wrap">
+<span style="width:32px;height:32px;border-radius:50%;background:rgba(233,185,73,.15);color:#E9B949;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center">{{ u.ini }}</span>
+<span style="flex:1;min-width:160px"><span style="display:block;font-size:13px;font-weight:600">{{ u.name }}</span><span style="display:block;font-size:11px;color:rgba(236,237,239,.45);margin-top:1px">{{ u.email }} · {{ u.mfa }}</span></span>
+<span style="font-size:11.5px;color:rgba(236,237,239,.6);min-width:120px">{{ u.scope }}</span>
+<span style="height:24px;padding:0 9px;border-radius:6px;display:flex;align-items:center;font-size:11px;font-weight:700;background:{{ u.bg }};color:{{ u.fg }}">{{ u.role }}</span>
+</div>
+</sc-for>
+</div>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px">
+<sc-for list="{{ roles }}" as="r" hint-placeholder-count="3">
+<div style="padding:14px 16px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:#14161B"><div style="font-size:13px;font-weight:700">{{ r.name }}</div><div style="font-size:11.5px;color:rgba(236,237,239,.55);margin-top:5px;line-height:1.5">{{ r.can }}</div></div>
+</sc-for>
+</div>
+<div style="font-size:11.5px;color:rgba(236,237,239,.4)">Permissions are enforced by the API on every request — hidden buttons are never the access control.</div>
+</div>
+</sc-if>
+
+</div>
+</main>
+
+<sc-if value="{{ modal }}">
+<div style="position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:20px;z-index:50;animation:rin .15s ease both">
+<div style="width:440px;max-width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.1);background:#16181D;padding:20px">
+<div style="font-size:16px;font-weight:700;letter-spacing:-.01em">{{ m.title }}</div>
+<div style="font-size:12.5px;line-height:1.55;color:rgba(236,237,239,.6);margin:8px 0 14px">{{ m.body }}</div>
+<sc-if value="{{ m.typed }}">
+<div style="font-size:11.5px;color:rgba(236,237,239,.5);margin-bottom:6px">Type <b style="color:#ECEDEF;font-family:ui-monospace,Menlo,monospace">{{ m.word }}</b> to confirm</div>
+<input value="{{ typed }}" onChange="{{ onType }}" style="width:100%;height:38px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:#0C0D10;color:#ECEDEF;padding:0 12px;font-size:13px;font-family:ui-monospace,Menlo,monospace;outline:none;margin-bottom:14px"></input>
+</sc-if>
+<div style="display:flex;justify-content:flex-end;gap:8px">
+<button onClick="{{ closeModal }}" style="height:36px;padding:0 14px;border-radius:9px;border:1px solid rgba(255,255,255,.12);background:none;color:#ECEDEF;font-size:12.5px;font-weight:600;cursor:pointer">Cancel</button>
+<button onClick="{{ confirmModal }}" style="height:36px;padding:0 16px;border-radius:9px;border:0;background:{{ m.btnBg }};color:{{ m.btnFg }};font-size:12.5px;font-weight:700;cursor:pointer;opacity:{{ m.op }}">{{ m.cta }}</button>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ toast }}">
+<div style="position:fixed;bottom:22px;right:22px;padding:12px 16px;border-radius:10px;border:1px solid rgba(61,220,151,.35);background:#14211B;color:#3DDC97;font-size:12.5px;font-weight:600;z-index:60;animation:rin .2s ease both">{{ toast }}</div>
+</sc-if>
+
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+const G = "#E9B949", OK = "#3DDC97", WARN = "#F5A524", BAD = "#FF6B5B", DIM = "rgba(236,237,239,.45)";
+const badge = { ok: ["rgba(61,220,151,.13)", OK], warn: ["rgba(245,165,36,.14)", WARN], bad: ["rgba(255,107,91,.14)", BAD], dim: ["rgba(255,255,255,.07)", "rgba(236,237,239,.6)"], gold: ["rgba(233,185,73,.14)", G] };
+
+const APPS = [
+  { id: "inventra", name: "Royal Inventra", stack: "Next.js 15", branch: "main", domain: "royalinventra.com.ng", repo: "praise-jude/mobile-inventra", cpu: "12%", ram: "1.1 GB", status: "Running", c: OK, ramPct: 34 },
+  { id: "inventra-api", name: "Inventra API", stack: "Node 22", branch: "main", domain: "api.royalinventra.com.ng", repo: "praise-jude/inventra-api", cpu: "8%", ram: "640 MB", status: "Running", c: OK, ramPct: 20 },
+  { id: "forex", name: "Forex AI", stack: "Python 3.12 · WS", branch: "main", domain: "forex-ai.royalman.app", repo: "praise-jude/forex-ai", cpu: "21%", ram: "2.4 GB", status: "Running", c: OK, ramPct: 60 },
+  { id: "wealthora", name: "Wealthora", stack: "Next.js 15", branch: "main", domain: "wealthora.royalman.app", repo: "praise-jude/wealthora", cpu: "5%", ram: "780 MB", status: "Running", c: OK, ramPct: 24 },
+  { id: "fraudshield", name: "FraudShield AI", stack: "FastAPI", branch: "main", domain: "fraudshield.royalman.app", repo: "praise-jude/fraudshield", cpu: "9%", ram: "1.3 GB", status: "Running", c: OK, ramPct: 40 },
+  { id: "vidora", name: "Vidora AI", stack: "Node 22 · worker", branch: "main", domain: "vidora.royalman.app", repo: "praise-jude/vidora-ai", cpu: "71%", ram: "3.8 GB", status: "High load", c: WARN, ramPct: 95 },
+  { id: "test", name: "Hello Royalman", stack: "Static", branch: "main", domain: "test.royalman.app", repo: "praise-jude/hello-site", cpu: "0%", ram: "18 MB", status: "Staging", c: G, ramPct: 2 }
+];
+const STEPS = ["Fetch repo", "Install deps", "Run tests", "Build image", "Start new container", "Health check", "Switch traffic", "Keep previous"];
+const TITLES = {
+  overview: ["Overview", "prod-01 · Hetzner AX52 · 8 cores · 32 GB · 1 TB NVMe"],
+  vps: ["VPS service", "Your hardware (Proxmox) + reseller pools · sell to customers or use internally"],
+  vpn: ["VPN service", "WireGuard · Royal-VPN app + team access"],
+  forex: ["Forex · MetaAPI", "Forex AI workers connected to MT4/MT5 accounts"],
+  home: ["Home server", "Media streaming · file sharing · community forum"],
+  ai: ["AI services", "AI gateway · cloud + self-hosted models · budgets per product"],
+  api: ["API services", "Third-party integrations + your own public APIs"],
+  stack: ["Software stack", "Web server · database · language · Git · security"],
+  apps: ["Applications", "7 apps · Docker Compose · isolated networks"],
+  app: ["Application", ""],
+  domains: ["Domains & SSL", "Caddy reverse proxy · automatic HTTPS"],
+  databases: ["Databases", "Private network only · never published to the internet"],
+  backups: ["Backups", "restic · encrypted · 3-2-1"],
+  security: ["Security", "Last full audit 2 days ago"],
+  team: ["Users & permissions", "Role-based · MFA required for Admin"]
+};
+
+class Component extends DCLogic {
+  state = { apiTab: "int", apiCat: "All", vpsPool: "Proxmox · Lagos", vpsPlan: "Starter", vpsOs: "Ubuntu 24.04", vpsOwner: "Customer", vpnTab: "customer", kill: true, revoked: [], fxMode: "metaapi", web: "Nginx", db: "PostgreSQL", langs: ["Node.js"], screen: "overview", appId: "vidora", tab: "logs", step: -1, deployed: false, diag: null, modal: null, typed: "", toast: "" };
+  componentWillUnmount() { clearInterval(this._t); clearTimeout(this._toast); }
+  go = (screen) => this.setState({ screen, diag: null });
+  flash(msg) { clearTimeout(this._toast); this.setState({ toast: msg }); this._toast = setTimeout(() => this.setState({ toast: "" }), 2800); }
+  deploy = () => {
+    clearInterval(this._t);
+    this.setState({ step: 0, deployed: false, tab: "logs" });
+    this._t = setInterval(() => {
+      const n = this.state.step + 1;
+      if (n >= STEPS.length) { clearInterval(this._t); this.setState({ step: STEPS.length, deployed: true }); this.flash("Deployed a91f3c2 · health check passed · previous version kept for rollback"); }
+      else this.setState({ step: n });
+    }, 650);
+  };
+  ask(kind) {
+    const app = APPS.find(a => a.id === this.state.appId);
+    const M = {
+      rollback: { title: "Roll back " + app.name + "?", body: "Traffic switches to the previous image (7d20e11). The current version is kept, databases and uploaded files are untouched.", cta: "Roll back", typed: false, done: "Rolled back to 7d20e11" },
+      restart: { title: "Restart " + app.name + "?", body: "Containers restart one at a time. Expect a few seconds of reconnects on WebSockets.", cta: "Restart", typed: false, done: "Restart complete · healthy" },
+      stop: { title: "Stop " + app.name + "?", body: "This takes " + app.domain + " offline until started again. Data is not deleted.", cta: "Stop app", typed: true, word: app.id, danger: true, done: app.name + " stopped" },
+      restore: { title: "Restore database?", body: "Restores into a new database first so you can verify it. The live database is only replaced after a second confirmation.", cta: "Restore to new DB", typed: true, word: "restore", danger: true, done: "Restore started into vidora_restore_0920" },
+      newapp: { title: "New application", body: "Pick a GitHub repo and branch, set build/start commands and env vars. The first deploy always goes to staging.", cta: "Continue", typed: false, done: "Draft app created · staging only" }
+    };
+    this.setState({ modal: M[kind], typed: "" });
+  }
+  homeVals() {
+    return {
+      homeApps: [
+        { ini: "JF", name: "Media streaming", app: "Jellyfin 10.10", what: "Stream your films, music and videos to phones, TVs and browsers. Hardware transcoding when available.", url: "media.royalman.app", stats: [{ k: "Users", v: "9" }, { k: "Streams now", v: "2" }, { k: "Library", v: "1.8 TB" }] },
+        { ini: "NC", name: "File sharing", app: "Nextcloud 30", what: "Private Dropbox/Google Drive: sync folders, share links, phone photo backup, office docs.", url: "files.royalman.app", stats: [{ k: "Users", v: "14" }, { k: "Files", v: "212k" }, { k: "Used", v: "640 GB" }] },
+        { ini: "DC", name: "Community forum", app: "Discourse", what: "Forum for your customers and users — product support, announcements, discussions.", url: "community.royalman.app", stats: [{ k: "Members", v: "1,382" }, { k: "Topics", v: "406" }, { k: "Today", v: "57 posts" }] }
+      ].map(h => ({ ...h, open: () => this.flash("Opening " + h.app + " admin over VPN") })),
+      mediaLibs: [
+        { name: "Movies", path: "/srv/media/movies", items: "312", size: "1.2 TB" },
+        { name: "Music", path: "/srv/media/music", items: "8,940", size: "96 GB" },
+        { name: "Family videos", path: "/srv/media/family", items: "1,104", size: "410 GB" },
+        { name: "Training & courses", path: "/srv/media/training", items: "86", size: "120 GB" }
+      ],
+      shares: [
+        { name: "Inventra pitch deck.pdf", who: "Public link", exp: "expires in 6 days", mode: "PASSWORD", c: G },
+        { name: "Client logos / Greenfarm", who: "greenfarm@client.ng", exp: "expires in 2 days", mode: "UPLOAD ONLY", c: OK },
+        { name: "Team / Contracts", who: "4 team members", exp: "no expiry", mode: "INTERNAL", c: DIM },
+        { name: "Event photos 2026", who: "Public link", exp: "expires today", mode: "VIEW ONLY", c: WARN }
+      ].map(x => ({ ...x, stop: () => this.flash("Stopped sharing " + x.name + " · link no longer works") })),
+      newShare: () => this.flash("Choose files in Nextcloud → set expiry, password and view/upload rights"),
+      topics: [
+        { cat: "Royal-VPN", title: "Which server is fastest from Port Harcourt?", replies: "23" },
+        { cat: "Inventra", title: "Feature request: barcode printing", replies: "41" },
+        { cat: "Forex AI", title: "How to read the confidence score on signals", replies: "17" },
+        { cat: "News", title: "Vidora AI Director mode is live", replies: "64" },
+        { cat: "Support", title: "Paystack payment pending after 10 minutes", replies: "8" }
+      ],
+      homeRules: [
+        "Media server streams only your own or licensed content — no pirated films or music.",
+        "Admin pages for all three are reachable only over WireGuard; users sign in with their own accounts.",
+        "Nextcloud uses server-side encryption, 2FA for admins, and is included in nightly off-site backups.",
+        "Shared links default to 7-day expiry; public uploads are virus-scanned (ClamAV).",
+        "Forum needs working email (signup, password reset) and has spam protection and moderators.",
+        "Media files live on a separate large HDD/volume so they never fill the system disk."
+      ]
+    };
+  }
+
+  aiVals() {
+    const cloud = [badge.dim[0], badge.dim[1]], own = [badge.gold[0], badge.gold[1]];
+    const route = (app, primary, fallback, task, used, budget) => { const p = Math.round(used / budget * 100); return { app, primary, fallback, task, pct: Math.min(p, 100) + "%", c: p > 85 ? WARN : "rgba(233,185,73,.6)", spend: "$" + used + " / $" + budget + " · " + p + "%" }; };
+    return {
+      aiStats: [
+        { label: "AI spend · October", value: "$612", pct: "61%", c: G, note: "of $1,000 monthly budget" },
+        { label: "Requests today", value: "48,920", pct: "45%", c: G, note: "via the AI gateway" },
+        { label: "GPU utilisation", value: "72%", pct: "72%", c: WARN, note: "vidora-gpu-worker · 1× 24 GB" },
+        { label: "Fallbacks today", value: "214", pct: "8%", c: OK, note: "0.4% of requests rerouted" }
+      ],
+      aiModels: [
+        { name: "Claude (Anthropic)", where: "CLOUD", use: "Reasoning: Director plans, fraud case summaries, signal explanations", lat: "p95 2.1s", status: "UP", c: OK },
+        { name: "GPT (OpenAI)", where: "CLOUD", use: "Fallback for text; image understanding", lat: "p95 1.8s", status: "UP", c: OK },
+        { name: "Gemini (Google)", where: "CLOUD", use: "Long documents, cheaper bulk tasks", lat: "p95 1.6s", status: "UP", c: OK },
+        { name: "Llama 3.1 8B", where: "SELF-HOSTED", use: "Private data: Inventra and FraudShield fields that must not leave the server", lat: "p95 0.9s", status: "UP", c: OK },
+        { name: "Whisper large-v3", where: "SELF-HOSTED", use: "Transcription for Vidora captions", lat: "~0.3× realtime", status: "UP", c: OK },
+        { name: "bge-m3 embeddings", where: "SELF-HOSTED", use: "Search and similarity across products", lat: "p95 40ms", status: "UP", c: OK },
+        { name: "Video generation", where: "CLOUD", use: "Vidora text/image-to-video, with a backup provider", lat: "~45s / clip", status: "DEGRADED", c: WARN }
+      ].map(m => ({ ...m, bg: m.where === "CLOUD" ? cloud[0] : own[0], fg: m.where === "CLOUD" ? cloud[1] : own[1] })),
+      addModel: () => this.flash("Add model: cloud (API key from API services) or self-hosted (pull to GPU node via Ollama / vLLM)"),
+      aiRoutes: [
+        route("Forex AI", "Claude", "GPT", "Explain signals, daily market notes", 168, 250),
+        route("Vidora AI", "Video provider + Claude", "Backup video provider", "Director plans, renders, captions", 301, 350),
+        route("FraudShield AI", "Llama 3.1 8B (local)", "Claude (redacted only)", "Score and explain transactions", 42, 150),
+        route("Royal Inventra", "Llama 3.1 8B (local)", "Gemini", "Sales insights, stock forecasts", 61, 150),
+        route("Wealthora", "Gemini", "Claude", "Statement summaries, KYC doc reading", 40, 100)
+      ],
+      aiQueues: [
+        { name: "vidora:render", app: "Vidora AI", waiting: "6 wait", avg: "48s", status: "BUSY", c: WARN },
+        { name: "vidora:transcribe", app: "Vidora AI · Whisper", waiting: "0 wait", avg: "11s", status: "OK", c: OK },
+        { name: "forex:signals", app: "Forex AI", waiting: "2 wait", avg: "3.2s", status: "OK", c: OK },
+        { name: "fraud:score", app: "FraudShield AI", waiting: "0 wait", avg: "180ms", status: "OK", c: OK },
+        { name: "embed:index", app: "All products", waiting: "1.2k wait", avg: "40ms", status: "BACKFILL", c: G }
+      ],
+      aiRules: [
+        "API keys for AI providers live in API services and are only given to the AI gateway, not to each app.",
+        "Personal and financial data (BVN, NIN, account numbers) is redacted before any cloud model; unredacted data only goes to self-hosted models.",
+        "Each product has a monthly budget. Alert at 80%, hard stop at 100% until an Admin raises it.",
+        "Prompts and responses are logged for 30 days with PII removed, for debugging and cost review.",
+        "AI never places trades, moves money or deletes data on its own — those actions need a human or explicit rules.",
+        "Self-hosted models run only on the private network; the GPU node has no public ports."
+      ]
+    };
+  }
+
+  apiVals(s) {
+    const st = { on: ["CONNECTED", OK], todo: ["NOT SET", DIM], warn: ["CHECK", WARN] };
+    const LIST = [
+      ["Paystack", "PS", "Payments", "Card, bank transfer, USSD in NGN. Subscriptions + signed webhooks.", ["Royal-VPN", "Wealthora", "VPS"], "PAYSTACK_SECRET_KEY", "on"],
+      ["Flutterwave", "FW", "Payments", "Backup gateway and multi-currency (USD, GHS, KES).", ["Wealthora"], "FLW_SECRET_KEY", "todo"],
+      ["MetaAPI", "MA", "Trading", "MT4/MT5 accounts, streaming prices and trades.", ["Forex AI"], "METAAPI_TOKEN", "on"],
+      ["OpenAI / Anthropic", "AI", "AI", "Signal explanations, Director planning, fraud reasoning.", ["Forex AI", "Vidora", "FraudShield"], "AI_API_KEY", "on"],
+      ["Video generation provider", "VG", "AI", "Text/image-to-video jobs, with fallback provider.", ["Vidora"], "VIDEO_PROVIDER_KEY", "on"],
+      ["ElevenLabs", "EL", "AI", "Voice-over and voice preview.", ["Vidora"], "ELEVENLABS_API_KEY", "todo"],
+      ["Supabase", "SB", "Data & auth", "Managed Postgres + auth, kept as-is.", ["Wealthora"], "SUPABASE_SERVICE_KEY", "on"],
+      ["Firebase", "FB", "Data & auth", "Push notifications (FCM) for mobile apps.", ["Inventra", "Royal-VPN"], "FIREBASE_SA_JSON", "warn"],
+      ["Smile ID / Dojah", "ID", "KYC", "BVN/NIN verification and ID checks.", ["Wealthora", "FraudShield"], "KYC_API_KEY", "todo"],
+      ["Termii", "TM", "Messaging", "SMS + OTP for Nigerian numbers.", ["Inventra", "Wealthora"], "TERMII_API_KEY", "todo"],
+      ["Resend / SMTP", "EM", "Messaging", "Transactional email and alerts.", ["All apps"], "SMTP_PASS", "on"],
+      ["Telegram Bot", "TG", "Messaging", "Server alerts and Forex signal broadcasts.", ["Platform", "Forex AI"], "TELEGRAM_BOT_TOKEN", "on"],
+      ["GitHub App", "GH", "Infrastructure", "Repo access, push webhooks for auto-deploy.", ["Platform"], "GITHUB_APP_ID", "on"],
+      ["Hetzner / DigitalOcean", "HZ", "Infrastructure", "Create VPSs for resale and VPN exit nodes.", ["VPS", "VPN"], "HETZNER_API_TOKEN", "on"],
+      ["Backblaze B2", "B2", "Infrastructure", "Off-site encrypted backups.", ["Platform"], "B2_ACCOUNT_KEY", "on"],
+      ["Cloudflare", "CF", "Infrastructure", "DNS read API for diagnostics (read-only token).", ["Platform"], "CF_API_TOKEN", "warn"]
+    ];
+    const cats = ["All", "Payments", "Trading", "AI", "Data & auth", "KYC", "Messaging", "Infrastructure"];
+    const chip = on => on ? { bd: "rgba(233,185,73,.55)", bg: "rgba(233,185,73,.1)", fg: G } : { bd: "rgba(255,255,255,.1)", bg: "rgba(255,255,255,.03)", fg: "rgba(236,237,239,.7)" };
+    return {
+      apiTabs: [["int", "Integrations (APIs you use)"], ["gw", "API gateway (APIs you offer)"]].map(([k, l]) => ({ label: l, go: () => this.setState({ apiTab: k }), line: s.apiTab === k ? G : "transparent", fg: s.apiTab === k ? "#ECEDEF" : DIM })),
+      apiInt: s.apiTab === "int", apiGw: s.apiTab === "gw",
+      apiCats: cats.map(c => ({ name: c, ...chip(s.apiCat === c), pick: () => this.setState({ apiCat: c }) })),
+      apiList: LIST.filter(a => s.apiCat === "All" || a[2] === s.apiCat).map(([name, ini, cat, what, apps, key, k]) => ({
+        name, ini, cat, what, apps, status: st[k][0], c: st[k][1],
+        key: k === "todo" ? key + " · not set" : key + " · ••••",
+        cta: k === "todo" ? "Add key" : k === "warn" ? "Fix" : "Rotate",
+        act: () => this.flash(k === "todo" ? "Add " + key + ": paste once, stored encrypted, injected into " + apps.join(", ") : k === "warn" ? name + ": key expires in 12 days — rotate before then" : name + " key rotated · apps redeploy with new value")
+      })),
+      gwStats: [
+        { label: "Requests today", value: "1.42M", note: "p95 latency 84 ms" },
+        { label: "Error rate", value: "0.21%", note: "5xx in last 24h" },
+        { label: "Active keys", value: "37", note: "partners + mobile apps" },
+        { label: "Rate-limited", value: "2,118", note: "429 responses today" }
+      ],
+      gwApis: [
+        { name: "Inventra API", path: "/inventra/v1", auth: "JWT (app users)", rate: "120/min", status: "LIVE", c: OK },
+        { name: "Forex Signals API", path: "/forex/v1/signals", auth: "API key · paid tiers", rate: "60/min", status: "LIVE", c: OK },
+        { name: "FraudShield Check", path: "/fraudshield/v1/score", auth: "API key + HMAC", rate: "300/min", status: "LIVE", c: OK },
+        { name: "Vidora Generate", path: "/vidora/v1/jobs", auth: "API key · credits", rate: "20/min", status: "BETA", c: G },
+        { name: "Royal-VPN", path: "/vpn/*", auth: "JWT (app users)", rate: "30/min", status: "STAGING", c: WARN }
+      ],
+      gwKeys: [
+        { who: "Forex AI mobile app", prefix: "rk_live_7f2a…", scope: "forex:read", calls: "412k today" },
+        { who: "Partner · LendX (FraudShield)", prefix: "rk_live_c91e…", scope: "fraud:score", calls: "88k today" },
+        { who: "Inventra mobile app", prefix: "rk_live_04bd…", scope: "inventra:*", calls: "903k today" },
+        { who: "Test key · Tobi", prefix: "rk_test_a6d0…", scope: "vidora:jobs", calls: "1.2k today" }
+      ].map(k => ({ ...k, revoke: () => this.setState({ modal: { title: "Revoke key for " + k.who + "?", body: "Requests with " + k.prefix + " start failing with 401 immediately. This can't be undone — issue a new key instead.", cta: "Revoke", typed: true, word: "revoke", danger: true, done: k.prefix + " revoked" }, typed: "" }) })),
+      issueKey: () => this.flash("New key rk_live_… shown once · choose scopes and rate limit · only a hash is stored")
+    };
+  }
+
+  serviceVals(s) {
+    const chip = (on) => on ? { bd: "rgba(233,185,73,.55)", bg: "rgba(233,185,73,.1)", fg: G } : { bd: "rgba(255,255,255,.1)", bg: "rgba(255,255,255,.03)", fg: "rgba(236,237,239,.7)" };
+    const pick = (key, list) => list.map(n => ({ name: n, ...chip(s[key] === n), pick: () => this.setState({ [key]: n }) }));
+    const PLANS = [
+      { name: "Starter", spec: "1 vCPU · 2 GB · 40 GB NVMe · 2 TB", price: "₦8,500", count: "14 active" },
+      { name: "Business", spec: "2 vCPU · 4 GB · 80 GB NVMe · 4 TB", price: "₦16,000", count: "9 active" },
+      { name: "Pro", spec: "4 vCPU · 8 GB · 160 GB NVMe · 6 TB", price: "₦32,000", count: "3 active" },
+      { name: "Forex MT5", spec: "2 vCPU · 4 GB · Windows · London", price: "₦24,000", count: "5 active" }
+    ];
+    const plan = PLANS.find(p => p.name === s.vpsPlan);
+    const vps = [
+      { id: "v1", name: "cust-adebayo-01", ip: "196.46.x.21", os: "Ubuntu 24.04", plan: "Business", where: "Proxmox · Lagos", owner: "CUSTOMER", ok: true },
+      { id: "v2", name: "cust-greenfarm-web", ip: "196.46.x.22", os: "Debian 12", plan: "Starter", where: "Proxmox · Lagos", owner: "CUSTOMER", ok: true },
+      { id: "v3", name: "fx-mt5-london-01", ip: "5.161.x.40", os: "Windows Server 2022", plan: "Forex MT5", where: "Reseller · London", owner: "INTERNAL", ok: true },
+      { id: "v4", name: "vpn-exit-frankfurt", ip: "49.12.x.88", os: "Ubuntu 24.04", plan: "Starter", where: "Hetzner · Frankfurt", owner: "INTERNAL", ok: true },
+      { id: "v5", name: "cust-tunde-shop", ip: "196.46.x.29", os: "Ubuntu 24.04", plan: "Starter", where: "Proxmox · Lagos", owner: "CUSTOMER", ok: false },
+      { id: "v6", name: "vidora-gpu-worker", ip: "65.21.x.12", os: "Ubuntu 24.04", plan: "Pro", where: "Hetzner · Helsinki", owner: "INTERNAL", ok: true }
+    ];
+    const act = (v, label, msg, danger) => ({ label, fg: danger ? "rgba(236,237,239,.5)" : "rgba(236,237,239,.8)", run: () => danger ? this.setState({ modal: { title: label + " " + v.name + "?", body: label === "Delete" ? "Destroys the VPS and its disk. A final snapshot is kept for 7 days. If it's a customer server, billing stops at the end of the period." : "Wipes the disk and installs a fresh OS. Take a snapshot first if anything on it matters.", cta: label, typed: true, word: v.name, danger: true, done: msg }, typed: "" }) : this.flash(msg) });
+    const nodes = [
+      { city: "New York (pilot)", id: "pilot-nyc1", host: "existing pilot node", peers: "42", status: "LIVE", c: OK },
+      { city: "Lagos", id: "lag1", host: "Proxmox VM · Lagos", peers: "18", status: "LIVE", c: OK },
+      { city: "Frankfurt", id: "frankfurt", host: "vpn-exit-frankfurt", peers: "27", status: "LIVE", c: OK },
+      { city: "London", id: "london", host: "not provisioned", peers: "—", status: "SOON", c: DIM },
+      { city: "Singapore", id: "sin1", host: "not provisioned", peers: "—", status: "SOON", c: DIM },
+      { city: "Sydney", id: "syd1", host: "not provisioned", peers: "—", status: "SOON", c: DIM }
+    ];
+    const devices = [
+      { id: "d1", name: "Praise · MacBook Pro", ip: "10.8.0.2", seen: "active now", usage: "3.1 / 50 GB", p: 6 },
+      { id: "d2", name: "Praise · iPhone", ip: "10.8.0.3", seen: "2h ago", usage: "0.8 / 50 GB", p: 2 },
+      { id: "d3", name: "Tobi · ThinkPad", ip: "10.8.0.4", seen: "yesterday", usage: "12.4 / 50 GB", p: 25 },
+      { id: "d4", name: "Chioma · Pixel 8", ip: "10.8.0.5", seen: "3d ago", usage: "41.0 / 50 GB", p: 82 },
+      { id: "d5", name: "Old office PC", ip: "10.8.0.9", seen: "47d ago", usage: "0 / 50 GB", p: 0 }
+    ];
+    return {
+      vpsPools: [
+        { name: "Proxmox · Lagos", kind: "your hardware · 2 nodes · 48 cores", tag: "OWN", bg: badge.gold[0], fg: badge.gold[1], usedLabel: "RAM allocated 148 / 256 GB", pctLabel: "58%", pct: "58%", c: G, note: "Room for ~30 more Starter VPSs" },
+        { name: "Hetzner", kind: "reseller API · FSN / HEL", tag: "RESELL", bg: badge.dim[0], fg: badge.dim[1], usedLabel: "4 servers · ~€46 / month", pctLabel: "cost", pct: "30%", c: "rgba(233,185,73,.55)", note: "Created on demand, billed to you hourly" },
+        { name: "DigitalOcean", kind: "reseller API · LON / FRA", tag: "RESELL", bg: badge.dim[0], fg: badge.dim[1], usedLabel: "1 server · $24 / month", pctLabel: "cost", pct: "12%", c: "rgba(233,185,73,.55)", note: "Used for the Windows MT5 plan" }
+      ],
+      vpsPickers: [
+        { label: "Where", opts: pick("vpsPool", ["Proxmox · Lagos", "Hetzner · Frankfurt", "DigitalOcean · London"]) },
+        { label: "Plan", opts: pick("vpsPlan", PLANS.map(p => p.name)) },
+        { label: "Operating system", opts: pick("vpsOs", ["Ubuntu 24.04", "Debian 12", "Rocky 9", "Windows Server 2022"]) },
+        { label: "For", opts: pick("vpsOwner", ["Customer", "Internal"]) }
+      ],
+      vpsSummary: s.vpsPlan + " · " + s.vpsOs + " · " + s.vpsPool,
+      vpsPriceNote: plan.spec + (s.vpsOwner === "Customer" ? " · customer pays " + plan.price + "/mo" : " · internal, not billed"),
+      createVps: () => this.flash("Provisioning " + s.vpsPlan + " VPS on " + s.vpsPool + (s.vpsOwner === "Customer" ? " · starts after Paystack payment confirms" : "")),
+      vpsPlans: PLANS,
+      vpsList: vps.map(v => ({ ...v, c: v.ok ? OK : BAD, obg: v.owner === "CUSTOMER" ? badge.gold[0] : badge.dim[0], ofg: v.owner === "CUSTOMER" ? G : badge.dim[1],
+        actions: [act(v, "Console", "Opening noVNC console for " + v.name), act(v, "Reboot", v.name + " rebooting"), act(v, "Snapshot", "Snapshot of " + v.name + " started"), act(v, "Resize", "Resize " + v.name + ": pick a bigger plan · disk can only grow"), act(v, "Reinstall", v.name + " reinstalling", true), act(v, "Delete", v.name + " deleted · final snapshot kept 7 days", true)] })),
+      vpnTabs: [["customer", "Royal-VPN (customers)"], ["team", "Team VPN (internal)"]].map(([k, l]) => ({ label: l, go: () => this.setState({ vpnTab: k }), line: s.vpnTab === k ? G : "transparent", fg: s.vpnTab === k ? "#ECEDEF" : DIM })),
+      vpnCustomer: s.vpnTab === "customer", vpnTeam: s.vpnTab === "team",
+      vpnNodes: nodes,
+      addNode: () => this.flash("New exit node: creates a VPS, installs WireGuard + status agent, adds it to REAL_SERVERS"),
+      vpnPlans: [
+        { name: "Freemium", price: "₦0", limits: "Ads · 1 device · proposed 10 GB / month cap", env: "plan_id: free", subs: "1,204 users" },
+        { name: "VIP", price: "₦20,000", limits: "No ads · 1 device · unlimited data", env: "PLAN_VIP_NGN", subs: "86 subscribers" },
+        { name: "Family (proposed)", price: "set price", limits: "5 devices · shared 500 GB / month", env: "PLAN_FAMILY_NGN", subs: "not launched" }
+      ],
+      vpnDevices: devices.map(d => { const r = s.revoked.includes(d.id); return { ...d, pct: d.p + "%", bar: d.p > 80 ? WARN : "rgba(233,185,73,.6)", cta: r ? "Revoked" : "Revoke", bd: r ? "rgba(255,107,91,.4)" : "rgba(255,255,255,.12)", fg: r ? BAD : "rgba(236,237,239,.75)", revoke: () => { if (!r) { this.setState({ revoked: s.revoked.concat(d.id) }); this.flash(d.name + " revoked · peer removed from all nodes"); } } }; }),
+      toggleKill: () => this.setState({ kill: !s.kill }), killBg: s.kill ? G : "rgba(255,255,255,.15)", killX: s.kill ? "23px" : "3px",
+      fxModes: [
+        { key: "metaapi", name: "A · MetaAPI cloud", tag: "RECOMMENDED", desc: "Your Forex AI workers connect to MetaAPI with an API token. MetaAPI hosts the MT4/MT5 terminals. Nothing Windows-related to run yourself.", flow: "forex-worker → MetaAPI (WebSocket) → broker" },
+        { key: "mt5", name: "B · Self-hosted MT5", tag: "NO THIRD PARTY", desc: "Run MetaTrader 5 terminals on a Windows VPS near your broker. Forex AI talks to them over the private network. More work to maintain.", flow: "forex-worker → WireGuard → Windows VPS (MT5) → broker" }
+      ].map(m => ({ ...m, pick: () => this.setState({ fxMode: m.key }), bd: s.fxMode === m.key ? "rgba(233,185,73,.55)" : "rgba(255,255,255,.08)", bg: s.fxMode === m.key ? "rgba(233,185,73,.07)" : "#14161B", tagC: s.fxMode === m.key ? G : DIM })),
+      fxAccounts: (s.fxMode === "metaapi" ? [
+        { name: "Exness · Demo", meta: "MT5 · acc ••4412 · read-only", region: "MetaAPI london", status: "DEPLOYED", c: OK },
+        { name: "IC Markets · Live", meta: "MT5 · acc ••0917 · trading", region: "MetaAPI london", status: "DEPLOYED", c: OK },
+        { name: "FXTM · Demo", meta: "MT4 · acc ••2280 · read-only", region: "MetaAPI new-york", status: "UNDEPLOYED", c: DIM }
+      ] : [
+        { name: "Exness · Demo", meta: "MT5 terminal #1 · fx-mt5-london-01", region: "Windows VPS", status: "RUNNING", c: OK },
+        { name: "IC Markets · Live", meta: "MT5 terminal #2 · fx-mt5-london-01", region: "Windows VPS", status: "RUNNING", c: OK },
+        { name: "FXTM · Demo", meta: "not set up", region: "—", status: "OFF", c: DIM }
+      ]),
+      fxServices: [
+        { name: "forex-api", what: "REST + WebSocket for the app · forex-ai.royalman.app", status: "RUNNING", c: OK },
+        { name: "forex-stream", what: s.fxMode === "metaapi" ? "Holds MetaAPI streaming connections, writes ticks to Timescale" : "Polls MT5 terminals over WireGuard, writes ticks to Timescale", status: "RUNNING", c: OK },
+        { name: "forex-signals", what: "AI analysis workers · BullMQ queue", status: "RUNNING", c: OK },
+        { name: "forex-executor", what: "Places orders · off by default, per-account opt-in", status: "PAUSED", c: WARN }
+      ],
+      fxRules: [
+        "METAAPI_TOKEN and broker passwords live only in the encrypted env file — never in git or the mobile app.",
+        "Workers run as persistent containers (not serverless) with auto-restart and reconnect backoff.",
+        "Order execution is off by default; each live account needs explicit opt-in plus max lot and daily loss limits.",
+        "Demo accounts first. Live trading only after signals have been tested on demo.",
+        "Alerts on disconnect > 60 s, failed order, or margin level below threshold."
+      ]
+    };
+  }
+
+  stackVals(s) {
+    const tile = (on) => ({ bd: on ? "rgba(233,185,73,.55)" : "rgba(255,255,255,.08)", bg: on ? "rgba(233,185,73,.08)" : "rgba(255,255,255,.02)", tick: on ? G : "transparent", mark: on ? "✓" : "" });
+    const one = (key, list) => list.map(o => ({ ...o, ...tile(s[key] === o.name), pick: () => this.setState({ [key]: o.name }) }));
+    const many = list => list.map(o => { const on = s.langs.includes(o.name); return { ...o, ...tile(on), pick: () => this.setState({ langs: on ? (s.langs.length > 1 ? s.langs.filter(x => x !== o.name) : s.langs) : s.langs.concat(o.name) }) }; });
+    const WEB = [
+      { name: "Nginx", ver: "nginx 1.26", use: "Fast static files and reverse proxy. Best default for Node, Python, PHP-FPM." },
+      { name: "Apache", ver: "httpd 2.4", use: "Classic PHP hosting, .htaccess support. WordPress, Laravel, older sites." },
+      { name: "Caddy", ver: "caddy 2.8", use: "Edge proxy in front of everything. Automatic HTTPS certificates." }
+    ];
+    const DB = [
+      { name: "PostgreSQL", ver: "postgres 16", use: "Default for new apps. Strong for finance, inventory, analytics." },
+      { name: "MySQL", ver: "mysql 8.4 LTS", use: "Best for WordPress, Laravel and PHP apps that expect MySQL." },
+      { name: "None", ver: "—", use: "Static site, or the app uses a managed DB like Supabase." }
+    ];
+    const LANG = [
+      { name: "PHP", ver: "php 8.3-fpm", use: "WordPress, Laravel. Pairs with Apache or Nginx + PHP-FPM." },
+      { name: "Python", ver: "python 3.12", use: "FastAPI, Django, AI/ML services like Forex AI and FraudShield." },
+      { name: "Node.js", ver: "node 22 LTS", use: "Next.js, React, Express APIs, WebSockets. Inventra, Vidora." },
+      { name: "Ruby", ver: "ruby 3.3", use: "Ruby on Rails apps, served with Puma behind Nginx." }
+    ];
+    const GIT = [
+      { name: "Git + GitHub", ver: "git 2.43 · GitHub App", use: "Push to main → auto build, test and deploy. Every version kept for rollback." }
+    ];
+    const portFor = { PHP: "9000", Python: "8000", "Node.js": "3000", Ruby: "3000" };
+    const img = { PHP: "php:8.3-fpm-alpine", Python: "python:3.12-slim", "Node.js": "node:22-alpine", Ruby: "ruby:3.3-slim" };
+    const C = "rgba(236,237,239,.8)", D = "rgba(236,237,239,.35)";
+    const lines = [{ t: "# generated: infra/apps/new-project.compose.yml", c: D }, { t: "services:", c: C },
+      { t: "  web:            # " + s.web, c: G }, { t: "    image: " + (s.web === "Apache" ? "httpd:2.4-alpine" : s.web === "Caddy" ? "caddy:2.8-alpine" : "nginx:1.26-alpine"), c: C }];
+    s.langs.forEach(l => { lines.push({ t: "  app-" + l.toLowerCase().replace(".", "") + ":   # " + l + " → port " + portFor[l], c: G }); lines.push({ t: "    image: " + img[l], c: C }); });
+    if (s.db !== "None") { lines.push({ t: "  db:             # " + s.db + " · private network, no public port", c: G }); lines.push({ t: "    image: " + (s.db === "MySQL" ? "mysql:8.4" : "postgres:16-alpine"), c: C }); }
+    lines.push({ t: "# deploy: git push origin main  →  build · test · health check · switch", c: D });
+    return {
+      stackGroups: [
+        { title: "Web server", desc: "Serves your site or app to visitors.", mode: "Pick one", opts: one("web", WEB) },
+        { title: "Database", desc: "Where your project stores its data.", mode: "Pick one", opts: one("db", DB) },
+        { title: "Programming language", desc: "Depends on what you're building — mix if needed.", mode: "Pick any", opts: many(LANG) },
+        { title: "Version control", desc: "Manage your code and deploy from it.", mode: "Included", opts: GIT.map(o => ({ ...o, ...tile(true), pick: () => {} })) }
+      ],
+      maint: [
+        { name: "SSL certificate", what: "Encrypts traffic. Free certificates, renewed automatically.", tool: "Let's Encrypt via Caddy", go: () => this.go("domains") },
+        { name: "Firewall", what: "Only ports 80, 443 and the VPN are open. Databases stay private.", tool: "UFW + fail2ban", go: () => this.go("security") },
+        { name: "Backups", what: "Nightly, encrypted, kept on the server and off-site.", tool: "restic → Backblaze B2", go: () => this.go("backups") },
+        { name: "Updates", what: "Security patches install themselves; app updates need approval.", tool: "unattended-upgrades", go: () => this.go("security") }
+      ],
+      stackSummary: [s.web, s.langs.join(" + "), s.db === "None" ? "no database" : s.db, "Git"].join(" · "),
+      stackLines: lines,
+      applyStack: () => this.flash("Project created with " + s.web + " · " + s.langs.join(" + ") + (s.db === "None" ? "" : " · " + s.db) + " · staging only")
+    };
+  }
+
+  renderVals() {
+    const s = this.state, app = APPS.find(a => a.id === s.appId);
+    const t = TITLES[s.screen];
+    const m = s.modal;
+    const ready = m && (!m.typed || s.typed === m.word);
+    return {
+      title: s.screen === "app" ? app.name : t[0],
+      subtitle: s.screen === "app" ? app.repo + " · isolated container + network" : t[1],
+      isOverview: s.screen === "overview", isApps: s.screen === "apps", isApp: s.screen === "app", isDomains: s.screen === "domains",
+      isDatabases: s.screen === "databases", isBackups: s.screen === "backups", isSecurity: s.screen === "security", isTeam: s.screen === "team",
+      isApi: s.screen === "api", ...this.apiVals(s),
+      isAi: s.screen === "ai", ...this.aiVals(),
+      isHome: s.screen === "home", ...this.homeVals(),
+      isStack: s.screen === "stack", isVps: s.screen === "vps", isVpn: s.screen === "vpn", isForex: s.screen === "forex",
+      ...this.stackVals(s), ...this.serviceVals(s),
+      nav: [["overview", "Overview", ""], ["stack", "Software stack", ""], ["vps", "VPS service", "6"], ["vpn", "VPN service", "4"], ["forex", "Forex · MetaAPI", ""], ["ai", "AI services", "7"], ["home", "Home server", "3"], ["api", "API services", "16"], ["apps", "Applications", "7"], ["domains", "Domains", "9"], ["databases", "Databases", "5"], ["backups", "Backups", ""], ["security", "Security", "1"], ["team", "Users", "4"]].map(([k, l, b]) => {
+        const on = s.screen === k || (k === "apps" && s.screen === "app");
+        return { label: l, badge: b, go: () => this.go(k), bg: on ? "rgba(233,185,73,.1)" : "transparent", fg: on ? "#ECEDEF" : "rgba(236,237,239,.6)", dot: on ? G : "rgba(255,255,255,.18)", badgeFg: k === "security" ? WARN : DIM };
+      }),
+      stats: [
+        { label: "CPU", value: "46", unit: "% of 8 cores", pct: "46%", color: G, note: "Load avg 3.1 · 3.4 · 2.9" },
+        { label: "Memory", value: "18.4", unit: "/ 32 GB", pct: "58%", color: G, note: "Swap 0 MB used" },
+        { label: "Disk", value: "612", unit: "/ 1000 GB", pct: "61%", color: WARN, note: "+4.2 GB/day · ~92 days to 90%" },
+        { label: "Network", value: "84", unit: "Mbps out", pct: "17%", color: OK, note: "2.1 TB this month of 20 TB" }
+      ],
+      cpuBars: Array.from({ length: 48 }, (_, i) => { const v = Math.round(28 + 22 * Math.sin(i / 5) + (i % 7) * 3 + (i > 27 && i < 31 ? 26 : 0)); return { h: v + "%", c: v > 70 ? WARN : "rgba(233,185,73,.55)" }; }),
+      alerts: [
+        { title: "Vidora AI worker at 95% of its RAM limit", body: "Video jobs queueing. Raise the limit to 6 GB or move the worker to a GPU node.", cta: "Open", c: WARN, go: () => this.setState({ screen: "app", appId: "vidora", tab: "settings" }) },
+        { title: "wealthora.royalman.app SSL renews in 9 days", body: "Auto-renew is on; last attempt failed DNS-01 check.", cta: "Diagnose", c: WARN, go: () => this.setState({ screen: "domains", diag: "wealthora.royalman.app" }) },
+        { title: "14 failed SSH attempts from 185.220.x.x", body: "Blocked by fail2ban. SSH is only reachable over WireGuard.", cta: "Review", c: DIM, go: () => this.go("security") }
+      ],
+      recentDeploys: [
+        { app: "Forex AI", sha: "c4e1a07", when: "12m ago", status: "LIVE", bg: badge.ok[0], fg: badge.ok[1] },
+        { app: "Inventra API", sha: "88b2f10", when: "2h ago", status: "LIVE", bg: badge.ok[0], fg: badge.ok[1] },
+        { app: "Vidora AI", sha: "3d9e004", when: "5h ago", status: "ROLLED BACK", bg: badge.warn[0], fg: badge.warn[1] },
+        { app: "Hello Royalman", sha: "01aa7f3", when: "yesterday", status: "STAGING", bg: badge.gold[0], fg: badge.gold[1] }
+      ],
+      appUsage: APPS.map(a => ({ name: a.name, ram: a.ram, pct: a.ramPct + "%", c: a.ramPct > 85 ? WARN : "rgba(233,185,73,.6)" })),
+      apps: APPS.map(a => ({ ...a, open: () => this.setState({ screen: "app", appId: a.id, step: -1, deployed: false }) })),
+      openNewApp: () => this.ask("newapp"),
+      app,
+      deploy: this.deploy, askRestart: () => this.ask("restart"), askStop: () => this.ask("stop"), askRollback: () => this.ask("rollback"),
+      pipeNote: s.step < 0 ? "Last deploy 3d9e004 failed health check → auto rolled back" : s.deployed ? "a91f3c2 live · 7d20e11 kept as rollback target" : "Deploying a91f3c2 from main…",
+      pipe: STEPS.map((l, i) => {
+        const st = s.step < 0 ? "idle" : i < s.step ? "done" : i === s.step ? "running" : "queued";
+        const sty = st === "done" ? ["rgba(61,220,151,.3)", "rgba(61,220,151,.06)", OK] : st === "running" ? ["rgba(233,185,73,.5)", "rgba(233,185,73,.08)", G] : ["rgba(255,255,255,.07)", "rgba(255,255,255,.02)", DIM];
+        return { no: String(i + 1).padStart(2, "0"), label: l, state: st, bd: sty[0], bg: sty[1], fg: sty[2] };
+      }),
+      appTabs: [["logs", "Logs"], ["history", "Deployments"], ["env", "Environment"], ["settings", "Settings"]].map(([k, l]) => ({ label: l, go: () => this.setState({ tab: k }), line: s.tab === k ? G : "transparent", fg: s.tab === k ? "#ECEDEF" : DIM })),
+      tabLogs: s.tab === "logs", tabHistory: s.tab === "history", tabEnv: s.tab === "env", tabSettings: s.tab === "settings",
+      logs: (s.step >= 0 ? STEPS.slice(0, Math.min(s.step + 1, STEPS.length)).map((l, i) => ({ t: "09:4" + i, text: "[deploy] " + l.toLowerCase() + (i < s.step || s.deployed ? " ✓" : " …"), c: i < s.step || s.deployed ? OK : G })) : []).concat([
+        { t: "09:31", text: "[worker] job 8812 render scene 3/4 — 41s", c: "rgba(236,237,239,.8)" },
+        { t: "09:31", text: "[worker] memory 3.71 GB / 4.00 GB limit", c: WARN },
+        { t: "09:30", text: "[web] GET /api/projects 200 38ms", c: "rgba(236,237,239,.8)" },
+        { t: "09:30", text: "[web] POST /api/generate 202 112ms queued=6", c: "rgba(236,237,239,.8)" },
+        { t: "09:29", text: "[caddy] tls renewed vidora.royalman.app", c: OK },
+        { t: "09:28", text: "[worker] job 8809 provider timeout → retry 1/3", c: WARN }
+      ]),
+      history: [
+        { sha: "3d9e004", msg: "Add storyboard regenerate endpoint", when: "5h ago", dur: "3m 12s", status: "FAILED", bg: badge.bad[0], fg: badge.bad[1], cta: "Logs" },
+        { sha: "7d20e11", msg: "Director plan editor", when: "1d ago", dur: "2m 58s", status: "LIVE", bg: badge.ok[0], fg: badge.ok[1], cta: "Current" },
+        { sha: "e01b9c4", msg: "Captions studio styles", when: "3d ago", dur: "3m 04s", status: "KEPT", bg: badge.dim[0], fg: badge.dim[1], cta: "Roll back" },
+        { sha: "b77a210", msg: "Credit hold before generation", when: "6d ago", dur: "2m 41s", status: "KEPT", bg: badge.dim[0], fg: badge.dim[1], cta: "Roll back" }
+      ],
+      env: [
+        { k: "DATABASE_URL", v: "postgres://vidora:••••@db-vidora:5432/vidora", scope: "runtime", c: DIM },
+        { k: "REDIS_URL", v: "redis://redis-vidora:6379", scope: "runtime", c: DIM },
+        { k: "S3_ENDPOINT", v: "http://minio:9000", scope: "runtime", c: DIM },
+        { k: "S3_SECRET_KEY", v: "•••••••••••• (set 12 Sep)", scope: "secret", c: G },
+        { k: "VIDEO_PROVIDER_KEY", v: "•••••••••••• (set 02 Sep)", scope: "secret", c: G },
+        { k: "NEXT_PUBLIC_APP_URL", v: "https://vidora.royalman.app", scope: "build", c: DIM }
+      ],
+      settings: [
+        { group: "Build & run", rows: [{ k: "Build", v: "npm ci && npm run build" }, { k: "Start", v: "npm start" }, { k: "Worker", v: "node worker.js" }] },
+        { group: "Resource limits", rows: [{ k: "web", v: "1 CPU · 1 GB" }, { k: "worker", v: "4 CPU · 4 GB" }, { k: "Restarts (7d)", v: "3" }] },
+        { group: "Health check", rows: [{ k: "Path", v: "/api/health" }, { k: "Interval", v: "10s · 3 fails" }, { k: "On fail", v: "auto rollback" }] },
+        { group: "Storage", rows: [{ k: "Uploads", v: "minio://vidora-media" }, { k: "Used", v: "214 GB / 300 GB" }, { k: "Retention", v: "renders 90d" }] }
+      ],
+      domains: [
+        ["royalmandigitalconcepts.com", "Company site", "OK", "Valid · 71d"], ["royalinventra.com.ng", "Royal Inventra", "OK", "Valid · 64d"],
+        ["api.royalinventra.com.ng", "Inventra API", "OK", "Valid · 64d"], ["forex-ai.royalman.app", "Forex AI", "OK", "Valid · 52d"],
+        ["wealthora.royalman.app", "Wealthora", "TXT missing", "Renews 9d"], ["fraudshield.royalman.app", "FraudShield AI", "OK", "Valid · 80d"],
+        ["vidora.royalman.app", "Vidora AI", "OK", "Valid · 89d"], ["cloud.royalman.app", "This dashboard (VPN only)", "Private", "Internal CA"],
+        ["test.royalman.app", "Hello Royalman", "Propagating", "Pending"]
+      ].map(([host, target, dns, ssl]) => ({
+        host, target, dns, ssl,
+        dnsC: dns === "OK" ? OK : dns === "Private" ? G : WARN, sslC: ssl.startsWith("Valid") ? "rgba(236,237,239,.65)" : WARN,
+        check: () => this.setState({ diag: host })
+      })),
+      hasDiag: !!s.diag,
+      diag: s.diag ? {
+        host: s.diag,
+        summary: s.diag.startsWith("wealthora") ? "A record is correct, but the _acme-challenge TXT record for DNS-01 is missing, so renewal fails. Add it at your registrar — this dashboard won't change DNS for you." : "Records resolve to prod-01 from 4 of 4 public resolvers.",
+        records: [
+          { type: "A", name: s.diag, value: "203.0.113.24", ok: "✓ matches", c: OK },
+          { type: "AAAA", name: s.diag, value: "2001:db8::24", ok: "✓ matches", c: OK },
+          s.diag.startsWith("wealthora") ? { type: "TXT", name: "_acme-challenge." + s.diag, value: "(not found)", ok: "✕ missing", c: BAD } : { type: "CAA", name: s.diag, value: "0 issue \"letsencrypt.org\"", ok: "✓ present", c: OK }
+        ]
+      } : null,
+      dbs: [
+        { name: "inventra", engine: "PostgreSQL 16", app: "Royal Inventra + API", size: "3.2 GB", conns: "18/100", backup: "02:00", note: "Shared by web + API with separate roles (inventra_web, inventra_api).", where: "PRIVATE", w: "ok" },
+        { name: "forex", engine: "PostgreSQL 16 + Timescale", app: "Forex AI", size: "11.8 GB", conns: "34/100", backup: "02:15", note: "Signals hypertable · 30d raw ticks retention.", where: "PRIVATE", w: "ok" },
+        { name: "wealthora", engine: "Supabase (managed)", app: "Wealthora", size: "—", conns: "—", backup: "nightly dump", note: "Kept on Supabase by choice. Nightly pg_dump copied here for safety.", where: "EXTERNAL", w: "gold" },
+        { name: "fraudshield", engine: "PostgreSQL 16", app: "FraudShield AI", size: "2.4 GB", conns: "9/100", backup: "02:30", note: "Encrypted columns for PII via pgcrypto.", where: "PRIVATE", w: "ok" },
+        { name: "vidora", engine: "PostgreSQL 16 + Redis 7", app: "Vidora AI", size: "1.6 GB", conns: "41/100", backup: "02:45", note: "Redis holds the job queue (BullMQ) with AOF persistence.", where: "PRIVATE", w: "ok" }
+      ].map(d => ({ ...d, bg: badge[d.w][0], fg: badge[d.w][1], restore: () => this.ask("restore") })),
+      policies: [
+        { label: "Schedule", value: "Daily · Weekly · Monthly", note: "02:00 WAT databases, 03:00 files & config" },
+        { label: "Retention", value: "7 · 4 · 12", note: "daily / weekly / monthly snapshots kept" },
+        { label: "Off-site copy", value: "Backblaze B2", note: "Encrypted with restic before upload. Second region." },
+        { label: "Last restore test", value: "14 Oct · passed", note: "Monthly automated restore into a scratch container" }
+      ],
+      runs: [
+        { what: "All databases", dest: "local + B2", size: "19.0 GB", status: "Verified", c: OK, when: "Today 02:51" },
+        { what: "Uploads (minio)", dest: "B2 only", size: "+3.8 GB", status: "Verified", c: OK, when: "Today 03:40" },
+        { what: "Server config", dest: "local + B2", size: "42 MB", status: "Verified", c: OK, when: "Today 03:02" },
+        { what: "Wealthora (Supabase dump)", dest: "B2", size: "880 MB", status: "Verified", c: OK, when: "Today 02:20" },
+        { what: "All databases", dest: "local + B2", size: "18.8 GB", status: "Verified", c: OK, when: "Yesterday 02:49" },
+        { what: "Uploads (minio)", dest: "B2 only", size: "+4.1 GB", status: "Retried · OK", c: WARN, when: "Yesterday 04:12" }
+      ],
+      checks: [
+        ["SSH keys only", "PasswordAuthentication no", true], ["Root login disabled", "PermitRootLogin no", true],
+        ["SSH via WireGuard only", "ufw allow from 10.8.0.0/24 to any port 22", true], ["Firewall default deny", "ufw default deny incoming", true],
+        ["fail2ban active", "sshd, caddy-auth jails", true], ["Unattended security updates", "unattended-upgrades enabled", true],
+        ["Admin MFA enforced", "TOTP · 4/4 users enrolled", true], ["Secrets encrypted", "sops + age · no secrets in git", true],
+        ["Containers non-root", "6 of 7 apps · vidora-worker runs as root", false], ["Docker socket not exposed", "no tcp://2375 · socket not mounted", true]
+      ].map(([title, detail, ok]) => ({ title, detail, mark: ok ? "✓" : "!", bg: ok ? badge.ok[0] : badge.warn[0], fg: ok ? OK : WARN })),
+      ports: [
+        { port: "80/tcp", what: "Caddy → redirect to HTTPS", state: "Public", c: G }, { port: "443/tcp", what: "Caddy reverse proxy", state: "Public", c: G },
+        { port: "51820/udp", what: "WireGuard admin VPN", state: "Public", c: G }, { port: "22/tcp", what: "SSH", state: "VPN only", c: OK },
+        { port: "5432 · 6379 · 9000", what: "Postgres · Redis · MinIO", state: "Private", c: OK }
+      ],
+      audit: [
+        { t: "09:12", who: "Praise", what: "rolled back Vidora AI to 7d20e11" }, { t: "08:40", who: "Praise", what: "rotated VIDEO_PROVIDER_KEY" },
+        { t: "Yday", who: "Tobi (Developer)", what: "deployed Forex AI c4e1a07" }, { t: "Yday", who: "system", what: "blocked 185.220.101.4 after 14 SSH failures" },
+        { t: "Mon", who: "Praise", what: "invited ada@royalman.ng as Read-only" }
+      ],
+      users: [
+        { ini: "PJ", name: "Praise Jude", email: "praise@royalman.ng", mfa: "MFA on", scope: "All applications", role: "Admin", r: "gold" },
+        { ini: "TO", name: "Tobi Okafor", email: "tobi@royalman.ng", mfa: "MFA on", scope: "Forex AI, Vidora AI", role: "Developer", r: "ok" },
+        { ini: "CE", name: "Chioma Eze", email: "chioma@royalman.ng", mfa: "MFA on", scope: "Royal Inventra", role: "Developer", r: "ok" },
+        { ini: "AB", name: "Ada Bello", email: "ada@royalman.ng", mfa: "MFA on", scope: "Monitoring", role: "Read-only", r: "dim" }
+      ].map(u => ({ ...u, bg: badge[u.r][0], fg: badge[u.r][1] })),
+      roles: [
+        { name: "Admin", can: "Everything, including users, DNS change requests, restores and stopping apps. MFA required." },
+        { name: "Developer", can: "Deploy, restart, roll back and edit env vars for assigned apps only. No restores, no user management." },
+        { name: "Read-only", can: "Dashboards, logs and alerts. Cannot see secret values or trigger any action." }
+      ],
+      modal: !!m,
+      m: m ? { ...m, btnBg: m.danger ? BAD : G, btnFg: m.danger ? "#fff" : "#17130A", op: ready ? 1 : 0.4 } : {},
+      typed: s.typed,
+      onType: (e) => this.setState({ typed: e.target.value }),
+      closeModal: () => this.setState({ modal: null }),
+      confirmModal: () => { if (!ready) return; const done = m.done; this.setState({ modal: null }); this.flash(done); },
+      toast: s.toast
+    };
+  }
+}
+
+</script>
+</body>
+</html>

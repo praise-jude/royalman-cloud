@@ -1,0 +1,83 @@
+"use client";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { api, ngn } from "@/lib/api";
+import { cart, useCart } from "@/lib/cart";
+import { TestModeBanner, useCatalog } from "@/lib/catalog";
+import { ContactForm } from "@/components/contact-form";
+
+export default function Cart() {
+  const items = useCart();
+  const { data: cat } = useCatalog();
+  const [me, setMe] = useState<any | null | undefined>(undefined);
+  const [ov, setOv] = useState<any>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const loadMe = () => api("GET", "/api/account/me").then((r) => { setMe(r.customer); return api("GET", "/api/account/overview").then(setOv); }).catch(() => setMe(null));
+  useEffect(() => { loadMe(); }, []);
+
+  // Display estimate only — the server recomputes all prices when the order is created.
+  const priced = useMemo(() => items.map((i) => {
+    const t = i.domain ? cat?.tlds.find((x) => i.domain!.endsWith("." + x.tld)) : null;
+    const p = i.planId ? cat?.plans.find((x) => x.id === i.planId) : null;
+    const years = i.years ?? 1;
+    const amount = i.kind === "domain_register" && t ? (t.promo ?? t.register) + t.renew * (years - 1) : i.kind === "domain_transfer" && t ? t.transfer : p ? (i.cycle === "annual" ? p.price_annual : p.price_monthly) : null;
+    return { ...i, t, amount };
+  }), [items, cat]);
+  const total = priced.reduce((s, i) => s + (i.amount ?? 0), 0);
+  const needsContact = items.some((i) => i.kind !== "hosting") && ov && !ov.hasContact;
+
+  const checkout = async () => {
+    if (cat?.preLaunch) { setErr("Ordering opens soon — we are not taking payments yet."); return; }
+    setBusy(true); setErr(null);
+    try {
+      // Same key for retries of the same cart, so a double click or refresh can't create two orders.
+      const sig = JSON.stringify(items.map(({ label, ...rest }) => rest));
+      let key = sessionStorage.getItem("rc_checkout_key");
+      if (!key || sessionStorage.getItem("rc_checkout_sig") !== sig) { key = crypto.randomUUID(); sessionStorage.setItem("rc_checkout_key", key); sessionStorage.setItem("rc_checkout_sig", sig); }
+      const order = await api("POST", "/api/account/orders", { idempotencyKey: key, items: items.map(({ label, ...rest }) => rest) });
+      cart.clear(); sessionStorage.removeItem("rc_checkout_key");
+      const pay = await api("POST", `/api/account/invoices/${order.invoice.id}/pay`, {});
+      window.location.href = pay.authorizationUrl;
+    } catch (x: any) {
+      setErr(x.body?.code === "contact_required" ? "Please add your registrant details below first." : x.message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <TestModeBanner cat={cat} />
+      <div className="wrap section stack" style={{ gap: 20, maxWidth: 900 }}>
+        <h1 style={{ fontSize: 34 }}>Your cart</h1>
+        {items.length === 0 ? <div className="card stack"><p className="soft">Your cart is empty.</p><div><Link href="/domains" className="btn primary">Search domains</Link></div></div> : <>
+          <div className="card flush">
+            {priced.map((i, idx) => (
+              <div key={idx} className="result">
+                <span className="name">{i.label}<span className="muted xs" style={{ display: "block", fontWeight: 400 }}>{i.kind === "domain_register" ? "Domain registration" : i.kind === "domain_transfer" ? "Domain transfer (+1 year)" : i.kind === "hosting" ? `Hosting · ${i.cycle}` : "Renewal"}</span></span>
+                {i.kind === "domain_register" && i.t && (
+                  <select className="input" style={{ width: 120, height: 36 }} value={i.years ?? 1} onChange={(e) => cart.update(idx, { years: Number(e.target.value) })} aria-label={`Years for ${i.domain}`}>
+                    {Array.from({ length: i.t.years[1] - i.t.years[0] + 1 }, (_, k) => k + i.t!.years[0]).map((y) => <option key={y} value={y}>{y} year{y > 1 ? "s" : ""}</option>)}
+                  </select>
+                )}
+                <span style={{ minWidth: 120, textAlign: "right" }}>
+                  <span className="price">{ngn(i.amount)}</span>
+                  {i.t && i.kind === "domain_register" && <span className="muted xs" style={{ display: "block" }}>then {ngn(i.t.renew)}/yr</span>}
+                </span>
+                <button className="btn sm ghost danger" onClick={() => cart.remove(idx)} aria-label={`Remove ${i.label}`}>Remove</button>
+              </div>
+            ))}
+            <div className="result" style={{ background: "var(--surface-2)" }}><span className="name">Estimated total</span><span className="price" style={{ fontSize: 20 }}>{ngn(total)}</span></div>
+          </div>
+          <p className="muted xs">Final price and any tax are calculated on our server when you check out. Domains are checked for availability again before payment.</p>
+
+          {me === null && <div className="card row between"><span>Sign in or create an account to check out.</span><span className="row"><Link href="/login?next=/cart" className="btn">Sign in</Link><Link href="/register?next=/cart" className="btn primary">Create account</Link></span></div>}
+          {me && needsContact && <div className="card stack"><h3>Registrant details</h3><ContactForm defaults={{ name: me.name, email: me.email, phone: me.phone }} onSaved={loadMe} /></div>}
+          {me && !me.emailVerified && <div className="banner warn">Confirm your email address (check your inbox) before checking out.</div>}
+          {err && <div className="err" role="alert">{err}</div>}
+          {me && <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn primary" style={{ height: 48, padding: "0 28px" }} disabled={busy || needsContact || !me.emailVerified} onClick={checkout}>{busy ? "Creating order…" : "Place order & pay with Paystack"}</button></div>}
+        </>}
+      </div>
+    </>
+  );
+}

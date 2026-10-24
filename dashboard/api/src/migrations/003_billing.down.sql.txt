@@ -1,0 +1,14 @@
+-- Manual rollback for 003_billing.sql (not run automatically; .txt so the migrator skips it).
+-- Only safe before real customer data exists. Back up first: pg_dump -Fc dashboard > before-003-rollback.dump
+DROP TABLE IF EXISTS ticket_messages, support_tickets, notifications, subscriptions, refunds, provider_transactions,
+  provisioning_jobs, payment_webhook_events, order_items, dns_records, dns_zones, hosting_services, hosting_plans,
+  domains, domain_contacts, domain_prices, domain_extensions, domain_providers, customer_tokens, customer_sessions CASCADE;
+ALTER TABLE invoices DROP COLUMN IF EXISTS order_id, DROP COLUMN IF EXISTS number, DROP COLUMN IF EXISTS currency,
+  DROP COLUMN IF EXISTS tax_kobo, DROP COLUMN IF EXISTS due_at;
+DROP TABLE IF EXISTS orders CASCADE;
+ALTER TABLE payments DROP COLUMN IF EXISTS status, DROP COLUMN IF EXISTS provider_txn_id, DROP COLUMN IF EXISTS verified_at;
+ALTER TABLE customers DROP COLUMN IF EXISTS password_hash, DROP COLUMN IF EXISTS email_verified_at, DROP COLUMN IF EXISTS phone,
+  DROP COLUMN IF EXISTS company, DROP COLUMN IF EXISTS country, DROP COLUMN IF EXISTS address, DROP COLUMN IF EXISTS totp_secret_enc,
+  DROP COLUMN IF EXISTS totp_enabled, DROP COLUMN IF EXISTS status, DROP COLUMN IF EXISTS last_login_at;
+DROP SEQUENCE IF EXISTS order_number_seq, invoice_number_seq, ticket_number_seq;
+DELETE FROM schema_migrations WHERE name = '003_billing.sql';

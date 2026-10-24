@@ -1,0 +1,49 @@
+"use client";
+import Link from "next/link";
+import { ngn } from "@/lib/api";
+import { TestModeBanner, useCatalog } from "@/lib/catalog";
+import { SearchBox } from "@/components/search";
+
+export default function Home() {
+  const { data: cat } = useCatalog();
+  return (
+    <>
+      <TestModeBanner cat={cat} />
+      <section className="hero wrap">
+        <span className="tag gold">Royalman Digital Concepts</span>
+        <h1 style={{ marginTop: 16 }}>Your Domains. Your Hosting.<br />Your Cloud.</h1>
+        <p className="lead">Register .com, .net and .org names, point them anywhere, and renew on time — with clear prices in naira and the renewal price shown up front.</p>
+        <SearchBox autoFocus />
+        <div className="tldstrip">
+          {cat?.tlds.slice(0, 6).map((t) => <span key={t.tld}><b>.{t.tld}</b> {ngn(t.promo ?? t.register)}{t.promo ? "*" : ""}</span>)}
+        </div>
+        {cat?.tlds.some((t) => t.promo) && <p className="muted xs" style={{ marginTop: 10 }}>* First-year promotional price. Renewal prices are listed on the <Link href="/domains/pricing">pricing page</Link>.</p>}
+      </section>
+
+      <section className="section wrap">
+        <div className="grid g3">
+          {[
+            ["Domains", "Search live availability, register in minutes, manage nameservers and transfer locks yourself.", "/domains/pricing", "See domain prices"],
+            ["Web hosting", "Fast, isolated hosting for websites and apps, with free SSL and backups.", "/hosting", "View plans"],
+            ["SSL included", "Every site we host gets a free, auto-renewing Let's Encrypt certificate.", "/ssl", "How SSL works"],
+          ].map(([t, d, h, cta]) => (
+            <div key={t} className="card stack">
+              <h3>{t}</h3><p className="soft">{d}</p><Link href={h} className="small" style={{ fontWeight: 650 }}>{cta} →</Link>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="section wrap">
+        <div className="card" style={{ display: "grid", gap: 20, gridTemplateColumns: "repeat(auto-fit,minmax(240px,1fr))" }}>
+          {[
+            ["Honest pricing", "Registration and renewal prices are always shown side by side. No hidden renewal jumps."],
+            ["You own your domain", "Registered in your name with your contact details. Transfer away any time with your code."],
+            ["Pay in naira", "Card, bank transfer and USSD through Paystack. Receipts and PDF invoices in your account."],
+            ["Real status", "Your account shows exactly what the registrar confirms — never a fake “active”."],
+          ].map(([t, d]) => <div key={t}><h3 style={{ fontSize: 15 }}>{t}</h3><p className="muted small" style={{ marginTop: 6 }}>{d}</p></div>)}
+        </div>
+      </section>
+    </>
+  );
+}

@@ -1,0 +1,386 @@
+// Public portal API: catalogue + domain search (public), customer accounts, orders, invoices, payments,
+// domains, hosting services, support tickets. Every /api/account/* query is scoped to req.customer.id.
+import { z } from "zod";
+import { burnPasswordCheck, hashPassword, newTotpSecret, otpauthUrl, randomToken, sha256, verifyPassword, verifyTotp } from "../lib/crypto.js";
+import { parseDomain, promoActive } from "../lib/billing.js";
+import { invoicePdf } from "../lib/pdf.js";
+
+const email = z.string().email().max(200).transform((s) => s.toLowerCase());
+const password = z.string().min(10, "at least 10 characters").max(200);
+const LOCK_AFTER = 8;
+
+function publicCustomer(c) {
+  return { id: c.id, email: c.email, name: c.name, phone: c.phone, company: c.company, country: c.country, emailVerified: !!c.email_verified_at, totpEnabled: c.totp_enabled, status: c.status };
+}
+
+export default async function portalRoutes(app, { ctx }) {
+  const { db, cfg, billing, limiter, sealer } = ctx;
+  const failures = new Map();
+
+  const setCookie = (reply, token) => reply.setCookie(cfg.portalCookieName, token, { httpOnly: true, secure: cfg.cookieSecure, sameSite: "lax", path: "/", maxAge: 14 * 86400 });
+  const limit = async (req, reply, key, perMin) => {
+    const r = await limiter.take(`${key}:${req.ip}`, cfg.env === "test" ? perMin * 100 : perMin);
+    if (!r.ok) { reply.code(429).header("retry-after", String(r.retryAfterSec)).send({ error: "too many requests, slow down" }); return false; }
+    return true;
+  };
+  async function startSession(reply, c, ip, mfaPending = false) {
+    const token = randomToken();
+    await db.query("INSERT INTO customer_sessions (token_hash, customer_id, ip, expires_at) VALUES ($1,$2,$3, now() + interval '14 days')", [sha256((mfaPending ? "mfa:" : "") + token), c.id, ip]);
+    setCookie(reply, (mfaPending ? "mfa:" : "") + token);
+  }
+  async function issueToken(customerId, kind, hours) {
+    const t = randomToken();
+    await db.query("INSERT INTO customer_tokens (customer_id, kind, token_hash, expires_at) VALUES ($1,$2,$3, now() + make_interval(hours => $4))", [customerId, kind, sha256(t), hours]);
+    return t;
+  }
+
+  // ---------------- public ----------------
+  app.get("/api/public/catalog", { config: { public: true } }, async () => {
+    const { rows: tlds } = await db.query(
+      `SELECT e.tld, e.min_years, e.max_years, e.transfer_supported, e.requirements, p.retail_register, p.retail_renew, p.retail_transfer, p.promo_register, p.promo_ends_at, p.tax_pct
+       FROM domain_extensions e JOIN domain_prices p ON p.tld = e.tld WHERE e.enabled ORDER BY e.sort, e.tld`);
+    const { rows: plans } = await db.query("SELECT id, name, description, sites, storage_gb, ram_mb, cpu, bandwidth_gb, backups, features, price_monthly, price_annual FROM hosting_plans WHERE active ORDER BY sort");
+    return {
+      tlds: tlds.map((t) => ({ tld: t.tld, register: Number(t.retail_register), renew: Number(t.retail_renew), transfer: Number(t.retail_transfer), promo: promoActive(t) ? Number(t.promo_register) : null, promoEndsAt: promoActive(t) ? t.promo_ends_at : null, taxPct: Number(t.tax_pct), years: [t.min_years, t.max_years], transfer_supported: t.transfer_supported, requirements: t.requirements })),
+      plans: plans.map((p) => ({ ...p, price_monthly: Number(p.price_monthly), price_annual: Number(p.price_annual) })),
+      currency: "NGN",
+      testMode: ctx.payments ? ctx.payments.testMode : null,
+      // Ordering is open only with live payments AND a live registrar; until then the site says "launching soon".
+      preLaunch: !ctx.payments || ctx.payments.testMode || cfg.registrar.mode !== "live",
+      // Hosting is sold only after provisioning is verified on a real server (settings.hosting_sales_open).
+      hostingOpen: (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value === true,
+    };
+  });
+
+  // Availability always comes from the registrar; nothing is shown as available without a provider check.
+  app.get("/api/public/domains/search", { config: { public: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "search", 30))) return;
+    const q = String(req.query.q || "").trim().toLowerCase();
+    const { rows: tlds } = await db.query("SELECT e.tld, p.* FROM domain_extensions e JOIN domain_prices p ON p.tld = e.tld WHERE e.enabled ORDER BY e.sort");
+    if (!tlds.length) return reply.code(503).send({ error: "domain sales are not open yet" });
+    const parsed = parseDomain(q);
+    const label = parsed ? parsed.label : q.replace(/[^a-z0-9-]/g, "").replace(/^-+|-+$/g, "");
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) return reply.code(400).send({ error: "use letters, numbers and hyphens (not at the start or end)" });
+    const wanted = parsed && tlds.some((t) => t.tld === parsed.tld) ? [parsed.tld, ...tlds.map((t) => t.tld).filter((t) => t !== parsed.tld)] : tlds.map((t) => t.tld);
+    if (parsed && !tlds.some((t) => t.tld === parsed.tld)) reply.header("x-note", `.${parsed.tld} is not offered`);
+    if (!ctx.registrar) return reply.code(503).send({ error: "domain search is temporarily unavailable" });
+    let results;
+    try { results = await ctx.registrar.check(label, wanted.slice(0, 8)); }
+    catch { return reply.code(503).send({ error: "the registrar didn't answer — please try again in a minute" }); }
+    const price = Object.fromEntries(tlds.map((t) => [t.tld, t]));
+    return {
+      query: q, unsupported: parsed && !price[parsed.tld] ? parsed.tld : null,
+      results: results.map((r) => {
+        const p = price[r.domain.slice(label.length + 1)];
+        return { domain: r.domain, available: r.available, status: r.available ? "available" : r.status === "unknown" ? "unknown" : "taken",
+          register: promoActive(p) ? Number(p.promo_register) : Number(p.retail_register), regularRegister: Number(p.retail_register), renew: Number(p.retail_renew), promo: promoActive(p) };
+      }),
+      checkedAt: new Date().toISOString(),
+    };
+  });
+
+  app.get("/api/public/status", { config: { public: true } }, async () => {
+    const dbOk = await db.query("SELECT 1").then(() => true, () => false);
+    const { rows: [jobs] } = await db.query("SELECT count(*) FILTER (WHERE status = 'uncertain')::int AS uncertain, count(*) FILTER (WHERE status = 'queued' AND next_run_at < now() - interval '15 minutes')::int AS stuck FROM provisioning_jobs");
+    const notice = (await db.query("SELECT value FROM settings WHERE key = 'status_notice'")).rows[0]?.value ?? null;
+    return {
+      updatedAt: new Date().toISOString(), notice,
+      components: [
+        { name: "Website & customer panel", status: dbOk ? "operational" : "outage" },
+        { name: "Domain registration", status: !ctx.registrar ? "unavailable" : jobs.uncertain || jobs.stuck ? "degraded" : "operational" },
+        { name: "Payments (Paystack)", status: ctx.payments ? "operational" : "unavailable" },
+        { name: "Hosting", status: "operational" },
+      ],
+    };
+  });
+
+  app.post("/api/public/contact", { config: { public: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "contact", 3))) return;
+    const b = z.object({ name: z.string().min(2).max(100), email, topic: z.enum(["sales", "support", "billing", "abuse", "other"]), message: z.string().min(10).max(5000) }).parse(req.body);
+    await db.query("INSERT INTO notifications (kind, subject, body, channel) VALUES ('contact', $1, $2, 'staff')", [`[${b.topic}] ${b.name} <${b.email}>`, b.message]);
+    return { ok: true };
+  });
+
+  // ---------------- account: auth ----------------
+  app.post("/api/account/register", { config: { public: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "register", 5))) return;
+    const b = z.object({ email, password, name: z.string().min(2).max(100), phone: z.string().max(30).optional(), acceptTerms: z.literal(true, { message: "you must accept the terms" }) }).parse(req.body);
+    const { rows: [ex] } = await db.query("SELECT * FROM customers WHERE email = $1", [b.email]);
+    if (ex?.password_hash) return reply.code(409).send({ error: "an account with this email exists — sign in or reset your password" });
+    const hash = await hashPassword(b.password);
+    const { rows: [c] } = ex
+      ? await db.query("UPDATE customers SET password_hash = $2, name = $3, phone = COALESCE($4, phone) WHERE id = $1 RETURNING *", [ex.id, hash, b.name, b.phone ?? null])
+      : await db.query("INSERT INTO customers (email, name, password_hash, phone) VALUES ($1,$2,$3,$4) RETURNING *", [b.email, b.name, hash, b.phone ?? null]);
+    // Without an email provider (local development only) the address is treated as verified so testing works.
+    if (!ctx.mailer.configured && cfg.env !== "production") await db.query("UPDATE customers SET email_verified_at = now() WHERE id = $1", [c.id]);
+    else {
+      const t = await issueToken(c.id, "verify_email", 48);
+      await billing.notify(c.id, "verify_email", "Confirm your email for Royalman Cloud", `Welcome, ${c.name}! Confirm your email: ${cfg.portalUrl}/verify-email?token=${t}`, `verify:${c.id}:${Date.now()}`);
+    }
+    await billing.notify(c.id, "welcome", "Welcome to Royalman Cloud", "Your account is ready. You can search and register domains, buy hosting and manage everything from your account.", `welcome:${c.id}`);
+    await startSession(reply, c, req.ip);
+    return reply.code(201).send({ customer: publicCustomer({ ...c, email_verified_at: !ctx.mailer.configured && cfg.env !== "production" ? new Date() : null }) });
+  });
+
+  app.post("/api/account/verify-email", { config: { public: true } }, async (req, reply) => {
+    const { token } = z.object({ token: z.string().min(20).max(100) }).parse(req.body);
+    const { rows: [t] } = await db.query("UPDATE customer_tokens SET used_at = now() WHERE token_hash = $1 AND kind = 'verify_email' AND used_at IS NULL AND expires_at > now() RETURNING customer_id", [sha256(token)]);
+    if (!t) return reply.code(400).send({ error: "link expired or already used" });
+    await db.query("UPDATE customers SET email_verified_at = now() WHERE id = $1", [t.customer_id]);
+    return { ok: true };
+  });
+
+  app.post("/api/account/login", { config: { public: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "login", 10))) return;
+    const b = z.object({ email, password: z.string().min(1).max(200) }).parse(req.body);
+    const key = `${req.ip}|${b.email}`;
+    const f = failures.get(key);
+    if (f && f.n >= LOCK_AFTER && Date.now() - f.first < 15 * 60000) return reply.code(429).send({ error: "too many attempts — try again in 15 minutes or reset your password" });
+    const { rows: [c] } = await db.query("SELECT * FROM customers WHERE email = $1", [b.email]);
+    const ok = c?.password_hash && c.status !== "closed" ? await verifyPassword(c.password_hash, b.password) : (await burnPasswordCheck(b.password), false);
+    if (!ok) { const cur = f && Date.now() - f.first < 15 * 60000 ? f : { n: 0, first: Date.now() }; cur.n++; failures.set(key, cur); return reply.code(401).send({ error: "wrong email or password" }); }
+    failures.delete(key);
+    await db.query("UPDATE customers SET last_login_at = now() WHERE id = $1", [c.id]);
+    await startSession(reply, c, req.ip, c.totp_enabled);
+    return { customer: publicCustomer(c), mfa: c.totp_enabled ? "required" : "ok" };
+  });
+
+  app.post("/api/account/login/totp", { config: { public: true } }, async (req, reply) => {
+    const raw = req.cookies[cfg.portalCookieName] || "";
+    const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    if (!raw.startsWith("mfa:")) return reply.code(400).send({ error: "no pending sign-in" });
+    const { rows: [s] } = await db.query("SELECT s.id, c.* FROM customer_sessions s JOIN customers c ON c.id = s.customer_id WHERE s.token_hash = $1 AND s.expires_at > now()", [sha256(raw)]);
+    if (!s || verifyTotp(await sealer.open(s.totp_secret_enc), code) === null) return reply.code(401).send({ error: "invalid code" });
+    await db.query("DELETE FROM customer_sessions WHERE token_hash = $1", [sha256(raw)]);
+    await startSession(reply, s, req.ip);
+    return { ok: true };
+  });
+
+  app.post("/api/account/password/forgot", { config: { public: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "forgot", 3))) return;
+    const { email: e } = z.object({ email }).parse(req.body);
+    const { rows: [c] } = await db.query("SELECT id FROM customers WHERE email = $1 AND password_hash IS NOT NULL", [e]);
+    if (c) {
+      const t = await issueToken(c.id, "reset_password", 1);
+      await billing.notify(c.id, "reset_password", "Reset your Royalman Cloud password", `Reset link (valid 1 hour): ${cfg.portalUrl}/reset-password?token=${t}\nIf you didn't ask for this, ignore this email.`, null);
+    }
+    return { ok: true, note: "If that email has an account, a reset link is on its way." }; // same answer either way
+  });
+
+  app.post("/api/account/password/reset", { config: { public: true } }, async (req, reply) => {
+    const b = z.object({ token: z.string().min(20).max(100), password }).parse(req.body);
+    const { rows: [t] } = await db.query("UPDATE customer_tokens SET used_at = now() WHERE token_hash = $1 AND kind = 'reset_password' AND used_at IS NULL AND expires_at > now() RETURNING customer_id", [sha256(b.token)]);
+    if (!t) return reply.code(400).send({ error: "link expired or already used" });
+    await db.query("UPDATE customers SET password_hash = $2 WHERE id = $1", [t.customer_id, await hashPassword(b.password)]);
+    await db.query("DELETE FROM customer_sessions WHERE customer_id = $1", [t.customer_id]);
+    return { ok: true };
+  });
+
+  app.post("/api/account/logout", { config: { customer: true } }, async (req, reply) => {
+    await db.query("DELETE FROM customer_sessions WHERE id = $1", [req.sessionId]);
+    reply.clearCookie(cfg.portalCookieName, { path: "/" });
+    return { ok: true };
+  });
+
+  app.get("/api/account/me", { config: { customer: true } }, async (req) => ({ customer: publicCustomer(req.customer) }));
+
+  app.patch("/api/account/profile", { config: { customer: true } }, async (req) => {
+    const b = z.object({ name: z.string().min(2).max(100).optional(), phone: z.string().max(30).optional(), company: z.string().max(120).optional(),
+      address: z.object({ line1: z.string().max(200), city: z.string().max(80), state: z.string().max(80), zip: z.string().max(20).optional() }).optional() }).parse(req.body);
+    const { rows: [c] } = await db.query("UPDATE customers SET name = COALESCE($2,name), phone = COALESCE($3,phone), company = COALESCE($4,company), address = COALESCE($5,address) WHERE id = $1 RETURNING *",
+      [req.customer.id, b.name ?? null, b.phone ?? null, b.company ?? null, b.address ? JSON.stringify(b.address) : null]);
+    return { customer: publicCustomer(c) };
+  });
+
+  app.post("/api/account/password", { config: { customer: true } }, async (req, reply) => {
+    const b = z.object({ current: z.string(), next: password }).parse(req.body);
+    if (!(await verifyPassword(req.customer.password_hash, b.current))) return reply.code(401).send({ error: "current password is wrong" });
+    await db.query("UPDATE customers SET password_hash = $2 WHERE id = $1", [req.customer.id, await hashPassword(b.next)]);
+    await db.query("DELETE FROM customer_sessions WHERE customer_id = $1 AND id <> $2", [req.customer.id, req.sessionId]);
+    return { ok: true };
+  });
+
+  app.post("/api/account/totp/setup", { config: { customer: true } }, async (req, reply) => {
+    if (req.customer.totp_enabled) return reply.code(409).send({ error: "already on" });
+    const secret = newTotpSecret();
+    await db.query("UPDATE customers SET totp_secret_enc = $2 WHERE id = $1", [req.customer.id, await sealer.seal(secret)]);
+    return { secret, otpauthUrl: otpauthUrl(secret, req.customer.email, "Royalman Cloud (customer)") };
+  });
+  app.post("/api/account/totp/enable", { config: { customer: true } }, async (req, reply) => {
+    const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    if (!req.customer.totp_secret_enc || verifyTotp(await sealer.open(req.customer.totp_secret_enc), code) === null) return reply.code(401).send({ error: "invalid code" });
+    await db.query("UPDATE customers SET totp_enabled = true WHERE id = $1", [req.customer.id]);
+    return { ok: true };
+  });
+  app.post("/api/account/totp/disable", { config: { customer: true } }, async (req, reply) => {
+    const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    if (!req.customer.totp_enabled || verifyTotp(await sealer.open(req.customer.totp_secret_enc), code) === null) return reply.code(401).send({ error: "invalid code" });
+    await db.query("UPDATE customers SET totp_enabled = false, totp_secret_enc = NULL WHERE id = $1", [req.customer.id]);
+    return { ok: true };
+  });
+
+  // ---------------- account: data (always scoped to req.customer.id) ----------------
+  app.get("/api/account/overview", { config: { customer: true } }, async (req) => {
+    const id = req.customer.id;
+    const { rows: [k] } = await db.query(`SELECT
+      (SELECT count(*) FROM customer_domains WHERE customer_id = $1 AND status IN ('active','renewal_due'))::int AS domains,
+      (SELECT count(*) FROM hosting_services WHERE customer_id = $1 AND status NOT IN ('terminated'))::int AS hosting,
+      (SELECT count(*) FROM invoices WHERE customer_id = $1 AND status = 'pending' AND order_id IS NOT NULL)::int AS unpaid,
+      (SELECT count(*) FROM support_tickets WHERE customer_id = $1 AND status <> 'closed')::int AS tickets`, [id]);
+    const { rows: renewals } = await db.query("SELECT name, expires_at, status FROM customer_domains WHERE customer_id = $1 AND expires_at < now() + interval '60 days' AND status IN ('active','renewal_due','expired') ORDER BY expires_at LIMIT 5", [id]);
+    const { rows: recent } = await db.query("SELECT id, number, status, total, created_at FROM orders WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 5", [id]);
+    const { rows: [contact] } = await db.query("SELECT id FROM domain_contacts WHERE customer_id = $1 LIMIT 1", [id]);
+    return { ...k, renewals, recentOrders: recent, hasContact: !!contact, emailVerified: !!req.customer.email_verified_at };
+  });
+
+  app.get("/api/account/contacts", { config: { customer: true } }, async (req) =>
+    (await db.query("SELECT id, name, email, phone, company, address, is_default FROM domain_contacts WHERE customer_id = $1 ORDER BY is_default DESC, created_at", [req.customer.id])).rows);
+
+  // Registrant contact. Registries require accurate details (NiRA for .ng); they're shared with the registrar only.
+  app.post("/api/account/contacts", { config: { customer: true } }, async (req, reply) => {
+    const b = z.object({ name: z.string().min(2).max(100), email, phone: z.string().regex(/^\+?[\d\s()-]{7,20}$/, "phone number"), company: z.string().max(120).optional(),
+      address: z.object({ line1: z.string().min(3).max(200), city: z.string().min(2).max(80), state: z.string().min(2).max(80), zip: z.string().max(20).optional(), country: z.string().length(2).default("NG") }) }).parse(req.body);
+    const { rows: [n] } = await db.query("SELECT count(*)::int AS n FROM domain_contacts WHERE customer_id = $1", [req.customer.id]);
+    if (n.n >= 10) return reply.code(400).send({ error: "contact limit reached" });
+    const { rows: [c] } = await db.query("INSERT INTO domain_contacts (customer_id, name, email, phone, company, address, is_default) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
+      [req.customer.id, b.name, b.email, b.phone, b.company ?? null, JSON.stringify(b.address), n.n === 0]);
+    return reply.code(201).send({ id: c.id });
+  });
+
+  app.get("/api/account/domains", { config: { customer: true } }, async (req) =>
+    (await db.query("SELECT id, name, status, registered_at, expires_at, auto_renew, locked, nameservers FROM customer_domains WHERE customer_id = $1 ORDER BY name", [req.customer.id])).rows);
+
+  app.get("/api/account/domains/:name", { config: { customer: true } }, async (req, reply) => {
+    const { rows: [d] } = await db.query("SELECT d.id, d.name, d.tld, d.status, d.registered_at, d.expires_at, d.auto_renew, d.locked, d.nameservers, p.retail_renew FROM customer_domains d LEFT JOIN domain_prices p ON p.tld = d.tld WHERE d.name = $1 AND d.customer_id = $2", [req.params.name, req.customer.id]);
+    if (!d) return reply.code(404).send({ error: "not found" });
+    return { ...d, retail_renew: d.retail_renew ? Number(d.retail_renew) : null };
+  });
+
+  const registrarFor = (customerId) => {
+    if (!ctx.registrar?.forCustomer) throw Object.assign(new Error("domain management is temporarily unavailable"), { statusCode: 503 });
+    return ctx.registrar.forCustomer(customerId);
+  };
+  app.put("/api/account/domains/:name/nameservers", { config: { customer: true } }, async (req) => {
+    const { nameservers } = z.object({ nameservers: z.array(z.string().trim().toLowerCase()).min(2).max(4) }).parse(req.body);
+    return registrarFor(req.customer.id).setNameservers(req.params.name, nameservers);
+  });
+  app.post("/api/account/domains/:name/lock", { config: { customer: true } }, async (req) => {
+    const { locked } = z.object({ locked: z.boolean() }).parse(req.body);
+    return registrarFor(req.customer.id).lock(req.params.name, locked);
+  });
+  // Transfer-out code: emailed to the account owner, never shown to someone who only has the session.
+  app.post("/api/account/domains/:name/auth-code", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "authcode", 3))) return;
+    const r = await registrarFor(req.customer.id).authCode(req.params.name);
+    await billing.notify(req.customer.id, "auth_code", `Transfer code for ${req.params.name}`, `Your transfer (EPP) code for ${req.params.name} is: ${r.authCode}\nIf you didn't request this, lock the domain in your account and contact support.`, null);
+    return { ok: true, note: "The transfer code was sent to your account email." };
+  });
+
+  app.get("/api/account/services", { config: { customer: true } }, async (req) =>
+    (await db.query("SELECT s.id, s.status, s.domain_name, s.billing_cycle, s.created_at, p.name AS plan, p.storage_gb, p.sites FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id WHERE s.customer_id = $1 ORDER BY s.created_at DESC", [req.customer.id])).rows);
+
+  // ---------------- orders, invoices, payments ----------------
+  app.post("/api/account/orders", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "order", 10))) return;
+    const b = z.object({ idempotencyKey: z.string().regex(/^[\w-]{8,80}$/), items: z.array(z.object({ kind: z.enum(["domain_register", "domain_renew", "domain_transfer", "hosting"]), domain: z.string().max(253).optional(), years: z.number().int().optional(), planId: z.string().optional(), cycle: z.enum(["monthly", "annual"]).optional(), authCode: z.string().max(64).optional() })).min(1).max(20) }).parse(req.body);
+    if (!req.customer.email_verified_at) return reply.code(403).send({ error: "confirm your email address before ordering" });
+    if (b.items.some((i) => i.kind === "hosting") && (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value !== true) {
+      return reply.code(400).send({ error: "hosting isn't on sale yet — join the waitlist from the hosting page" });
+    }
+    if (b.items.some((i) => i.kind !== "hosting")) {
+      const { rows: [c] } = await db.query("SELECT 1 FROM domain_contacts WHERE customer_id = $1", [req.customer.id]);
+      if (!c) return reply.code(400).send({ error: "add a registrant contact before ordering domains", code: "contact_required" });
+    }
+    return reply.code(201).send(await billing.createOrder(req.customer, b.items, `${req.customer.id.slice(0, 8)}-${b.idempotencyKey}`));
+  });
+
+  app.get("/api/account/orders", { config: { customer: true } }, async (req) =>
+    (await db.query("SELECT o.id, o.number, o.status, o.total, o.created_at, o.paid_at, i.status AS invoice_status, i.id AS invoice_id FROM orders o LEFT JOIN invoices i ON i.order_id = o.id WHERE o.customer_id = $1 ORDER BY o.created_at DESC", [req.customer.id])).rows);
+
+  app.get("/api/account/orders/:id", { config: { customer: true } }, async (req) => billing.getOrder(req.customer.id, req.params.id));
+
+  app.get("/api/account/invoices", { config: { customer: true } }, async (req) =>
+    (await db.query("SELECT id, number, amount_kobo, tax_kobo, status, due_at, paid_at, created_at, order_id FROM invoices WHERE customer_id = $1 AND order_id IS NOT NULL ORDER BY created_at DESC", [req.customer.id])).rows);
+
+  const ownInvoice = async (customerId, id) => {
+    const { rows: [inv] } = await db.query("SELECT * FROM invoices WHERE id = $1 AND customer_id = $2", [id, customerId]).catch(() => ({ rows: [] }));
+    if (!inv) throw Object.assign(new Error("invoice not found"), { statusCode: 404 });
+    return inv;
+  };
+
+  app.get("/api/account/invoices/:id/pdf", { config: { customer: true } }, async (req, reply) => {
+    const inv = await ownInvoice(req.customer.id, req.params.id);
+    const { rows: items } = await db.query("SELECT description, amount FROM order_items WHERE order_id = $1 ORDER BY description", [inv.order_id]);
+    const n = (k) => (Number(k) / 100).toLocaleString("en-NG", { minimumFractionDigits: 2 });
+    const pdf = invoicePdf({
+      number: inv.number, issued: new Date(inv.created_at).toDateString(), due: inv.due_at ? new Date(inv.due_at).toDateString() : "-", status: inv.status,
+      seller: { line1: "Royalman Digital Concepts", line2: "Nigeria", email: cfg.mail.staffAddress || "billing@royalmancloud.com" },
+      buyer: { name: req.customer.name, email: req.customer.email, company: req.customer.company },
+      lines: items.map((i) => ({ description: i.description, amount: n(i.amount) })), subtotal: n(Number(inv.amount_kobo) - Number(inv.tax_kobo)), tax: n(inv.tax_kobo), total: `NGN ${n(inv.amount_kobo)}`,
+      reference: inv.reference, footer: inv.status === "paid" ? `Paid ${new Date(inv.paid_at).toDateString()} via Paystack.` : "Pay online from your Royalman Cloud account.",
+    });
+    return reply.header("content-type", "application/pdf").header("content-disposition", `attachment; filename="${inv.number}.pdf"`).send(pdf);
+  });
+
+  // Starts checkout. The amount comes from the invoice in our database, never from the browser.
+  app.post("/api/account/invoices/:id/pay", { config: { customer: true } }, async (req, reply) => {
+    const inv = await ownInvoice(req.customer.id, req.params.id);
+    if (inv.status !== "pending") return reply.code(409).send({ error: `invoice is ${inv.status}` });
+    if (!ctx.payments) return reply.code(503).send({ error: "payments are temporarily unavailable" });
+    const r = await ctx.payments.initialize({ email: req.customer.email, amount: Number(inv.amount_kobo), reference: inv.reference, callbackUrl: `${cfg.portalUrl}/account/payment-return`, metadata: { invoice: inv.number } });
+    return { authorizationUrl: r.authorizationUrl, testMode: ctx.payments.testMode };
+  });
+
+  // After the redirect back: verify with Paystack server-side. The redirect itself proves nothing.
+  app.post("/api/account/payments/verify", { config: { customer: true } }, async (req, reply) => {
+    const { reference } = z.object({ reference: z.string().regex(/^[\w-]{6,100}$/) }).parse(req.body);
+    const { rows: [inv] } = await db.query("SELECT * FROM invoices WHERE reference = $1 AND customer_id = $2", [reference, req.customer.id]);
+    if (!inv) return reply.code(404).send({ error: "payment not found" });
+    if (inv.status === "paid") return { status: "paid", orderId: inv.order_id };
+    const v = await ctx.payments.verify(reference);
+    if (!v.paid) return { status: "not_paid", orderId: inv.order_id, note: "We haven't received this payment yet. If you were charged, it will update automatically within a few minutes." };
+    const r = await billing.confirmPayment({ reference, amount: v.amount, currency: v.currency, providerTxnId: v.providerTxnId, source: "verify", raw: v.raw });
+    if (r.error) return reply.code(409).send({ error: "payment amount didn't match the invoice — our team will review it", orderId: inv.order_id });
+    return { status: "paid", orderId: inv.order_id };
+  });
+
+  // Local development only: completes a simulated checkout (no money). Refused unless the simulator is active.
+  app.post("/api/dev/simulate-payment", { config: { public: true } }, async (req, reply) => {
+    if (ctx.payments?.kind !== "simulator" || cfg.env === "production") return reply.code(404).send({ error: "not found" });
+    const { reference } = z.object({ reference: z.string() }).parse(req.body);
+    const { rows: [inv] } = await db.query("SELECT amount_kobo FROM invoices WHERE reference = $1", [reference]);
+    if (!inv) return reply.code(404).send({ error: "unknown reference" });
+    ctx.payments.markPaid(reference, inv.amount_kobo);
+    return { ok: true };
+  });
+
+  // ---------------- support ----------------
+  app.get("/api/account/tickets", { config: { customer: true } }, async (req) =>
+    (await db.query("SELECT id, number, subject, status, priority, created_at, updated_at FROM support_tickets WHERE customer_id = $1 ORDER BY updated_at DESC", [req.customer.id])).rows);
+
+  app.post("/api/account/tickets", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "ticket", 5))) return;
+    const b = z.object({ subject: z.string().min(4).max(150), body: z.string().min(10).max(10000), priority: z.enum(["low", "normal", "high"]).default("normal") }).parse(req.body);
+    const { rows: [{ n }] } = await db.query("SELECT nextval('ticket_number_seq') AS n");
+    const { rows: [t] } = await db.query("INSERT INTO support_tickets (number, customer_id, subject, priority, status) VALUES ($1,$2,$3,$4,'awaiting_staff') RETURNING id, number", [`T-${n}`, req.customer.id, b.subject, b.priority]);
+    await db.query("INSERT INTO ticket_messages (ticket_id, author_kind, author_name, body) VALUES ($1,'customer',$2,$3)", [t.id, req.customer.name, b.body]);
+    return reply.code(201).send(t);
+  });
+
+  app.get("/api/account/tickets/:id", { config: { customer: true } }, async (req, reply) => {
+    const { rows: [t] } = await db.query("SELECT * FROM support_tickets WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
+    if (!t) return reply.code(404).send({ error: "not found" });
+    const { rows: messages } = await db.query("SELECT author_kind, author_name, body, created_at FROM ticket_messages WHERE ticket_id = $1 ORDER BY created_at", [t.id]);
+    return { ...t, messages };
+  });
+
+  app.post("/api/account/tickets/:id/messages", { config: { customer: true } }, async (req, reply) => {
+    const { body } = z.object({ body: z.string().min(1).max(10000) }).parse(req.body);
+    const { rows: [t] } = await db.query("SELECT id FROM support_tickets WHERE id = $1 AND customer_id = $2 AND status <> 'closed'", [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
+    if (!t) return reply.code(404).send({ error: "ticket not found or closed" });
+    await db.query("INSERT INTO ticket_messages (ticket_id, author_kind, author_name, body) VALUES ($1,'customer',$2,$3)", [t.id, req.customer.name, body]);
+    await db.query("UPDATE support_tickets SET status = 'awaiting_staff', updated_at = now() WHERE id = $1", [t.id]);
+    return { ok: true };
+  });
+
+}

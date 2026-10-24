@@ -1,0 +1,79 @@
+# Software stack templates. Copy the services you need into infra/apps/<project>.compose.yml.
+# Caddy (core stack) stays the public edge for HTTPS; Nginx/Apache sit behind it per project.
+# Databases never publish ports. Every service joins only its own project network (+ edge for the web container).
+name: stack-templates
+
+x-base: &base
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+services:
+  # ---------- Web servers (pick one) ----------
+  nginx:
+    <<: *base
+    image: nginx:1.26-alpine
+    volumes: ["./nginx/site.conf:/etc/nginx/conf.d/default.conf:ro", "site_public:/var/www/html:ro"]
+    networks: [edge, project]
+    deploy: { resources: { limits: { cpus: "0.5", memory: 256M } } }
+
+  apache:
+    <<: *base
+    image: httpd:2.4-alpine
+    volumes: ["./apache/site.conf:/usr/local/apache2/conf/extra/site.conf:ro", "site_public:/usr/local/apache2/htdocs:ro"]
+    networks: [edge, project]
+    deploy: { resources: { limits: { cpus: "0.5", memory: 256M } } }
+
+  # ---------- Languages / runtimes (pick any) ----------
+  php:
+    <<: *base
+    image: php:8.3-fpm-alpine        # add extensions in a Dockerfile: pdo_mysql, pdo_pgsql, gd, intl
+    volumes: ["site_public:/var/www/html"]
+    env_file: ../env/project.env
+    user: "82:82"
+    networks: [project]
+
+  python:
+    <<: *base
+    image: python:3.12-slim          # run: gunicorn/uvicorn on :8000
+    env_file: ../env/project.env
+    user: "1000:1000"
+    networks: [project]
+
+  node:
+    <<: *base
+    image: node:22-alpine            # run: npm start on :3000
+    env_file: ../env/project.env
+    user: "node"
+    networks: [project]
+
+  ruby:
+    <<: *base
+    image: ruby:3.3-slim             # run: bundle exec puma -p 3000
+    env_file: ../env/project.env
+    user: "1000:1000"
+    networks: [project]
+
+  # ---------- Databases (pick one) ----------
+  postgres:
+    <<: *base
+    image: postgres:16-alpine
+    environment: { POSTGRES_DB: "${DB_NAME}", POSTGRES_USER: "${DB_USER}", POSTGRES_PASSWORD: "${DB_PASSWORD}" }
+    volumes: ["pg_data:/var/lib/postgresql/data"]
+    networks: [project]
+
+  mysql:
+    <<: *base
+    image: mysql:8.4
+    environment: { MYSQL_DATABASE: "${DB_NAME}", MYSQL_USER: "${DB_USER}", MYSQL_PASSWORD: "${DB_PASSWORD}", MYSQL_ROOT_PASSWORD: "${DB_ROOT_PASSWORD}" }
+    volumes: ["mysql_data:/var/lib/mysql"]
+    networks: [project]
+
+networks:
+  edge: { external: true }
+  project: { internal: true }
+
+volumes:
+  site_public: {}
+  pg_data: {}
+  mysql_data: {}

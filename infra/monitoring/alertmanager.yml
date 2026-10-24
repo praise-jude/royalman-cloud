@@ -1,0 +1,26 @@
+# Email + Telegram. Secrets are files under infra/secrets (chmod 600), never inline here.
+# Fill in the SMTP host/user and Telegram chat id, then: docker compose restart alertmanager
+global:
+  smtp_smarthost: "smtp.example.com:587"        # SMTP_HOST:port
+  smtp_from: "alerts@example.com"
+  smtp_auth_username: "alerts@example.com"      # SMTP_USER
+  smtp_auth_password_file: /run/secrets/smtp_pass
+  smtp_require_tls: true
+
+route:
+  receiver: owner
+  group_by: [alertname, instance]
+  group_wait: 30s          # first notification well inside the 5-minute target
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: owner
+    email_configs:
+      - to: "admin@example.com"                 # ACME_EMAIL or the owner's address
+        send_resolved: true
+    telegram_configs:
+      - bot_token_file: /run/secrets/telegram_bot_token
+        chat_id: 0                              # TELEGRAM_CHAT_ID (number)
+        send_resolved: true
+        parse_mode: ""
