@@ -30,7 +30,8 @@ export function createRouter(cfg, { db, runtime, log }) {
     if (!t.id) return page(res, 404, `No application is deployed at ${t.host}.`);
     if (!t.port) return page(res, 503, `${t.host} is stopped or starting. Try again in a minute.`);
     const headers = { ...req.headers, "x-forwarded-host": t.host, "x-forwarded-proto": req.headers["x-forwarded-proto"] || "https" };
-    const up = http.request({ host: "127.0.0.1", port: t.port, method: req.method, path: req.url, headers }, (r) => {
+    // agent: false → a fresh local connection per request, so an app closing an idle keep-alive socket can't cause a 502.
+    const up = http.request({ host: "127.0.0.1", port: t.port, method: req.method, path: req.url, headers, agent: false }, (r) => {
       res.writeHead(r.statusCode, r.headers);
       r.pipe(res);
     });
