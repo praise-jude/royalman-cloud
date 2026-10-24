@@ -55,7 +55,7 @@ export default async function appRoutes(app, { ctx }) {
     return {
       ...a, statusLabel: STATUS_LABEL[a.status], steps: STEPS, lastDeployment: last ?? null, deploying: deployer.isRunning(a.id),
       settings: [
-        { group: "Build & run", rows: [{ k: "Build", v: a.build_cmd || "(Dockerfile)" }, { k: "Start", v: a.start_cmd || "(Dockerfile)" }, ...(a.worker_cmd ? [{ k: "Worker", v: a.worker_cmd }] : []), ...(a.test_cmd ? [{ k: "Tests", v: a.test_cmd }] : [])] },
+        { group: "Build & run", rows: [{ k: "Build", v: a.build_cmd || (docker.kind === "native" ? "npm run build (if the repo has one)" : "(Dockerfile)") }, { k: "Start", v: a.start_cmd || (docker.kind === "native" ? "next start / npm start" : "(Dockerfile)") }, ...(a.worker_cmd ? [{ k: "Worker", v: a.worker_cmd }] : []), ...(a.test_cmd ? [{ k: "Tests", v: a.test_cmd }] : [])] },
         { group: "Resource limits", rows: [{ k: "web", v: a.web_limits }, ...(a.worker_limits ? [{ k: "worker", v: a.worker_limits }] : []), { k: "Restarts (7d)", v: String(restarts.n) }] },
         { group: "Health check", rows: [{ k: "Path", v: a.health_path }, { k: "Interval", v: "2s · 30 tries" }, { k: "On fail", v: "old version keeps serving" }] },
         { group: "Storage", rows: a.storage ? Object.entries(a.storage).map(([k, v]) => ({ k, v: String(v) })) : [{ k: "Uploads", v: "none" }] },

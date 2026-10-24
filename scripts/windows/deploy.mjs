@@ -2,7 +2,7 @@
 // The supervisor runs this every 3 minutes (it stops/starts services for the switch). By hand:
 //   node scripts/windows/deploy.mjs --status    what is live, what is on GitHub, what the last deploy did
 //   node scripts/windows/deploy.mjs --approve   allow the waiting update that changes the database (migrations)
-// 1. fetch main with a read-only deploy key (dashboard/api/.secrets/deploy_key)
+// 1. fetch main with this PC's GitHub sign-in (`gh auth login` + `gh auth setup-git`)
 // 2. refuse (alert, change nothing) if this folder has unsaved edits or its history no longer matches GitHub
 // 3. TEST in a separate copy (C:\RoyalmanDeploy\staging): npm ci, API tests, web builds. Failure = alert, live untouched.
 // 4. build the new version into the spare build slot (.next / .next-b) while the live slot keeps serving
@@ -19,9 +19,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const api = path.join(root, "dashboard", "api");
 const logs = path.join(api, ".logs");
 const GIT = ["C:/Program Files/Git/cmd/git.exe"].find((p) => fs.existsSync(p)) || "git";
-const REPO = "git@github.com:praise-jude/royalman-cloud.git";
-const key = path.join(api, ".secrets", "deploy_key");
-const knownHosts = path.join(api, ".secrets", "known_hosts");
+const REPO = "https://github.com/praise-jude/royalman-cloud.git";
 const STAGING = "C:/RoyalmanDeploy/staging";
 const lastFile = path.join(logs, "last-deploy.json");
 const approvalFile = path.join(logs, "deploy-approved.txt");
@@ -34,15 +32,16 @@ const PROJECTS = [
 const RESTARTS_SUPERVISOR = ["scripts/windows/supervisor.mjs", "scripts/windows/alerts.mjs"];
 
 const say = (m) => console.log(`${new Date().toISOString()} ${m}`);
-const sshCommand = `ssh -i "${key.replace(/\\/g, "/")}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="${knownHosts.replace(/\\/g, "/")}"`;
-// npm ci must install dev dependencies too (the builds need them), whatever NODE_ENV this process inherited
+// npm ci must install dev dependencies too (the builds need them), whatever NODE_ENV this process inherited.
+// Git and the GitHub CLI (the credential helper) may have been installed after the supervisor started.
 const { NODE_ENV: _ignored, ...baseEnv } = process.env;
+baseEnv.PATH = ["C:/Program Files/Git/cmd", "C:/Program Files/GitHub CLI", baseEnv.PATH].join(path.delimiter);
 const run = (cmd, args, opts = {}) => {
   const r = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true, env: baseEnv, ...opts });
   if (r.status !== 0) throw new Error(`${path.basename(cmd)} ${args.slice(0, 2).join(" ")} failed: ${(r.stderr || r.stdout || r.error?.message || "").trim().slice(-1500)}`);
   return (r.stdout || "").trim();
 };
-const git = (args, cwd = root) => run(GIT, args, { cwd, env: { ...baseEnv, GIT_SSH_COMMAND: sshCommand } });
+const git = (args, cwd = root) => run(GIT, args, { cwd, env: { ...baseEnv, GIT_TERMINAL_PROMPT: "0" } });
 const npm = (args, cwd, env = {}) => run("npm", args, { cwd, shell: true, env: { ...baseEnv, ...env } });
 const readLast = () => { try { return JSON.parse(fs.readFileSync(lastFile, "utf8")); } catch { return {}; } };
 const record = (o) => fs.writeFileSync(lastFile, JSON.stringify({ ...o, at: new Date().toISOString() }, null, 2));
@@ -68,7 +67,6 @@ if (!args.includes("--from-supervisor") || !process.send) {
   console.log("Deploys run automatically from the supervisor. Use --status or --approve by hand.");
   process.exit(0);
 }
-if (!fs.existsSync(key)) process.exit(0); // deploy key not installed yet: auto-deploy is off
 
 // The supervisor answers "held" once services are stopped and "released" once they are starting again.
 const ask = (cmd, services) => new Promise((resolve, reject) => {

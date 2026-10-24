@@ -44,6 +44,15 @@ if (cfg.service === "portal") {
   await admin.ctx.automation.tick().catch((e) => admin.log.warn(e, "first automation pass failed"));
   admin.ctx.automation.start(cfg.service === "all" ? 15_000 : cfg.automationIntervalMs);
 
+  // Native runtime: bring hosted apps back up, route <app>.<base domain> to them, deploy new GitHub commits.
+  if (admin.ctx.docker.kind === "native") {
+    const { createRouter } = await import("./runtime/router.js");
+    const { startAutoDeploy } = await import("./deploy/autodeploy.js");
+    await admin.ctx.docker.boot();
+    await createRouter(cfg, { db, runtime: admin.ctx.docker, log: admin.log }).listen();
+    startAutoDeploy({ ...admin.ctx, log: admin.log });
+  }
+
   if (cfg.service === "all") {
     // Same database and payment simulator; registrar calls still go through the admin service over HTTP.
     const portalCtx = await createContext({ ...cfg, service: "portal", adminInternalUrl: `http://127.0.0.1:${cfg.port}` },

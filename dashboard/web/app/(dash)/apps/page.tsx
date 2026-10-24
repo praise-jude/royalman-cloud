@@ -14,16 +14,17 @@ export default function Apps() {
   const { setModal, modalEl, toast } = useActions();
   const newApp = () => setModal({
     title: "New application", cta: "Create draft",
-    body: "Pick a GitHub repo and branch. The first deploy always goes to staging; env vars are set on the app page.",
+    body: "Pick a GitHub repo and branch. Set env vars on the app page, then press Deploy once — after that every push to the branch deploys by itself. The app id becomes its address: <id>.royalmancloud.com.",
     fields: [
       { key: "id", label: "App id (lowercase, dashes)", placeholder: "my-shop" }, { key: "name", label: "Name", placeholder: "My Shop" },
       { key: "repo", label: "GitHub repo", placeholder: "praise-jude/my-shop" }, { key: "branch", label: "Branch", placeholder: "main" },
       { key: "stack", label: "Stack", options: ["Node.js", "Python", "PHP", "Ruby", "Static"] }, { key: "port", label: "Container port", placeholder: "3000" },
-      { key: "health", label: "Health check path", placeholder: "/health" }, { key: "domain", label: "Domain (optional)", placeholder: "shop.royalman.app" },
+      { key: "health", label: "Health check path", placeholder: "/" }, { key: "domain", label: "Own domain (optional)", placeholder: "shop.example.com" },
+      { key: "build", label: "Build command (optional)", placeholder: "npm run build" }, { key: "start", label: "Start command (optional)", placeholder: "npm start" },
     ],
     run: async (v) => {
-      await api("POST", "/api/apps", { id: v.id, name: v.name, repo: v.repo, branch: v.branch || "main", stack: v.stack || "Node.js", container_port: Number(v.port) || (v.stack === "Static" ? 8080 : 3000), health_path: v.health || (v.stack === "Static" ? "/" : "/health"), domain: v.domain || undefined });
-      toast("Draft app created · staging only");
+      await api("POST", "/api/apps", { id: v.id, name: v.name, repo: v.repo, branch: v.branch || "main", stack: v.stack || "Node.js", container_port: Number(v.port) || (v.stack === "Static" ? 8080 : 3000), health_path: v.health || "/", domain: v.domain || undefined, build_cmd: v.build || undefined, start_cmd: v.start || undefined });
+      toast("App created · press Deploy to put it live");
       router.push(`/apps/${v.id}`);
     },
   });

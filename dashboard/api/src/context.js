@@ -27,7 +27,8 @@ export async function createContext(cfg, deps = {}, log) {
   ctx.payments = deps.payments !== undefined ? deps.payments : createPayments(cfg);
 
   if (cfg.service !== "portal") {
-    const docker = deps.docker ?? createDocker(cfg);
+    const native = cfg.runtime === "native" && !deps.docker;
+    const docker = deps.docker ?? (native ? (await import("./runtime/native.js")).createNativeRuntime(cfg, { db, log }) : createDocker(cfg));
     const source = deps.source ?? (docker.kind === "mock" ? createMockSource() : createGitSource(cfg));
     // Env for one app: its own vars + integration keys whose `apps` list names it. Decrypted only here.
     ctx.envFor = async (a) => {
@@ -41,7 +42,13 @@ export async function createContext(cfg, deps = {}, log) {
     };
     ctx.docker = docker;
     ctx.providers = deps.providers ?? createProviders(cfg);
-    ctx.deployer = createDeployer({ db, docker, source, cfg, envFor: ctx.envFor, log });
+    if (native) {
+      docker.attach({ envFor: ctx.envFor });
+      const { createNativeDeployer } = await import("./deploy/native-pipeline.js");
+      ctx.deployer = createNativeDeployer({ db, runtime: docker, source, cfg, envFor: ctx.envFor, log });
+    } else {
+      ctx.deployer = createDeployer({ db, docker, source, cfg, envFor: ctx.envFor, log });
+    }
     ctx.registrar = deps.registrar !== undefined ? deps.registrar : createRegistrar(cfg, db);
     // Make sure the configured provider exists as a row (domains reference it).
     await db.query("INSERT INTO domain_providers (id, name, kind, mode, enabled) VALUES ($1,$2,$1,$3,true) ON CONFLICT (id) DO UPDATE SET mode = EXCLUDED.mode",

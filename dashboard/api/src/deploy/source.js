@@ -39,9 +39,11 @@ export function createGitSource(cfg) {
       const token = await installationToken(cfg, app.repo);
       const url = token ? `https://x-access-token:${token}@github.com/${app.repo}.git` : `https://github.com/${app.repo}.git`;
       onLine?.(`git clone --depth 1 --branch ${app.branch} github.com/${app.repo}`);
-      await run("git", ["clone", "--depth", "1", "--branch", app.branch, url, dir], { timeout: 300_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } })
+      // Without a GitHub App, private repos are read with this machine's git credentials (e.g. `gh auth setup-git`).
+      const git = cfg.gitBin || "git";
+      await run(git, ["clone", "--depth", "1", "--branch", app.branch, url, dir], { timeout: 300_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } })
         .catch((e) => { throw new Error(String(e.stderr || e.message).replaceAll(token || "\u0000", "***")); });
-      const { stdout } = await run("git", ["-C", dir, "log", "-1", "--format=%H%x00%s"]);
+      const { stdout } = await run(git, ["-C", dir, "log", "-1", "--format=%H%x00%s"]);
       const [sha, message] = stdout.trim().split("\0");
       return { dir, sha, message, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
     },

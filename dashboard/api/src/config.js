@@ -41,6 +41,16 @@ export function loadConfig(overrides = {}) {
     workDir: env.WORK_DIR || path.join(dataDir, "work"),
     appEnvDir: env.APP_ENV_DIR || path.join(dataDir, "env"),
 
+    // APP_RUNTIME=native runs apps as plain processes on this machine (Windows, no Docker): git clone → npm ci →
+    // build → start on a free local port → health check → the router sends <app>.<APPS_BASE_DOMAIN> to it.
+    runtime: env.APP_RUNTIME || (env.DOCKER_HOST ? "docker" : "mock"),
+    appsDir: env.APPS_DIR || path.join(dataDir, "apps"),
+    appsBaseDomain: (env.APPS_BASE_DOMAIN || "").toLowerCase(),
+    routerPort: int(env.ROUTER_PORT, 8100),
+    appPortRange: [int(env.APP_PORT_MIN, 4100), int(env.APP_PORT_MAX, 4999)],
+    gitBin: env.GIT_BIN || "git",
+    autoDeployPollMs: int(env.AUTO_DEPLOY_POLL_MS, 120_000),
+
     // GitHub App (deploys)
     github: {
       appId: env.GITHUB_APP_ID || "",

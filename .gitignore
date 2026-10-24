@@ -10,8 +10,9 @@
 ROYALMAN-MOVE-PASSWORD.txt
 *.age
 
-# Runtime data and logs
+# Runtime data and logs (.data-live also holds the hosted apps' releases and logs)
 .data/
+.data-live/
 .logs/
 restored-config/
 scripts/windows/.move-tools/

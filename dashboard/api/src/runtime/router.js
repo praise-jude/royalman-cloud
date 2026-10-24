@@ -1,0 +1,63 @@
+// Host-based router for native apps: <app>.<APPS_BASE_DOMAIN> (or an app's own domain) → the app's live local port.
+// The Cloudflare tunnel sends *.<base domain> here. Unknown hosts, drafts and stopped apps get a 404 — the router
+// never forwards to anything that isn't a deployed app. WebSocket upgrades are passed through.
+import http from "node:http";
+import net from "node:net";
+
+// Never served by an app, whatever its id: the storefront and the admin dashboard.
+const RESERVED = new Set(["www", "cloud", "admin", "api", "mail"]);
+
+export function createRouter(cfg, { db, runtime, log }) {
+  let hosts = new Map(); // host → app id
+  async function refresh() {
+    const { rows } = await db.query("SELECT id, domain FROM apps WHERE status NOT IN ('draft','stopped')");
+    const next = new Map();
+    for (const a of rows) {
+      if (cfg.appsBaseDomain && !RESERVED.has(a.id)) next.set(`${a.id}.${cfg.appsBaseDomain}`, a.id);
+      if (a.domain) next.set(a.domain.toLowerCase(), a.id);
+    }
+    hosts = next;
+  }
+  const target = (req) => {
+    const host = String(req.headers.host || "").split(":")[0].toLowerCase();
+    const id = hosts.get(host);
+    return { host, id, port: id ? runtime.portOf(id) : null };
+  };
+  const page = (res, code, text) => { res.writeHead(code, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }); res.end(text); };
+
+  const server = http.createServer((req, res) => {
+    const t = target(req);
+    if (!t.id) return page(res, 404, `No application is deployed at ${t.host}.`);
+    if (!t.port) return page(res, 503, `${t.host} is stopped or starting. Try again in a minute.`);
+    const headers = { ...req.headers, "x-forwarded-host": t.host, "x-forwarded-proto": req.headers["x-forwarded-proto"] || "https" };
+    const up = http.request({ host: "127.0.0.1", port: t.port, method: req.method, path: req.url, headers }, (r) => {
+      res.writeHead(r.statusCode, r.headers);
+      r.pipe(res);
+    });
+    up.on("error", () => { if (!res.headersSent) page(res, 502, `${t.host} is not answering. It restarts automatically; try again shortly.`); else res.destroy(); });
+    req.pipe(up);
+  });
+  server.on("upgrade", (req, socket, head) => {
+    const t = target(req);
+    if (!t.port) return socket.destroy();
+    const up = net.connect(t.port, "127.0.0.1", () => {
+      up.write(`${req.method} ${req.url} HTTP/1.1\r\n${Object.entries(req.headers).map(([k, v]) => `${k}: ${v}`).join("\r\n")}\r\n\r\n`);
+      if (head?.length) up.write(head);
+      socket.pipe(up).pipe(socket);
+    });
+    up.on("error", () => socket.destroy());
+    socket.on("error", () => up.destroy());
+  });
+
+  let timer = null;
+  return {
+    refresh,
+    async listen() {
+      await refresh();
+      timer = setInterval(() => refresh().catch(() => {}), 10_000);
+      await new Promise((resolve, reject) => server.once("error", reject).listen(cfg.routerPort, "127.0.0.1", resolve));
+      log?.warn(`app router on 127.0.0.1:${cfg.routerPort} for *.${cfg.appsBaseDomain || "(no base domain)"}`);
+    },
+    close() { clearInterval(timer); server.close(); },
+  };
+}
