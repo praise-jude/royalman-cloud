@@ -22,9 +22,12 @@ const activeSlot = (dir) => { try { return fs.readFileSync(path.join(dir, ".next
 const cloudflared = ["C:/Program Files (x86)/cloudflared/cloudflared.exe", "C:/Program Files/cloudflared/cloudflared.exe"].find((p) => fs.existsSync(p));
 const tunnelConfig = path.join(os.homedir(), ".cloudflared", "royalman.yml");
 const forexTunnelConfig = path.join(os.homedir(), ".cloudflared", "forex.yml");
-// role.txt = "apps-only" on a PC that hosts only the apps (e.g. Forex AI) after Royalman Cloud itself moved to the server desktop.
+// role.txt splits the work between two PCs: "apps-only" on the PC that hosts only the apps (e.g. Forex AI on the
+// trading laptop), "server-only" on the server desktop that runs Royalman Cloud without them. No file = run everything.
 const roleFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "role.txt");
-const appsOnly = fs.existsSync(roleFile) && fs.readFileSync(roleFile, "utf8").trim() === "apps-only";
+const role = fs.existsSync(roleFile) ? fs.readFileSync(roleFile, "utf8").trim() : "";
+const appsOnly = role === "apps-only";
+const serverOnly = role === "server-only";
 
 const services = appsOnly ? [] : [
   { name: "api", cwd: path.join(root, "dashboard", "api"), cmd: process.execPath, args: ["--env-file=.env.production", "src/index.js"], startDelay: 0 },
@@ -40,13 +43,13 @@ const apps = [
 const bridgeDir = path.join(os.homedir(), "RoyalmanApps", "forex-ai", "mt5-bridge");
 const bridgeEnvFile = path.join(bridgeDir, ".env.demo");
 const bridgeEnv = fs.existsSync(bridgeEnvFile) ? readEnvFile(bridgeEnvFile) : {};
-const bridgeReady = Boolean(bridgeEnv.MT5_LOGIN && bridgeEnv.MT5_PASSWORD && bridgeEnv.MT5_SERVER && bridgeEnv.MT5_BRIDGE_SECRET) && fs.existsSync(path.join(bridgeDir, ".venv", "Scripts", "python.exe"));
+const bridgeReady = !serverOnly && Boolean(bridgeEnv.MT5_LOGIN && bridgeEnv.MT5_PASSWORD && bridgeEnv.MT5_SERVER && bridgeEnv.MT5_BRIDGE_SECRET) && fs.existsSync(path.join(bridgeDir, ".venv", "Scripts", "python.exe"));
 const bridgePort = bridgeEnv.PORT || "8010";
 if (bridgeReady) {
   services.push({ name: "mt5-bridge-demo", cwd: bridgeDir, cmd: path.join(bridgeDir, ".venv", "Scripts", "python.exe"), args: ["-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", bridgePort], env: bridgeEnv, startDelay: 2000 });
   apps[0].env = { MARKET_BACKEND: "mt5bridge", MT5_DEMO_BRIDGE_URL: `http://127.0.0.1:${bridgePort}`, MT5_DEMO_BRIDGE_SECRET: bridgeEnv.MT5_BRIDGE_SECRET };
-} else log("mt5 bridge not started - fill MT5_LOGIN/MT5_PASSWORD/MT5_SERVER in mt5-bridge/.env.demo");
-const appsHere = apps.filter((a) => fs.existsSync(path.join(a.dir, ".next")));
+} else if (!serverOnly) log("mt5 bridge not started - fill MT5_LOGIN/MT5_PASSWORD/MT5_SERVER in mt5-bridge/.env.demo");
+const appsHere = serverOnly ? [] : apps.filter((a) => fs.existsSync(path.join(a.dir, ".next")));
 for (const a of appsHere) services.push({ name: a.name, cwd: a.dir, cmd: process.execPath, args: ["node_modules/next/dist/bin/next", "start", "-p", String(a.port), "-H", "127.0.0.1", ...a.extra], env: a.env, startDelay: 7000 });
 if (!appsOnly && cloudflared && fs.existsSync(tunnelConfig)) services.push({ name: "tunnel", cwd: root, cmd: cloudflared, args: ["tunnel", "--config", tunnelConfig, "run"], startDelay: 8000 });
 else if (!appsOnly) log("tunnel not configured yet (no ~/.cloudflared/royalman.yml) - running locally only");
@@ -94,7 +97,7 @@ const busy = await new Promise((resolve) => {
 });
 if (busy) { log(`already running (port ${guardPort} in use) - exiting`); process.exit(0); }
 
-log(`supervisor starting (pid ${process.pid})${appsOnly ? " - apps-only (Royalman Cloud runs on the server desktop)" : ""}`);
+log(`supervisor starting (pid ${process.pid})${appsOnly ? " - apps-only (Royalman Cloud runs on the server desktop)" : serverOnly ? " - server-only (hosted apps run on another PC)" : ""}`);
 for (const s of services) setTimeout(() => run(s), s.startDelay);
 
 // Daily backup: run whenever the last good backup is over 24h old (so a PC that was off at night catches up),

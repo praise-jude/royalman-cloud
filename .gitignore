@@ -15,6 +15,8 @@ ROYALMAN-MOVE-PASSWORD.txt
 .logs/
 restored-config/
 scripts/windows/.move-tools/
+# which PC does what (server-only / apps-only) is a per-machine setting
+scripts/windows/role.txt
 
 # Dependencies and build output
 node_modules/
