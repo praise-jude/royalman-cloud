@@ -79,7 +79,7 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
       </div>
 
       <Card title="Deployment pipeline" action={<span className="small" style={{ color: "rgba(236,237,239,.5)" }}>{pipeNote}</span>}>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(110px,1fr))", gap: 8, marginTop: 4 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(110px,100%),1fr))", gap: 8, marginTop: 4 }}>
           {steps.map((p, i) => {
             const st = STEP_STYLE[p.state] ?? STEP_STYLE.idle;
             return (
@@ -142,7 +142,7 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
       )}
 
       {tab === "settings" && (
-        <div className="grid g280" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(260px,1fr))" }}>
+        <div className="grid g280" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(min(260px,100%),1fr))" }}>
           {app.settings.map((s: any) => (
             <div key={s.group} className="card" style={{ padding: "14px 16px" }}>
               <div className="label" style={{ marginBottom: 10 }}>{s.group}</div>

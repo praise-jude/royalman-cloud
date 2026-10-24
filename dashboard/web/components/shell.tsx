@@ -126,6 +126,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 <button className="btn sm" style={{ marginTop: 9, width: "100%" }} onClick={logout}>Sign out</button>
               </div>
             </aside>
+            {open && <div className="scrim" onClick={() => setOpen(false)} aria-hidden="true" />}
             <main>
               <header className="topbar">
                 <div style={{ minWidth: 0, display: "flex", alignItems: "center", gap: 12 }}>

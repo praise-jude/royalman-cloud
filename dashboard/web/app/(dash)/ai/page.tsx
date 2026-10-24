@@ -34,7 +34,7 @@ export default function Ai() {
 
       <Card title="Models" note={`Cloud providers through one AI gateway, plus models you run on your own GPU${data.source === "litellm" ? " · live from LiteLLM" : ""}`}
         action={can("ai.manage") && <button className="btn primary" style={{ height: 30, fontSize: 11.5 }} onClick={() => toast("Add models in infra/ai/litellm.yaml (cloud: key from API services · self-hosted: pull to the GPU node via Ollama/vLLM), then reload the gateway")}>+ Add model</button>}>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(230px,1fr))", gap: 10, marginTop: 4 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(min(230px,100%),1fr))", gap: 10, marginTop: 4 }}>
           {data.models.map((m: any) => {
             const [bg, fg] = m.where === "CLOUD" ? BADGE.dim : BADGE.gold;
             const sc = m.status === "UP" ? C.ok : m.status === "DEGRADED" ? C.warn : C.bad;

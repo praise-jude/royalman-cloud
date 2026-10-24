@@ -70,7 +70,7 @@ export default function Vpn() {
             </div>
           ))}
         </Card>
-        <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(240px,1fr))" }}>
+        <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(min(240px,100%),1fr))" }}>
           {data.plans.map((p: any) => (
             <div key={p.id} className="card">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}><span className="title">{p.name}</span><span className="mono" style={{ fontSize: 14, fontWeight: 700 }}>{p.price}</span></div>
@@ -83,7 +83,7 @@ export default function Vpn() {
       </>}
 
       {tab === "team" && (
-        <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(320px,1fr))" }}>
+        <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(min(320px,100%),1fr))" }}>
           <Card flush title="Devices" note="Team access to SSH, dashboard and private services">
             {data.devices.map((d: any) => {
               const pct = d.quotaGb ? (d.usedGb / d.quotaGb) * 100 : 0;

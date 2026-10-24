@@ -35,7 +35,7 @@ export default function Home() {
       </section>
 
       <section className="section wrap">
-        <div className="card" style={{ display: "grid", gap: 20, gridTemplateColumns: "repeat(auto-fit,minmax(240px,1fr))" }}>
+        <div className="card" style={{ display: "grid", gap: 20, gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))" }}>
           {[
             ["Honest pricing", "Registration and renewal prices are always shown side by side. No hidden renewal jumps."],
             ["You own your domain", "Registered in your name with your contact details. Transfer away any time with your code."],

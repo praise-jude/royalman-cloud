@@ -48,7 +48,7 @@ export default function ApiServices() {
       {tab === "int" && <>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{CATS.map((c) => <button key={c} className={`chip round ${cat === c ? "on" : ""}`} onClick={() => setCat(c)}>{c}</button>)}</div>
         {!ints ? <Loading /> : (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(280px,1fr))", gap: 12 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(min(280px,100%),1fr))", gap: 12 }}>
             {list.map((a) => {
               const [label, color] = ST[a.status];
               return (

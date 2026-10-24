@@ -10,7 +10,7 @@ type Opt = { name: string; ver: string; use: string };
 
 function TileGrid({ opts, isOn, pick }: { opts: Opt[]; isOn: (n: string) => boolean; pick?: (n: string) => void }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(170px,1fr))", gap: 9 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(min(170px,100%),1fr))", gap: 9 }}>
       {opts.map((o) => {
         const on = isOn(o.name);
         return (
@@ -72,7 +72,7 @@ export default function Stack() {
       ))}
 
       <Card title="Security & maintenance" note="Always on for every stack — not optional.">
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 9, marginTop: 2 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(200px,100%),1fr))", gap: 9, marginTop: 2 }}>
           {opts.maintenance.map((x: any) => (
             <Link key={x.name} href={`/${x.screen}`} className="tile" style={{ color: "var(--text)" }}>
               <span style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13, fontWeight: 700 }}><span className="dot" style={{ background: C.ok }} />{x.name}</span>

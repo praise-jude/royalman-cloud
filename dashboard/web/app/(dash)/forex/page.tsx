@@ -29,7 +29,7 @@ export default function Forex() {
   return (
     <div className="screen">
       <div className="card gold" style={{ fontSize: 12, lineHeight: 1.6, color: "rgba(236,237,239,.75)", padding: "14px 16px" }}><b style={{ color: "var(--gold-hover)" }}>How this works:</b> MetaAPI is a cloud service you connect to, not software you install. Your server runs the Forex AI workers that hold a live connection to MetaAPI, which talks to your MT4/MT5 broker accounts. If you want no third party, run your own MT5 terminals on a Windows VPS (option B).</div>
-      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(300px,1fr))" }}>
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(min(300px,100%),1fr))" }}>
         {MODES.map((m) => {
           const on = data.mode === m.key;
           return (

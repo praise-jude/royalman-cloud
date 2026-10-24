@@ -30,14 +30,15 @@ export function Header() {
   return (
     <header className="hdr">
       <div className="wrap in">
-        <Link href="/" className="brand"><img src="/logo-icon.png" alt="" width={34} height={34} className="mark-img" /><span>Royalman Cloud</span></Link>
+        <Link href="/" className="brand" aria-label="Royalman Cloud home"><img src="/logo-icon.png" alt="" width={34} height={34} className="mark-img" /><span className="brand-name">Royalman Cloud</span></Link>
         <nav className={`nav ${open ? "open" : ""}`} aria-label="Main">
           {NAV.map(([h, l]) => <Link key={h} href={h} className={path.startsWith(h) ? "on" : ""}>{l}</Link>)}
+          {!me && <Link href="/login" className="nav-only">Sign in</Link>}
         </nav>
         <div className="right">
           <ThemeToggle />
           <Link href="/cart" className="icon-btn" aria-label={`Cart, ${items.length} items`}>🛒{items.length > 0 && <span className="badge">{items.length}</span>}</Link>
-          {me ? <Link href="/account" className="btn sm">My account</Link> : <><Link href="/login" className="btn sm ghost">Sign in</Link><Link href="/register" className="btn sm primary">Sign up</Link></>}
+          {me ? <Link href="/account" className="btn sm">My account</Link> : <><Link href="/login" className="btn sm ghost hide-sm">Sign in</Link><Link href="/register" className="btn sm primary">Sign up</Link></>}
           <button className="icon-btn menu" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>☰</button>
         </div>
       </div>
