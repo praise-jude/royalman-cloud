@@ -39,7 +39,8 @@ const stage = fs.mkdtempSync(path.join(os.tmpdir(), "rcmove-"));
 try {
   // 2. code — everything needed to rebuild; dependencies and build output are recreated on the new PC
   console.log("2/4 archiving code ...");
-  const common = ["--exclude=node_modules", "--exclude=.next", "--exclude=.venv", "--exclude=__pycache__"];
+  // builds are recreated on the new PC (always into .next), so the deploy slots and slot marker stay behind too
+  const common = ["--exclude=node_modules", "--exclude=node_modules.previous", "--exclude=.next", "--exclude=.next-b", "--exclude=.next-slot", "--exclude=.venv", "--exclude=__pycache__"];
   run(TAR, ["-cf", path.join(stage, "royalman_cloud_handoff.tar"), ...common, "--exclude=./dashboard/api/.logs", "--exclude=./restored-config", "-C", root, "."]);
   if (withApps) run(TAR, ["-cf", path.join(stage, "forex-ai.tar"), ...common, "-C", forexDir, "."]);
   fs.mkdirSync(path.join(stage, "backup"));

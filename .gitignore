@@ -18,7 +18,10 @@ scripts/windows/.move-tools/
 
 # Dependencies and build output
 node_modules/
+node_modules.previous/
 .next/
+.next-b/
+.next-slot
 next-env.d.ts
 *.tsbuildinfo
 .venv/

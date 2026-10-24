@@ -5,6 +5,8 @@ const API_URL = process.env.PORTAL_API_URL || "http://localhost:8090";
 /** @type {import('next').NextConfig} */
 export default {
   output: "standalone",
+  // Two build slots (.next / .next-b): scripts/windows/deploy.mjs builds into the spare one while the live one serves.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   poweredByHeader: false,
   reactStrictMode: true,
   async rewrites() {
