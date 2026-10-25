@@ -1,6 +1,8 @@
 // Host-based router for native apps: <app>.<APPS_BASE_DOMAIN> (or an app's own domain) → the app's live local port.
 // The Cloudflare tunnel sends *.<base domain> here. Unknown hosts, drafts and stopped apps get a 404 — the router
 // never forwards to anything that isn't a deployed app. WebSocket upgrades are passed through.
+// admin.<base domain> (cfg.adminHost) goes to the admin dashboard — but only while admin authenticator codes are
+// required (ADMIN_MFA_REQUIRED, the default). With codes off the dashboard stays reachable from this PC alone.
 import http from "node:http";
 import net from "node:net";
 
@@ -20,6 +22,7 @@ export function createRouter(cfg, { db, runtime, log }) {
   }
   const target = (req) => {
     const host = String(req.headers.host || "").split(":")[0].toLowerCase();
+    if (cfg.adminHost && host === cfg.adminHost) return { host, admin: true, port: cfg.adminMfaRequired ? cfg.dashboardPort : null };
     const id = hosts.get(host);
     return { host, id, port: id ? runtime.portOf(id) : null };
   };
@@ -27,7 +30,8 @@ export function createRouter(cfg, { db, runtime, log }) {
 
   const server = http.createServer((req, res) => {
     const t = target(req);
-    if (!t.id) return page(res, 404, `No application is deployed at ${t.host}.`);
+    if (t.admin && !t.port) return page(res, 403, "The admin dashboard is only available on the server PC while admin authenticator codes are off (ADMIN_MFA_REQUIRED=false). Turn them on to use it from anywhere.");
+    if (!t.id && !t.admin) return page(res, 404, `No application is deployed at ${t.host}.`);
     if (!t.port) return page(res, 503, `${t.host} is stopped or starting. Try again in a minute.`);
     const headers = { ...req.headers, "x-forwarded-host": t.host, "x-forwarded-proto": req.headers["x-forwarded-proto"] || "https" };
     // agent: false → a fresh local connection per request, so an app closing an idle keep-alive socket can't cause a 502.
@@ -52,6 +56,7 @@ export function createRouter(cfg, { db, runtime, log }) {
 
   let timer = null;
   return {
+    address: () => server.address(),
     refresh,
     async listen() {
       await refresh();
