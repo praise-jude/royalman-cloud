@@ -1,7 +1,8 @@
 // Royalman Cloud backup for the home (Windows) install.
 //   node scripts/windows/backup.mjs            run a backup now
 // 1. pg_dump of the live database (custom format)        2. bundle of the config needed to rebuild the site
-// 3. both encrypted with the BACKUP key (age)            4. written to C:\RoyalmanBackups and OneDrive (cloud copy)
+// 3. both encrypted with the BACKUP key (age)            4. written to C:\RoyalmanBackups, D:\RoyalmanBackups (second
+//    hard drive, when present — survives the C: drive dying) and OneDrive (cloud copy)
 // 5. the new backup is restored into a scratch database and checked, then the scratch copy is dropped
 // 6. keeps 7 daily + 4 weekly copies; reports to the admin dashboard (Backups screen)
 // The backup key lives in dashboard/api/.secrets/backup.key — keep a copy OFF this PC, or the cloud copies can't be opened.
@@ -20,7 +21,10 @@ const PG = "C:/Program Files/PostgreSQL/16/bin";
 const roleFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "role.txt");
 const appsOnly = fs.existsSync(roleFile) && fs.readFileSync(roleFile, "utf8").trim() === "apps-only";
 const LOCAL = appsOnly ? "C:/RoyalmanBackups/apps" : "C:/RoyalmanBackups";
+const SECOND = fs.existsSync("D:/") ? (appsOnly ? "D:/RoyalmanBackups/apps" : "D:/RoyalmanBackups") : null;
 const CLOUD = path.join(process.env.OneDrive || path.join(os.homedir(), "OneDrive"), appsOnly ? "Royalman Apps Backups" : "Royalman Cloud Backups");
+const DESTS = [LOCAL, SECOND, CLOUD].filter(Boolean);
+const destLabel = SECOND ? "C:\\RoyalmanBackups + D:\\RoyalmanBackups + OneDrive" : "C:\\RoyalmanBackups + OneDrive";
 const logFile = path.join(api, ".logs", "backup.log");
 fs.mkdirSync(path.dirname(logFile), { recursive: true });
 const log = (m) => { const line = `${new Date().toISOString()} ${m}`; console.log(line); fs.appendFileSync(logFile, line + "\n"); };
@@ -116,7 +120,7 @@ try {
   const encDb = appsOnly ? null : await seal(dump, recipient), encCfg = appsOnly ? null : await seal(bundle, recipient);
   if (appsOnly && appSets.length === 0) throw new Error("apps-only PC but no hosted app is installed here");
   const weekly = new Date().getDay() === 0;
-  for (const base of [LOCAL, CLOUD]) {
+  for (const base of DESTS) {
     for (const kind of weekly ? ["daily", "weekly"] : ["daily"]) {
       const dir = path.join(base, kind);
       fs.mkdirSync(dir, { recursive: true });
@@ -133,7 +137,7 @@ try {
     prune(path.join(base, "weekly"), 4);
   }
   const size = `${((encDb ?? appSets[0].encDb).length / 1024 / 1024).toFixed(1)} MB`;
-  log(`backup ${name} written (${size}) to ${LOCAL} and ${CLOUD}`);
+  log(`backup ${name} written (${size}) to ${DESTS.join(", ")}`);
 
   // 5. restore test from the encrypted LOCAL copy into a scratch database
   const scratch = "royalman_restore_check";
@@ -152,7 +156,7 @@ try {
     run("dropdb.exe", ["-h", db.hostname, "-U", "postgres", "--if-exists", scratch], su);
     if (!(tables > 10)) throw new Error(`restore check found only ${tables} tables`);
     log(`restore check passed: ${tables} tables, ${users} admin user(s)`);
-    runs.push({ what: "Database + config", dest: "C:\\RoyalmanBackups + OneDrive", size, status: "Verified", ok: true });
+    runs.push({ what: "Database + config", dest: destLabel, size, status: "Verified", ok: true });
   }
 
   // 5b. same restore check for each hosted app, from its encrypted LOCAL copy
@@ -167,14 +171,14 @@ try {
     run("dropdb.exe", ["-h", db.hostname, "-U", "postgres", "--if-exists", appScratch], su);
     if (!(appTables >= a.minTables)) throw new Error(`${a.label} restore check found only ${appTables} tables`);
     log(`${a.label} restore check passed: ${appTables} tables`);
-    runs.push({ what: `${a.label} database + config`, dest: "C:\\RoyalmanBackups + OneDrive", size: `${(a.encDb.length / 1024 / 1024).toFixed(1)} MB`, status: "Verified", ok: true });
+    runs.push({ what: `${a.label} database + config`, dest: destLabel, size: `${(a.encDb.length / 1024 / 1024).toFixed(1)} MB`, status: "Verified", ok: true });
   }
   await report(runs, { ok: true, detail: `restored ${name} into scratch databases: ${tables} tables${appSets.map((a) => `, ${a.label} ok`).join("")}` });
   fs.writeFileSync(path.join(api, ".logs", "last-backup.json"), JSON.stringify({ at: new Date().toISOString(), name, ok: true }));
   ok = true;
 } catch (e) {
   log(`BACKUP FAILED: ${e.message}`);
-  await report([{ what: "Database + config", dest: "C:\\RoyalmanBackups + OneDrive", status: `FAILED: ${e.message.slice(0, 120)}`, ok: false }]);
+  await report([{ what: "Database + config", dest: destLabel, status: `FAILED: ${e.message.slice(0, 120)}`, ok: false }]);
   process.exitCode = 1;
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
