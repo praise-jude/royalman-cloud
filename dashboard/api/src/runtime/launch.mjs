@@ -17,7 +17,11 @@ fs.appendFileSync(spec.log, `\n=== ${new Date().toISOString()} start: ${spec.cmd
 const ps = `$ProgressPreference = "SilentlyContinue"; $c = $env:RM_LAUNCH_CMD; $l = $env:RM_LAUNCH_LOG; $d = $env:RM_LAUNCH_CWD
 Remove-Item Env:RM_LAUNCH_CMD, Env:RM_LAUNCH_LOG, Env:RM_LAUNCH_CWD
 (Start-Process cmd.exe -ArgumentList "/d /s /c \`"$c >> \`"$l\`" 2>&1\`"" -WorkingDirectory $d -WindowStyle Hidden -PassThru).Id`;
-const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(ps, "utf16le").toString("base64")],
-  { env: { ...spec.env, RM_LAUNCH_CMD: spec.cmd, RM_LAUNCH_LOG: spec.log, RM_LAUNCH_CWD: spec.cwd }, encoding: "utf8", windowsHide: true });
+// Start-Process refuses an environment holding one name twice in different case (SystemRoot/SYSTEMROOT): keep the first.
+const env = {};
+for (const [k, v] of Object.entries({ ...spec.env, RM_LAUNCH_CMD: spec.cmd, RM_LAUNCH_LOG: path.resolve(spec.log), RM_LAUNCH_CWD: path.resolve(spec.cwd) })) {
+  if (!Object.keys(env).some((e) => e.toLowerCase() === k.toLowerCase())) env[k] = v;
+}
+const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(ps, "utf16le").toString("base64")], { env, encoding: "utf8", windowsHide: true });
 process.stderr.write(r.stderr || "");
 process.stdout.write(String(Number((r.stdout || "").trim()) || ""));
