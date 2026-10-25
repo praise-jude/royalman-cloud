@@ -39,16 +39,17 @@ const apps = [
   { name: "forex-ai", dir: path.join(os.homedir(), "RoyalmanApps", "forex-ai"), port: 3200, extra: ["--keepAliveTimeout", "65000"] },
 ];
 // Forex AI's MT5 bridge (replaces MetaApi): runs only once the demo login is filled into mt5-bridge/.env.demo.
+// It runs on server-only PCs too: there Forex AI is hosted by the platform (Applications) and reaches it on 127.0.0.1.
 // That file is the single home of the bridge secret; Forex AI is switched to the bridge backend and given it here.
 const bridgeDir = path.join(os.homedir(), "RoyalmanApps", "forex-ai", "mt5-bridge");
 const bridgeEnvFile = path.join(bridgeDir, ".env.demo");
 const bridgeEnv = fs.existsSync(bridgeEnvFile) ? readEnvFile(bridgeEnvFile) : {};
-const bridgeReady = !serverOnly && Boolean(bridgeEnv.MT5_LOGIN && bridgeEnv.MT5_PASSWORD && bridgeEnv.MT5_SERVER && bridgeEnv.MT5_BRIDGE_SECRET) && fs.existsSync(path.join(bridgeDir, ".venv", "Scripts", "python.exe"));
+const bridgeReady = Boolean(bridgeEnv.MT5_LOGIN && bridgeEnv.MT5_PASSWORD && bridgeEnv.MT5_SERVER && bridgeEnv.MT5_BRIDGE_SECRET) && fs.existsSync(path.join(bridgeDir, ".venv", "Scripts", "python.exe"));
 const bridgePort = bridgeEnv.PORT || "8010";
 if (bridgeReady) {
   services.push({ name: "mt5-bridge-demo", cwd: bridgeDir, cmd: path.join(bridgeDir, ".venv", "Scripts", "python.exe"), args: ["-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", bridgePort], env: bridgeEnv, startDelay: 2000 });
   apps[0].env = { MARKET_BACKEND: "mt5bridge", MT5_DEMO_BRIDGE_URL: `http://127.0.0.1:${bridgePort}`, MT5_DEMO_BRIDGE_SECRET: bridgeEnv.MT5_BRIDGE_SECRET };
-} else if (!serverOnly) log("mt5 bridge not started - fill MT5_LOGIN/MT5_PASSWORD/MT5_SERVER in mt5-bridge/.env.demo");
+} else log("mt5 bridge not started - fill MT5_LOGIN/MT5_PASSWORD/MT5_SERVER in mt5-bridge/.env.demo");
 const appsHere = serverOnly ? [] : apps.filter((a) => fs.existsSync(path.join(a.dir, ".next")));
 for (const a of appsHere) services.push({ name: a.name, cwd: a.dir, cmd: process.execPath, args: ["node_modules/next/dist/bin/next", "start", "-p", String(a.port), "-H", "127.0.0.1", ...a.extra], env: a.env, startDelay: 7000 });
 if (!appsOnly && cloudflared && fs.existsSync(tunnelConfig)) services.push({ name: "tunnel", cwd: root, cmd: cloudflared, args: ["tunnel", "--config", tunnelConfig, "run"], startDelay: 8000 });
