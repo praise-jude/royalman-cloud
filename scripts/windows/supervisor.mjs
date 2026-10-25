@@ -100,6 +100,14 @@ if (busy) { log(`already running (port ${guardPort} in use) - exiting`); process
 log(`supervisor starting (pid ${process.pid})${appsOnly ? " - apps-only (Royalman Cloud runs on the server desktop)" : serverOnly ? " - server-only (hosted apps run on another PC)" : ""}`);
 for (const s of services) setTimeout(() => run(s), s.startDelay);
 
+// Keep-awake: a hidden PowerShell holds a "system required" power request for as long as this supervisor lives,
+// so Windows never sleeps while Royalman Cloud runs, even if a Windows update resets the power plan. Screen may still turn off.
+const keepAwake = `Add-Type -Namespace W -Name P -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'
+[W.P]::SetThreadExecutionState([uint32]2147483649) | Out-Null # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+while (Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 60 }`;
+spawn("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(keepAwake, "utf16le").toString("base64")], { stdio: "ignore", windowsHide: true })
+  .on("error", (e) => log(`keep-awake failed to start: ${e.message}`));
+
 // Daily backup: run whenever the last good backup is over 24h old (so a PC that was off at night catches up),
 // preferring 02:00–05:00 when it's due anyway. Checked every 15 minutes; never two at once.
 const lastBackupFile = path.join(logs, "last-backup.json");

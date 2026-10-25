@@ -19,5 +19,17 @@ Register-ScheduledTask -TaskName "Royalman Cloud (boot)" -Action $action -Trigge
 # A server must not sleep or hibernate while plugged in (the screen may still turn off).
 powercfg /change standby-timeout-ac 0
 powercfg /change hibernate-timeout-ac 0
+powercfg /change disk-timeout-ac 0
+powercfg /hibernate off                                         # also disables Fast Startup's half-shutdown
+powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP HYBRIDSLEEP 0
+powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0 # laptop lid closed: do nothing
+powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 # USB selective suspend off
+powercfg /setactive SCHEME_CURRENT
+
+# Network adapters must not be switched off to save power ("Allow the computer to turn off this device" in Device Manager).
+$nics = Get-NetAdapter -Physical | ForEach-Object { $_.PnPDeviceID }
+Get-CimInstance -Namespace root\wmi -ClassName MSPower_DeviceEnable -ErrorAction SilentlyContinue |
+  Where-Object { $id = $_.InstanceName; $nics | Where-Object { $id -like "$_*" } } |
+  ForEach-Object { Set-CimInstance -InputObject $_ -Property @{ Enable = $false } }
 
 "Royalman Cloud will now start at power-on as $User (task 'Royalman Cloud (boot)'); sleep on mains power is off."
