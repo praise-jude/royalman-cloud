@@ -5,12 +5,15 @@
 // required (ADMIN_MFA_REQUIRED, the default). With codes off the dashboard stays reachable from this PC alone.
 import http from "node:http";
 import net from "node:net";
+import { createStatusPage } from "./status-page.js";
 
-// Never served by an app, whatever its id: the storefront and the admin dashboard.
-const RESERVED = new Set(["www", "cloud", "admin", "api", "mail"]);
+// Never served by an app, whatever its id: the storefront, the admin dashboard and the deploy status page.
+const RESERVED = new Set(["www", "cloud", "admin", "api", "mail", "status"]);
 
 export function createRouter(cfg, { db, runtime, log }) {
   let hosts = new Map(); // host → app id
+  const statusHost = cfg.appsBaseDomain ? `status.${cfg.appsBaseDomain}` : null;
+  const status = createStatusPage(cfg, { db, runtime });
   async function refresh() {
     const { rows } = await db.query("SELECT id, domain FROM apps WHERE status NOT IN ('draft','stopped')");
     const next = new Map();
@@ -30,6 +33,7 @@ export function createRouter(cfg, { db, runtime, log }) {
 
   const server = http.createServer((req, res) => {
     const t = target(req);
+    if (t.host === statusHost) return status(req, res);
     if (t.admin && !t.port) return page(res, 403, "The admin dashboard is only available on the server PC while admin authenticator codes are off (ADMIN_MFA_REQUIRED=false). Turn them on to use it from anywhere.");
     if (!t.id && !t.admin) return page(res, 404, `No application is deployed at ${t.host}.`);
     if (!t.port) return page(res, 503, `${t.host} is stopped or starting. Try again in a minute.`);

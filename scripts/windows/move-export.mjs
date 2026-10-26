@@ -41,7 +41,9 @@ try {
   console.log("2/4 archiving code ...");
   // builds are recreated on the new PC (always into .next), so the deploy slots and slot marker stay behind too
   const common = ["--exclude=node_modules", "--exclude=node_modules.previous", "--exclude=.next", "--exclude=.next-b", "--exclude=.next-slot", "--exclude=.venv", "--exclude=__pycache__"];
-  run(TAR, ["-cf", path.join(stage, "royalman_cloud_handoff.tar"), ...common, "--exclude=./dashboard/api/.logs", "--exclude=./restored-config", "-C", root, "."]);
+  // .data-live holds the native runtime's release builds, build work dirs and live (locked) app logs: the new PC redeploys
+  // platform-hosted apps from GitHub instead (Applications → Deploy), so none of it is carried over
+  run(TAR, ["-cf", path.join(stage, "royalman_cloud_handoff.tar"), ...common, "--exclude=./dashboard/api/.logs", "--exclude=./dashboard/api/.data-live", "--exclude=./restored-config", "-C", root, "."]);
   if (withApps) run(TAR, ["-cf", path.join(stage, "forex-ai.tar"), ...common, "-C", forexDir, "."]);
   fs.mkdirSync(path.join(stage, "backup"));
   for (const f of backupFiles) fs.copyFileSync(path.join("C:/RoyalmanBackups/daily", f), path.join(stage, "backup", f));

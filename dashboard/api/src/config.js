@@ -50,6 +50,7 @@ export function loadConfig(overrides = {}) {
     appPortRange: [int(env.APP_PORT_MIN, 4100), int(env.APP_PORT_MAX, 4999)],
     gitBin: env.GIT_BIN || "git",
     autoDeployPollMs: int(env.AUTO_DEPLOY_POLL_MS, 120_000),
+    statusPassword: env.STATUS_PASSWORD || "", // status.<APPS_BASE_DOMAIN> deploy status page; unset = off
 
     // GitHub App (deploys)
     github: {
