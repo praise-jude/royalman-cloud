@@ -30,7 +30,8 @@ const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh
 const URL = `git@github.com:${REPO}.git`;
 
 const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 26, ...opts }).trim();
-const asApp = (cmd, cwd) => sh("runuser", ["-u", "royalman", "--", "env", "HOME=/srv/royalman", "NODE_ENV=production", "bash", "-c", cmd], { cwd, timeout: 30 * 60 * 1000 });
+// NODE_ENV is set per command: installs need the dev tools (no NODE_ENV), tests run as "test", builds as "production".
+const asApp = (cmd, cwd) => sh("runuser", ["-u", "royalman", "--", "env", "HOME=/srv/royalman", "bash", "-c", cmd], { cwd, timeout: 30 * 60 * 1000 });
 const readState = () => { try { return JSON.parse(fs.readFileSync(STATE, "utf8")); } catch { return {}; } };
 const writeState = (s) => { fs.mkdirSync(path.dirname(STATE), { recursive: true }); fs.writeFileSync(STATE, JSON.stringify({ ...readState(), ...s, at: new Date().toISOString() })); };
 const tell = async (text) => {
@@ -67,9 +68,9 @@ try {
   sh("git", ["clone", "--depth", "1", "--branch", BRANCH, URL, STAGE], { env: gitEnv, timeout: 300000 });
   const message = sh("git", ["-C", STAGE, "log", "-1", "--format=%s"]);
   sh("chown", ["-R", "royalman:royalman", STAGE]);
-  asApp("npm ci --no-audit --no-fund && npm test", `${STAGE}/dashboard/api`);
+  asApp("npm ci --no-audit --no-fund && NODE_ENV=test npm test", `${STAGE}/dashboard/api`);
   asApp("npm prune --omit=dev --no-audit --no-fund", `${STAGE}/dashboard/api`);
-  for (const web of ["portal/web", "dashboard/web"]) asApp("npm ci --no-audit --no-fund && npm run build", `${STAGE}/${web}`);
+  for (const web of ["portal/web", "dashboard/web"]) asApp("npm ci --no-audit --no-fund && NODE_ENV=production npm run build", `${STAGE}/${web}`);
 
   // 2. swap, carrying the server-only files over
   fs.rmSync(PREV, { recursive: true, force: true });
@@ -102,7 +103,9 @@ try {
     await tell(`🔴 Deploy of ${head.slice(0, 7)} (${message}) failed its health check — rolled back to ${String(state.live ?? "the previous version").slice(0, 7)}${back ? "" : " (⚠ the site is still not healthy, check the server)"}.`);
   }
 } catch (e) {
-  const msg = String(e.stderr || e.message).split("\n").filter(Boolean).slice(-6).join(" | ").slice(0, 600);
+  // npm prints test and build failures on stdout, so keep the end of both streams
+  const out = [e.stdout, e.stderr].filter(Boolean).join("\n") || e.message;
+  const msg = String(out).split("\n").map((l) => l.trim()).filter((l) => l && !/^(at |npm (notice|warn))/.test(l)).slice(-6).join(" | ").slice(0, 600);
   let head = null;
   try { head = sh("git", ["-C", STAGE, "rev-parse", "HEAD"]); } catch {}
   writeState({ failed: head, ok: false, error: msg });
