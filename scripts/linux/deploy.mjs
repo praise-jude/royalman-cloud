@@ -99,9 +99,12 @@ const healthy = async () => {
   return false;
 };
 
-// One deploy at a time (a stale lock from a crashed run expires after an hour).
-if (fs.existsSync(LOCK) && Date.now() - fs.statSync(LOCK).mtimeMs < 3600_000) process.exit(0);
+// One deploy at a time: the lock holds the running deploy's pid; a lock left by a process that is gone is ignored.
+const lockHolder = Number((() => { try { return fs.readFileSync(LOCK, "utf8").trim(); } catch { return 0; } })());
+const holderAlive = (() => { if (!lockHolder) return false; try { process.kill(lockHolder, 0); return true; } catch { return false; } })();
+if (holderAlive) process.exit(0);
 fs.writeFileSync(LOCK, String(process.pid));
+const UP_TO_DATE = Symbol("up to date"); // thrown to leave early through `finally`, which removes the lock
 try {
   // A request from the dashboard's "Deploy now" button redeploys even an unchanged commit.
   const reqFile = path.join(DIR, "request");
@@ -112,7 +115,7 @@ try {
   const head = sh("git", ["ls-remote", URL, `refs/heads/${BRANCH}`], { env: gitEnv, timeout: 60000 }).split(/\s+/)[0];
   if (!head) throw new Error(`branch ${BRANCH} not found on ${REPO}`);
   const state = readJson(STATE, {});
-  if (!force && (head === state.live || head === state.failed)) process.exit(0); // up to date, or a broken commit waiting for a fix
+  if (!force && (head === state.live || head === state.failed)) throw UP_TO_DATE; // up to date, or a broken commit waiting for a fix
 
   const started = Date.now();
   entry = { id: `${new Date(started).toISOString().replace(/[-:]/g, "").slice(0, 15)}-${head.slice(0, 7)}`, sha: head, branch: BRANCH, message: null,
@@ -183,6 +186,14 @@ try {
     await tell(`🔴 Deploy of ${head.slice(0, 7)} (${message}) failed its health check — rolled back to ${String(state.live ?? "the previous version").slice(0, 7)}${back ? "" : " (⚠ the site is still not healthy, check the server)"}.`);
   }
 } catch (e) {
+  if (e === UP_TO_DATE) process.exitCode = 0;
+  else await failed(e);
+} finally {
+  if (logFd !== null) fs.closeSync(logFd);
+  fs.rmSync(LOCK, { force: true });
+}
+
+async function failed(e) {
   const detail = (e.tail?.length ? e.tail.join(" | ") : String(e.stderr || e.message)).slice(0, 600);
   log(`\n❌ Stopped before going live (the site was not touched): ${detail}`);
   if (entry) {
@@ -191,7 +202,4 @@ try {
   }
   await tell(`🔴 Royalman Cloud deploy${entry ? ` of ${entry.sha.slice(0, 7)}` : ""} stopped before going live (the site was not touched): ${detail}`);
   process.exitCode = 1;
-} finally {
-  if (logFd !== null) fs.closeSync(logFd);
-  fs.rmSync(LOCK, { force: true });
 }
