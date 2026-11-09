@@ -134,8 +134,19 @@ export function loadConfig(overrides = {}) {
     // The dashboard can never switch live order execution on; this only mirrors the env flag.
     forexExecutionEnabled: bool(env.FOREX_EXECUTION_ENABLED, false),
 
+    // Admin dashboard on the internet: the tunnel already sends *.<APPS_BASE_DOMAIN> to the app router, which hands
+    // admin.<APPS_BASE_DOMAIN> (or ADMIN_HOST) to the dashboard on DASHBOARD_PORT. ADMIN_HOST="" keeps it on this PC only.
+    dashboardPort: int(env.DASHBOARD_PORT, 3000),
+    adminHost: (env.ADMIN_HOST !== undefined ? env.ADMIN_HOST : env.APPS_BASE_DOMAIN ? `admin.${env.APPS_BASE_DOMAIN}` : "").trim().toLowerCase(),
+
     ...overrides,
   };
+  if (cfg.adminHost) {
+    const origin = `https://${cfg.adminHost}`;
+    if (!cfg.dashboardUrl) cfg.dashboardUrl = origin;
+    // An empty list means "no origin check"; a set list must include the public dashboard or its sign-in is refused.
+    if (cfg.allowedOrigins.length && !cfg.allowedOrigins.includes(origin)) cfg.allowedOrigins = [...cfg.allowedOrigins, origin];
+  }
   if (!cfg.adminMfaRequired && !["127.0.0.1", "localhost", "::1"].includes(cfg.host)) {
     throw new Error("ADMIN_MFA_REQUIRED=false is only allowed when HOST is 127.0.0.1 (admin dashboard not on the internet)");
   }
