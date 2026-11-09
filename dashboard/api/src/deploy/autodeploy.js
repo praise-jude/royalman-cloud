@@ -11,7 +11,10 @@ const run = promisify(execFile);
 export function startAutoDeploy({ db, deployer, automation, cfg, log }) {
   const git = cfg.gitBin || "git";
   async function remoteSha(app) {
-    const { stdout } = await run(git, ["ls-remote", `https://github.com/${app.repo}.git`, `refs/heads/${app.branch}`], { timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+    const token = cfg.github?.readToken;
+    const url = token ? `https://x-access-token:${token}@github.com/${app.repo}.git` : `https://github.com/${app.repo}.git`;
+    const { stdout } = await run(git, ["ls-remote", url, `refs/heads/${app.branch}`], { timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } })
+      .catch((e) => { throw new Error(String(e.stderr || e.message).replaceAll(token || "\u0000", "***")); });
     return stdout.split(/\s+/)[0] || null;
   }
   let busy = false;

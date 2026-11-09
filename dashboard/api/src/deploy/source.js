@@ -36,7 +36,7 @@ export function createGitSource(cfg) {
       if (!/^[\w./-]+$/.test(app.branch)) throw new Error(`invalid branch "${app.branch}"`);
       const dir = path.join(cfg.workDir, app.id, deployId);
       fs.mkdirSync(path.dirname(dir), { recursive: true });
-      const token = await installationToken(cfg, app.repo);
+      const token = (await installationToken(cfg, app.repo)) || cfg.github?.readToken || null;
       const url = token ? `https://x-access-token:${token}@github.com/${app.repo}.git` : `https://github.com/${app.repo}.git`;
       onLine?.(`git clone --depth 1 --branch ${app.branch} github.com/${app.repo}`);
       // Without a GitHub App, private repos are read with this machine's git credentials (e.g. `gh auth setup-git`).

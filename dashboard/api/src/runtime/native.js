@@ -6,6 +6,7 @@
 // The object returned also answers the container calls the Applications routes make (list/stats/logs/start/stop).
 import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -15,8 +16,12 @@ const LAUNCHER = path.join(path.dirname(fileURLToPath(import.meta.url)), "launch
 const short = (sha) => (sha || "").slice(0, 7);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Only these of the API's own variables reach an app: never the platform's secrets.
-const PASS_ENV = ["SystemRoot", "SYSTEMROOT", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
-  "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "CommonProgramFiles", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "USERNAME", "COMPUTERNAME"];
+const WIN = process.platform === "win32";
+const PASS_ENV = WIN
+  ? ["SystemRoot", "SYSTEMROOT", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+    "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "CommonProgramFiles", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "USERNAME", "COMPUTERNAME"]
+  : ["HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ", "TMPDIR"];
+const CORES = os.cpus().length || 1;
 
 export function createNativeRuntime(cfg, { db, log }) {
   fs.mkdirSync(cfg.appsDir, { recursive: true });
@@ -28,11 +33,19 @@ export function createNativeRuntime(cfg, { db, log }) {
   let envFor = async () => ({});
 
   // Git and the GitHub CLI (credential helper for private repos) may have been installed after this process started.
-  const toolDirs = [path.dirname(process.execPath), "C:/Program Files/Git/cmd", "C:/Program Files/GitHub CLI"].filter((d) => fs.existsSync(d));
+  const toolDirs = [path.dirname(process.execPath), ...(WIN ? ["C:/Program Files/Git/cmd", "C:/Program Files/GitHub CLI"] : [])].filter((d) => fs.existsSync(d));
   process.env.PATH = [...toolDirs, process.env.PATH].join(path.delimiter);
 
   const alive = (pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
-  const killTree = (pid) => { if (pid) spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }); };
+  // Linux: apps and build commands run in their own process group (pid = group id): stop the whole group,
+  // politely first, then for good after 5 seconds.
+  const signalGroup = (pid, sig) => { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch {} } };
+  const killTree = (pid) => {
+    if (!pid) return;
+    if (WIN) { spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }); return; }
+    signalGroup(pid, "SIGTERM");
+    setTimeout(() => { if (alive(pid)) signalGroup(pid, "SIGKILL"); }, 5000).unref();
+  };
   const logFile = (appId, sha) => path.join(cfg.appsDir, appId, "logs", `${short(sha)}.log`);
   const releasesDir = (appId) => path.join(cfg.appsDir, appId, "releases");
 
@@ -61,7 +74,9 @@ export function createNativeRuntime(cfg, { db, log }) {
   // Runs a shell command for a build step, streaming output lines; throws with the last lines on failure.
   function exec(cmd, { cwd, env, onLine, timeoutMs = 20 * 60 * 1000 }) {
     return new Promise((resolve, reject) => {
-      const child = spawn("cmd.exe", ["/d", "/s", "/c", `"${cmd}"`], { cwd, env, windowsHide: true, windowsVerbatimArguments: true });
+      const child = WIN
+        ? spawn("cmd.exe", ["/d", "/s", "/c", `"${cmd}"`], { cwd, env, windowsHide: true, windowsVerbatimArguments: true })
+        : spawn("/bin/sh", ["-c", cmd], { cwd, env, detached: true }); // own group, so a timeout stops the whole build
       const tail = [];
       const feed = (buf) => { for (const l of buf.toString().split(/\r?\n/)) if (l.trim()) { onLine?.(l); tail.push(l); if (tail.length > 30) tail.shift(); } };
       child.stdout.on("data", feed);
@@ -123,12 +138,28 @@ export function createNativeRuntime(cfg, { db, log }) {
   const nameOf = (appId, sha) => `${appId}-web-${short(sha)}`;
   const appFromName = (name) => Object.keys(state).find((id) => state[id].current && nameOf(id, state[id].current.sha) === String(name).replace(/^\//, ""));
   let cpuSample = { at: 0, byPid: new Map(), tree: new Map() };
+  // Every process as pid,ppid,memory bytes,CPU time in 100 ns units (Windows' unit; Linux ticks are converted).
+  function listProcesses() {
+    if (WIN) {
+      const r = spawnSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId),$($_.ParentProcessId),$($_.WorkingSetSize),$($_.KernelModeTime + $_.UserModeTime)\" }"], { encoding: "utf8", windowsHide: true, timeout: 15000 });
+      return (r.stdout || "").split(/\r?\n/).map((l) => l.split(",").map(Number));
+    }
+    const out = [];
+    for (const d of fs.readdirSync("/proc")) {
+      if (!/^\d+$/.test(d)) continue;
+      try {
+        const stat = fs.readFileSync(`/proc/${d}/stat`, "utf8");
+        const f = stat.slice(stat.lastIndexOf(")") + 2).split(" "); // fields after "(comm)": f[0] = state (field 3)
+        // ppid = field 4, utime/stime = 14/15 (clock ticks, 100/s), rss = 24 (pages)
+        out.push([Number(d), Number(f[1]), Number(f[21]) * 4096, (Number(f[11]) + Number(f[12])) * 1e5]);
+      } catch {} // the process ended while listing
+    }
+    return out;
+  }
   function sampleProcesses() {
     if (Date.now() - cpuSample.at < 8000) return cpuSample;
-    const r = spawnSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId),$($_.ParentProcessId),$($_.WorkingSetSize),$($_.KernelModeTime + $_.UserModeTime)\" }"], { encoding: "utf8", windowsHide: true, timeout: 15000 });
     const byPid = new Map(), tree = new Map();
-    for (const l of (r.stdout || "").split(/\r?\n/)) {
-      const [pid, ppid, ws, cpu] = l.split(",").map(Number);
+    for (const [pid, ppid, ws, cpu] of listProcesses()) {
       if (!pid) continue;
       byPid.set(pid, { ws, cpu });
       if (!tree.has(ppid)) tree.set(ppid, []);
@@ -148,7 +179,7 @@ export function createNativeRuntime(cfg, { db, log }) {
     };
     walk(rootPid);
     const wall = s.prev?.at ? (s.at - s.prev.at) * 1e4 : 0; // 100 ns units
-    const cores = Number(process.env.NUMBER_OF_PROCESSORS) || 1;
+    const cores = CORES;
     return { memBytes: mem, cpuPct: wall > 0 ? Math.min(100, ((cpu - prevCpu) / wall / cores) * 100) : 0 };
   }
 
@@ -186,7 +217,7 @@ export function createNativeRuntime(cfg, { db, log }) {
     },
     stopAll() { clearInterval(timer); },
 
-    async info() { return { ServerVersion: "native (no Docker)", NCPU: Number(process.env.NUMBER_OF_PROCESSORS) || 1 }; },
+    async info() { return { ServerVersion: "native (no Docker)", NCPU: CORES }; },
     async listContainers(labels = {}) {
       const ids = labels[LABEL_APP] ? [labels[LABEL_APP]] : Object.keys(state);
       if (labels[LABEL_ROLE] && labels[LABEL_ROLE] !== "web") return [];

@@ -58,7 +58,7 @@ step "system packages, firewall, automatic security updates"
 if [ "$OSF" = deb ]; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
-  apt-get install -y -q ca-certificates curl gnupg ufw fail2ban unattended-upgrades rsync
+  apt-get install -y -q ca-certificates curl gnupg ufw fail2ban unattended-upgrades rsync git
   dpkg-reconfigure -f noninteractive unattended-upgrades
   ufw default deny incoming
   ufw default allow outgoing
@@ -67,7 +67,7 @@ if [ "$OSF" = deb ]; then
   F2B_BACKEND=auto
 else
   dnf install -y -q epel-release
-  dnf install -y -q ca-certificates curl rsync tar firewalld fail2ban dnf-automatic
+  dnf install -y -q ca-certificates curl rsync tar git firewalld fail2ban dnf-automatic
   # security updates only, applied automatically
   sed -i 's/^upgrade_type *=.*/upgrade_type = security/; s/^apply_updates *=.*/apply_updates = yes/' /etc/dnf/automatic.conf
   systemctl enable --now dnf-automatic.timer
@@ -246,6 +246,9 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
+# Hosted apps (APP_RUNTIME=native) run in their own process groups; restarting the API must not stop them.
+mkdir -p /etc/systemd/system/royalman-api.service.d
+printf '[Service]\nKillMode=process\n' > /etc/systemd/system/royalman-api.service.d/apps.conf
 systemctl daemon-reload
 systemctl enable royalman-api royalman-storefront royalman-dashboard
 systemctl restart royalman-api royalman-storefront royalman-dashboard

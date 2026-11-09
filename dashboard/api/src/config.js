@@ -57,6 +57,8 @@ export function loadConfig(overrides = {}) {
       appId: env.GITHUB_APP_ID || "",
       privateKeyPath: env.GITHUB_APP_PRIVATE_KEY_PATH || "",
       webhookSecret: env.GITHUB_WEBHOOK_SECRET || "",
+      // Without a GitHub App: a fine-grained token with read-only "Contents" access to the repos the server deploys.
+      readToken: env.GITHUB_READ_TOKEN || "",
     },
 
     // Host agent (WireGuard peers, DB restores, backup reports) authenticates with this token.

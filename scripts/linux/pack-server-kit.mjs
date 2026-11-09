@@ -36,7 +36,7 @@ try {
 
   // 2. settings: the same production env, with the Windows-only parts switched off
   const envLines = fs.readFileSync(path.join(api, ".env.production"), "utf8").split(/\r?\n/);
-  const override = { APP_RUNTIME: "mock", SERVER_NAME: "royalman-vps", SERVER_OS: "Ubuntu", SERVER_DESCRIPTION: "Truehost Cloud VPS 1" };
+  const override = { APP_RUNTIME: "native", ADMIN_MFA_REQUIRED: "true", SERVER_NAME: "royalman-vps", SERVER_OS: "Linux", SERVER_DESCRIPTION: "Truehost Cloud VPS 1" };
   const drop = new Set(["GIT_BIN"]);
   const seen = new Set();
   const env = envLines.flatMap((l) => {
@@ -78,6 +78,9 @@ try {
     "    service: http://127.0.0.1:3100",
     "  - hostname: www.royalmancloud.com",
     "    service: http://127.0.0.1:3100",
+    "  # Hosted apps, admin.<domain> and status.<domain>: the app router (only deployed apps answer).",
+    "  - hostname: \"*.royalmancloud.com\"",
+    "    service: http://127.0.0.1:8100",
     "  - service: http_status:404",
     "",
   ].join("\n"));

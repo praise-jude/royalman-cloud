@@ -1,18 +1,28 @@
 // Starts one app process detached from whoever called it, prints its pid and exits.
 // Because this launcher exits at once, the app is not part of the API's process tree: restarting the API
 // (or the supervisor, which stops whole trees) never takes the hosted apps down with it.
-// Input on stdin: { cwd, cmd, env, log } — cmd runs through cmd.exe, output is appended to `log`.
-// Node's own detached spawn can't hide the app's console on Windows (a visible "next-server" window that stops the app
+// Input on stdin: { cwd, cmd, env, log } — cmd runs through the shell (cmd.exe / sh), output is appended to `log`.
+// Windows: Node's own detached spawn can't hide the app's console (a visible "next-server" window that stops the app
 // if closed), so PowerShell's Start-Process starts it in a hidden console; that process is outside this launcher's job.
+// Linux: a detached `sh -c` in its own process group (pid = group id, so the runtime can stop the whole group).
+// The API's systemd unit uses KillMode=process, so restarting the API leaves the apps running.
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
 const spec = JSON.parse(input);
 fs.mkdirSync(path.dirname(spec.log), { recursive: true });
 fs.appendFileSync(spec.log, `\n=== ${new Date().toISOString()} start: ${spec.cmd}\n`);
+
+if (process.platform !== "win32") {
+  const out = fs.openSync(path.resolve(spec.log), "a");
+  const child = spawn("/bin/sh", ["-c", spec.cmd], { cwd: path.resolve(spec.cwd), env: spec.env, detached: true, stdio: ["ignore", out, out] });
+  child.unref();
+  process.stdout.write(String(child.pid || ""));
+  process.exit(0);
+}
 // cmd, log and cwd travel as environment variables (removed before the app starts), so nothing needs escaping.
 const ps = `$ProgressPreference = "SilentlyContinue"; $c = $env:RM_LAUNCH_CMD; $l = $env:RM_LAUNCH_LOG; $d = $env:RM_LAUNCH_CWD
 Remove-Item Env:RM_LAUNCH_CMD, Env:RM_LAUNCH_LOG, Env:RM_LAUNCH_CWD
