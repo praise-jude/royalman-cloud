@@ -21,6 +21,7 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
   const { data: logs } = useApi<any[]>(tab === "logs" ? `/api/apps/${id}/logs?tail=200` : null, { interval: 5000 });
   const { data: history, reload: reloadHistory } = useApi<any[]>(tab === "history" ? `/api/apps/${id}/deployments` : null);
   const { data: env, reload: reloadEnv } = useApi<any[]>(tab === "env" ? `/api/apps/${id}/env` : null);
+  const { data: appDb, reload: reloadDb } = useApi<any>(tab === "env" ? `/api/apps/${id}/database` : null);
   const { run, setModal, modalEl, toast } = useActions();
   useHeader(app ? [app.name, `${app.repo} · isolated container + network`] : null);
 
@@ -58,6 +59,9 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
     body: "Values are encrypted with age and never shown again. Changes take effect on next deploy.",
     fields: [{ key: "key", label: "Key", placeholder: "API_SECRET" }, { key: "value", label: "Value", type: "password" }, { key: "scope", label: "Scope", options: ["secret", "runtime", "build"] }],
     run: async (v) => { await api("PUT", `/api/apps/${id}/env`, { key: v.key, value: v.value, scope: v.scope || "secret" }); toast(`${v.key} saved · applies on next deploy`); reloadEnv(); } });
+  const addDatabase = () => setModal({ title: `Add a PostgreSQL database to ${app.name}?`, cta: "Create database",
+    body: "Creates a private PostgreSQL 16 database only this app can use, and saves its DATABASE_URL (encrypted) in the app's environment. It is included in the nightly encrypted backups and the weekly restore test. Redeploy the app to start using it.",
+    run: async () => { const r = await api("POST", `/api/apps/${id}/database`, {}); toast(`${r.database} created · DATABASE_URL added · redeploy to use it`); reloadEnv(); reloadDb(); } });
 
   const deployLog: string[] = dep?.log ? dep.log.trim().split("\n").reverse() : [];
 
@@ -126,6 +130,17 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
         </div>
       )}
 
+      {tab === "env" && appDb && (
+        <div className="card" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <div style={{ flex: 1, minWidth: 220 }}>
+            <div className="label">Database</div>
+            {appDb.database
+              ? <div className="small" style={{ marginTop: 6, lineHeight: 1.5 }}><b>{appDb.database.engine}</b> · <span className="mono">{appDb.database.name}</span><br /><span style={{ color: C.dim }}>{appDb.database.backup_time}. Its address is DATABASE_URL below.</span></div>
+              : <div className="small" style={{ marginTop: 6, color: C.dim, lineHeight: 1.5 }}>{appDb.available ? "No database yet. Add a private PostgreSQL database; its DATABASE_URL is saved here for you." : "Databases can't be created on this server."}</div>}
+          </div>
+          {!appDb.database && appDb.available && can("app.env.write", id) && <button className="btn sm" onClick={addDatabase}>+ Add PostgreSQL</button>}
+        </div>
+      )}
       {tab === "env" && (
         <div className="card flush">
           <div className="card-h"><span className="small" style={{ color: "rgba(236,237,239,.5)", lineHeight: 1.5 }}>Encrypted at rest (age). Values are write-only — never shown again after saving. Changes take effect on next deploy.</span>

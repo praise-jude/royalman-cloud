@@ -17,6 +17,8 @@ export function loadConfig(overrides = {}) {
 
     // Postgres. Unset → embedded PGlite (local development and tests only).
     databaseUrl: env.DATABASE_URL || "",
+    // Creates one private database per hosted app (CREATEDB + CREATEROLE role, not the platform's own login).
+    provisionerUrl: env.PROVISIONER_DATABASE_URL || "",
     pgliteDir: env.PGLITE_DIR || "", // "" = in-memory
 
     // Demo mode fills the database with the design's sample data and uses mock Docker/providers.

@@ -4,6 +4,7 @@ import { audit } from "../lib/audit.js";
 import { safeEqual } from "../lib/crypto.js";
 import { LABEL_APP } from "../docker/index.js";
 import { STEPS, parseLimits } from "../deploy/pipeline.js";
+import { createAppDatabases, dbNameFor } from "../lib/app-databases.js";
 
 const APP_ID = z.string().regex(/^[a-z][a-z0-9-]{1,38}$/, "lowercase letters, digits and dashes");
 const ENV_KEY = z.string().regex(/^[A-Z_][A-Z0-9_]{0,127}$/, "UPPER_SNAKE_CASE");
@@ -233,6 +234,30 @@ export default async function appRoutes(app, { ctx }) {
     await db.query("DELETE FROM env_vars WHERE app_id = $1 AND key = $2", [a.id, req.params.key]);
     await audit(db, req, "app.env.delete", a.id, { key: req.params.key });
     return { ok: true };
+  });
+
+  // ---------- one private PostgreSQL database per app ----------
+  const appDatabases = ctx.appDatabases ?? createAppDatabases(ctx.cfg);
+  app.get("/api/apps/:id/database", { config: { perm: "read" } }, async (req) => {
+    const a = await getApp(req.params.id);
+    const { rows: [d] } = await db.query("SELECT name, engine, backup_time FROM databases WHERE name = $1", [dbNameFor(a.id)]);
+    return { available: appDatabases.configured, database: d ?? null };
+  });
+
+  app.post("/api/apps/:id/database", { config: { perm: "app.env.write", appParam: "id" } }, async (req, reply) => {
+    const a = await getApp(req.params.id);
+    const { rows: [has] } = await db.query("SELECT 1 FROM env_vars WHERE app_id = $1 AND key = 'DATABASE_URL'", [a.id]);
+    if (has) return reply.code(409).send({ error: "this app already has a DATABASE_URL — remove it first to create a new database" });
+    const { name, url } = await appDatabases.create(a.id);
+    await db.query(
+      `INSERT INTO env_vars (app_id, key, value_enc, preview, scope, updated_by) VALUES ($1,'DATABASE_URL',$2,$3,'secret',$4)`,
+      [a.id, await sealer.seal(url), envPreview(url, "secret"), req.user.name]);
+    await db.query(
+      `INSERT INTO databases (name, engine, app_label, location, backup_time, note) VALUES ($1,'PostgreSQL 16',$2,'private',$3,$4)
+       ON CONFLICT (name) DO NOTHING`,
+      [name, a.name, "Nightly · encrypted copy off-server · weekly restore test", `Created for ${a.name}; DATABASE_URL is in the app's environment`]);
+    await audit(db, req, "app.database.create", a.id, { database: name });
+    return { ok: true, database: name, note: "DATABASE_URL added to the app's environment — redeploy to use it" };
   });
 
   // ---------- GitHub push webhook → deploy ----------

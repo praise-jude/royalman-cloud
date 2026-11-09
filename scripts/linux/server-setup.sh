@@ -258,7 +258,10 @@ cat > /etc/cron.daily/royalman-db-backup <<EOF
 #!/bin/sh
 set -e
 install -d -m 700 -o postgres /var/backups/royalman
-runuser -u postgres -- $PG_BIN/pg_dump -Fc -f /var/backups/royalman/$DB_NAME-\$(date +%F).dump $DB_NAME
+# the shop's database and every hosted app's database (app_*), one file each
+for db in \$(runuser -u postgres -- $PG_BIN/psql -Atc "SELECT datname FROM pg_database WHERE datname = '$DB_NAME' OR datname LIKE 'app\\\\_%'"); do
+  runuser -u postgres -- $PG_BIN/pg_dump -Fc -f /var/backups/royalman/\$db-\$(date +%F).dump \$db
+done
 find /var/backups/royalman -name '*.dump' -mtime +14 -delete
 # off-server copy (needs BACKUP_AGE_RECIPIENT + Telegram in the API's .env.production)
 $(command -v node) $APP/scripts/linux/backup-offsite.mjs || true
