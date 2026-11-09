@@ -39,7 +39,7 @@ export default function Home() {
           {[
             ["Honest pricing", "Registration and renewal prices are always shown side by side. No hidden renewal jumps."],
             ["You own your domain", "Registered in your name with your contact details. Transfer away any time with your code."],
-            ["Pay in naira", "Card, bank transfer and USSD through Paystack. Receipts and PDF invoices in your account."],
+            ["Pay in naira", "Card and bank transfer through Korapay. Receipts and PDF invoices in your account."],
             ["Real status", "Your account shows exactly what the registrar confirms — never a fake “active”."],
           ].map(([t, d]) => <div key={t}><h3 style={{ fontSize: 15 }}>{t}</h3><p className="muted small" style={{ marginTop: 6 }}>{d}</p></div>)}
         </div>

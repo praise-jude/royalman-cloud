@@ -24,7 +24,8 @@ import apiServiceRoutes from "./routes/api-services.js";
 import internalRoutes from "./routes/internal.js";
 import controlRoutes from "./routes/control.js";
 import billingAdminRoutes from "./routes/billing-admin.js";
-import paystackWebhook from "./routes/paystack-webhook.js";
+import korapayWebhook from "./routes/korapay-webhook.js";
+import maintenanceRoutes from "./routes/maintenance.js";
 
 export const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -108,10 +109,10 @@ export async function buildApp(cfg, deps = {}) {
     return { ok: true };
   });
 
-  for (const r of [authRoutes, overviewRoutes, appRoutes, stackRoutes, infraRoutes, userRoutes, vpsRoutes, vpnRoutes, serviceRoutes, apiServiceRoutes, internalRoutes, controlRoutes, billingAdminRoutes]) {
+  for (const r of [authRoutes, overviewRoutes, appRoutes, stackRoutes, infraRoutes, userRoutes, vpsRoutes, vpnRoutes, serviceRoutes, apiServiceRoutes, internalRoutes, controlRoutes, billingAdminRoutes, maintenanceRoutes]) {
     await app.register(r, { ctx });
   }
-  await app.register(paystackWebhook, { ctx });
+  await app.register(korapayWebhook, { ctx });
 
   app.addHook("onClose", async () => { if (!deps.ctx) await ctx.close(); });
   return app;

@@ -45,6 +45,11 @@ Apply image updates (one stack at a time, staging first), check Backups "Last re
 - **Restore (never overwrites live):** `node scripts/windows/restore.mjs` lists backups; `node scripts/windows/restore.mjs royalman-YYYYMMDD-HHMM` restores into a NEW database `royalman_restore_…`; add `--config` to also unpack the saved config files into `./restored-config/`.
 - **New PC after a disaster:** install Node 22+, PostgreSQL 16 and cloudflared; copy the project; put your saved `backup.key` into `dashboard/api/.secrets/`; sign in to OneDrive so the backups sync down; run `restore.mjs <newest> --config`; copy the config files back into place; point `DATABASE_URL` at the restored database; run `scripts/windows/install-autostart.ps1` and sign out/in.
 
+## Home install — maintenance & self-repair
+- **Dashboard → Maintenance** shows every check (autostart, watchdog, database, disk, logs, sleep, services, backups, deploys, alerts), what was repaired, and "Needs you" items with the exact command to run. Admins switch each auto-fix on/off and can press **Run now**.
+- **How it runs:** the supervisor runs `scripts/windows/maintenance.mjs` every 10 minutes (log: `dashboard/api/.logs/maintenance.log`). The **watchdog** task (`install-watchdog.ps1`, no admin) runs `maintenance.mjs --watchdog` every 5 minutes while signed in and starts the supervisor again if its heartbeat (`.logs/supervisor.json`) stops. Maintenance reinstalls the watchdog and the Startup shortcut itself if they go missing.
+- **Needs admin, so it is reported, not fixed:** enabling the power-on task and starting the PostgreSQL service. Failed repairs are retried at most every 6 hours.
+
 ## Move to a new PC (e.g. the server desktop)
 Everything (Royalman Cloud + hosted apps such as Forex AI, their databases, settings and the Cloudflare tunnel) moves as one encrypted file.
 1. **Practice run (optional, old PC keeps running):** `node scripts/windows/move-export.mjs` → kit in `C:\RoyalmanBackups\move\`, password in `ROYALMAN-MOVE-PASSWORD.txt` on the old PC's desktop. On the new PC (Windows, Node.js 22+ installed): copy the kit + `move-import.mjs` into one folder, run `node move-import.mjs <kit> --check` (opens + unpacks only), then `node move-import.mjs <kit>` (installs PostgreSQL 16 / cloudflared / Python 3.12 if missing, restores databases, builds, sets autostart — does NOT start).

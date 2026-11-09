@@ -63,6 +63,7 @@ export function createBilling(ctx) {
     }
     if (!items.length || items.length > 20) throw bad("1–20 items per order");
     if (items.some((i) => i.kind !== "hosting")) {
+      if (ctx.cfg.registrar.purchasesOff) throw bad("ordering opens soon — we are not taking domain orders yet", 503);
       const paused = (await db.query("SELECT value FROM settings WHERE key = 'domain_sales_paused'")).rows[0]?.value;
       if (paused?.paused) throw bad("domain registration is briefly unavailable — please try again later", 503);
     }
@@ -104,6 +105,14 @@ export function createBilling(ctx) {
         if (it.domain && !d) throw bad("invalid domain for hosting");
         lines.push({ kind: "hosting", description: `${plan.name} hosting · ${cycle}${d ? ` · ${d.domain}` : ""}`, ref: { planId: plan.id, cycle, domain: d?.domain ?? null }, amount, wholesale: null, tax: 0 });
       } else throw bad(`unknown item kind ${it.kind}`);
+    }
+    // Live: refuse before payment if the registrar balance (last checked by the admin service) can't cover this
+    // order's wholesale cost — the general pause only knows about the cheapest domain on sale.
+    const wholesaleKobo = lines.reduce((s, l) => s + (l.kind === "hosting" ? 0 : Number(l.wholesale || 0)), 0);
+    if (wholesaleKobo && (ctx.registrar?.mode ?? ctx.cfg.registrar.mode) === "live") {
+      const bal = (await db.query("SELECT value FROM settings WHERE key = 'registrar_balance'")).rows[0]?.value;
+      const needed = bal && !bal.error ? koboToBalanceCurrency(wholesaleKobo, bal.currency, ctx.cfg.pricing?.fx) : null;
+      if (needed !== null && bal.available < needed) throw bad("domain registration is briefly unavailable — please try again later", 503);
     }
     const subtotal = lines.reduce((s, l) => s + l.amount, 0);
     const tax = lines.reduce((s, l) => s + l.tax, 0);
@@ -190,7 +199,7 @@ export function createBilling(ctx) {
     if (item.ref.domain) await db.query("UPDATE customer_domains SET status = 'failed', updated_at = now() WHERE name = $1 AND customer_id = $2 AND status IN ('registration_pending','transfer_pending')", [item.ref.domain, order.customer_id]);
     const { rows: [inv] } = await db.query("SELECT id FROM invoices WHERE order_id = $1", [order.id]);
     const { rows: [rf] } = await db.query("INSERT INTO refunds (order_item_id, invoice_id, amount, reason, requested_by) VALUES ($1,$2,$3,$4,'automation') RETURNING id", [item.id, inv.id, item.amount, reason]);
-    await ctx.automation?.request({ kind: "billing.refund", title: `Refund ${naira(item.amount)} · ${item.description}`, summary: `${order.number}: ${reason}. Refunds go back to the customer's original payment method via Paystack.`, payload: { refundId: rf.id }, dedupeKey: `billing.refund:${item.id}`, source: "automation" });
+    await ctx.automation?.request({ kind: "billing.refund", title: `Refund ${naira(item.amount)} · ${item.description}`, summary: `${order.number}: ${reason}. Refunds go back to the customer's original payment method via Korapay.`, payload: { refundId: rf.id }, dedupeKey: `billing.refund:${item.id}`, source: "automation" });
     await notify(order.customer_id, "provisioning_failed", `Problem with ${item.description}`, `We couldn't complete "${item.description}": ${reason}. Our team has been notified and a refund has been requested.`, `failed:${item.id}`);
     await refreshOrderStatus(order.id);
   }
@@ -200,7 +209,8 @@ export function createBilling(ctx) {
     if (!c) throw new RegistrarError("no registrant contact on file");
     const { rows: [cust] } = await db.query("SELECT * FROM customers WHERE id = $1", [order.customer_id]);
     const providerCustomerId = await ctx.registrar.ensureCustomer({ ...cust, address: cust.address ?? c.address, phone: cust.phone ?? c.phone });
-    let providerContactId = c.provider_contact_id;
+    // A contact id belongs to the registrar that issued it; after switching registrars a new one is created.
+    let providerContactId = c.provider_id === ctx.cfg.registrar.provider ? c.provider_contact_id : null;
     if (!providerContactId) {
       providerContactId = await ctx.registrar.ensureContact(c, providerCustomerId);
       await db.query("UPDATE domain_contacts SET provider_contact_id = $2, provider_id = $3 WHERE id = $1", [c.id, providerContactId, ctx.cfg.registrar.provider]);

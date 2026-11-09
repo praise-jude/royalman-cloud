@@ -1,4 +1,4 @@
-// VPS service. Customer VPSs are provisioned ONLY after Paystack's signed charge.success webhook;
+// VPS service. Customer VPSs are provisioned ONLY after Korapay confirms the payment (verified server-side);
 // the amount is always looked up on the server from the plan, never taken from the browser.
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
@@ -73,7 +73,7 @@ export default async function vpsRoutes(app, { ctx }) {
       const reference = `rvps_${v.id.replace(/-/g, "").slice(0, 16)}`;
       await db.query("INSERT INTO invoices (customer_id, vps_id, plan_id, amount_kobo, reference) VALUES ($1,$2,$3,$4,$5)", [customerId, v.id, plan.id, plan.price_ngn * 100, reference]);
       await audit(db, req, "vps.order", name, { plan: plan.id, pool: b.pool, reference });
-      return reply.code(202).send({ id: v.id, name, status: "pending_payment", reference, amount: naira(plan.price_ngn), note: "Provisioning starts after Paystack confirms payment" });
+      return reply.code(202).send({ id: v.id, name, status: "pending_payment", reference, amount: naira(plan.price_ngn), note: "Provisioning starts after Korapay confirms payment" });
     }
     const r = await ctx.automation.request({ kind: "vps.create_internal", title: `Create internal VPS ${name}`, summary: `${plan.name} · ${b.os} · ${b.pool}`, payload: { vpsId: v.id }, req });
     if (r.status === "pending") await db.query("UPDATE vps SET status = 'awaiting_approval' WHERE id = $1", [v.id]);
@@ -156,7 +156,7 @@ export default async function vpsRoutes(app, { ctx }) {
     return result;
   }
 
-  // Paid VPS invoices (the shared Paystack webhook calls this in the admin service). Provisioning happens only here,
+  // Paid VPS invoices (the shared Korapay webhook confirms them). Provisioning happens only here,
   // after the payment was verified; the portal service records payment and the check below picks it up.
   async function onVpsPaid(inv) {
     await db.query("UPDATE vps SET paid_until = GREATEST(COALESCE(paid_until, now()), now()) + interval '30 days' WHERE id = $1", [inv.vps_id]);

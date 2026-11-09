@@ -79,11 +79,11 @@ grafana.{$APP_DOMAIN} {
 	reverse_proxy grafana:3000
 }
 
-# Customer portal (Phase 10). Only the Paystack webhook reaches the dashboard API from the internet;
-# it is verified with HMAC-SHA512 before anything happens.
+# Customer portal (Phase 10). Only the Korapay webhook reaches the dashboard API from the internet;
+# its HMAC-SHA256 signature is checked and the charge re-verified with Korapay before anything happens.
 my.{$APP_DOMAIN} {
 	import secure portal
-	handle /api/billing/paystack/webhook {
+	handle /api/billing/korapay/webhook {
 		reverse_proxy dashboard-api:8080
 	}
 	handle /api/github/webhook {

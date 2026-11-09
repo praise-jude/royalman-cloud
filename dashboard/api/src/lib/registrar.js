@@ -11,6 +11,7 @@
 //
 // Errors: RegistrarError (definite: provider said no) vs UncertainError (timeout / network after the request
 // may have reached the provider). Callers must reconcile UncertainError with status() before retrying.
+import { dynadot } from "./dynadot.js";
 
 export class RegistrarError extends Error { constructor(msg, detail) { super(msg); this.detail = detail; } }
 export class UncertainError extends Error { constructor(msg) { super(msg); this.uncertain = true; } }
@@ -33,7 +34,9 @@ function providerPassword() {
 // ---------- ResellerClub (HTTP API: https://test.httpapi.com sandbox · https://httpapi.com live) ----------
 // UNVERIFIED: written from ResellerClub's public docs; must be exercised against the sandbox with real reseller
 // credentials (and this server's IP whitelisted in the reseller panel) before any TLD is enabled.
-export function resellerClub({ userId, apiKey, mode = "sandbox", timeoutMs = 25000 }, log) {
+// balanceCurrency: the currency the account really holds. Verified 2026-11-09: an account whose panel shows
+// "USD 13.34" is reported by the API as {"sellingcurrencysymbol":"NGN","sellingcurrencybalance":13.34}.
+export function resellerClub({ userId, apiKey, mode = "sandbox", timeoutMs = 25000, balanceCurrency = "" }, log) {
   const base = mode === "live" ? "https://httpapi.com/api" : "https://test.httpapi.com/api";
   async function call(method, path, params, { mutating = false, idemKey, subject } = {}) {
     const q = new URLSearchParams({ "auth-userid": userId, "api-key": apiKey });
@@ -153,7 +156,7 @@ export function resellerClub({ userId, apiKey, mode = "sandbox", timeoutMs = 250
       const total = num(r.sellingcurrencybalance ?? r.accountingcurrencybalance ?? r.balance);
       const locked = num(r.sellingcurrencylockedbalance ?? r.lockedbalance) ?? 0;
       if (total === null || Number.isNaN(total)) throw new RegistrarError(`unexpected balance response: ${JSON.stringify(r).slice(0, 160)}`);
-      return { available: total - locked, total, locked, currency: r.sellingcurrencysymbol ?? r.sellingcurrency ?? "USD" };
+      return { available: total - locked, total, locked, currency: balanceCurrency || (r.sellingcurrencysymbol ?? r.sellingcurrency ?? "USD") };
     },
   };
 }
@@ -195,7 +198,12 @@ export function createRegistrar(cfg, db) {
       [cfg.registrar.provider, op, idemKey ?? null, subject ?? null, ok, httpStatus ?? null, JSON.stringify(redact(response))]).catch(() => {});
   if (cfg.registrar.provider === "resellerclub") {
     if (!cfg.registrar.userId || !cfg.registrar.apiKey) return null;
-    return resellerClub({ userId: cfg.registrar.userId, apiKey: cfg.registrar.apiKey, mode: cfg.registrar.mode }, log);
+    return resellerClub({ userId: cfg.registrar.userId, apiKey: cfg.registrar.apiKey, mode: cfg.registrar.mode, balanceCurrency: cfg.registrar.balanceCurrency }, log);
+  }
+  if (cfg.registrar.provider === "dynadot") {
+    const d = cfg.registrar.dynadot;
+    if (!d?.apiKey) return null;
+    return dynadot({ apiKey: d.apiKey, env: d.env, allowPurchases: d.allowPurchases }, log);
   }
   if (cfg.env === "production") return null;
   return simulator(cfg);

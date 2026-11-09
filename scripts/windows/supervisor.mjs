@@ -23,9 +23,11 @@ const cloudflared = ["C:/Program Files (x86)/cloudflared/cloudflared.exe", "C:/P
 const tunnelConfig = path.join(os.homedir(), ".cloudflared", "royalman.yml");
 const forexTunnelConfig = path.join(os.homedir(), ".cloudflared", "forex.yml");
 // role.txt splits the work between two PCs: "apps-only" on the PC that hosts only the apps (e.g. Forex AI on the
-// trading laptop), "server-only" on the server desktop that runs Royalman Cloud without them. No file = run everything.
+// trading laptop), "server-only" on the server desktop that runs Royalman Cloud without them, "off" on a PC that only
+// edits and deploys (nothing runs here; the live site is on the Linux VPS). No file = run everything.
 const roleFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "role.txt");
 const role = fs.existsSync(roleFile) ? fs.readFileSync(roleFile, "utf8").trim() : "";
+if (role === "off") { log("role.txt is \"off\": this PC does not run Royalman Cloud - not starting"); process.exit(0); }
 const appsOnly = role === "apps-only";
 const serverOnly = role === "server-only";
 
@@ -89,7 +91,14 @@ const stopForDeploy = (s) => new Promise((resolve) => {
 });
 const release = (s) => { s.held = false; s.onStopped = null; if (!s.child) run(s); };
 
-// Single instance: if the API port (or, apps-only, the first app's port) is already taken, another supervisor is running.
+// Single instance: a live heartbeat from another supervisor, or the API port (or, apps-only, the first app's port)
+// already taken, means another supervisor is running. The heartbeat also tells the watchdog this one is alive.
+const heartbeatFile = path.join(logs, "supervisor.json");
+const beat = () => fs.writeFileSync(heartbeatFile, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+try {
+  const hb = JSON.parse(fs.readFileSync(heartbeatFile, "utf8"));
+  if (hb.pid !== process.pid && Date.now() - new Date(hb.at).getTime() < 3 * 60 * 1000) { process.kill(hb.pid, 0); log(`already running (pid ${hb.pid}) - exiting`); process.exit(0); }
+} catch { /* no heartbeat, or that process is gone */ }
 const net = await import("node:net");
 const guardPort = appsOnly ? apps[0].port : 8080;
 const busy = await new Promise((resolve) => {
@@ -98,6 +107,8 @@ const busy = await new Promise((resolve) => {
 });
 if (busy) { log(`already running (port ${guardPort} in use) - exiting`); process.exit(0); }
 
+beat();
+setInterval(beat, 60 * 1000);
 log(`supervisor starting (pid ${process.pid})${appsOnly ? " - apps-only (Royalman Cloud runs on the server desktop)" : serverOnly ? " - server-only (hosted apps run on another PC)" : ""}`);
 for (const s of services) setTimeout(() => run(s), s.startDelay);
 
@@ -227,3 +238,22 @@ setTimeout(() => setInterval(async () => {
   await monitorRound().catch((e) => log(`uptime monitor error: ${e.message}`));
   monitoring = false;
 }, 60 * 1000), 90 * 1000);
+
+// Maintenance (maintenance.mjs): checks and repairs the PC every 10 minutes, and within a minute of an admin
+// pressing "Run now" on the dashboard's Maintenance screen. Output: .logs/maintenance.log
+let maintaining = false, lastMaintenance = 0;
+function startMaintenance() {
+  if (maintaining || appsOnly) return;
+  maintaining = true;
+  lastMaintenance = Date.now();
+  const out = fs.openSync(path.join(logs, "maintenance.log"), "a");
+  const child = spawn(process.execPath, [path.join(root, "scripts", "windows", "maintenance.mjs")], { cwd: root, stdio: ["ignore", out, out], windowsHide: true });
+  child.on("exit", (code) => { fs.closeSync(out); maintaining = false; if (code) log(`maintenance exited with code ${code}`); });
+}
+// First run a minute after start, then every 10 minutes (or sooner when asked).
+setInterval(async () => {
+  if (Date.now() - lastMaintenance > 10 * 60 * 1000) return startMaintenance();
+  const s = await fetch(`http://127.0.0.1:${env.PORT || 8080}/api/internal/maintenance-settings`, { headers: { "x-internal-token": env.INTERNAL_TOKEN || "" }, signal: AbortSignal.timeout(5000) })
+    .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (s?.runRequestedAt && new Date(s.runRequestedAt).getTime() > lastMaintenance) startMaintenance();
+}, 60 * 1000);

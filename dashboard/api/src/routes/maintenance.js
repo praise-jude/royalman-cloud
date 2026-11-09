@@ -1,0 +1,102 @@
+// Maintenance & self-repair for the server. A host script checks the machine, repairs what it may, and reports here:
+//   Windows PC: scripts/windows/maintenance.mjs (autostart, watchdog, database, disk, logs, sleep, services, backups,
+//               deploys), run by the supervisor; restarting crashed services is the supervisor's own job.
+//   Linux VPS:  scripts/linux/maintenance.mjs (services, boot, database, website, disk, logs, backups, updates,
+//               firewall, alerts), run by royalman-maintenance.timer; systemd restarts crashed services.
+// Admins choose which repairs run by themselves (auto-fix) and can ask for a run now.
+import { z } from "zod";
+import { audit } from "../lib/audit.js";
+import { getSetting, setSetting } from "./overview.js";
+
+const PLATFORM = process.platform === "win32" ? "windows" : "linux";
+
+// Repairs the admin can switch off. Keys match the checks in the platform's maintenance script.
+const LINUX_REPAIRS = {
+  services: "Restart a Royalman service that has stopped",
+  boot: "Re-enable start at power-on for a service that lost it",
+  database: "Restart PostgreSQL if it stops answering",
+  disk: "Free space when the disk is nearly full (system log, package cache)",
+  logs: "Shrink the system log when it grows over 500 MB",
+};
+const WINDOWS_REPAIRS = {
+  supervisor: "Start the supervisor again if it stops (watchdog, every 5 minutes)",
+  boot_task: "Re-enable the power-on start task",
+  startup_shortcut: "Recreate the sign-in start shortcut",
+  watchdog: "Reinstall the watchdog task",
+  database: "Start PostgreSQL if it stops answering",
+  disk: "Free space when the disk is nearly full (old temp files, npm cache, old logs)",
+  logs: "Trim log files over 25 MB (keeps the previous copy)",
+  sleep: "Turn sleep and hibernate back off on mains power",
+};
+export const REPAIRS = PLATFORM === "windows" ? WINDOWS_REPAIRS : LINUX_REPAIRS;
+const DEFAULTS = Object.fromEntries(Object.keys(REPAIRS).map((k) => [k, true]));
+const STALE_MS = 30 * 60 * 1000; // no report for this long = maintenance (or the supervisor) is not running
+
+async function settings(db) {
+  const s = await getSetting(db, "maintenance_settings", {});
+  return { autoFix: { ...DEFAULTS, ...(s.autoFix || {}) }, runRequestedAt: s.runRequestedAt || null };
+}
+
+// For Overview → Needs attention.
+export async function maintenanceAlerts(db) {
+  const r = await getSetting(db, "maintenance_report");
+  if (!r) return [];
+  if (Date.now() - new Date(r.at).getTime() > STALE_MS) {
+    return [{ level: "warn", title: "Maintenance has not reported for over 30 minutes", body: PLATFORM === "windows" ? "The supervisor may not be running on the server PC, so nothing is being repaired." : "The maintenance timer may have stopped on the server (systemctl status royalman-maintenance.timer), so nothing is being checked.", cta: "Open", link: { screen: "maintenance" } }];
+  }
+  return r.checks.filter((c) => c.status === "bad" || c.needsYou).map((c) => ({
+    level: c.status === "bad" ? "bad" : "warn", title: `Maintenance: ${c.title}`, body: c.needsYou || c.detail, cta: "Open", link: { screen: "maintenance" },
+  }));
+}
+
+export default async function maintenanceRoutes(app, { ctx }) {
+  const { db } = ctx;
+
+  app.get("/api/maintenance", { config: { perm: "read" } }, async () => {
+    const report = await getSetting(db, "maintenance_report");
+    return {
+      report: report && { ...report, stale: Date.now() - new Date(report.at).getTime() > STALE_MS },
+      history: await getSetting(db, "maintenance_history", []),
+      repairs: REPAIRS,
+      platform: PLATFORM,
+      ...(await settings(db)),
+    };
+  });
+
+  app.put("/api/maintenance/settings", { config: { perm: "automation.manage" } }, async (req) => {
+    const b = z.object({ autoFix: z.partialRecord(z.enum(Object.keys(REPAIRS)), z.boolean()) }).parse(req.body);
+    const s = await settings(db);
+    s.autoFix = { ...s.autoFix, ...b.autoFix };
+    await setSetting(db, "maintenance_settings", s);
+    await audit(db, req, "maintenance.settings", null, b.autoFix);
+    return s;
+  });
+
+  app.post("/api/maintenance/run", { config: { perm: "automation.manage" } }, async (req) => {
+    const s = await settings(db);
+    s.runRequestedAt = new Date().toISOString();
+    await setSetting(db, "maintenance_settings", s);
+    await audit(db, req, "maintenance.run", null, null);
+    return { ok: true, runRequestedAt: s.runRequestedAt };
+  });
+
+  // ---- host side (x-internal-token) ----
+  app.get("/api/internal/maintenance-settings", { config: { internal: true } }, async () => settings(db));
+
+  app.post("/api/internal/maintenance-report", { config: { internal: true } }, async (req) => {
+    const check = z.object({
+      key: z.string().max(40), title: z.string().max(120), status: z.enum(["ok", "warn", "bad", "off"]), detail: z.string().max(500),
+      needsYou: z.string().max(1000).nullable().optional(), autoFix: z.boolean().nullable().optional(),
+    });
+    const repair = z.object({ at: z.string(), what: z.string().max(200), ok: z.boolean(), detail: z.string().max(500).optional(), by: z.string().max(40) });
+    const b = z.object({ checks: z.array(check).max(40), repairs: z.array(repair).max(100).default([]), host: z.string().max(80).optional() }).parse(req.body);
+    await setSetting(db, "maintenance_report", { checks: b.checks, host: b.host, at: new Date().toISOString() });
+    if (b.repairs.length) {
+      const old = await getSetting(db, "maintenance_history", []);
+      const seen = new Set(old.map((r) => `${r.at}|${r.what}`));
+      const merged = [...b.repairs.filter((r) => !seen.has(`${r.at}|${r.what}`)), ...old].sort((x, y) => y.at.localeCompare(x.at)).slice(0, 100);
+      await setSetting(db, "maintenance_history", merged);
+    }
+    return { ok: true };
+  });
+}

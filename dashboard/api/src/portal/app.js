@@ -8,7 +8,7 @@ import { sha256 } from "../lib/crypto.js";
 import { createContext } from "../context.js";
 import { MUTATING, errorHandler, logger, routeTableHook } from "../app.js";
 import portalRoutes from "./routes.js";
-import paystackWebhook from "../routes/paystack-webhook.js";
+import korapayWebhook from "../routes/korapay-webhook.js";
 
 export async function buildPortalApp(cfg, deps = {}) {
   cfg = { ...cfg, service: "portal" };
@@ -27,7 +27,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   app.addHook("onRequest", async (req, reply) => {
     const c = req.routeOptions.config || {};
     if (!req.routeOptions.url) return;
-    if (MUTATING.has(req.method) && req.url !== "/api/billing/paystack/webhook") {
+    if (MUTATING.has(req.method) && req.url !== "/api/billing/korapay/webhook") {
       const origin = req.headers.origin;
       if (origin && !origins.has(origin)) return reply.code(403).send({ error: "origin not allowed" });
     }
@@ -47,7 +47,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   app.setErrorHandler(errorHandler(cfg));
   app.get("/api/health", { config: { public: true } }, async () => { await ctx.db.query("SELECT 1"); return { ok: true }; });
   await app.register(portalRoutes, { ctx });
-  await app.register(paystackWebhook, { ctx });
+  await app.register(korapayWebhook, { ctx });
   app.addHook("onClose", async () => { if (!deps.ctx) await ctx.close(); });
   return app;
 }

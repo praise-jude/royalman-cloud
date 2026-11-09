@@ -1,6 +1,7 @@
 import { hostMetrics } from "../adapters/metrics.js";
 import { localHostMetrics, startLocalSampler } from "../adapters/localhost.js";
 import { appStats } from "./apps.js";
+import { maintenanceAlerts } from "./maintenance.js";
 
 export async function getSetting(db, key, fallback = null) {
   const { rows: [r] } = await db.query("SELECT value FROM settings WHERE key = $1", [key]);
@@ -33,6 +34,7 @@ export async function computeAlerts(ctx, appsWithStats) {
     const b = host.fail2ban.recentBans;
     alerts.push({ level: "dim", title: `${b.attempts} failed SSH attempts from ${b.source}`, body: "Blocked by fail2ban. SSH is only reachable over WireGuard.", cta: "Review", link: { screen: "security" } });
   }
+  alerts.push(...(await maintenanceAlerts(db)));
   return alerts;
 }
 
@@ -61,7 +63,7 @@ export default async function overviewRoutes(app, { ctx }) {
       { name: "Database", detail: dbSize ? `PostgreSQL · ${dbSize}` : "not responding", status: dbSize ? "ok" : "bad", screen: "databases" },
       { name: "Domain registrar", detail: !reg ? "not connected" : `${cfg.registrar.provider === "resellerclub" ? "ResellerClub" : cfg.registrar.provider} · ${cfg.registrar.mode === "live" ? "LIVE" : "test mode"}${bal?.error ? ` · ${bal.error}` : bal?.available !== undefined ? ` · balance ${Number(bal.available).toLocaleString()} ${bal.currency}` : ""}`,
         status: !reg ? "off" : bal?.error ? "warn" : bal?.paused ? "bad" : cfg.registrar.mode === "live" ? "ok" : "warn", screen: "pricing" },
-      { name: "Payments", detail: !pay ? "Paystack not connected — add PAYSTACK_SECRET_KEY" : pay.kind === "paystack" ? `Paystack · ${pay.testMode ? "test mode" : "LIVE"}` : "simulator (development only)", status: !pay ? "off" : pay.testMode ? "warn" : "ok", screen: "api-services" },
+      { name: "Payments", detail: !pay ? "not connected — add KORAPAY_SECRET_KEY" : pay.kind === "korapay" ? `Korapay · ${pay.testMode ? "test mode" : "LIVE"}` : "simulator (development only)", status: !pay ? "off" : pay.testMode ? "warn" : "ok", screen: "api-services" },
       { name: "Email to customers", detail: ctx.mailer.configured ? "sending" : "not connected — emails are recorded but not sent (add RESEND_API_KEY)", status: ctx.mailer.configured ? "ok" : "off" },
       { name: "Backups", detail: lastBackup ? `${lastBackup.what} · ${lastBackup.ok ? "OK" : "FAILED"} · ${ago(lastBackup.finished_at)}` : "not set up yet — the database only exists on this machine", status: !lastBackup ? "warn" : lastBackup.ok ? "ok" : "bad", screen: "backups" },
       { name: "Automation", detail: auto?.at ? `last check ${ago(auto.at)}` : "not run yet", status: auto?.at && Date.now() - new Date(auto.at) < 5 * 60000 ? "ok" : "warn", screen: "control" },

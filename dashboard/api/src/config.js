@@ -88,7 +88,7 @@ export function loadConfig(overrides = {}) {
       hetzner: { token: env.HETZNER_API_TOKEN || "" },
       digitalocean: { token: env.DIGITALOCEAN_TOKEN || "" },
     },
-    paystackSecret: env.PAYSTACK_SECRET_KEY || "",
+    korapaySecret: env.KORAPAY_SECRET_KEY || "",
 
     home: {
       jellyfin: { url: env.JELLYFIN_URL || "", apiKey: env.JELLYFIN_API_KEY || "", publicUrl: env.JELLYFIN_PUBLIC_URL || "" },
@@ -114,10 +114,18 @@ export function loadConfig(overrides = {}) {
     // Domain registrar. "simulator" is refused in production.
     registrar: {
       provider: env.REGISTRAR_PROVIDER || "simulator",
-      mode: env.REGISTRAR_MODE === "live" ? "live" : "sandbox",
+      // Dynadot picks live/sandbox with DYNADOT_ENV=production|sandbox (default sandbox); the others use REGISTRAR_MODE.
+      mode: (env.REGISTRAR_PROVIDER === "dynadot" ? env.DYNADOT_ENV === "production" : env.REGISTRAR_MODE === "live") ? "live" : "sandbox",
       userId: env.RESELLERCLUB_USER_ID || "",
       apiKey: env.RESELLERCLUB_API_KEY || "",
       lowBalance: Number(env.REGISTRAR_LOW_BALANCE) || null, // in the reseller account's currency; default ₦40,000 or $30
+      // ResellerClub can label a USD balance as NGN; REGISTRAR_BALANCE_CURRENCY=USD says what the account really holds.
+      balanceCurrency: (env.REGISTRAR_BALANCE_CURRENCY || "").toUpperCase(),
+      // Dynadot: API key (sandbox key while DYNADOT_ENV=sandbox). The secret is only needed by the RESTful API.
+      // Production purchases also need DYNADOT_ALLOW_PURCHASES=yes — the owner's explicit go-ahead.
+      dynadot: { apiKey: env.DYNADOT_API_KEY || "", apiSecret: env.DYNADOT_API_SECRET || "", env: env.DYNADOT_ENV === "production" ? "production" : "sandbox", allowPurchases: env.DYNADOT_ALLOW_PURCHASES === "yes" },
+      // A live registrar that may not buy yet: customers must not be able to pay for domains we can't register.
+      purchasesOff: env.REGISTRAR_PROVIDER === "dynadot" && env.DYNADOT_ENV === "production" && env.DYNADOT_ALLOW_PURCHASES !== "yes",
     },
     // Pricing policy (optional): retail = cost × fx × (1 + markup), rounded up. Applied at startup and from the admin Pricing screen.
     pricing: { fx: Number(env.PRICING_FX_NGN_PER_USD) || 0, markupPct: env.PRICING_MARKUP_PCT === undefined ? null : Number(env.PRICING_MARKUP_PCT), roundTo: int(env.PRICING_ROUND_TO_NGN, 100) },

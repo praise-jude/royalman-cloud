@@ -51,7 +51,7 @@ export default function Pricing() {
     <div className="screen">
       <div className="grid g200">
         <div className="card"><div className="label">Registrar</div><div style={{ fontSize: 18, fontWeight: 700, marginTop: 8 }}>{reg?.provider === "resellerclub" ? "ResellerClub" : reg?.provider ?? "—"}</div><div className="note" style={{ color: reg?.mode === "live" ? C.ok : C.warn }}>{reg?.configured ? `${reg.mode} mode` : "not configured"}</div></div>
-        <div className="card"><div className="label">Payments</div><div style={{ fontSize: 18, fontWeight: 700, marginTop: 8 }}>{ov?.payments?.provider ?? "—"}</div><div className="note" style={{ color: !ov?.payments?.provider ? C.dim : ov.payments.testMode ? C.warn : C.ok }}>{!ov?.payments?.provider ? "not connected — add your Paystack key" : ov.payments.testMode ? "test mode — no real money" : "live"}</div></div>
+        <div className="card"><div className="label">Payments</div><div style={{ fontSize: 18, fontWeight: 700, marginTop: 8 }}>{ov?.payments?.provider ?? "—"}</div><div className="note" style={{ color: !ov?.payments?.provider ? C.dim : ov.payments.testMode ? C.warn : C.ok }}>{!ov?.payments?.provider ? "not connected — add your Korapay key" : ov.payments.testMode ? "test mode — no real money" : "live"}</div></div>
         <div className="card"><div className="label">Last price update</div><div style={{ fontSize: 18, fontWeight: 700, marginTop: 8 }}>{policy ? ago(policy.appliedAt) : "never"}</div><div className="note">{policy ? `by ${policy.by}` : "set a policy below"}</div></div>
       </div>
 

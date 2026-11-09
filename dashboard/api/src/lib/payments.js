@@ -3,33 +3,48 @@
 import crypto from "node:crypto";
 import { safeEqual } from "./crypto.js";
 
-export function paystack({ secretKey }) {
+// Korapay (https://developers.korapay.com). Its docs leave amount units ambiguous (verify shows "2000.00" naira,
+// webhook samples look like minor units), so we send whole naira and never trust a webhook amount: the webhook only
+// triggers verify(), and confirmPayment() compares the verified amount with the invoice. A unit mix-up therefore
+// shows up as an amount mismatch, never as a wrongly paid invoice.
+export function korapay({ secretKey, notificationUrl }) {
   const api = async (method, path, body) => {
-    const res = await fetch(`https://api.paystack.co${path}`, {
+    const res = await fetch(`https://api.korapay.com/merchant/api/v1${path}`, {
       method, headers: { authorization: `Bearer ${secretKey}`, "content-type": "application/json" },
       body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000),
     });
     const j = await res.json().catch(() => ({}));
-    if (!res.ok || j.status === false) throw Object.assign(new Error(`paystack: ${j.message || res.status}`), { statusCode: 502 });
+    if (!res.ok || j.status === false) throw Object.assign(new Error(`korapay: ${j.message || res.status}`), { statusCode: 502 });
     return j.data;
   };
+  const naira = (kobo) => {
+    if (!Number.isInteger(kobo / 100)) throw Object.assign(new Error("korapay: amount must be whole naira"), { statusCode: 500 });
+    return kobo / 100;
+  };
+  const kobo = (v) => Math.round(Number.parseFloat(v ?? 0) * 100);
   return {
-    kind: "paystack", testMode: secretKey.startsWith("sk_test_"),
-    // amount in kobo, looked up server-side from the invoice — never from the browser.
+    kind: "korapay", testMode: secretKey.startsWith("sk_test_"),
+    // amount in kobo (as stored on the invoice); Korapay takes naira.
     async initialize({ email, amount, reference, callbackUrl, metadata }) {
-      const d = await api("POST", "/transaction/initialize", { email, amount, currency: "NGN", reference, callback_url: callbackUrl, metadata });
-      return { authorizationUrl: d.authorization_url, reference: d.reference };
+      const d = await api("POST", "/charges/initialize", {
+        amount: naira(amount), currency: "NGN", reference, redirect_url: callbackUrl, notification_url: notificationUrl,
+        customer: { email }, ...(metadata && Object.keys(metadata).length ? { metadata } : {}),
+      });
+      return { authorizationUrl: d.checkout_url, reference: d.reference ?? reference };
     },
     async verify(reference) {
-      const d = await api("GET", `/transaction/verify/${encodeURIComponent(reference)}`);
-      return { paid: d.status === "success", amount: Number(d.amount), currency: d.currency, providerTxnId: String(d.id), raw: { status: d.status, gateway_response: d.gateway_response, paid_at: d.paid_at, channel: d.channel } };
+      const d = await api("GET", `/charges/${encodeURIComponent(reference)}`);
+      const paid = d.status === "success";
+      return { paid, amount: paid ? kobo(d.amount_paid || d.amount) : 0, currency: d.currency, providerTxnId: String(d.payment_reference || d.reference || reference), raw: { status: d.status, amount: d.amount, amount_paid: d.amount_paid, fee: d.fee } };
     },
     async refund({ reference, amount }) {
-      const d = await api("POST", "/refund", { transaction: reference, amount });
-      return { providerRef: String(d.id ?? d.transaction?.id ?? ""), status: d.status };
+      const ref = `rf-${reference}`.slice(0, 50);
+      const d = await api("POST", "/refunds/initiate", { payment_reference: reference, reference: ref, ...(amount ? { amount: naira(amount) } : {}) });
+      return { providerRef: String(d.refund_reference || ref), status: d.status };
     },
-    verifyWebhook(rawBody, signature) {
-      const want = crypto.createHmac("sha512", secretKey).update(rawBody).digest("hex");
+    // Korapay signs JSON.stringify(body.data) with HMAC-SHA256, not the raw body.
+    verifyWebhook(_rawBody, signature, body) {
+      const want = crypto.createHmac("sha256", secretKey).update(JSON.stringify(body?.data ?? null)).digest("hex");
       return safeEqual(String(signature || ""), want);
     },
   };
@@ -52,7 +67,7 @@ export function paymentSimulator(cfg) {
 }
 
 export function createPayments(cfg) {
-  if (cfg.paystackSecret) return paystack({ secretKey: cfg.paystackSecret });
+  if (cfg.korapaySecret) return korapay({ secretKey: cfg.korapaySecret, notificationUrl: `${cfg.portalUrl}/api/billing/korapay/webhook` });
   if (cfg.env === "production") return null;
   return paymentSimulator(cfg);
 }

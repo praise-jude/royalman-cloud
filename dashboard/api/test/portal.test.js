@@ -20,7 +20,7 @@ function bridge(app, token) {
 }
 
 before(async () => {
-  ({ app: admin, cfg } = await makeApp({ serviceToken: "svc-test-token", portalUrl: "http://portal.test", paystackSecret: "" }));
+  ({ app: admin, cfg } = await makeApp({ serviceToken: "svc-test-token", portalUrl: "http://portal.test", korapaySecret: "" }));
   await seedCatalog(admin.ctx.db);
   const pctx = await createContext({ ...cfg, service: "portal", serviceToken: "svc-test-token", portalUrl: "http://portal.test" },
     { db: admin.ctx.db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: bridge(admin, "svc-test-token"), skipMigrate: true });
@@ -70,7 +70,7 @@ test("catalog and search use the registrar; taken names are never shown as avail
   assert.equal((await portal.inject({ url: "/api/public/domains/search?q=--" })).statusCode, 400);
 });
 
-test("full journey: order → simulated Paystack → verify → registrar → domain ACTIVE (only after provider confirms)", async () => {
+test("full journey: order → simulated checkout → verify → registrar → domain ACTIVE (only after provider confirms)", async () => {
   const call = await customer("buyer1@example.ng");
   const order = await buyAndPay(call, [{ kind: "domain_register", domain: "buyerone.com.ng", years: 2 }]);
   let d = (await call("GET", "/api/account/domains/buyerone.com.ng")).json();
@@ -202,4 +202,28 @@ test("low reseller balance: paid orders wait (not fail), new domain orders pause
   assert.equal((await call("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), items: [{ kind: "domain_register", domain: "resumedshop.com" }] })).statusCode, 201);
   reg.mode = "sandbox";
   void order;
+});
+
+test("live: an order the reseller balance can't cover is refused before the customer pays", async () => {
+  const reg = admin.ctx.registrar;
+  const db = admin.ctx.db;
+  admin.ctx.cfg.pricing = { fx: 1350, markupPct: 30, roundTo: 100 };
+  reg.mode = "live";
+  admin.ctx.cfg.registrar.mode = "live"; // the customer service reads the setting (its registrar is a bridge)
+  portal.ctx.cfg.pricing = admin.ctx.cfg.pricing; // …and its own copy of the pricing policy (same values in production)
+  try {
+    // $5 covers the cheapest domain on sale (.com.ng), so sales are not paused — but not a .com.
+    reg.balanceUsd = 5;
+    await db.query("DELETE FROM settings WHERE key IN ('registrar_balance','domain_sales_paused')");
+    await admin.ctx.automation.tick();
+    const call = await customer("coverage@example.ng");
+    const order = (items) => call("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), items });
+    assert.equal((await order([{ kind: "domain_register", domain: "coverageshop.com" }])).statusCode, 503);
+    assert.equal((await order([{ kind: "domain_register", domain: "coverageshop.com.ng" }])).statusCode, 201);
+  } finally {
+    reg.mode = "sandbox";
+    admin.ctx.cfg.registrar.mode = "sandbox";
+    reg.balanceUsd = 100;
+    await db.query("DELETE FROM settings WHERE key IN ('registrar_balance','domain_sales_paused')");
+  }
 });

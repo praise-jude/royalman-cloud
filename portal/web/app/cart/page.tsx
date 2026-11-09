@@ -75,7 +75,7 @@ export default function Cart() {
           {me && needsContact && <div className="card stack"><h3>Registrant details</h3><ContactForm defaults={{ name: me.name, email: me.email, phone: me.phone }} onSaved={loadMe} /></div>}
           {me && !me.emailVerified && <div className="banner warn">Confirm your email address (check your inbox) before checking out.</div>}
           {err && <div className="err" role="alert">{err}</div>}
-          {me && <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn primary" style={{ height: 48, padding: "0 28px" }} disabled={busy || needsContact || !me.emailVerified} onClick={checkout}>{busy ? "Creating order…" : "Place order & pay with Paystack"}</button></div>}
+          {me && <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn primary" style={{ height: 48, padding: "0 28px" }} disabled={busy || needsContact || !me.emailVerified} onClick={checkout}>{busy ? "Creating order…" : "Place order & pay with Korapay"}</button></div>}
         </>}
       </div>
     </>

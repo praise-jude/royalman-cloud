@@ -30,7 +30,7 @@ export default function Invoices() {
           </tbody>
         </table>
       </div>
-      <p className="muted xs">Payments are processed by Paystack. We never see or store your card details.</p>
+      <p className="muted xs">Payments are processed by Korapay. We never see or store your card details.</p>
     </>
   );
 }

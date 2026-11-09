@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useCart } from "@/lib/cart";
 import { api, STATUS } from "@/lib/api";
+import { COMPANY, companyLine } from "@/lib/company";
 
 const NAV = [["/domains", "Domains"], ["/hosting", "Hosting"], ["/ssl", "SSL"], ["/migration", "Migration"], ["/kb", "Help"], ["/contact", "Contact"]];
 
@@ -50,12 +51,12 @@ export function Footer() {
   return (
     <footer className="foot">
       <div className="wrap grid g4">
-        <div><div className="brand" style={{ marginBottom: 10 }}><img src="/logo-icon.png" alt="" width={34} height={34} className="mark-img" />Royalman Cloud</div><p className="muted small">Your Domains. Your Hosting. Your Cloud.<br />A service of Royalman Digital Concepts.</p></div>
+        <div><div className="brand" style={{ marginBottom: 10 }}><img src="/logo-icon.png" alt="" width={34} height={34} className="mark-img" />Royalman Cloud</div><p className="muted small">Your Domains. Your Hosting. Your Cloud.<br />A service of {COMPANY.legalName}.</p><p className="muted small"><a href={`mailto:${COMPANY.email}`}>{COMPANY.email}</a><br /><a href={COMPANY.whatsappHref} target="_blank" rel="noopener noreferrer">WhatsApp {COMPANY.whatsapp}</a></p></div>
         <div><h4>Products</h4><Link href="/domains">Domain search</Link><Link href="/domains/pricing">Domain pricing</Link><Link href="/hosting">Web hosting</Link><Link href="/hosting/wordpress">WordPress</Link><Link href="/vps">VPS</Link><Link href="/email">Business email</Link><Link href="/ssl">SSL certificates</Link></div>
         <div><h4>Company</h4><Link href="/about">About us</Link><Link href="/contact">Contact & support</Link><Link href="/kb">Knowledge base</Link><Link href="/migration">Website migration</Link><Link href="/status">Service status</Link></div>
         <div><h4>Legal</h4><Link href="/legal/terms">Terms of service</Link><Link href="/legal/privacy">Privacy policy</Link><Link href="/legal/aup">Acceptable use</Link><Link href="/legal/refunds">Refunds & cancellation</Link><Link href="/contact?topic=abuse">Report abuse</Link></div>
       </div>
-      <div className="wrap muted xs" style={{ marginTop: 24 }}>© {new Date().getFullYear()} Royalman Digital Concepts. Prices in Nigerian naira (₦).</div>
+      <div className="wrap muted xs" style={{ marginTop: 24 }}>© {new Date().getFullYear()} {companyLine()}. Prices in Nigerian naira (₦).</div>
     </footer>
   );
 }

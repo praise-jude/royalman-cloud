@@ -91,7 +91,7 @@ export async function seedDemo(db, sealer) {
   }
 
   const ints = [
-    ["paystack", "Paystack", "PS", "Payments", "Card, bank transfer, USSD in NGN. Subscriptions + signed webhooks.", ["Royal-VPN", "Wealthora", "VPS"], "PAYSTACK_SECRET_KEY", "on"],
+    ["korapay", "Korapay", "KP", "Payments", "Card and bank transfer in NGN. Signed webhooks, verified server-side.", ["Domains", "VPS"], "KORAPAY_SECRET_KEY", "on"],
     ["flutterwave", "Flutterwave", "FW", "Payments", "Backup gateway and multi-currency (USD, GHS, KES).", ["Wealthora"], "FLW_SECRET_KEY", "todo"],
     ["metaapi", "MetaAPI", "MA", "Trading", "MT4/MT5 accounts, streaming prices and trades.", ["Forex AI"], "METAAPI_TOKEN", "on"],
     ["ai", "OpenAI / Anthropic", "AI", "AI", "Signal explanations, Director planning, fraud reasoning.", ["Forex AI", "Vidora", "FraudShield"], "AI_API_KEY", "on"],
@@ -193,7 +193,7 @@ export async function seedDemo(db, sealer) {
       { id: "s3", name: "Team / Contracts", who: "4 team members", expires: null, mode: "INTERNAL" },
       { id: "s4", name: "Event photos 2026", who: "Public link", expires: new Date(Date.now() + 8 * 3600000).toISOString(), mode: "VIEW ONLY" },
     ],
-    topics: [{ cat: "Royal-VPN", title: "Which server is fastest from Port Harcourt?", replies: "23" }, { cat: "Inventra", title: "Feature request: barcode printing", replies: "41" }, { cat: "Forex AI", title: "How to read the confidence score on signals", replies: "17" }, { cat: "News", title: "Vidora AI Director mode is live", replies: "64" }, { cat: "Support", title: "Paystack payment pending after 10 minutes", replies: "8" }],
+    topics: [{ cat: "Royal-VPN", title: "Which server is fastest from Port Harcourt?", replies: "23" }, { cat: "Inventra", title: "Feature request: barcode printing", replies: "41" }, { cat: "Forex AI", title: "How to read the confidence score on signals", replies: "17" }, { cat: "News", title: "Vidora AI Director mode is live", replies: "64" }, { cat: "Support", title: "Korapay payment pending after 10 minutes", replies: "8" }],
   });
 
   for (const [name, engine, appLabel, loc, time, note, size, conns] of [

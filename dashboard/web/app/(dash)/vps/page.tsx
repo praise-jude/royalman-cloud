@@ -28,9 +28,9 @@ export default function Vps() {
   const create = () => {
     const body = { pool, planId: plan.id, os, owner: owner.toLowerCase() };
     if (owner === "Customer") {
-      setModal({ title: `Order ${plan.name} for a customer`, cta: "Create invoice", body: `The customer pays ${plan.price}/mo via Paystack. The VPS is provisioned only after the signed payment webhook arrives.`,
+      setModal({ title: `Order ${plan.name} for a customer`, cta: "Create invoice", body: `The customer pays ${plan.price}/mo via Korapay. The VPS is provisioned only after Korapay confirms the payment.`,
         fields: [{ key: "email", label: "Customer email", type: "email" }, { key: "name", label: "Customer name" }],
-        run: async (v) => { const r = await api("POST", "/api/vps", { ...body, customerEmail: v.email, customerName: v.name || undefined }); toast(`Invoice ${r.reference} · ${r.amount} · provisioning starts after Paystack confirms`); reload(); } });
+        run: async (v) => { const r = await api("POST", "/api/vps", { ...body, customerEmail: v.email, customerName: v.name || undefined }); toast(`Invoice ${r.reference} · ${r.amount} · provisioning starts after Korapay confirms`); reload(); } });
     } else run(async () => { const r = await api("POST", "/api/vps", body); reload(); return r.status === "awaiting_approval" ? { pending: true } : r; }, `Provisioning ${plan.name} VPS on ${pool}`);
   };
 
@@ -83,7 +83,7 @@ export default function Vps() {
             </div>
           </div>
         )}
-        <Card title="VPS plans you sell" action={<span className="note">Billed monthly via Paystack</span>}>
+        <Card title="VPS plans you sell" action={<span className="note">Billed monthly via Korapay</span>}>
           {data.plans.map((p: any) => (
             <div key={p.id} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto auto", gap: 12, alignItems: "center", padding: "10px 0", borderTop: "1px solid var(--line)" }}>
               <span><span style={{ display: "block", fontSize: 12.5, fontWeight: 600 }}>{p.name}</span><span className="mono note">{p.spec}</span></span>

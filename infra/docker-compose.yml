@@ -132,7 +132,7 @@ services:
   portal-api:
     <<: *hardening
     image: royalman/dashboard-api:current
-    env_file: ./env/portal.env              # PAYSTACK_SECRET_KEY, RESEND_API_KEY, SERVICE_TOKEN, PORTAL_URL (chmod 600)
+    env_file: ./env/portal.env              # KORAPAY_SECRET_KEY, RESEND_API_KEY, SERVICE_TOKEN, PORTAL_URL (chmod 600)
     environment:
       SERVICE: portal
       PORTAL_PORT: "8090"

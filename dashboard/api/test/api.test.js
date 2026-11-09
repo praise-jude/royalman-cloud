@@ -196,25 +196,40 @@ test("gateway: HMAC-signed APIs reject unsigned requests", async () => {
   assert.equal((await app.inject({ method: "GET", url: "/api/gateway/verify", headers: { ...h, "x-timestamp": String(ts), "x-signature": sig } })).statusCode, 200);
 });
 
-test("paystack: unsigned webhooks rejected; customer VPS provisions only after charge.success", async () => {
-  const order = (await admin("POST", "/api/vps", { pool: "Hetzner · Frankfurt", planId: "starter", os: "Ubuntu 24.04", owner: "customer", customerEmail: "new@client.ng" })).json();
-  assert.equal(order.status, "pending_payment");
-  const body = JSON.stringify({ event: "charge.success", data: { reference: order.reference, amount: 850000, currency: "NGN" } });
-  const bad = await app.inject({ method: "POST", url: "/api/billing/paystack/webhook", payload: body, headers: { "content-type": "application/json", "x-paystack-signature": "00" } });
-  assert.equal(bad.statusCode, 401);
-  const tampered = JSON.stringify({ event: "charge.success", data: { reference: order.reference, amount: 100, currency: "NGN" } });
-  const sigT = crypto.createHmac("sha512", "sk_test_paystack").update(tampered).digest("hex");
-  assert.equal((await app.inject({ method: "POST", url: "/api/billing/paystack/webhook", payload: tampered, headers: { "content-type": "application/json", "x-paystack-signature": sigT } })).json().error, "amount mismatch");
+test("korapay: unsigned webhooks rejected; customer VPS provisions only after Korapay confirms the charge", async () => {
+  // Korapay's charge lookup is replaced by a stand-in: reference → amount actually paid (naira, as Korapay reports it).
+  const charged = new Map();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const m = /^https:\/\/api\.korapay\.com\/merchant\/api\/v1\/charges\/([^/?]+)$/.exec(String(url));
+    if (!m) return realFetch(url, init);
+    const paid = charged.get(decodeURIComponent(m[1]));
+    return { ok: true, json: async () => ({ status: true, data: { reference: m[1], status: paid ? "success" : "failed", amount: paid ?? "0.00", amount_paid: paid ?? 0, currency: "NGN" } }) };
+  };
+  const send = (data, sig) => app.inject({ method: "POST", url: "/api/billing/korapay/webhook", payload: { event: "charge.success", data }, headers: { "x-korapay-signature": sig ?? crypto.createHmac("sha256", "sk_test_korapay").update(JSON.stringify(data)).digest("hex") } });
+  try {
+    const order = (await admin("POST", "/api/vps", { pool: "Hetzner · Frankfurt", planId: "starter", os: "Ubuntu 24.04", owner: "customer", customerEmail: "new@client.ng" })).json();
+    assert.equal(order.status, "pending_payment");
+    assert.equal((await send({ reference: order.reference, amount: 8500, currency: "NGN" }, "00")).statusCode, 401);
+    // A signed webhook is still not trusted on its own: Korapay says only ₦1 was paid, so the invoice stays unpaid.
+    charged.set(order.reference, "1.00");
+    assert.equal((await send({ reference: order.reference, amount: 8500, currency: "NGN" })).json().error, "amount mismatch");
 
-  const order2 = (await admin("POST", "/api/vps", { pool: "Hetzner · Frankfurt", planId: "starter", os: "Ubuntu 24.04", owner: "customer", customerEmail: "new2@client.ng" })).json();
-  const good = JSON.stringify({ event: "charge.success", data: { reference: order2.reference, amount: 850000, currency: "NGN" } });
-  const sig = crypto.createHmac("sha512", "sk_test_paystack").update(good).digest("hex");
-  const ok = await app.inject({ method: "POST", url: "/api/billing/paystack/webhook", payload: good, headers: { "content-type": "application/json", "x-paystack-signature": sig } });
-  assert.equal(ok.json().ok, true);
-  const list = (await admin("GET", "/api/vps")).json().list;
-  assert.equal(list.find((v) => v.id === order2.id).status, "running");
-  const dup = await app.inject({ method: "POST", url: "/api/billing/paystack/webhook", payload: good, headers: { "content-type": "application/json", "x-paystack-signature": sig } });
-  assert.equal(dup.json().duplicate, true);
+    const order2 = (await admin("POST", "/api/vps", { pool: "Hetzner · Frankfurt", planId: "starter", os: "Ubuntu 24.04", owner: "customer", customerEmail: "new2@client.ng" })).json();
+    // Webhook ahead of Korapay's own records: not paid yet → ask for a retry, and don't remember the delivery.
+    const data2 = { reference: order2.reference, amount: 8500, currency: "NGN", status: "success" };
+    const early = await send(data2);
+    assert.equal(early.statusCode, 503);
+    assert.equal((await admin("GET", "/api/vps")).json().list.find((v) => v.id === order2.id).status, "pending_payment");
+    charged.set(order2.reference, "8500.00");
+    const ok = await send(data2);
+    assert.equal(ok.json().ok, true);
+    const list = (await admin("GET", "/api/vps")).json().list;
+    assert.equal(list.find((v) => v.id === order2.id).status, "running");
+    assert.equal((await send(data2)).json().duplicate, true);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test("restore always goes into a new database; host agent needs its token", async () => {
@@ -246,4 +261,33 @@ test("TOTP implementation matches RFC 6238 test vector", () => {
   // RFC 6238 SHA-1 secret "12345678901234567890" at T=59 → 94287082 (8 digits) → last 6: 287082
   const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
   assert.equal(totpNow(secret, 59 * 1000), "287082");
+});
+
+test("maintenance: host report shows on the dashboard; only admins change auto-fix or request a run", async () => {
+  const H = { "x-internal-token": "test-internal-token" };
+  assert.equal((await app.inject({ method: "POST", url: "/api/internal/maintenance-report", payload: { checks: [] } })).statusCode, 401);
+  const checks = [
+    { key: "database", title: "Database", status: "ok", detail: "answering", autoFix: true },
+    { key: "boot_task", title: "Starts at power-on", status: "warn", detail: "disabled", needsYou: "run as admin", autoFix: true },
+  ];
+  const repairs = [{ at: "2026-10-25T21:00:00.000Z", what: "Restarted api after it crashed", ok: true, by: "supervisor" }];
+  assert.equal((await app.inject({ method: "POST", url: "/api/internal/maintenance-report", headers: H, payload: { checks, repairs, host: "PC" } })).statusCode, 200);
+  // the same repair reported again is not duplicated
+  await app.inject({ method: "POST", url: "/api/internal/maintenance-report", headers: H, payload: { checks, repairs } });
+  const m = (await ro("GET", "/api/maintenance")).json();
+  assert.equal(m.report.checks.length, 2);
+  assert.equal(m.report.stale, false);
+  assert.equal(m.history.length, 1);
+  assert.equal(m.autoFix.database, true);
+  const ov = (await admin("GET", "/api/overview")).json();
+  assert.ok(JSON.stringify(ov).includes("Maintenance: Starts at power-on"));
+
+  assert.equal((await dev("PUT", "/api/maintenance/settings", { autoFix: { database: false } })).statusCode, 403);
+  assert.equal((await admin("PUT", "/api/maintenance/settings", { autoFix: { nope: false } })).statusCode, 400);
+  assert.equal((await admin("PUT", "/api/maintenance/settings", { autoFix: { database: false } })).statusCode, 200);
+  assert.equal((await admin("POST", "/api/maintenance/run")).statusCode, 200);
+  const s = (await app.inject({ method: "GET", url: "/api/internal/maintenance-settings", headers: H })).json();
+  assert.equal(s.autoFix.database, false);
+  assert.equal(s.autoFix.disk, true);
+  assert.ok(s.runRequestedAt);
 });

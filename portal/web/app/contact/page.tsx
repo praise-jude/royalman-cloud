@@ -3,6 +3,7 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
+import { COMPANY } from "@/lib/company";
 
 function Contact() {
   const initial = useSearchParams().get("topic") ?? "support";
@@ -19,6 +20,11 @@ function Contact() {
         <h1 style={{ fontSize: 36 }}>Contact & support</h1>
         <p className="soft">Customers get the fastest help from a <Link href="/account/tickets">support ticket</Link> in their account.</p>
         <p className="soft">For abuse (spam, phishing, malware, copyright) choose “Abuse” — those reports are reviewed first.</p>
+        <div className="card stack" style={{ gap: 6 }}>
+          <div><b>Email</b><br /><a href={`mailto:${COMPANY.email}`}>{COMPANY.email}</a></div>
+          <div><b>WhatsApp</b><br /><a href={COMPANY.whatsappHref} target="_blank" rel="noopener noreferrer">{COMPANY.whatsapp}</a> · chat with us</div>
+          <div><b>Location</b><br />{COMPANY.location}</div>
+        </div>
       </div>
       <form className="card stack" onSubmit={submit} style={{ gridColumn: "span 2" }}>
         {state === "sent" ? <div className="okmsg" role="status">Thanks — we've got your message and will reply by email.</div> : <>

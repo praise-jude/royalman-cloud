@@ -1,5 +1,5 @@
 "use client";
-// Paystack sends the customer back here. The redirect proves nothing: we ask our server to verify with Paystack.
+// Korapay sends the customer back here. The redirect proves nothing: we ask our server to verify with Korapay.
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";

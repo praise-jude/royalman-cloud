@@ -5,7 +5,7 @@ Each integration is a record with these fields: `name, category, env_key, apps[]
 
 | Integration | Category | Env key | Used by | Notes |
 |---|---|---|---|---|
-| Paystack | Payments | `PAYSTACK_SECRET_KEY` | Royal-VPN, Wealthora, VPS billing | Server-side price lookup; HMAC-SHA512 webhook (`x-paystack-signature`) — reuse Royal-VPN code |
+| Korapay | Payments | `KORAPAY_SECRET_KEY` | Domain shop, VPS billing | Server-side price lookup; HMAC-SHA256 webhook (`x-korapay-signature`) and every charge re-verified with Korapay before an invoice is marked paid |
 | Flutterwave | Payments | `FLW_SECRET_KEY` | Wealthora (optional) | Backup / multi-currency; verify `verif-hash` header |
 | MetaAPI | Trading | `METAAPI_TOKEN` | Forex AI (forex-stream) | Persistent streaming connection, see SERVICES.md |
 | OpenAI / Anthropic | AI | `AI_API_KEY` | Forex AI, Vidora, FraudShield | Per-app keys so usage and cost are split |

@@ -9,7 +9,7 @@ import { totpNow } from "../src/lib/crypto.js";
 
 export async function makeApp(overrides = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rc-test-"));
-  const cfg = loadConfig({ env: "test", demo: true, databaseUrl: "", pgliteDir: "", dataDir: dir, ageIdentityFile: path.join(dir, "age.key"), workDir: path.join(dir, "work"), appEnvDir: path.join(dir, "env"), healthTries: 2, healthIntervalMs: 0, internalToken: "test-internal-token", paystackSecret: "sk_test_paystack", cookieSecure: false, ...overrides });
+  const cfg = loadConfig({ env: "test", demo: true, databaseUrl: "", pgliteDir: "", dataDir: dir, ageIdentityFile: path.join(dir, "age.key"), workDir: path.join(dir, "work"), appEnvDir: path.join(dir, "env"), healthTries: 2, healthIntervalMs: 0, internalToken: "test-internal-token", korapaySecret: "sk_test_korapay", cookieSecure: false, ...overrides });
   const docker = createMockDocker({ delayMs: 0 });
   const app = await buildApp(cfg, { docker });
   await seedDemo(app.ctx.db, app.ctx.sealer);

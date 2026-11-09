@@ -46,7 +46,7 @@ export default async function portalRoutes(app, { ctx }) {
       currency: "NGN",
       testMode: ctx.payments ? ctx.payments.testMode : null,
       // Ordering is open only with live payments AND a live registrar; until then the site says "launching soon".
-      preLaunch: !ctx.payments || ctx.payments.testMode || cfg.registrar.mode !== "live",
+      preLaunch: !ctx.payments || ctx.payments.testMode || cfg.registrar.mode !== "live" || cfg.registrar.purchasesOff,
       // Hosting is sold only after provisioning is verified on a real server (settings.hosting_sales_open).
       hostingOpen: (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value === true,
     };
@@ -88,7 +88,7 @@ export default async function portalRoutes(app, { ctx }) {
       components: [
         { name: "Website & customer panel", status: dbOk ? "operational" : "outage" },
         { name: "Domain registration", status: !ctx.registrar ? "unavailable" : jobs.uncertain || jobs.stuck ? "degraded" : "operational" },
-        { name: "Payments (Paystack)", status: ctx.payments ? "operational" : "unavailable" },
+        { name: "Payments (Korapay)", status: ctx.payments ? "operational" : "unavailable" },
         { name: "Hosting", status: "operational" },
       ],
     };
@@ -317,7 +317,7 @@ export default async function portalRoutes(app, { ctx }) {
       seller: { line1: "Royalman Digital Concepts", line2: "Nigeria", email: cfg.mail.staffAddress || "billing@royalmancloud.com" },
       buyer: { name: req.customer.name, email: req.customer.email, company: req.customer.company },
       lines: items.map((i) => ({ description: i.description, amount: n(i.amount) })), subtotal: n(Number(inv.amount_kobo) - Number(inv.tax_kobo)), tax: n(inv.tax_kobo), total: `NGN ${n(inv.amount_kobo)}`,
-      reference: inv.reference, footer: inv.status === "paid" ? `Paid ${new Date(inv.paid_at).toDateString()} via Paystack.` : "Pay online from your Royalman Cloud account.",
+      reference: inv.reference, footer: inv.status === "paid" ? `Paid ${new Date(inv.paid_at).toDateString()} via Korapay.` : "Pay online from your Royalman Cloud account.",
     });
     return reply.header("content-type", "application/pdf").header("content-disposition", `attachment; filename="${inv.number}.pdf"`).send(pdf);
   });
@@ -331,7 +331,7 @@ export default async function portalRoutes(app, { ctx }) {
     return { authorizationUrl: r.authorizationUrl, testMode: ctx.payments.testMode };
   });
 
-  // After the redirect back: verify with Paystack server-side. The redirect itself proves nothing.
+  // After the redirect back: verify with the payment provider server-side. The redirect itself proves nothing.
   app.post("/api/account/payments/verify", { config: { customer: true } }, async (req, reply) => {
     const { reference } = z.object({ reference: z.string().regex(/^[\w-]{6,100}$/) }).parse(req.body);
     const { rows: [inv] } = await db.query("SELECT * FROM invoices WHERE reference = $1 AND customer_id = $2", [reference, req.customer.id]);
