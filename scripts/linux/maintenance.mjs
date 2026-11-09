@@ -134,7 +134,16 @@ const repair = (key, what, fn) => {
     tg || mail ? null : "Add TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID to dashboard/api/.env.production");
 }
 
-add("deploys", "Updates to the site", "off", "Installed from the laptop with the setup kit (no automatic deploys on this server)");
+// Push-to-deploy (scripts/linux/deploy.mjs, royalman-deploy.timer)
+{
+  let d = null;
+  try { d = JSON.parse(fs.readFileSync("/var/lib/royalman/deploy.json", "utf8")); } catch {}
+  const on = exists("royalman-deploy.timer") && unitActive("royalman-deploy.timer");
+  if (!on) add("deploys", "Updates to the site", "off", "Automatic deploys are off — updates are installed from the laptop with the setup kit");
+  else if (!d) add("deploys", "Updates to the site", "ok", `Watching GitHub (${env.DEPLOY_BRANCH || "main"}) every 5 minutes — nothing deployed yet`);
+  else if (d.ok === false) add("deploys", "Updates to the site", "warn", `Last deploy${d.failed ? ` of ${String(d.failed).slice(0, 7)}` : ""} failed (the site kept the previous version): ${d.error}`, "Push a fix, or on the server: node /srv/royalman/app/scripts/linux/deploy.mjs --force");
+  else add("deploys", "Updates to the site", "ok", `Live: ${String(d.live).slice(0, 7)} ${d.message ?? ""} — new commits on ${env.DEPLOY_BRANCH || "main"} deploy by themselves`);
+}
 
 // Report, and tell the owner about anything that newly went wrong
 try {

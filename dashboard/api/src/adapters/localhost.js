@@ -1,4 +1,4 @@
-// Host metrics without Prometheus: read directly from this machine (used on the home/Windows install).
+// Host metrics without Prometheus: read directly from this machine (Windows PC or Linux VPS).
 // CPU is sampled every 5 minutes into a 24h rolling series; memory and disk are read on demand.
 import os from "node:os";
 import fs from "node:fs";
@@ -16,6 +16,14 @@ function cpuPctSince(prev) {
     total += d("user") + d("nice") + d("sys") + d("irq") + d("idle");
   });
   return { pct: total > 0 ? 100 * (1 - idle / total) : 0, now };
+}
+
+// Linux: memory as the kernel counts it — page cache is reclaimable, so "used" = MemTotal − MemAvailable.
+function linuxMemory() {
+  try {
+    const m = Object.fromEntries(fs.readFileSync("/proc/meminfo", "utf8").split("\n").map((l) => /^(\w+):\s+(\d+)/.exec(l)).filter(Boolean).map((x) => [x[1], Number(x[2]) * 1024]));
+    return { memUsed: m.MemTotal - m.MemAvailable, memTotal: m.MemTotal, swapUsed: m.SwapTotal - m.SwapFree };
+  } catch { return null; }
 }
 
 export function startLocalSampler() {
@@ -49,6 +57,7 @@ export async function localHostMetrics() {
   return {
     cpuPct: pct, cores: os.cpus().length, load: process.platform === "win32" ? ["n/a", "n/a", "n/a"] : os.loadavg().map((l) => l.toFixed(1)),
     memUsed: os.totalmem() - os.freemem(), memTotal: os.totalmem(), swapUsed: 0,
+    ...(process.platform === "linux" ? linuxMemory() : null),
     diskUsed, diskTotal, diskGrowthPerDay: 0, netOutBps: 0,
     cpuSeries: buckets.map((b) => ({ t: b.key * 1800000, v: b.sum / b.n })),
     uptimeSec: os.uptime(), hostname: os.hostname(), platform: `${os.type()} ${os.release()}`,

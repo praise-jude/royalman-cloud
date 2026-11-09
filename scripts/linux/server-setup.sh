@@ -290,6 +290,38 @@ EOF
 systemctl daemon-reload
 systemctl enable --now royalman-maintenance.timer
 
+step "push-to-deploy (new commits on DEPLOY_BRANCH, default main, go live by themselves)"
+cat > /etc/systemd/system/royalman-deploy.service <<EOF
+[Unit]
+Description=Deploy new Royalman Cloud commits from GitHub (scripts/linux/deploy.mjs)
+After=royalman-api.service
+
+[Service]
+Type=oneshot
+ExecStart=$NODE $APP/scripts/linux/deploy.mjs
+TimeoutStartSec=3600
+EOF
+cat > /etc/systemd/system/royalman-deploy.timer <<'EOF'
+[Unit]
+Description=Check GitHub for new Royalman Cloud commits every 5 minutes
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+[ -f /root/.ssh/royalman_deploy ] || ssh-keygen -q -t ed25519 -N "" -C "royalman-vps-deploy (read-only)" -f /root/.ssh/royalman_deploy
+if GIT_SSH_COMMAND="ssh -i /root/.ssh/royalman_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git ls-remote git@github.com:praise-jude/royalman-cloud.git >/dev/null 2>&1; then
+  systemctl enable --now royalman-deploy.timer
+else
+  echo "  push-to-deploy is off until this read-only key is added to the repo (GitHub → Settings → Deploy keys):"
+  echo "  $(cat /root/.ssh/royalman_deploy.pub)"
+  echo "  then: systemctl enable --now royalman-deploy.timer"
+fi
+
 step "health check"
 ok=1
 for i in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:8090/api/health && break; sleep 2; done
