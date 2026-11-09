@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { domainPrice, koboToBalanceCurrency, naira, validatePriceRow } from "../lib/billing.js";
+import { registrarName } from "../lib/registrar.js";
 
 const kobo = z.number().int().min(0).max(1e11);
 
@@ -278,9 +279,9 @@ export default async function billingAdminRoutes(app, { ctx }) {
     if (!!prev?.paused !== paused) {
       await db.query("INSERT INTO settings (key, value) VALUES ('domain_sales_paused', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ paused, at: value.at, reason: paused ? "reseller balance too low" : null })]);
       await audit(db, { user: null }, paused ? "billing.sales_paused" : "billing.sales_resumed", "domains", { available: b.available, currency: b.currency });
-      await automation.notify(paused ? `🔴 Domain sales PAUSED: reseller balance ${b.available.toFixed(2)} ${b.currency} can't cover a registration. Top up ResellerClub.` : `🟢 Domain sales resumed (balance ${b.available.toFixed(2)} ${b.currency}).`);
+      await automation.notify(paused ? `🔴 Domain sales PAUSED: reseller balance ${b.available.toFixed(2)} ${b.currency} can't cover a registration. Top up ${registrarName(cfg.registrar.provider)}.` : `🟢 Domain sales resumed (balance ${b.available.toFixed(2)} ${b.currency}).`);
     } else if (low && !last?.low) {
-      await automation.notify(`🟠 ResellerClub balance is low: ${b.available.toFixed(2)} ${b.currency}. Top up soon.`);
+      await automation.notify(`🟠 ${registrarName(cfg.registrar.provider)} balance is low: ${b.available.toFixed(2)} ${b.currency}. Top up soon.`);
     }
     return [];
   });

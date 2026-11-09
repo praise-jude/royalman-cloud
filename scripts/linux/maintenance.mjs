@@ -109,6 +109,13 @@ const repair = (key, what, fn) => {
   add("backups", "Daily database backup", hours === null ? "warn" : hours > 50 ? "bad" : hours > 26 ? "warn" : "ok",
     hours === null ? "No backup yet — the first one runs overnight" : `Last backup ${hours < 1 ? "under an hour" : `${Math.round(hours)} h`} ago · ${files.length} kept on the server`,
     hours !== null && hours > 26 ? "On the server: /etc/cron.daily/royalman-db-backup" : null);
+  // Off-server copy (scripts/linux/backup-offsite.mjs → Telegram, encrypted)
+  let off = null;
+  try { off = JSON.parse(fs.readFileSync("/var/lib/royalman/offsite.json", "utf8")); } catch {}
+  const offHours = off ? (Date.now() - new Date(off.at).getTime()) / 3600000 : null;
+  add("offsite", "Off-server backup copy", !off ? "warn" : !off.ok ? "bad" : offHours > 50 ? "warn" : "ok",
+    !off ? "Not sent yet — sent after each nightly backup" : off.ok ? `Encrypted copy sent to Telegram ${offHours < 1 ? "under an hour" : `${Math.round(offHours)} h`} ago` : `Last attempt failed: ${off.error}`,
+    off && !off.ok ? "On the server: node /srv/royalman/app/scripts/linux/backup-offsite.mjs" : null);
 }
 
 // Security updates and firewall

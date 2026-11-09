@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { getSetting } from "./overview.js";
+import { registrarName } from "../lib/registrar.js";
 import { verifyTotp } from "../lib/crypto.js";
 
 export default async function controlRoutes(app, { ctx }) {
@@ -24,9 +25,9 @@ export default async function controlRoutes(app, { ctx }) {
     const { rows: expiring } = await db.query("SELECT name, env_key, expires_at FROM integrations WHERE expires_at IS NOT NULL AND expires_at < now() + interval '14 days'");
     for (const i of expiring) notices.push({ level: "warn", title: `${i.name} key expires in ${Math.max(0, Math.ceil((new Date(i.expires_at) - Date.now()) / 86400000))} days`, body: `Rotate ${i.env_key} in API services before then.`, link: { screen: "api" } });
     const bal = (await db.query("SELECT value FROM settings WHERE key = 'registrar_balance'")).rows[0]?.value;
-    if (bal?.paused) notices.push({ level: "bad", title: "Domain sales are paused — reseller balance too low", body: `Available ${Number(bal.available).toFixed(2)} ${bal.currency}. Top up ResellerClub; sales resume automatically within 15 minutes.`, link: { screen: "business" } });
-    else if (bal?.low) notices.push({ level: "warn", title: `ResellerClub balance is low: ${Number(bal.available).toFixed(2)} ${bal.currency}`, body: "Top up soon so paid orders register straight away.", link: { screen: "business" } });
-    if (bal?.error) notices.push({ level: "warn", title: "Can't read the ResellerClub balance", body: bal.error, link: { screen: "pricing" } });
+    if (bal?.paused) notices.push({ level: "bad", title: "Domain sales are paused — reseller balance too low", body: `Available ${Number(bal.available).toFixed(2)} ${bal.currency}. Top up ${registrarName(cfg.registrar.provider)}; sales resume automatically within 15 minutes.`, link: { screen: "business" } });
+    else if (bal?.low) notices.push({ level: "warn", title: `${registrarName(cfg.registrar.provider)} balance is low: ${Number(bal.available).toFixed(2)} ${bal.currency}`, body: "Top up soon so paid orders register straight away.", link: { screen: "business" } });
+    if (bal?.error) notices.push({ level: "warn", title: `Can't read the ${registrarName(cfg.registrar.provider)} balance`, body: bal.error, link: { screen: "pricing" } });
     const { rows: failedTasks } = await db.query("SELECT kind, result, finished_at FROM host_tasks WHERE status = 'failed' AND finished_at > now() - interval '24 hours'");
     for (const t of failedTasks) notices.push({ level: "bad", title: `Host task failed: ${t.kind}`, body: (t.result || "").slice(0, 200), link: { screen: "security" } });
     const { rows: [stuck] } = await db.query("SELECT count(*)::int AS n FROM host_tasks WHERE status = 'pending' AND created_at < now() - interval '5 minutes'");

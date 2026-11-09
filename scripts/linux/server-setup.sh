@@ -250,13 +250,15 @@ systemctl daemon-reload
 systemctl enable royalman-api royalman-storefront royalman-dashboard
 systemctl restart royalman-api royalman-storefront royalman-dashboard
 
-step "daily database backup (kept 14 days in /var/backups/royalman)"
+step "daily database backup (kept 14 days in /var/backups/royalman, encrypted copy sent off-server)"
 cat > /etc/cron.daily/royalman-db-backup <<EOF
 #!/bin/sh
 set -e
 install -d -m 700 -o postgres /var/backups/royalman
 runuser -u postgres -- $PG_BIN/pg_dump -Fc -f /var/backups/royalman/$DB_NAME-\$(date +%F).dump $DB_NAME
 find /var/backups/royalman -name '*.dump' -mtime +14 -delete
+# off-server copy (needs BACKUP_AGE_RECIPIENT + Telegram in the API's .env.production)
+$(command -v node) $APP/scripts/linux/backup-offsite.mjs || true
 EOF
 chmod 755 /etc/cron.daily/royalman-db-backup
 

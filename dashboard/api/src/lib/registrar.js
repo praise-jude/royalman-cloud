@@ -16,6 +16,9 @@ import { dynadot } from "./dynadot.js";
 export class RegistrarError extends Error { constructor(msg, detail) { super(msg); this.detail = detail; } }
 export class UncertainError extends Error { constructor(msg) { super(msg); this.uncertain = true; } }
 
+// The registrar's name as the owner knows it, for alerts and notices ("Top up Dynadot").
+export const registrarName = (provider) => ({ resellerclub: "ResellerClub", dynadot: "Dynadot", simulator: "the test registrar" })[provider] ?? provider;
+
 // Nameservers new domains get when the customer doesn't choose any. Set REGISTRAR_DEFAULT_NS to your registrar's
 // own DNS servers (shown in the ResellerClub panel) until Royalman runs its own nameservers.
 const DEFAULT_NS = (process.env.REGISTRAR_DEFAULT_NS || "ns1.royalmancloud.com,ns2.royalmancloud.com").split(",").map((s) => s.trim()).filter(Boolean);

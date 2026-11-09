@@ -2,7 +2,7 @@
 // worker that turns paid order items into real registrar actions. A payment never means "registered": a domain
 // becomes active only after the registrar confirms it, and uncertain outcomes are reconciled before any retry.
 import crypto from "node:crypto";
-import { RegistrarError, UncertainError } from "./registrar.js";
+import { RegistrarError, UncertainError, registrarName } from "./registrar.js";
 
 // Wholesale costs are stored in kobo. Convert to the registrar balance's currency for float checks.
 export function koboToBalanceCurrency(kobo, currency, fx) {
@@ -272,7 +272,7 @@ export function createBilling(ctx) {
         if (e.wait) {
           await db.query("UPDATE provisioning_jobs SET status = 'queued', attempts = GREATEST(attempts - 1, 0), last_error = $2, next_run_at = now() + interval '15 minutes', updated_at = now() WHERE id = $1", [job.id, e.message]);
           await db.query("UPDATE order_items SET status = 'pending' WHERE id = $1", [item.id]);
-          await ctx.automation?.notify?.(`🟠 Paid order waiting: ${item.description} (${order.number}). ${e.message}. Top up your ResellerClub balance.`);
+          await ctx.automation?.notify?.(`🟠 Paid order waiting: ${item.description} (${order.number}). ${e.message}. Top up your ${registrarName(ctx.cfg.registrar.provider)} balance.`);
           results.push({ job: job.id, status: "waiting", error: e.message });
         } else if (e instanceof UncertainError || e.uncertain) {
           const wait = Math.min(60, 2 * job.attempts);
