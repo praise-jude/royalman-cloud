@@ -4,6 +4,7 @@ import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { domainPrice, koboToBalanceCurrency, naira, validatePriceRow } from "../lib/billing.js";
 import { registrarName } from "../lib/registrar.js";
+import { startSalesAlerts } from "../lib/sales-alerts.js";
 
 const kobo = z.number().int().min(0).max(1e11);
 
@@ -256,6 +257,8 @@ export default async function billingAdminRoutes(app, { ctx }) {
 
   // ---------- background work (admin service only) ----------
   automation.addCheck(async () => { await billing.runJobs(20).catch((e) => ctx.log?.warn({ err: e.message }, "provisioning pass failed")); return []; });
+  // 🛒 paid orders, ✅/❌ finished items and the 📊 daily summary on Telegram
+  startSalesAlerts(ctx);
   // Reseller balance: warn when low; pause domain sales when it can't cover the cheapest domain on sale.
   automation.addCheck(async () => {
     if (!ctx.registrar?.balance) return [];

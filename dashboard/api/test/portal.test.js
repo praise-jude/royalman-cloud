@@ -227,3 +227,26 @@ test("live: an order the reseller balance can't cover is refused before the cust
     await db.query("DELETE FROM settings WHERE key IN ('registrar_balance','domain_sales_paused')");
   }
 });
+
+test("sales alerts: a paid order and its finished registration are sent to the owner once", async () => {
+  const sent = [];
+  const realNotify = admin.ctx.automation.notify;
+  admin.ctx.automation.notify = async (text) => { sent.push(text); };
+  try {
+    await admin.ctx.db.query("DELETE FROM settings WHERE key = 'sales_alerts'");
+    await admin.ctx.automation.tick(); // first run only sets the starting point — no backlog is sent
+    assert.equal(sent.filter((t) => /New paid order|Done:/.test(t)).length, 0);
+    await new Promise((r) => setTimeout(r, 20));
+    const call = await customer("alerts@example.ng");
+    await buyAndPay(call, [{ kind: "domain_register", domain: "alertshop.com.ng", years: 1 }]);
+    await admin.ctx.billing.runJobs();
+    await admin.ctx.automation.tick();
+    assert.ok(sent.some((t) => /🛒 New paid order RC-\d+ · ₦[\d,]+\nRegister alertshop\.com\.ng/.test(t) && /alerts@example\.ng/.test(t)), sent.join("\n---\n"));
+    assert.ok(sent.some((t) => /✅ Done: Register alertshop\.com\.ng/.test(t)), sent.join("\n---\n"));
+    const before = sent.length;
+    await admin.ctx.automation.tick();
+    assert.equal(sent.filter((t) => /alertshop/.test(t)).length, sent.slice(0, before).filter((t) => /alertshop/.test(t)).length, "nothing is sent twice");
+  } finally {
+    admin.ctx.automation.notify = realNotify;
+  }
+});

@@ -290,6 +290,32 @@ EOF
 systemctl daemon-reload
 systemctl enable --now royalman-maintenance.timer
 
+step "weekly backup restore test (Sundays) and server clock on Lagos time"
+timedatectl set-timezone Africa/Lagos 2>/dev/null || true
+cat > /etc/systemd/system/royalman-backup-verify.service <<EOF
+[Unit]
+Description=Restore the newest backup into a scratch database and check it (scripts/linux/backup-verify.mjs)
+After=$PG_SERVICE.service
+
+[Service]
+Type=oneshot
+ExecStart=$NODE $APP/scripts/linux/backup-verify.mjs
+TimeoutStartSec=3600
+EOF
+cat > /etc/systemd/system/royalman-backup-verify.timer <<'EOF'
+[Unit]
+Description=Weekly backup restore test (Sunday 04:30, after the nightly backup)
+
+[Timer]
+OnCalendar=Sun 04:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now royalman-backup-verify.timer
+
 step "push-to-deploy (new commits on DEPLOY_BRANCH, default main, go live by themselves)"
 cat > /etc/systemd/system/royalman-deploy.service <<EOF
 [Unit]
