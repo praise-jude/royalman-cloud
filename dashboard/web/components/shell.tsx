@@ -34,7 +34,8 @@ const TITLE: Record<string, [string, string]> = {
   "/domains": ["Domains & SSL", "Caddy reverse proxy · automatic HTTPS"],
   "/databases": ["Databases", "Private network only · never published to the internet"],
   "/backups": ["Backups", "restic · encrypted · 3-2-1"],
-  "/maintenance": ["Maintenance", "Self-repair for the server PC · checked every 10 minutes"],
+  "/maintenance": ["Maintenance", "Health checks and self-repair · checked every 10 minutes"],
+  "/deploys": ["Deploys", "Push-to-deploy from GitHub · full build logs"],
   "/security": ["Security", "Host hardening, exposure and audit log"],
   "/users": ["Users & permissions", "Role-based · MFA required for Admin"],
 };
@@ -55,6 +56,7 @@ const NAV: { href: string; label: string; badge?: string; sep?: boolean }[] = [
   { href: "/domains", label: "Domains", badge: "domains" },
   { href: "/databases", label: "Databases", badge: "databases" },
   { href: "/backups", label: "Backups" },
+  { href: "/deploys", label: "Deploys" },
   { href: "/maintenance", label: "Maintenance" },
   { href: "/security", label: "Security", badge: "security" },
   { href: "/users", label: "Users", badge: "users" },

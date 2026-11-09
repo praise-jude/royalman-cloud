@@ -306,16 +306,29 @@ cat > /etc/systemd/system/royalman-deploy.timer <<'EOF'
 Description=Check GitHub for new Royalman Cloud commits every 5 minutes
 
 [Timer]
-OnBootSec=10min
-OnUnitActiveSec=5min
+OnCalendar=*:0/5
+RandomizedDelaySec=30
 
 [Install]
 WantedBy=timers.target
 EOF
+# "Deploy now" in the admin dashboard drops a request file here; this starts the deploy at once.
+install -d -m 755 -o royalman -g royalman /var/lib/royalman/deploys
+cat > /etc/systemd/system/royalman-deploy.path <<'EOF'
+[Unit]
+Description=Start a Royalman Cloud deploy when the admin dashboard asks for one
+
+[Path]
+PathExists=/var/lib/royalman/deploys/request
+Unit=royalman-deploy.service
+
+[Install]
+WantedBy=paths.target
+EOF
 systemctl daemon-reload
 [ -f /root/.ssh/royalman_deploy ] || ssh-keygen -q -t ed25519 -N "" -C "royalman-vps-deploy (read-only)" -f /root/.ssh/royalman_deploy
 if GIT_SSH_COMMAND="ssh -i /root/.ssh/royalman_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git ls-remote git@github.com:praise-jude/royalman-cloud.git >/dev/null 2>&1; then
-  systemctl enable --now royalman-deploy.timer
+  systemctl enable --now royalman-deploy.timer royalman-deploy.path
 else
   echo "  push-to-deploy is off until this read-only key is added to the repo (GitHub → Settings → Deploy keys):"
   echo "  $(cat /root/.ssh/royalman_deploy.pub)"

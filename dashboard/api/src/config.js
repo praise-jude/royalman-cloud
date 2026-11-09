@@ -49,6 +49,9 @@ export function loadConfig(overrides = {}) {
     routerPort: int(env.ROUTER_PORT, 8100),
     appPortRange: [int(env.APP_PORT_MIN, 4100), int(env.APP_PORT_MAX, 4999)],
     gitBin: env.GIT_BIN || "git",
+    // Push-to-deploy of Royalman Cloud itself (scripts/linux/deploy.mjs): what it follows and where it keeps its logs.
+    deploy: { repo: env.DEPLOY_REPO || "praise-jude/royalman-cloud", branch: env.DEPLOY_BRANCH || "main" },
+    platformDeployDir: env.PLATFORM_DEPLOY_DIR || "/var/lib/royalman/deploys",
     autoDeployPollMs: int(env.AUTO_DEPLOY_POLL_MS, 120_000),
     statusPassword: env.STATUS_PASSWORD || "", // status.<APPS_BASE_DOMAIN> deploy status page; unset = off
 

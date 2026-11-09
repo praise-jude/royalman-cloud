@@ -1,23 +1,27 @@
 // Push-to-deploy for Royalman Cloud itself on the Linux VPS (the hosted apps have their own deployer).
-// Run as root every 5 minutes by royalman-deploy.timer. When the deploy branch on GitHub has a new commit:
+// Run as root by royalman-deploy.timer (every 5 minutes) and royalman-deploy.path (at once when the admin
+// dashboard asks for a deploy). When the deploy branch on GitHub has a new commit, or a deploy was requested:
 //   1. clone it into a staging folder, install, run the API tests and build both websites there (the live site
 //      keeps serving meanwhile);
 //   2. swap the staging code in for each part (API, admin dashboard, storefront, scripts), carrying over the
 //      server-only files (.env.production, .secrets, data folders), and restart the services;
 //   3. health-check; if anything fails, swap the previous code back and restart.
-// The result goes to Telegram and /var/lib/royalman/deploy.json (shown by the maintenance check).
-//   node deploy.mjs           deploy if there is a new commit
+// Every deploy keeps its full build log in /var/lib/royalman/deploys/<id>.log (written live, line by line) and an
+// entry in history.json — both shown on the admin dashboard's Deploys page. Results also go to Telegram.
+//   node deploy.mjs           deploy if there is a new commit (or a request from the dashboard)
 //   node deploy.mjs --force   deploy the branch head even if it is already live
 // GitHub access: read-only deploy key /root/.ssh/royalman_deploy (added to the repo as a deploy key).
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 
 const APP = "/srv/royalman/app";
 const STAGE = "/srv/royalman/staging";
 const PREV = "/srv/royalman/previous";
-const STATE = "/var/lib/royalman/deploy.json";
+const DIR = "/var/lib/royalman/deploys"; // history.json, <id>.log, request (dropped there by the API)
+const STATE = "/var/lib/royalman/deploy.json"; // live / failed commit, read by the maintenance check
 const LOCK = "/var/lib/royalman/deploy.lock";
+const KEEP_DEPLOYS = 50;
 const PARTS = ["dashboard/api", "dashboard/web", "portal/web", "scripts"];
 // Server-only things inside the code folders that a deploy must never replace.
 const KEEP = { "dashboard/api": [".env.production", ".secrets", ".data-live", ".data", ".logs", ".db-secrets.local"] };
@@ -29,24 +33,67 @@ const BRANCH = env.DEPLOY_BRANCH || "main";
 const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -i /root/.ssh/royalman_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" };
 const URL = `git@github.com:${REPO}.git`;
 
-const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 26, ...opts }).trim();
-// NODE_ENV is set per command: installs need the dev tools (no NODE_ENV), tests run as "test", builds as "production".
-const asApp = (cmd, cwd) => sh("runuser", ["-u", "royalman", "--", "env", "HOME=/srv/royalman", "bash", "-c", cmd], { cwd, timeout: 30 * 60 * 1000 });
-const readState = () => { try { return JSON.parse(fs.readFileSync(STATE, "utf8")); } catch { return {}; } };
-const writeState = (s) => { fs.mkdirSync(path.dirname(STATE), { recursive: true }); fs.writeFileSync(STATE, JSON.stringify({ ...readState(), ...s, at: new Date().toISOString() })); };
+const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts }).trim();
+const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return d; } };
+const writeState = (s) => fs.writeFileSync(STATE, JSON.stringify({ ...readJson(STATE, {}), ...s, at: new Date().toISOString() }));
 const tell = async (text) => {
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return;
   await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text }), signal: AbortSignal.timeout(15000) }).catch(() => {});
 };
+
+// ---- history + live log ----
+fs.mkdirSync(DIR, { recursive: true });
+sh("chown", ["royalman:royalman", DIR]); // the API (user royalman) reads logs and drops deploy requests here
+fs.chmodSync(DIR, 0o755);
+let entry = null, logFd = null;
+const history = () => readJson(path.join(DIR, "history.json"), []);
+const saveEntry = (patch) => {
+  Object.assign(entry, patch);
+  const list = [entry, ...history().filter((e) => e.id !== entry.id)].slice(0, KEEP_DEPLOYS);
+  fs.writeFileSync(path.join(DIR, "history.json.tmp"), JSON.stringify(list, null, 1));
+  fs.renameSync(path.join(DIR, "history.json.tmp"), path.join(DIR, "history.json"));
+  const keep = new Set(list.map((e) => `${e.id}.log`));
+  for (const f of fs.readdirSync(DIR)) if (f.endsWith(".log") && !keep.has(f)) fs.rmSync(path.join(DIR, f), { force: true });
+};
+const log = (line) => { if (logFd !== null) fs.writeSync(logFd, `${line}\n`); };
+const stamp = () => new Date().toISOString().slice(11, 19);
+const step = (title) => log(`\n[${stamp()}] ▶ ${title}`);
+
+// Runs a command, streaming every output line into the build log; rejects with the last lines on failure.
+function run(cmd, args, { cwd, env: e = process.env, asApp = false, timeoutMs = 30 * 60 * 1000 } = {}) {
+  if (asApp) { args = ["-u", "royalman", "--", "env", "HOME=/srv/royalman", "bash", "-c", args]; cmd = "runuser"; }
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { cwd, env: e });
+    const tail = [];
+    const feed = (buf) => {
+      for (const l of buf.toString().split(/\r?\n/)) {
+        if (!l.trim()) continue;
+        log(l);
+        tail.push(l); if (tail.length > 12) tail.shift();
+      }
+    };
+    child.stdout.on("data", feed);
+    child.stderr.on("data", feed);
+    const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`timed out after ${timeoutMs / 60000} min`)); }, timeoutMs);
+    child.on("error", (err) => { clearTimeout(timer); reject(err); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(Object.assign(new Error(`exit code ${code}`), { tail: tail.filter((l) => !/^\s*at |npm (notice|warn)/.test(l)).slice(-6) }));
+    });
+  });
+}
+
 const healthy = async () => {
   const ok = async (url, accept) => { try { const r = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(10000) }); return accept(r.status); } catch { return false; } };
   for (let i = 0; i < 40; i++) {
-    const all = await Promise.all([
+    const checks = await Promise.all([
       ok(`http://127.0.0.1:${env.PORTAL_PORT || 8090}/api/health`, (s) => s === 200),
       ok("http://127.0.0.1:3100/", (s) => s === 200),
       ok("http://127.0.0.1:3000/", (s) => s < 500),
     ]);
-    if (all.every(Boolean)) return true;
+    if (checks.every(Boolean)) { log(`customer API ✓  storefront ✓  admin dashboard ✓`); return true; }
+    if (i % 5 === 4) log(`waiting… customer API ${checks[0] ? "✓" : "✗"}  storefront ${checks[1] ? "✓" : "✗"}  admin dashboard ${checks[2] ? "✓" : "✗"}`);
     await new Promise((r) => setTimeout(r, 3000));
   }
   return false;
@@ -54,25 +101,51 @@ const healthy = async () => {
 
 // One deploy at a time (a stale lock from a crashed run expires after an hour).
 if (fs.existsSync(LOCK) && Date.now() - fs.statSync(LOCK).mtimeMs < 3600_000) process.exit(0);
-fs.mkdirSync(path.dirname(LOCK), { recursive: true });
 fs.writeFileSync(LOCK, String(process.pid));
 try {
+  // A request from the dashboard's "Deploy now" button redeploys even an unchanged commit.
+  const reqFile = path.join(DIR, "request");
+  const request = fs.existsSync(reqFile) ? readJson(reqFile, {}) : null;
+  if (request) fs.rmSync(reqFile, { force: true });
+  const force = process.argv.includes("--force") || !!request;
+
   const head = sh("git", ["ls-remote", URL, `refs/heads/${BRANCH}`], { env: gitEnv, timeout: 60000 }).split(/\s+/)[0];
   if (!head) throw new Error(`branch ${BRANCH} not found on ${REPO}`);
-  const state = readState();
-  if (head === state.live && !process.argv.includes("--force")) process.exit(0);
-  if (head === state.failed && !process.argv.includes("--force")) process.exit(0); // a broken commit waits for a fix
+  const state = readJson(STATE, {});
+  if (!force && (head === state.live || head === state.failed)) process.exit(0); // up to date, or a broken commit waiting for a fix
+
+  const started = Date.now();
+  entry = { id: `${new Date(started).toISOString().replace(/[-:]/g, "").slice(0, 15)}-${head.slice(0, 7)}`, sha: head, branch: BRANCH, message: null,
+    trigger: request ? `Deploy now (${request.by || "dashboard"})` : process.argv.includes("--force") ? "manual (server)" : "new commit on GitHub",
+    status: "running", step: "cloning", startedAt: new Date(started).toISOString(), finishedAt: null, durationSec: null, error: null, previous: state.live ?? null };
+  logFd = fs.openSync(path.join(DIR, `${entry.id}.log`), "a");
+  saveEntry({});
+  log(`Deploy ${head.slice(0, 7)} from ${REPO}@${BRANCH} · ${entry.trigger}`);
 
   // 1. stage
+  step("Cloning the commit from GitHub");
   fs.rmSync(STAGE, { recursive: true, force: true });
-  sh("git", ["clone", "--depth", "1", "--branch", BRANCH, URL, STAGE], { env: gitEnv, timeout: 300000 });
+  await run("git", ["clone", "--depth", "1", "--branch", BRANCH, URL, STAGE], { env: gitEnv, timeoutMs: 300000 });
   const message = sh("git", ["-C", STAGE, "log", "-1", "--format=%s"]);
+  saveEntry({ message, step: "testing" });
+  log(`commit: ${message}`);
   sh("chown", ["-R", "royalman:royalman", STAGE]);
-  asApp("npm ci --no-audit --no-fund && NODE_ENV=test npm test", `${STAGE}/dashboard/api`);
-  asApp("npm prune --omit=dev --no-audit --no-fund", `${STAGE}/dashboard/api`);
-  for (const web of ["portal/web", "dashboard/web"]) asApp("npm ci --no-audit --no-fund && NODE_ENV=production npm run build", `${STAGE}/${web}`);
+  step("API: installing packages");
+  await run(null, "npm ci --no-audit --no-fund", { cwd: `${STAGE}/dashboard/api`, asApp: true });
+  step("API: running the test suite");
+  await run(null, "NODE_ENV=test npm test", { cwd: `${STAGE}/dashboard/api`, asApp: true });
+  await run(null, "npm prune --omit=dev --no-audit --no-fund", { cwd: `${STAGE}/dashboard/api`, asApp: true });
+  saveEntry({ step: "building" });
+  for (const [web, name] of [["portal/web", "Storefront"], ["dashboard/web", "Admin dashboard"]]) {
+    step(`${name}: installing packages`);
+    await run(null, "npm ci --no-audit --no-fund", { cwd: `${STAGE}/${web}`, asApp: true });
+    step(`${name}: building`);
+    await run(null, "NODE_ENV=production npm run build", { cwd: `${STAGE}/${web}`, asApp: true });
+  }
 
   // 2. swap, carrying the server-only files over
+  saveEntry({ step: "going live" });
+  step("Going live: swapping the new code in and restarting");
   fs.rmSync(PREV, { recursive: true, force: true });
   for (const part of PARTS) fs.mkdirSync(path.dirname(path.join(PREV, part)), { recursive: true });
   const swap = (from, to) => {
@@ -89,10 +162,15 @@ try {
   sh("systemctl", ["restart", ...SERVICES]);
 
   // 3. verify, or roll back
+  step("Health check");
+  const done = (patch) => saveEntry({ ...patch, finishedAt: new Date().toISOString(), durationSec: Math.round((Date.now() - started) / 1000), step: null });
   if (await healthy()) {
-    writeState({ live: head, previous: state.live ?? null, failed: null, message, ok: true });
+    writeState({ live: head, previous: state.live ?? null, failed: null, message, ok: true, error: null });
+    log(`\n✅ Live: ${head.slice(0, 7)} ${message}`);
+    done({ status: "live" });
     await tell(`🚀 Royalman Cloud deployed ${head.slice(0, 7)}: ${message}`);
   } else {
+    step("Health check failed: rolling back to the previous version");
     fs.mkdirSync(STAGE, { recursive: true });
     for (const part of PARTS) fs.mkdirSync(path.dirname(path.join(STAGE, part)), { recursive: true });
     swap(PREV, STAGE); // previous code back in, the failed code parked in staging
@@ -100,17 +178,20 @@ try {
     sh("systemctl", ["restart", ...SERVICES]);
     const back = await healthy();
     writeState({ failed: head, message, ok: false, error: "health check failed after the swap" });
+    log(`\n↩ Rolled back to ${String(state.live ?? "the previous version").slice(0, 7)}${back ? "" : " — ⚠ the site is still not healthy"}`);
+    done({ status: "rolled_back", error: "health check failed after the swap — rolled back" });
     await tell(`🔴 Deploy of ${head.slice(0, 7)} (${message}) failed its health check — rolled back to ${String(state.live ?? "the previous version").slice(0, 7)}${back ? "" : " (⚠ the site is still not healthy, check the server)"}.`);
   }
 } catch (e) {
-  // npm prints test and build failures on stdout, so keep the end of both streams
-  const out = [e.stdout, e.stderr].filter(Boolean).join("\n") || e.message;
-  const msg = String(out).split("\n").map((l) => l.trim()).filter((l) => l && !/^(at |npm (notice|warn))/.test(l)).slice(-6).join(" | ").slice(0, 600);
-  let head = null;
-  try { head = sh("git", ["-C", STAGE, "rev-parse", "HEAD"]); } catch {}
-  writeState({ failed: head, ok: false, error: msg });
-  await tell(`🔴 Royalman Cloud deploy${head ? ` of ${head.slice(0, 7)}` : ""} stopped before going live (the site was not touched): ${msg}`);
+  const detail = (e.tail?.length ? e.tail.join(" | ") : String(e.stderr || e.message)).slice(0, 600);
+  log(`\n❌ Stopped before going live (the site was not touched): ${detail}`);
+  if (entry) {
+    writeState({ failed: entry.sha, ok: false, error: detail });
+    saveEntry({ status: "failed", error: detail, finishedAt: new Date().toISOString(), durationSec: Math.round((Date.now() - Date.parse(entry.startedAt)) / 1000), step: null });
+  }
+  await tell(`🔴 Royalman Cloud deploy${entry ? ` of ${entry.sha.slice(0, 7)}` : ""} stopped before going live (the site was not touched): ${detail}`);
   process.exitCode = 1;
 } finally {
+  if (logFd !== null) fs.closeSync(logFd);
   fs.rmSync(LOCK, { force: true });
 }
