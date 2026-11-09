@@ -58,7 +58,7 @@ function Login() {
       <form onSubmit={submit} className="card" style={{ width: 380, maxWidth: "100%", padding: 24, display: "flex", flexDirection: "column", gap: 14 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
           <img src="/logo-icon.png" alt="" width={32} height={32} style={{ borderRadius: 8, flex: "none" }} />
-          <div><div style={{ fontSize: 15, fontWeight: 700 }}>Royalman Cloud</div><div className="note">Private control panel · this PC only</div></div>
+          <div><div style={{ fontSize: 15, fontWeight: 700 }}>Royalman Cloud</div><div className="note">Private control panel · 2-step sign-in</div></div>
         </div>
         {step === "password" && <>
           <label className="field">Email<input className="input" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></label>
