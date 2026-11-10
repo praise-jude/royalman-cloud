@@ -11,6 +11,7 @@ import { createRegistrar } from "./lib/registrar.js";
 import { createPayments } from "./lib/payments.js";
 import { createMailer } from "./lib/mailer.js";
 import { createBilling } from "./lib/billing.js";
+import { createAppAlerts } from "./lib/app-alerts.js";
 
 export async function createContext(cfg, deps = {}, log) {
   const db = deps.db ?? (await createDb(cfg));
@@ -43,9 +44,10 @@ export async function createContext(cfg, deps = {}, log) {
     ctx.docker = docker;
     ctx.providers = deps.providers ?? createProviders(cfg);
     if (native) {
-      docker.attach({ envFor: ctx.envFor });
+      ctx.appAlerts = createAppAlerts(cfg, { log });
+      docker.attach({ envFor: ctx.envFor, alerts: ctx.appAlerts });
       const { createNativeDeployer } = await import("./deploy/native-pipeline.js");
-      ctx.deployer = createNativeDeployer({ db, runtime: docker, source, cfg, envFor: ctx.envFor, log });
+      ctx.deployer = createNativeDeployer({ db, runtime: docker, source, cfg, envFor: ctx.envFor, alerts: ctx.appAlerts, log });
     } else {
       ctx.deployer = createDeployer({ db, docker, source, cfg, envFor: ctx.envFor, log });
     }

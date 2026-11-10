@@ -12,7 +12,7 @@
     "migrate": "node src/migrate.js",
     "seed": "node src/seed.js",
     "registrar:check": "node --env-file-if-exists=.env.local src/cli/registrar-check.js",
-    "test": "node --test --test-timeout=30000 test/api.test.js test/portal.test.js test/mfa-off.test.js test/korapay.test.js test/registrar-balance.test.js test/dynadot.test.js test/platform-deploys.test.js test/app-databases.test.js"
+    "test": "node --test --test-timeout=30000 test/api.test.js test/portal.test.js test/mfa-off.test.js test/korapay.test.js test/registrar-balance.test.js test/dynadot.test.js test/platform-deploys.test.js test/app-databases.test.js test/app-alerts.test.js"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.10",

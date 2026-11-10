@@ -11,7 +11,7 @@ import { STEPS, ROLLBACK_STEPS, parseLimits } from "./pipeline.js";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const short = (sha) => (sha || "").slice(0, 7);
 
-export function createNativeDeployer({ db, runtime, source, cfg, envFor, log: appLog }) {
+export function createNativeDeployer({ db, runtime, source, cfg, envFor, alerts, log: appLog }) {
   const running = new Map(); // appId → deployment id
   const healthTries = cfg.healthTries ?? 30;
   const healthInterval = cfg.healthIntervalMs ?? 2000;
@@ -49,6 +49,9 @@ export function createNativeDeployer({ db, runtime, source, cfg, envFor, log: ap
       await db.query("UPDATE deployments SET status = 'failed', error = $2, finished_at = now(), steps = $3, log = $4, step = $5 WHERE id = $1",
         [dep.id, err.message.slice(0, 2000), JSON.stringify(steps), logText, i]);
       appLog?.warn({ app: app.id, err: err.message }, "deploy failed");
+      // tell the app's owner (and the platform owner) so they can fix it and deploy again
+      const sha = (await db.query("SELECT sha FROM deployments WHERE id = $1", [dep.id]).catch(() => ({ rows: [] }))).rows[0]?.sha;
+      alerts?.deployFailed(app, { sha, step: steps[i]?.label, error: err.message }).catch(() => {});
       return { ok: false, error: err.message };
     } finally {
       clearInterval(ticker);

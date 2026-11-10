@@ -31,6 +31,7 @@ export function createNativeRuntime(cfg, { db, log }) {
   const save = () => fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
   const entry = (appId) => (state[appId] ??= { current: null, previous: null, stopped: false });
   let envFor = async () => ({});
+  let alerts = null;
 
   // Git and the GitHub CLI (credential helper for private repos) may have been installed after this process started.
   const toolDirs = [path.dirname(process.execPath), ...(WIN ? ["C:/Program Files/Git/cmd", "C:/Program Files/GitHub CLI"] : [])].filter((d) => fs.existsSync(d));
@@ -129,6 +130,8 @@ export function createNativeRuntime(cfg, { db, log }) {
       const c = (crashes[appId] ??= { n: 0, at: 0 });
       if (Date.now() - c.at < Math.min(10 * 60 * 1000, 5000 * 2 ** c.n)) continue; // back off when it keeps crashing
       c.n++; c.at = Date.now();
+      // the 3rd restart in a row means the code needs a fix: tell the owner (at most once per 30 minutes)
+      if (c.n === 3) getApp(appId).then((a) => a && alerts?.crashLoop(a, c.n)).catch(() => {});
       await revive(appId, c.n === 1 ? "process not running" : `crashed again (${c.n}×)`).catch((err) => log?.error({ app: appId, err: err.message }, "restart failed"));
     }
   }
@@ -185,7 +188,7 @@ export function createNativeRuntime(cfg, { db, log }) {
 
   return {
     kind: "native",
-    attach({ envFor: fn }) { envFor = fn; },
+    attach({ envFor: fn, alerts: a }) { envFor = fn; alerts = a ?? null; },
     launch, probe, exec, freePort, releasesDir, logFile, appEnv,
     portOf: (appId) => (state[appId] && !state[appId].stopped ? state[appId].current?.port ?? null : null),
     current: (appId) => state[appId]?.current ?? null,

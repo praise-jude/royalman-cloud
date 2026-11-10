@@ -22,6 +22,7 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
   const { data: history, reload: reloadHistory } = useApi<any[]>(tab === "history" ? `/api/apps/${id}/deployments` : null);
   const { data: env, reload: reloadEnv } = useApi<any[]>(tab === "env" ? `/api/apps/${id}/env` : null);
   const { data: appDb, reload: reloadDb } = useApi<any>(tab === "env" ? `/api/apps/${id}/database` : null);
+  const { data: alertsCfg, reload: reloadAlerts } = useApi<any>(tab === "settings" ? `/api/apps/${id}/alerts` : null);
   const { run, setModal, modalEl, toast } = useActions();
   useHeader(app ? [app.name, `${app.repo} · isolated container + network`] : null);
 
@@ -59,6 +60,10 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
     body: "Values are encrypted with age and never shown again. Changes take effect on next deploy.",
     fields: [{ key: "key", label: "Key", placeholder: "API_SECRET" }, { key: "value", label: "Value", type: "password" }, { key: "scope", label: "Scope", options: ["secret", "runtime", "build"] }],
     run: async (v) => { await api("PUT", `/api/apps/${id}/env`, { key: v.key, value: v.value, scope: v.scope || "secret" }); toast(`${v.key} saved · applies on next deploy`); reloadEnv(); } });
+  const setAlertEmail = () => setModal({ title: "Who should we tell when this app breaks?", cta: "Save",
+    body: "If a deploy fails (the previous version keeps serving) or the app keeps crashing, this address gets an email asking them to fix it and deploy again. Leave empty to only alert the platform owner.",
+    fields: [{ key: "email", label: "Owner's email", placeholder: "developer@example.com" }],
+    run: async (v) => { await api("PUT", `/api/apps/${id}/alerts`, { email: (v.email || "").trim() }); toast(v.email ? `Alerts go to ${v.email}` : "Owner alerts off"); reloadAlerts(); } });
   const addDatabase = () => setModal({ title: `Add a PostgreSQL database to ${app.name}?`, cta: "Create database",
     body: "Creates a private PostgreSQL 16 database only this app can use, and saves its DATABASE_URL (encrypted) in the app's environment. It is included in the nightly encrypted backups and the weekly restore test. Redeploy the app to start using it.",
     run: async () => { const r = await api("POST", `/api/apps/${id}/database`, {}); toast(`${r.database} created · DATABASE_URL added · redeploy to use it`); reloadEnv(); reloadDb(); } });
@@ -158,6 +163,17 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
 
       {tab === "settings" && (
         <div className="grid g280" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(min(260px,100%),1fr))" }}>
+          {alertsCfg && (
+            <div className="card" style={{ padding: "14px 16px" }}>
+              <div className="label" style={{ marginBottom: 10 }}>Problem alerts</div>
+              <div className="small" style={{ lineHeight: 1.55 }}>
+                Failed deploys and crash loops are emailed to <b>{alertsCfg.email ?? "nobody yet"}</b>
+                {alertsCfg.staffCopy || alertsCfg.telegram ? <span style={{ color: C.dim }}> · you also get a copy{alertsCfg.telegram ? " on Telegram" : ""}</span> : null}.
+                <br /><span style={{ color: C.dim }}>Crashes are restarted automatically; the message asks the owner to fix and deploy again.</span>
+              </div>
+              {can("app.settings") && <button className="btn sm" style={{ marginTop: 10 }} onClick={setAlertEmail}>{alertsCfg.email ? "Change email" : "Set owner email"}</button>}
+            </div>
+          )}
           {app.settings.map((s: any) => (
             <div key={s.group} className="card" style={{ padding: "14px 16px" }}>
               <div className="label" style={{ marginBottom: 10 }}>{s.group}</div>

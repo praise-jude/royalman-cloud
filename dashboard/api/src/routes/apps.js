@@ -236,6 +236,20 @@ export default async function appRoutes(app, { ctx }) {
     return { ok: true };
   });
 
+  // ---------- who is told when the app fails to deploy or keeps crashing (lib/app-alerts.js) ----------
+  app.get("/api/apps/:id/alerts", { config: { perm: "read" } }, async (req) => {
+    const a = await getApp(req.params.id);
+    return { email: a.stack_config?.alertEmail ?? null, staffCopy: !!ctx.cfg.mail?.staffAddress, telegram: !!ctx.cfg.telegram?.chatId };
+  });
+
+  app.put("/api/apps/:id/alerts", { config: { perm: "app.settings" } }, async (req) => {
+    const a = await getApp(req.params.id);
+    const { email } = z.object({ email: z.union([z.string().trim().email().max(200), z.literal("")]) }).parse(req.body);
+    await db.query("UPDATE apps SET stack_config = COALESCE(stack_config, '{}'::jsonb) || jsonb_build_object('alertEmail', $2::text) WHERE id = $1", [a.id, email || null]);
+    await audit(db, req, "app.alerts", a.id, { email: email || null });
+    return { ok: true, email: email || null };
+  });
+
   // ---------- one private PostgreSQL database per app ----------
   const appDatabases = ctx.appDatabases ?? createAppDatabases(ctx.cfg);
   app.get("/api/apps/:id/database", { config: { perm: "read" } }, async (req) => {
