@@ -44,6 +44,11 @@ export function createAppAlerts(cfg, { log } = {}) {
         + `Nothing is broken for your visitors: the previous version is still running.\n`
         + `To fix it: check the build log${link(app) ? ` at ${link(app)}` : ""}, push a fix to ${app.repo}@${app.branch}, and it deploys again by itself (or press Deploy).`);
     },
+    jobFailed(app, job, error) {
+      return send(app, `job:${job.id}`, `${app.name}: scheduled job "${job.name}" failed`,
+        `The scheduled job "${job.name}" (${job.schedule}: ${job.command}) of ${app.name} failed:\n${String(error).slice(0, 600)}\n\n`
+        + `The app itself keeps running. Check the job's output in the app's logs${link(app) ? ` at ${link(app)}` : ""}, push a fix, and it runs again at its next scheduled time (or press Run now).`);
+    },
     crashLoop(app, restarts) {
       return send(app, "crash", `${app.name} keeps crashing`,
         `Your app ${app.name} (${appUrl(app)}) has stopped ${restarts} times in a row. We restart it automatically, waiting longer each time, `

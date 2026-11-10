@@ -5,6 +5,7 @@ import { safeEqual } from "../lib/crypto.js";
 import { LABEL_APP } from "../docker/index.js";
 import { STEPS, parseLimits } from "../deploy/pipeline.js";
 import { createAppDatabases, dbNameFor } from "../lib/app-databases.js";
+import { parseSchedule } from "../lib/app-jobs.js";
 
 const APP_ID = z.string().regex(/^[a-z][a-z0-9-]{1,38}$/, "lowercase letters, digits and dashes");
 const ENV_KEY = z.string().regex(/^[A-Z_][A-Z0-9_]{0,127}$/, "UPPER_SNAKE_CASE");
@@ -248,6 +249,38 @@ export default async function appRoutes(app, { ctx }) {
     await db.query("UPDATE apps SET stack_config = COALESCE(stack_config, '{}'::jsonb) || jsonb_build_object('alertEmail', $2::text) WHERE id = $1", [a.id, email || null]);
     await audit(db, req, "app.alerts", a.id, { email: email || null });
     return { ok: true, email: email || null };
+  });
+
+  // ---------- scheduled jobs (lib/app-jobs.js) ----------
+  const JOB = z.object({
+    id: z.string().regex(/^[a-z0-9-]{1,40}$/).optional(),
+    name: z.string().trim().min(1).max(60),
+    schedule: z.string().trim().max(100).refine((s) => { try { parseSchedule(s); return true; } catch { return false; } }, "invalid schedule — use 5 parts: minute hour day month weekday, e.g. 0 2 * * *"),
+    command: z.string().trim().min(1).max(500),
+  });
+  app.get("/api/apps/:id/jobs", { config: { perm: "read" } }, async (req) => {
+    const a = await getApp(req.params.id);
+    const { rows: [r] } = await db.query("SELECT value->$1 AS runs FROM settings WHERE key = 'app_job_runs'", [a.id]);
+    return { available: !!ctx.jobs, jobs: a.stack_config?.jobs ?? [], runs: r?.runs ?? {} };
+  });
+
+  app.put("/api/apps/:id/jobs", { config: { perm: "app.settings" } }, async (req) => {
+    const a = await getApp(req.params.id);
+    const { jobs } = z.object({ jobs: z.array(JOB).max(10) }).parse(req.body);
+    const withIds = jobs.map((j) => ({ ...j, id: j.id ?? j.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) + "-" + crypto.randomBytes(3).toString("hex") }));
+    await db.query("UPDATE apps SET stack_config = COALESCE(stack_config, '{}'::jsonb) || jsonb_build_object('jobs', $2::jsonb) WHERE id = $1", [a.id, JSON.stringify(withIds)]);
+    await audit(db, req, "app.jobs", a.id, { jobs: withIds.map((j) => `${j.name} (${j.schedule})`) });
+    return { ok: true, jobs: withIds };
+  });
+
+  app.post("/api/apps/:id/jobs/:jobId/run", { config: { perm: "app.settings" } }, async (req, reply) => {
+    const a = await getApp(req.params.id);
+    const job = (a.stack_config?.jobs ?? []).find((j) => j.id === req.params.jobId);
+    if (!job) return reply.code(404).send({ error: "no such job" });
+    if (!ctx.jobs) return reply.code(503).send({ error: "scheduled jobs run only on a server with the native app runtime" });
+    await audit(db, req, "app.job.run", a.id, { job: job.name });
+    ctx.jobs.runJob(a, job, `run now by ${req.user.name}`).catch(() => {});
+    return { ok: true, started: true };
   });
 
   // ---------- one private PostgreSQL database per app ----------

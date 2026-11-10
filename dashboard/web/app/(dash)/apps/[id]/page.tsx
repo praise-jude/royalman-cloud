@@ -23,6 +23,7 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
   const { data: env, reload: reloadEnv } = useApi<any[]>(tab === "env" ? `/api/apps/${id}/env` : null);
   const { data: appDb, reload: reloadDb } = useApi<any>(tab === "env" ? `/api/apps/${id}/database` : null);
   const { data: alertsCfg, reload: reloadAlerts } = useApi<any>(tab === "settings" ? `/api/apps/${id}/alerts` : null);
+  const { data: jobsCfg, reload: reloadJobs } = useApi<any>(tab === "settings" ? `/api/apps/${id}/jobs` : null, { interval: tab === "settings" ? 15000 : 0 });
   const { run, setModal, modalEl, toast } = useActions();
   useHeader(app ? [app.name, `${app.repo} · isolated container + network`] : null);
 
@@ -64,6 +65,14 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
     body: "If a deploy fails (the previous version keeps serving) or the app keeps crashing, this address gets an email asking them to fix it and deploy again. Leave empty to only alert the platform owner.",
     fields: [{ key: "email", label: "Owner's email", placeholder: "developer@example.com" }],
     run: async (v) => { await api("PUT", `/api/apps/${id}/alerts`, { email: (v.email || "").trim() }); toast(v.email ? `Alerts go to ${v.email}` : "Owner alerts off"); reloadAlerts(); } });
+  const saveJobs = (jobs: any[]) => api("PUT", `/api/apps/${id}/jobs`, { jobs: jobs.map(({ id: jid, name, schedule, command }: any) => ({ id: jid, name, schedule, command })) });
+  const addJob = () => setModal({ title: "Add a scheduled job", cta: "Add job",
+    body: "Runs a command in this app's live version, with its environment, on a schedule (server time, Lagos). Schedule = minute hour day month weekday — e.g. \"0 2 * * *\" every day at 02:00, \"*/15 * * * *\" every 15 minutes, \"0 8 * * 1\" Mondays at 08:00. Output goes to the app's logs; a failure alerts the owner.",
+    fields: [{ key: "name", label: "Name", placeholder: "Nightly cleanup" }, { key: "schedule", label: "Schedule", placeholder: "0 2 * * *" }, { key: "command", label: "Command", placeholder: "node scripts/cleanup.js" }],
+    run: async (v) => { await saveJobs([...(jobsCfg?.jobs ?? []), { name: v.name, schedule: v.schedule, command: v.command }]); toast(`Job "${v.name}" scheduled`); reloadJobs(); } });
+  const removeJob = (j: any) => setModal({ title: `Remove the job "${j.name}"?`, cta: "Remove", danger: true, body: `It stops running (${j.schedule}: ${j.command}).`,
+    run: async () => { await saveJobs((jobsCfg?.jobs ?? []).filter((x: any) => x.id !== j.id)); toast(`Job "${j.name}" removed`); reloadJobs(); } });
+  const runJobNow = (j: any) => run(async () => { await api("POST", `/api/apps/${id}/jobs/${j.id}/run`, {}); setTimeout(reloadJobs, 3000); }, `"${j.name}" started — its output appears in Logs`);
   const addDatabase = () => setModal({ title: `Add a PostgreSQL database to ${app.name}?`, cta: "Create database",
     body: "Creates a private PostgreSQL 16 database only this app can use, and saves its DATABASE_URL (encrypted) in the app's environment. It is included in the nightly encrypted backups and the weekly restore test. Redeploy the app to start using it.",
     run: async () => { const r = await api("POST", `/api/apps/${id}/database`, {}); toast(`${r.database} created · DATABASE_URL added · redeploy to use it`); reloadEnv(); reloadDb(); } });
@@ -172,6 +181,29 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
                 <br /><span style={{ color: C.dim }}>Crashes are restarted automatically; the message asks the owner to fix and deploy again.</span>
               </div>
               {can("app.settings") && <button className="btn sm" style={{ marginTop: 10 }} onClick={setAlertEmail}>{alertsCfg.email ? "Change email" : "Set owner email"}</button>}
+            </div>
+          )}
+          {jobsCfg?.available && (
+            <div className="card" style={{ padding: "14px 16px", gridColumn: "1 / -1" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                <div className="label" style={{ flex: 1 }}>Scheduled jobs</div>
+                {can("app.settings") && (jobsCfg.jobs.length < 10) && <button className="btn sm" onClick={addJob}>+ Add job</button>}
+              </div>
+              {jobsCfg.jobs.length === 0 && <div className="small" style={{ color: C.dim }}>No scheduled jobs. Add one to run a command on a schedule, like Railway cron.</div>}
+              {jobsCfg.jobs.map((j: any) => {
+                const r = jobsCfg.runs?.[j.id];
+                return (
+                  <div key={j.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderTop: "1px solid var(--line)", flexWrap: "wrap" }}>
+                    <span style={{ flex: "1 1 220px", minWidth: 0 }}>
+                      <span style={{ display: "block", fontWeight: 600, fontSize: 12.5 }}>{j.name} <span className="mono small" style={{ color: C.gold, marginLeft: 6 }}>{j.schedule}</span></span>
+                      <span className="mono small" style={{ color: C.dim, overflowWrap: "anywhere" }}>{j.command}</span>
+                    </span>
+                    <span className="small" style={{ color: !r ? C.dim : r.ok ? C.ok : C.bad, minWidth: 140 }} title={r?.error ?? ""}>{!r ? "Not run yet" : `${r.ok ? "OK" : "Failed"} · ${ago(r.at)} · ${r.seconds}s`}</span>
+                    {can("app.settings") && <button className="btn sm" onClick={() => runJobNow(j)}>Run now</button>}
+                    {can("app.settings") && <button className="btn sm danger" onClick={() => removeJob(j)}>Remove</button>}
+                  </div>
+                );
+              })}
             </div>
           )}
           {app.settings.map((s: any) => (

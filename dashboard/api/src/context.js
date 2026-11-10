@@ -12,6 +12,7 @@ import { createPayments } from "./lib/payments.js";
 import { createMailer } from "./lib/mailer.js";
 import { createBilling } from "./lib/billing.js";
 import { createAppAlerts } from "./lib/app-alerts.js";
+import { createJobRunner } from "./lib/app-jobs.js";
 
 export async function createContext(cfg, deps = {}, log) {
   const db = deps.db ?? (await createDb(cfg));
@@ -48,6 +49,7 @@ export async function createContext(cfg, deps = {}, log) {
       docker.attach({ envFor: ctx.envFor, alerts: ctx.appAlerts });
       const { createNativeDeployer } = await import("./deploy/native-pipeline.js");
       ctx.deployer = createNativeDeployer({ db, runtime: docker, source, cfg, envFor: ctx.envFor, alerts: ctx.appAlerts, log });
+      ctx.jobs = createJobRunner({ db, runtime: docker, envFor: ctx.envFor, alerts: ctx.appAlerts, log });
     } else {
       ctx.deployer = createDeployer({ db, docker, source, cfg, envFor: ctx.envFor, log });
     }
