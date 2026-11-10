@@ -74,21 +74,21 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
   .card { transition: none; }
 }
 
-/* 3D menu boxes: each nav link and header button is a raised tile that lifts and glows on hover. */
+/* 3D menu boxes: each nav link, account menu link and header button is a raised tile that lifts and glows on hover. */
 .nav { gap: 6px; }
 .brand { white-space: nowrap; }
-.nav a { position: relative; padding: 7px 12px; white-space: nowrap; font-size: 13.5px; border-radius: 11px; border: 1px solid var(--border);
+.nav a, .side a { position: relative; padding: 7px 12px; white-space: nowrap; font-size: 13.5px; border-radius: 11px; border: 1px solid var(--border);
   background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 92%, #fff 8%), color-mix(in srgb, var(--surface-2) 90%, transparent));
   box-shadow: 0 1px 0 rgba(255, 255, 255, .10) inset, 0 -2px 0 rgba(0, 0, 0, .25) inset, 0 4px 0 -1px color-mix(in srgb, var(--border) 100%, #000 20%), 0 8px 16px -10px rgba(0, 0, 0, .5);
   transition: transform .18s ease, box-shadow .18s ease, color .18s ease; }
-.nav a:hover { transform: translateY(-2px); color: var(--text); background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 86%, #fff 14%), var(--surface-2));
+.nav a:hover, .side a:hover { transform: translateY(-2px); color: var(--text); background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 86%, #fff 14%), var(--surface-2));
   box-shadow: 0 1px 0 rgba(255, 255, 255, .14) inset, 0 -2px 0 rgba(0, 0, 0, .25) inset, 0 6px 0 -1px color-mix(in srgb, var(--c2) 45%, var(--border)), 0 14px 22px -12px var(--c2); }
-.nav a:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(255, 255, 255, .08) inset, 0 1px 0 -1px var(--border); }
-.nav a.on { color: var(--on-gold); border-color: transparent; background: linear-gradient(135deg, var(--c1), color-mix(in srgb, var(--c1) 60%, var(--c4)));
+.nav a:active, .side a:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(255, 255, 255, .08) inset, 0 1px 0 -1px var(--border); }
+.nav a.on, .side a.on { color: var(--on-gold); border-color: transparent; background: linear-gradient(135deg, var(--c1), color-mix(in srgb, var(--c1) 60%, var(--c4)));
   box-shadow: 0 1px 0 rgba(255, 255, 255, .45) inset, 0 -2px 0 rgba(0, 0, 0, .18) inset, 0 4px 0 -1px #9a6f12, 0 12px 22px -10px var(--c1); }
-.hdr .icon-btn, .hdr .btn { box-shadow: 0 1px 0 rgba(255, 255, 255, .10) inset, 0 3px 0 -1px color-mix(in srgb, var(--border) 100%, #000 20%), 0 8px 14px -10px rgba(0, 0, 0, .5);
+.hdr .icon-btn, .hdr .btn, .side .btn { box-shadow: 0 1px 0 rgba(255, 255, 255, .10) inset, 0 3px 0 -1px color-mix(in srgb, var(--border) 100%, #000 20%), 0 8px 14px -10px rgba(0, 0, 0, .5);
   transition: transform .18s ease, box-shadow .18s ease; }
-.hdr .icon-btn:hover, .hdr .btn:hover { transform: translateY(-2px); box-shadow: 0 1px 0 rgba(255, 255, 255, .14) inset, 0 5px 0 -1px color-mix(in srgb, var(--c3) 45%, var(--border)), 0 12px 20px -12px var(--c3); }
+.hdr .icon-btn:hover, .hdr .btn:hover, .side .btn:hover { transform: translateY(-2px); box-shadow: 0 1px 0 rgba(255, 255, 255, .14) inset, 0 5px 0 -1px color-mix(in srgb, var(--c3) 45%, var(--border)), 0 12px 20px -12px var(--c3); }
 .hdr .btn.primary { box-shadow: 0 1px 0 rgba(255, 255, 255, .45) inset, 0 3px 0 -1px #9a6f12, 0 10px 18px -10px var(--c1); }
 /* The boxed menu needs room: below 1200px it moves into the ☰ menu (same rules as phones in globals.css). */
 @media (max-width: 1200px) {
@@ -99,4 +99,12 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
   .nav.open .nav-only { display: block; }
   .menu { display: inline-flex; }
 }
-@media (prefers-reduced-motion: reduce) { .nav a, .hdr .icon-btn, .hdr .btn { transition: none; } }
+/* Account menu: a column of tiles beside the page; a scrollable row of tiles on small screens. */
+.side { gap: 8px; }
+.side a { font-size: 14px; padding: 10px 14px; }
+.side .btn { margin-top: 6px !important; justify-content: center !important; }
+@media (max-width: 900px) {
+  .side { padding: 4px 2px 10px; gap: 8px; }
+  .side .btn { margin-top: 0 !important; flex: none; }
+}
+@media (prefers-reduced-motion: reduce) { .nav a, .side a, .hdr .icon-btn, .hdr .btn, .side .btn { transition: none; } }
