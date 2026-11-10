@@ -183,6 +183,21 @@ export default async function billingAdminRoutes(app, { ctx }) {
     return rows;
   });
 
+  // A message from the team: shows in the customer's inbox (bell in My account) and, by default, is emailed too.
+  app.post("/api/billing/customers/:id/message", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const b = z.object({ subject: z.string().trim().min(2).max(150), body: z.string().trim().min(1).max(5000), email: z.boolean().default(true) }).parse(req.body ?? {});
+    const { rows: [c] } = await db.query("SELECT id, email FROM customers WHERE id = $1", [req.params.id]).catch(() => ({ rows: [] }));
+    if (!c) return reply.code(404).send({ error: "customer not found" });
+    const { rows: [n] } = await db.query(
+      `INSERT INTO notifications (customer_id, kind, subject, body, sender, channel, sent_at) VALUES ($1, 'staff_message', $2, $3, $4, $5, ${b.email ? "NULL" : "now()"}) RETURNING id`,
+      [c.id, b.subject, b.body, req.user.name, b.email ? "email" : "inbox"]);
+    if (b.email) await ctx.mailer?.deliver(n.id).catch(() => {});
+    await audit(db, req, "billing.message", c.id, { subject: b.subject, email: b.email });
+    return { ok: true, id: n.id };
+  });
+  app.get("/api/billing/customers/:id/messages", { config: { perm: "read" } }, async (req) =>
+    (await db.query("SELECT id, subject, body, sender, channel, sent_at, read_at, error, created_at FROM notifications WHERE customer_id = $1 AND kind = 'staff_message' ORDER BY created_at DESC LIMIT 30", [req.params.id]).catch(() => ({ rows: [] }))).rows);
+
   app.get("/api/billing/tickets", { config: { perm: "read" } }, async () =>
     (await db.query("SELECT t.*, c.email FROM support_tickets t JOIN customers c ON c.id = t.customer_id ORDER BY (t.status = 'closed'), t.updated_at DESC LIMIT 100")).rows);
 

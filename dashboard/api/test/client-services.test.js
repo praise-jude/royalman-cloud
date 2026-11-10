@@ -113,3 +113,23 @@ test("services: partner links must be https and show on the public page", async 
   assert.equal((await staff("PUT", "/api/client-services/partners", [{ name: "Zoho Mail", url: "https://www.zoho.com/mail/", note: "Free business email" }])).statusCode, 200);
   assert.equal((await portal.inject({ method: "GET", url: "/api/public/services" })).json().partners[0].name, "Zoho Mail");
 });
+
+test("inbox: the team messages a customer; it shows under their bell and can be marked read", async () => {
+  const me = await customer("inbox1@example.com");
+  const other = await customer("inbox2@example.com");
+  const { rows: [c] } = await admin.ctx.db.query("SELECT id FROM customers WHERE email = 'inbox1@example.com'");
+  const before = (await me("GET", "/api/account/notifications")).json().unread; // e.g. the welcome email
+  assert.equal((await readonly("POST", `/api/billing/customers/${c.id}/message`, { subject: "Hi", body: "x" })).statusCode, 403);
+  assert.equal((await staff("POST", `/api/billing/customers/${c.id}/message`, { subject: "Your logo", body: "Please send your logo on WhatsApp.", email: false })).statusCode, 200);
+  await admin.ctx.db.query("INSERT INTO notifications (customer_id, kind, subject, body) VALUES ($1, 'auth_code', 'code', 'EPP-SECRET')", [c.id]);
+
+  const inbox = (await me("GET", "/api/account/notifications")).json();
+  assert.equal(inbox.unread, before + 1, "codes stay in email only");
+  assert.equal(inbox.items[0].subject, "Your logo");
+  assert.equal(inbox.items[0].sender, "Praise Jude");
+  assert.ok(!JSON.stringify(inbox).includes("EPP-SECRET"));
+  assert.ok(!(await other("GET", "/api/account/notifications")).json().items.some((n) => n.kind === "staff_message"), "customers never see each other's messages");
+  await me("POST", "/api/account/notifications/read");
+  assert.equal((await me("GET", "/api/account/notifications")).json().unread, 0);
+  assert.equal((await staff("GET", `/api/billing/customers/${c.id}/messages`)).json()[0].subject, "Your logo");
+});

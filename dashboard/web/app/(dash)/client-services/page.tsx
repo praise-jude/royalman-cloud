@@ -3,10 +3,11 @@ import { useState } from "react";
 import { api, ago, useApi } from "@/lib/api";
 import { C, Card, Loading, Rules, Tabs, Toggle, useActions } from "@/components/ui";
 import { useCan } from "@/components/shell";
+import { MessageCustomer } from "@/components/message-customer";
 
 // Done-for-you services sold on the shop's /services page. A paid order lands here as "New"; the team does the work
 // by hand and moves it along. Changing the status emails the customer with the note written for them.
-type Req = { id: string; package: string; billing: string; status: string; domain_name: string | null; details: { business?: string; whatsapp?: string; notes?: string }; customer_note: string | null; internal_note: string | null;
+type Req = { id: string; customer_id: string; package_id: string; package: string; billing: string; status: string; domain_name: string | null; details: { business?: string; whatsapp?: string; notes?: string }; customer_note: string | null; internal_note: string | null;
   customer_name: string; customer_email: string; customer_phone: string | null; order_number: string | null; amount: number | null; renews_at: string | null; created_at: string; updated_at: string };
 type Pkg = { id: string; name: string; tagline: string; description: string; features: string[]; price: number; billing: "once" | "yearly"; needs_domain: boolean; delivery_days: number; active: boolean; sort: number };
 type Partner = { name: string; url: string; note: string };
@@ -15,6 +16,61 @@ type Data = { requests: Req[]; packages: Pkg[]; renewals: { id: string; package:
 const STATUS: Record<string, [string, string]> = {
   new: ["New", C.warn], in_progress: ["In progress", C.gold], waiting_customer: ["Waiting for customer", C.dim], done: ["Done", C.ok], cancelled: ["Cancelled", C.dim],
 };
+// How to deliver each package, step by step, with free tools. Shown on each job and under Packages.
+const EMAIL_STEPS = [
+  "WhatsApp the customer: which mailboxes they want (info@, sales@, their name@) and who will use each one. Max 5 on the free plan.",
+  "Go to zoho.com/mail → Pricing → Forever Free plan and sign up with the customer's domain. Use the customer's own email/phone as the account owner so they own it; add yourself as admin. (If they only want mail forwarded to their Gmail, use Cloudflare Email Routing instead — free, unlimited addresses.)",
+  "Verify the domain: Zoho shows a TXT record. Add it in the domain's DNS — for domains bought from us that's Dynadot → My Domains → the domain → DNS Settings; otherwise the customer's registrar or Cloudflare.",
+  "Add the mail records Zoho lists: MX mx.zoho.com (10), mx2.zoho.com (20), mx3.zoho.com (50); SPF TXT  v=spf1 include:zohomail.com ~all ; the DKIM TXT Zoho generates; DMARC TXT on _dmarc:  v=DMARC1; p=none",
+  "Create the mailboxes with temporary passwords (they change them on first login).",
+  "Install the Zoho Mail app on the customer's phone (or show mail.zoho.com). Send a test to a Gmail address and reply back — check it isn't in spam.",
+  "Mark Done. In the customer message write: how to sign in (mail.zoho.com / the app) and the mailbox names. Send passwords on WhatsApp, not in the message.",
+];
+const SITE_STEPS = [
+  "Collect on WhatsApp: logo, 5–10 photos, services and prices, address, opening hours, WhatsApp number, preferred colours. Set the job to Waiting for customer until you have them.",
+  "Build the one page: top banner with name and a WhatsApp button (link https://wa.me/234XXXXXXXXXX — the number without the first 0), services & prices, photos, about, Google Map, contact. Ask Claude in VS Code to build it as a simple static site from the customer's details.",
+  "Host it free on Cloudflare Pages: dash.cloudflare.com (one Royalman clients account) → Workers & Pages → Create → Pages → Upload assets → upload the site folder.",
+  "Connect the domain: the Pages project → Custom domains → add the customer's domain and www, then add the CNAME record it shows in the domain's DNS. HTTPS turns on by itself.",
+  "Send the preview link with Message customer. Up to 2 rounds of changes are included.",
+  "Mark Done with the live link in the customer message, and offer the Yearly care plan for future edits.",
+];
+const GOOGLE_STEPS = [
+  "Collect: exact business name, address (or the area they serve), phone, business category, opening hours, 5+ photos, website link.",
+  "The customer must own the profile: on a call or screen-share, they sign in with their own Google account at business.google.com and create/claim the business, then add you as a Manager. Never keep their Google password.",
+  "Fill in everything: category, hours, services, description, website or WhatsApp link, photos (shop front, inside, products).",
+  "Verification: Google picks the method (video of the shop, phone/SMS, or postcard). Guide the customer through it and set the job to Waiting for customer while it's pending.",
+  "Once it shows on Google Maps, mark Done. In the message give them their review link (profile → Ask for reviews) to share with happy customers.",
+];
+const GUIDES: Record<string, string[]> = {
+  "business-email": EMAIL_STEPS,
+  "website-starter": SITE_STEPS,
+  "google-business": GOOGLE_STEPS,
+  "online-starter": [
+    "Do it in this order so each part can link to the next: 1) business email, 2) website, 3) Google Maps listing, 4) WhatsApp link + QR code.",
+    ...EMAIL_STEPS.slice(0, 6).map((x) => `Email — ${x}`),
+    ...SITE_STEPS.slice(0, 5).map((x) => `Website — ${x}`),
+    ...GOOGLE_STEPS.slice(0, 4).map((x) => `Google — ${x}`),
+    "WhatsApp link: https://wa.me/234XXXXXXXXXX (their number without the first 0). Make a QR code of it for free (e.g. in Canva → QR code) and send them a print-ready image for the shop counter.",
+    "Mark Done when all four are working. In the message list everything: website link, mailbox names, Maps link, WhatsApp link — and offer the Yearly care plan.",
+  ],
+  "care-plan": [
+    "Onboarding: note the customer's domain expiry date, their email setup and website in Team notes. Then mark the job Done — the plan stays active until its renewal date (shown on the job).",
+    "Edits: the customer sends requests on WhatsApp or replies to your messages. Do each within 2 working days; keep a count in Team notes (up to 12 a year).",
+    "Email or DNS problems: fix them from the same Zoho / Cloudflare / Dynadot accounts you used for setup.",
+    "30 days before renewal the plan appears under “Care plans renewing” on this page. Use Message customer to remind them — they pay with the Renew button in My account → Services.",
+  ],
+};
+function Guide({ id, open = false }: { id: string; open?: boolean }) {
+  const steps = GUIDES[id];
+  if (!steps) return null;
+  return (
+    <details open={open} style={{ marginTop: 10 }}>
+      <summary className="small" style={{ cursor: "pointer", color: C.gold, fontWeight: 600 }}>How to deliver this — step by step</summary>
+      <ol className="small" style={{ margin: "8px 0 0", paddingLeft: 20, lineHeight: 1.6, color: "rgba(236,237,239,.8)" }}>{steps.map((x) => <li key={x} style={{ marginBottom: 4 }}>{x}</li>)}</ol>
+    </details>
+  );
+}
+
 const naira = (kobo?: number | null) => (kobo === null || kobo === undefined ? "—" : "₦" + (kobo / 100).toLocaleString("en-NG"));
 const waLink = (n?: string) => (n ? `https://wa.me/${n.replace(/\D/g, "").replace(/^0/, "234")}` : null);
 
@@ -56,6 +112,8 @@ function Request({ r, mayEdit, onSaved }: { r: Req; mayEdit: boolean; onSaved: (
           <div><button className="btn sm primary" disabled={busy || !dirty} onClick={save}>Save</button></div>
         </div>
       ) : r.internal_note && <div className="note">Team notes: {r.internal_note}</div>}
+      {mayEdit && <div style={{ marginTop: 10 }}><MessageCustomer customerId={r.customer_id} name={r.customer_name} defaultSubject={`${r.package}${r.domain_name ? ` · ${r.domain_name}` : ""}`} /></div>}
+      <Guide id={r.package_id} />
     </Card>
   );
 }
@@ -77,6 +135,7 @@ function PackageRow({ p, mayEdit, onSaved }: { p: Pkg; mayEdit: boolean; onSaved
         {mayEdit && <Toggle on={p.active} label={`Show ${p.name} on the site`} onClick={() => put({ ...p, active: !p.active }, p.active ? "Hidden from the site" : "Now on the site")} />}
         {mayEdit && <button className="btn sm" onClick={() => setEdit(!edit)}>{edit ? "Cancel" : "Edit"}</button>}
       </div>
+      <Guide id={p.id} />
       {edit && (
         <div style={{ display: "grid", gap: 8, marginTop: 10, maxWidth: 640 }}>
           <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} aria-label="Name" />
@@ -156,7 +215,8 @@ export default function ClientServicesPage() {
 
       <Rules title="How client services work" items={[
         "Customers order on royalmancloud.com/services and pay with Korapay. You get the usual Telegram alert for the paid order, and the job appears here as New.",
-        "Message the customer on WhatsApp for what you need (logo, photos, prices), then set the status. In progress, Waiting for customer and Done each email the customer with your message.",
+        "Ask for what you need (logo, photos, prices) with Message customer — it shows under the 🔔 bell in their account and by email — or on WhatsApp. Then set the status: In progress, Waiting for customer and Done each email the customer with your note.",
+        "Every job and package has “How to deliver this — step by step”. Follow it so each customer gets the same quality.",
         "Use free tools so the work costs you nothing: Zoho Mail free plan or Cloudflare Email Routing for email, Cloudflare Pages for websites (it allows business sites), Google Business Profile for Maps.",
         "Websites are hosted on Cloudflare Pages, not on this server, so they never slow the shop down.",
         "Cancelled doesn't refund automatically — refund from the Korapay dashboard if you agree one, and say so in the customer message.",

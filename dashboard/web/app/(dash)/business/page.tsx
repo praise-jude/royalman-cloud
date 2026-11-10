@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, ago, useApi } from "@/lib/api";
 import { BADGE, C, Card, Loading, Tabs, useActions } from "@/components/ui";
 import { useCan } from "@/components/shell";
+import { MessageCustomer } from "@/components/message-customer";
 
 const ngn = (k?: number | string | null) => (k === null || k === undefined ? "—" : "₦" + (Number(k) / 100).toLocaleString("en-NG", { maximumFractionDigits: 0 }));
 const ST: Record<string, string> = { completed: "ok", done: "ok", paid: "ok", active: "ok", fulfilling: "gold", provisioning: "gold", pending_payment: "warn", pending: "dim", uncertain: "gold", partially_failed: "warn", failed: "bad", refunded: "dim", cancelled: "dim", open: "gold", awaiting_staff: "warn", awaiting_customer: "dim", closed: "dim" };
@@ -13,6 +14,7 @@ export default function Business() {
   const [order, setOrder] = useState<string | null>(null);
   const [ticket, setTicket] = useState<string | null>(null);
   const [q, setQ] = useState("");
+  const [msgFor, setMsgFor] = useState<string | null>(null);
   const { data: ov, error } = useApi<any>("/api/billing/overview", { interval: 30000 });
   const { data: orders, reload: reloadOrders } = useApi<any[]>(tab === "orders" ? "/api/billing/orders" : null, { interval: 15000 });
   const { data: od, reload: reloadOrder } = useApi<any>(order ? `/api/billing/orders/${order}` : null);
@@ -97,12 +99,14 @@ export default function Business() {
         <Card flush title="Customers" action={<input className="input" style={{ width: 240, height: 32 }} placeholder="Search name or email" value={q} onChange={(e) => setQ(e.target.value)} />}>
           {!customers && <Loading />}
           {customers?.length === 0 && <div className="empty">No customers found.</div>}
-          {customers?.map((c) => (
-            <div key={c.id} className="trow collapse" style={{ gridTemplateColumns: "minmax(0,2fr) 80px 80px 120px 90px 100px" }}>
+          {customers?.map((c) => (<div key={c.id}>
+            <div className="trow collapse" style={{ gridTemplateColumns: "minmax(0,2fr) 80px 80px 120px 90px 100px 90px" }}>
               <span><b style={{ fontWeight: 600 }}>{c.name}</b><span className="note" style={{ display: "block" }}>{c.email}{c.verified ? "" : " · email not confirmed"}</span></span>
               <span className="small">{c.domains} domains</span><span className="small">{c.hosting} hosting</span><span className="mono small">{ngn(c.paid)} paid</span><S s={c.status} /><span className="note" style={{ marginTop: 0 }}>joined {ago(c.created_at)}</span>
+              {can("billing.manage") ? <button className="btn sm" onClick={() => setMsgFor(msgFor === c.id ? null : c.id)}>{msgFor === c.id ? "Close" : "Message"}</button> : <span />}
             </div>
-          ))}
+            {msgFor === c.id && <div style={{ padding: "4px 16px 14px", borderBottom: "1px solid var(--line)" }}><MessageCustomer key={c.id} customerId={c.id} name={c.name} startOpen /></div>}
+          </div>))}
         </Card>
       )}
 

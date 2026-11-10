@@ -21,6 +21,19 @@ function ThemeToggle() {
   return <button className="icon-btn" onClick={next} aria-label="Switch light or dark theme" title="Light / dark">◐</button>;
 }
 
+// Bell with the unread count, for signed-in customers. Re-checks every minute and when the inbox is opened.
+function Bell() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const load = () => api("GET", "/api/account/notifications").then((r) => setN(r.unread)).catch(() => {});
+    load();
+    const t = setInterval(load, 60000);
+    window.addEventListener("rc-inbox", load);
+    return () => { clearInterval(t); window.removeEventListener("rc-inbox", load); };
+  }, []);
+  return <Link href="/account/messages" className="icon-btn" aria-label={n ? `Messages, ${n} new` : "Messages"} title="Messages">🔔{n > 0 && <span className="badge">{n}</span>}</Link>;
+}
+
 export function Header() {
   const path = usePathname();
   const items = useCart();
@@ -38,6 +51,7 @@ export function Header() {
         </nav>
         <div className="right">
           <ThemeToggle />
+          {me && <Bell />}
           <Link href="/cart" className="icon-btn" aria-label={`Cart, ${items.length} items`}>🛒{items.length > 0 && <span className="badge">{items.length}</span>}</Link>
           {me ? <Link href="/account" className="btn sm">My account</Link> : <><Link href="/login" className="btn sm ghost hide-sm">Sign in</Link><Link href="/register" className="btn sm primary">Sign up</Link></>}
           <button className="icon-btn menu" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>☰</button>

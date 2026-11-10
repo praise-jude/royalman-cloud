@@ -17,16 +17,17 @@ export default async function portalRoutes(app, { ctx }) {
   const { db, cfg, billing, limiter, sealer } = ctx;
   const failures = new Map();
 
-  const setCookie = (reply, token) => reply.setCookie(cfg.portalCookieName, token, { httpOnly: true, secure: cfg.cookieSecure, sameSite: "lax", path: "/", maxAge: 14 * 86400 });
+  // "Keep me signed in" off: the cookie ends with the browser session and the server session after 12 hours.
+  const setCookie = (reply, token, remember = true) => reply.setCookie(cfg.portalCookieName, token, { httpOnly: true, secure: cfg.cookieSecure, sameSite: "lax", path: "/", ...(remember ? { maxAge: 14 * 86400 } : {}) });
   const limit = async (req, reply, key, perMin) => {
     const r = await limiter.take(`${key}:${req.ip}`, cfg.env === "test" ? perMin * 100 : perMin);
     if (!r.ok) { reply.code(429).header("retry-after", String(r.retryAfterSec)).send({ error: "too many requests, slow down" }); return false; }
     return true;
   };
-  async function startSession(reply, c, ip, mfaPending = false) {
+  async function startSession(reply, c, ip, mfaPending = false, remember = true) {
     const token = randomToken();
-    await db.query("INSERT INTO customer_sessions (token_hash, customer_id, ip, expires_at) VALUES ($1,$2,$3, now() + interval '14 days')", [sha256((mfaPending ? "mfa:" : "") + token), c.id, ip]);
-    setCookie(reply, (mfaPending ? "mfa:" : "") + token);
+    await db.query(`INSERT INTO customer_sessions (token_hash, customer_id, ip, expires_at) VALUES ($1,$2,$3, now() + interval '${remember ? "14 days" : "12 hours"}')`, [sha256((mfaPending ? "mfa:" : "") + token), c.id, ip]);
+    setCookie(reply, (mfaPending ? "mfa:" : "") + token, remember);
   }
   async function issueToken(customerId, kind, hours) {
     const t = randomToken();
@@ -132,7 +133,7 @@ export default async function portalRoutes(app, { ctx }) {
 
   app.post("/api/account/login", { config: { public: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "login", 10))) return;
-    const b = z.object({ email, password: z.string().min(1).max(200) }).parse(req.body);
+    const b = z.object({ email, password: z.string().min(1).max(200), remember: z.boolean().default(true) }).parse(req.body);
     const key = `${req.ip}|${b.email}`;
     const f = failures.get(key);
     if (f && f.n >= LOCK_AFTER && Date.now() - f.first < 15 * 60000) return reply.code(429).send({ error: "too many attempts — try again in 15 minutes or reset your password" });
@@ -141,18 +142,18 @@ export default async function portalRoutes(app, { ctx }) {
     if (!ok) { const cur = f && Date.now() - f.first < 15 * 60000 ? f : { n: 0, first: Date.now() }; cur.n++; failures.set(key, cur); return reply.code(401).send({ error: "wrong email or password" }); }
     failures.delete(key);
     await db.query("UPDATE customers SET last_login_at = now() WHERE id = $1", [c.id]);
-    await startSession(reply, c, req.ip, c.totp_enabled);
+    await startSession(reply, c, req.ip, c.totp_enabled, b.remember);
     return { customer: publicCustomer(c), mfa: c.totp_enabled ? "required" : "ok" };
   });
 
   app.post("/api/account/login/totp", { config: { public: true } }, async (req, reply) => {
     const raw = req.cookies[cfg.portalCookieName] || "";
-    const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    const { code, remember } = z.object({ code: z.string().regex(/^\d{6}$/), remember: z.boolean().default(true) }).parse(req.body);
     if (!raw.startsWith("mfa:")) return reply.code(400).send({ error: "no pending sign-in" });
     const { rows: [s] } = await db.query("SELECT s.id, c.* FROM customer_sessions s JOIN customers c ON c.id = s.customer_id WHERE s.token_hash = $1 AND s.expires_at > now()", [sha256(raw)]);
     if (!s || verifyTotp(await sealer.open(s.totp_secret_enc), code) === null) return reply.code(401).send({ error: "invalid code" });
     await db.query("DELETE FROM customer_sessions WHERE token_hash = $1", [sha256(raw)]);
-    await startSession(reply, s, req.ip);
+    await startSession(reply, s, req.ip, false, remember);
     return { ok: true };
   });
 
@@ -289,6 +290,19 @@ export default async function portalRoutes(app, { ctx }) {
   app.get("/api/account/service-requests", { config: { customer: true } }, async (req) =>
     (await db.query(`SELECT r.id, r.package_id, p.name, p.billing, p.price, p.active AS renewable, r.domain_name, r.status, r.customer_note, r.renews_at, r.created_at, r.completed_at
       FROM service_requests r JOIN service_packages p ON p.id = r.package_id WHERE r.customer_id = $1 ORDER BY r.created_at DESC`, [req.customer.id])).rows.map((r) => ({ ...r, price: Number(r.price) })));
+
+  // Inbox under the bell: receipts, service updates and messages from the team. Emails that carry a code or a
+  // sign-in link (transfer codes, password resets, email confirmation) stay in email only.
+  const INBOX = "customer_id = $1 AND kind NOT IN ('auth_code', 'reset_password', 'verify_email')";
+  app.get("/api/account/notifications", { config: { customer: true } }, async (req) => {
+    const { rows } = await db.query(`SELECT id, kind, subject, body, sender, created_at, read_at FROM notifications WHERE ${INBOX} ORDER BY created_at DESC LIMIT 50`, [req.customer.id]);
+    const { rows: [u] } = await db.query(`SELECT count(*)::int AS n FROM notifications WHERE ${INBOX} AND read_at IS NULL`, [req.customer.id]);
+    return { unread: u.n, items: rows };
+  });
+  app.post("/api/account/notifications/read", { config: { customer: true } }, async (req) => {
+    await db.query(`UPDATE notifications SET read_at = now() WHERE ${INBOX} AND read_at IS NULL`, [req.customer.id]);
+    return { ok: true };
+  });
 
   // ---------------- orders, invoices, payments ----------------
   app.post("/api/account/orders", { config: { customer: true } }, async (req, reply) => {
