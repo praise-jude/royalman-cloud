@@ -130,3 +130,31 @@ test("support assistant: real SDK tool loop; tools only see the signed-in custom
     assert.doesNotMatch(prices, /wholesale/);
   } finally { server.close(); }
 });
+
+test("support assistant on Groq's free plan: same tools through the OpenAI-style API", async () => {
+  const { rows: [c] } = await admin.ctx.db.query("INSERT INTO customers (email, name) VALUES ('groq@example.com', 'Groq') RETURNING *");
+  const bodies = [];
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (d) => { raw += d; });
+    req.on("end", () => {
+      const body = JSON.parse(raw);
+      bodies.push(body);
+      const message = bodies.length === 1
+        ? { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: { name: "my_account", arguments: "{\"\":{}}" } }, { id: "call_2", type: "function", function: { name: "hand_over_to_human", arguments: "{\"reason\":\"wants a refund\"}" } }] }
+        : { role: "assistant", content: "A team member will reply here." };
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ choices: [{ index: 0, message }] }));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const ai = createSupportAI({ supportAi: { groqKey: "gsk_test", groqModel: "openai/gpt-oss-120b", groqBaseURL: `http://127.0.0.1:${server.address().port}` } }, { db: admin.ctx.db, registrar: null });
+    assert.equal(ai.provider, "groq");
+    const r = await ai.reply(c.id, [{ role: "customer", body: "I want my money back" }]);
+    assert.deepEqual(r, { text: "A team member will reply here.", handover: "wants a refund" });
+    assert.equal(bodies[0].messages[0].role, "system");
+    assert.equal(bodies[0].tools[0].function.parameters.$schema, undefined);
+    const results = bodies[1].messages.filter((m) => m.role === "tool");
+    assert.deepEqual(JSON.parse(results.find((m) => m.tool_call_id === "call_1").content).orders, []);
+  } finally { server.close(); }
+});

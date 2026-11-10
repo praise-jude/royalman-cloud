@@ -113,7 +113,7 @@ export default function LiveChatPage() {
     <div className="screen" style={{ gap: 14 }}>
       {!data.assistant.configured && (
         <div className="card small" style={{ color: C.warn, lineHeight: 1.5 }}>
-          The AI assistant is off (no ANTHROPIC_API_KEY on the server), so every chat comes straight to you. Customers can still chat — you'll get a Telegram alert for each one.
+          The AI assistant is off (no GROQ_API_KEY or ANTHROPIC_API_KEY on the server), so every chat comes straight to you. Customers can still chat — you'll get a Telegram alert for each one.
         </div>
       )}
       <Tabs tabs={[["open", `Open${data.waiting && tab === "open" ? ` · ${data.waiting} need you` : ""}`], ["closed", "Closed"]]} value={tab} onChange={(t) => { setTab(t); setPicked(""); }} />

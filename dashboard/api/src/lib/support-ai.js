@@ -91,36 +91,72 @@ export function createSupportAI(cfg, { db, registrar, log } = {}) {
     return [myAccount, prices, checkDomain, handOver];
   }
 
+  // Free Groq (OpenAI-compatible chat API) runs the same tools in a small loop of our own.
+  async function groqReply(messages, toolList) {
+    const msgs = [{ role: "system", content: SYSTEM }, ...messages];
+    const defs = toolList.map((t) => {
+      const { $schema, ...parameters } = t.input_schema;
+      return { type: "function", function: { name: t.name, description: t.description, parameters } };
+    });
+    for (let i = 0; i < 6; i++) {
+      const res = await fetch(`${ai.groqBaseURL ?? "https://api.groq.com/openai/v1"}/chat/completions`, {
+        method: "POST", headers: { authorization: `Bearer ${ai.groqKey}`, "content-type": "application/json" }, signal: AbortSignal.timeout(60_000),
+        body: JSON.stringify({
+          model: ai.groqModel, messages: msgs, tools: defs, tool_choice: "auto", max_completion_tokens: 1500,
+          ...(ai.groqModel.startsWith("openai/gpt-oss") ? { reasoning_effort: "low" } : {}),
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw Object.assign(new Error(j.error?.message || `Groq ${res.status}`), { status: res.status });
+      const msg = j.choices?.[0]?.message ?? {};
+      if (!msg.tool_calls?.length) return (msg.content ?? "").trim();
+      msgs.push({ role: "assistant", content: msg.content ?? "", tool_calls: msg.tool_calls });
+      for (const call of msg.tool_calls) {
+        const tool = toolList.find((t) => t.name === call.function?.name);
+        let out;
+        try {
+          if (!tool) throw new Error("no such tool");
+          out = await tool.run(tool.parse(JSON.parse(call.function.arguments || "{}")));
+        } catch (e) { out = `Error: ${e.message}`; }
+        msgs.push({ role: "tool", tool_call_id: call.id, content: String(out) });
+      }
+    }
+    return "";
+  }
+
+  const provider = client ? "anthropic" : ai.groqKey ? "groq" : null;
   return {
-    configured: !!client,
-    model: ai.model,
+    configured: !!provider,
+    provider,
+    model: provider === "groq" ? ai.groqModel : ai.model,
     // history: chat_messages rows [{ role, body, author }] oldest first, ending with the new customer message.
     // Team replies count as our side of the conversation, so the assistant keeps the context after a hand-back.
     async reply(customerId, history) {
-      if (!client) throw new Error("support assistant is not configured (ANTHROPIC_API_KEY)");
+      if (!provider) throw new Error("support assistant is not configured (ANTHROPIC_API_KEY or GROQ_API_KEY)");
       let handover = null;
       const messages = [];
-      for (const m of history.slice(-40)) {
+      for (const m of history.slice(provider === "groq" ? -20 : -40)) { // Groq's free plan allows few tokens a minute
         if (m.role === "system") continue;
         const role = m.role === "customer" ? "user" : "assistant";
         const text = m.role === "staff" ? `[${m.author || "Royalman team"}, a person on our team, replied:] ${m.body}` : m.body;
         const prev = messages.at(-1);
-        if (prev?.role === role) prev.content += `
-
-${text}`;
+        if (prev?.role === role) prev.content += `\n\n${text}`;
         else messages.push({ role, content: text });
       }
       while (messages.length && messages[0].role !== "user") messages.shift(); // the conversation must start with the customer
       if (messages.at(-1)?.role !== "user") return { text: "", handover: null };
-      const fallback = FALLBACK_MODELS.has(ai.model);
+      const toolList = tools(customerId, (reason) => { handover = reason; });
+      const done = (text) => ({ text: text || "I've passed your question to our team — a person will reply here shortly.", handover: handover ?? (text ? null : "assistant gave no answer") });
       try {
+        if (provider === "groq") return done(await groqReply(messages, toolList));
+        const fallback = FALLBACK_MODELS.has(ai.model);
         const final = await client.beta.messages.toolRunner({
           model: ai.model,
           max_tokens: 8000,
           system: SYSTEM,
           cache_control: { type: "ephemeral" },
           output_config: { effort: "low" }, // chat: short answers from tool data
-          tools: tools(customerId, (reason) => { handover = reason; }),
+          tools: toolList,
           messages,
           max_iterations: 6,
           ...(fallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } : {}),
@@ -128,14 +164,12 @@ ${text}`;
         if (final.stop_reason === "refusal") {
           return { text: "I can't help with that one here, so I've passed your chat to our team — a person will reply shortly.", handover: handover ?? "assistant declined the request" };
         }
-        const text = final.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
-        return { text: text || "I've passed your question to our team — a person will reply here shortly.", handover: handover ?? (text ? null : "assistant gave no answer") };
+        return done(final.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim());
       } catch (e) {
-        if (e instanceof Anthropic.RateLimitError) log?.warn("support assistant rate limited");
-        else if (e instanceof Anthropic.AuthenticationError) log?.error("support assistant: invalid ANTHROPIC_API_KEY");
-        else if (e instanceof Anthropic.APIError) log?.warn({ status: e.status, err: e.message }, "support assistant API error");
-        else log?.warn({ err: e.message }, "support assistant failed");
-        return { text: "Sorry, the assistant isn't available right now — I've passed your message to our team and a person will reply here.", handover: "assistant unavailable" };
+        if (e instanceof Anthropic.RateLimitError || e.status === 429) log?.warn({ provider }, "support assistant rate limited");
+        else if (e instanceof Anthropic.AuthenticationError || e.status === 401) log?.error({ provider }, "support assistant: invalid API key");
+        else log?.warn({ provider, status: e.status, err: e.message }, "support assistant failed");
+        return { text: "Sorry, the assistant isn't available right now — I've passed your message to our team and a person will reply here.", handover: e.status === 429 ? "assistant busy (free plan limit)" : "assistant unavailable" };
       }
     },
   };

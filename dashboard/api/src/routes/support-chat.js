@@ -34,7 +34,7 @@ export default async function supportChatRoutes(app, { ctx }) {
   });
 
   app.post("/api/support/chats/:id/hand-back", { config: { perm: "support.reply" } }, async (req, reply) => {
-    if (!supportAi?.configured) return reply.code(409).send({ error: "the assistant is off — add ANTHROPIC_API_KEY on the server first" });
+    if (!supportAi?.configured) return reply.code(409).send({ error: "the assistant is off — add GROQ_API_KEY on the server first" });
     if (!(await supportChat.handBack(req.params.id, req.user.name).catch(() => false))) return reply.code(409).send({ error: "only a chat with the team can be handed back" });
     return { ok: true };
   });
