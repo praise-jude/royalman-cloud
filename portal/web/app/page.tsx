@@ -25,7 +25,7 @@ export default function Home() {
           {[
             ["Domains", "Search live availability, register in minutes, manage nameservers and transfer locks yourself.", "/domains/pricing", "See domain prices"],
             ["Web hosting", "Fast, isolated hosting for websites and apps, with free SSL and backups.", "/hosting", "View plans"],
-            ["SSL included", "Every site we host gets a free, auto-renewing Let's Encrypt certificate.", "/ssl", "How SSL works"],
+            ["Websites & business email", "We set up your website, info@yourbusiness email and Google Maps listing for you.", "/services", "Done-for-you services"],
           ].map(([t, d, h, cta]) => (
             <div key={t} className="card stack">
               <h3>{t}</h3><p className="soft">{d}</p><Link href={h} className="small" style={{ fontWeight: 650 }}>{cta} →</Link>

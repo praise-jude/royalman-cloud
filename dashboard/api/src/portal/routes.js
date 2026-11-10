@@ -2,7 +2,7 @@
 // domains, hosting services, support tickets. Every /api/account/* query is scoped to req.customer.id.
 import { z } from "zod";
 import { burnPasswordCheck, hashPassword, newTotpSecret, otpauthUrl, randomToken, sha256, verifyPassword, verifyTotp } from "../lib/crypto.js";
-import { parseDomain, promoActive } from "../lib/billing.js";
+import { isDomainItem, parseDomain, promoActive } from "../lib/billing.js";
 import { invoicePdf } from "../lib/pdf.js";
 
 const email = z.string().email().max(200).transform((s) => s.toLowerCase());
@@ -279,15 +279,27 @@ export default async function portalRoutes(app, { ctx }) {
   app.get("/api/account/services", { config: { customer: true } }, async (req) =>
     (await db.query("SELECT s.id, s.status, s.domain_name, s.billing_cycle, s.created_at, p.name AS plan, p.storage_gb, p.sites FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id WHERE s.customer_id = $1 ORDER BY s.created_at DESC", [req.customer.id])).rows);
 
+  // Done-for-you services (email setup, websites, Google listing, care plan). The team does the work after payment.
+  app.get("/api/public/services", { config: { public: true } }, async () => {
+    const { rows } = await db.query("SELECT id, name, tagline, description, features, price, billing, needs_domain, delivery_days FROM service_packages WHERE active ORDER BY sort, name");
+    const links = (await db.query("SELECT value FROM settings WHERE key = 'partner_links'")).rows[0]?.value ?? [];
+    return { packages: rows.map((p) => ({ ...p, price: Number(p.price) })), partners: Array.isArray(links) ? links : [] };
+  });
+
+  app.get("/api/account/service-requests", { config: { customer: true } }, async (req) =>
+    (await db.query(`SELECT r.id, r.package_id, p.name, p.billing, p.price, p.active AS renewable, r.domain_name, r.status, r.customer_note, r.renews_at, r.created_at, r.completed_at
+      FROM service_requests r JOIN service_packages p ON p.id = r.package_id WHERE r.customer_id = $1 ORDER BY r.created_at DESC`, [req.customer.id])).rows.map((r) => ({ ...r, price: Number(r.price) })));
+
   // ---------------- orders, invoices, payments ----------------
   app.post("/api/account/orders", { config: { customer: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "order", 10))) return;
-    const b = z.object({ idempotencyKey: z.string().regex(/^[\w-]{8,80}$/), items: z.array(z.object({ kind: z.enum(["domain_register", "domain_renew", "domain_transfer", "hosting"]), domain: z.string().max(253).optional(), years: z.number().int().optional(), planId: z.string().optional(), cycle: z.enum(["monthly", "annual"]).optional(), authCode: z.string().max(64).optional() })).min(1).max(20) }).parse(req.body);
+    const b = z.object({ idempotencyKey: z.string().regex(/^[\w-]{8,80}$/), items: z.array(z.object({ kind: z.enum(["domain_register", "domain_renew", "domain_transfer", "hosting", "service"]), domain: z.string().max(253).optional(), years: z.number().int().optional(), planId: z.string().optional(), cycle: z.enum(["monthly", "annual"]).optional(), authCode: z.string().max(64).optional(),
+      packageId: z.string().max(60).optional(), renewOf: z.string().uuid().optional(), details: z.object({ business: z.string().max(200).optional(), whatsapp: z.string().max(40).optional(), notes: z.string().max(2000).optional() }).optional() })).min(1).max(20) }).parse(req.body);
     if (!req.customer.email_verified_at) return reply.code(403).send({ error: "confirm your email address before ordering" });
     if (b.items.some((i) => i.kind === "hosting") && (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value !== true) {
       return reply.code(400).send({ error: "hosting isn't on sale yet — join the waitlist from the hosting page" });
     }
-    if (b.items.some((i) => i.kind !== "hosting")) {
+    if (b.items.some(isDomainItem)) {
       const { rows: [c] } = await db.query("SELECT 1 FROM domain_contacts WHERE customer_id = $1", [req.customer.id]);
       if (!c) return reply.code(400).send({ error: "add a registrant contact before ordering domains", code: "contact_required" });
     }

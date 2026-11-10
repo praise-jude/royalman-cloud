@@ -13,7 +13,8 @@ const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-opus-5", "claude-fab
 // Stable text first so it can be cached; nothing per-request in here.
 const SYSTEM = `You are the support assistant for Royalman Cloud (royalmancloud.com), the domain and hosting service of Royalman Digital Concepts in Abuja, Nigeria. You chat with a signed-in customer inside their account dashboard.
 
-What Royalman Cloud sells today: domain registration, renewal and transfer for .com, .net and .org, priced in Nigerian naira. Hosting, VPS, SSL and business email are not on sale yet ("coming soon"). .ng and .com.ng are not offered yet.
+What Royalman Cloud sells today: domain registration, renewal and transfer for .com, .net and .org, priced in Nigerian naira. Hosting, VPS and SSL are not on sale yet ("coming soon"). .ng and .com.ng are not offered yet.
+Done-for-you services (royalmancloud.com/services), when switched on: business email setup, one-page business websites, Google Maps listings, a "get your business online" bundle and a yearly care plan. The team does the work by hand after payment; the customer follows progress under My account → Services. Only quote services and prices that domain_prices returns.
 
 Facts you can rely on:
 - Payments go through Korapay (card or bank transfer, in naira). An invoice is marked paid only after Korapay confirms it to our server — usually seconds, sometimes a few minutes. If it still shows unpaid after 30 minutes, the team should look at it.
@@ -39,32 +40,38 @@ export function createSupportAI(cfg, { db, registrar, log } = {}) {
   function tools(customerId, onHandover) {
     const myAccount = betaZodTool({
       name: "my_account",
-      description: "This customer's own recent orders, domains, invoices and open support tickets (read-only). Call it before answering anything about their account.",
+      description: "This customer's own recent orders, domains, invoices, open support tickets and service requests (read-only). Call it before answering anything about their account.",
       inputSchema: z.object({}),
       run: async () => {
-        const [orders, domains, invoices, tickets] = await Promise.all([
+        const [orders, domains, invoices, tickets, services] = await Promise.all([
           db.query("SELECT number, status, total, created_at, paid_at FROM orders WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 10", [customerId]),
           db.query("SELECT name, status, registered_at, expires_at, auto_renew, locked, nameservers FROM customer_domains WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 20", [customerId]),
           db.query("SELECT number, status, amount_kobo, created_at, paid_at FROM invoices WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 10", [customerId]),
           db.query("SELECT number, subject, status, updated_at FROM support_tickets WHERE customer_id = $1 AND status <> 'closed' ORDER BY updated_at DESC LIMIT 10", [customerId]),
+          db.query("SELECT p.name, r.domain_name, r.status, r.customer_note, r.renews_at, r.created_at FROM service_requests r JOIN service_packages p ON p.id = r.package_id WHERE r.customer_id = $1 ORDER BY r.created_at DESC LIMIT 10", [customerId]),
         ]);
         return JSON.stringify({
           orders: orders.rows.map((o) => ({ number: o.number, status: o.status, total: naira(o.total), created: o.created_at, paid: o.paid_at })),
           domains: domains.rows.map((d) => ({ name: d.name, status: d.status, registered: d.registered_at, expires: d.expires_at, autoRenew: d.auto_renew, transferLock: d.locked, nameservers: d.nameservers })),
           invoices: invoices.rows.map((i) => ({ number: i.number, status: i.status, amount: naira(i.amount_kobo), created: i.created_at, paid: i.paid_at })),
           openTickets: tickets.rows,
+          services: services.rows.map((r) => ({ service: r.name, domain: r.domain_name, status: r.status, noteFromTeam: r.customer_note, renews: r.renews_at, ordered: r.created_at })),
         });
       },
     });
     const prices = betaZodTool({
       name: "domain_prices",
-      description: "Current prices (naira) to register, renew and transfer each domain extension on sale.",
+      description: "Current prices (naira): each domain extension on sale (register, renew, transfer) and each done-for-you service on sale.",
       inputSchema: z.object({}),
       run: async () => {
         const { rows } = await db.query(
           `SELECT e.tld, p.retail_register, p.retail_renew, p.retail_transfer FROM domain_extensions e JOIN domain_prices p ON p.tld = e.tld
            WHERE e.enabled AND p.currency = 'NGN' ORDER BY e.sort, e.tld`);
-        return JSON.stringify(rows.map((r) => ({ extension: `.${r.tld}`, register1yr: naira(r.retail_register), renew1yr: naira(r.retail_renew), transfer: naira(r.retail_transfer) })));
+        const { rows: services } = await db.query("SELECT name, tagline, price, billing, delivery_days FROM service_packages WHERE active ORDER BY sort, name");
+        return JSON.stringify({
+          domains: rows.map((r) => ({ extension: `.${r.tld}`, register1yr: naira(r.retail_register), renew1yr: naira(r.retail_renew), transfer: naira(r.retail_transfer) })),
+          services: services.map((p) => ({ name: p.name, what: p.tagline, price: naira(p.price), billing: p.billing === "yearly" ? "per year" : "one-off", readyInDays: p.delivery_days })),
+        });
       },
     });
     const checkDomain = betaZodTool({

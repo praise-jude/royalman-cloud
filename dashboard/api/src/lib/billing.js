@@ -19,6 +19,16 @@ export function parseDomain(input) {
   return m ? { domain: d, label: m[1], tld: m[2] } : null;
 }
 export const bad = (msg, code = 400) => Object.assign(new Error(msg), { statusCode: code });
+export const isDomainItem = (i) => i.kind === "domain_register" || i.kind === "domain_renew" || i.kind === "domain_transfer";
+
+// What the customer tells us when ordering a done-for-you service. Plain text only, trimmed and capped.
+export function serviceDetails(d = {}) {
+  const s = (v, n) => String(v ?? "").trim().slice(0, n);
+  const out = { business: s(d.business, 120), whatsapp: s(d.whatsapp, 30), notes: s(d.notes, 2000) };
+  if (out.business.length < 2) throw bad("tell us your business name");
+  if (!/^\+?[\d\s()-]{7,20}$/.test(out.whatsapp)) throw bad("enter a WhatsApp or phone number we can reach you on");
+  return out;
+}
 
 // Retail price must keep at least min_markup_pct over wholesale; a promo may cut margin but never below wholesale.
 export function validatePriceRow(p) {
@@ -62,7 +72,7 @@ export function createBilling(ctx) {
       return getOrder(customer.id, existing.id);
     }
     if (!items.length || items.length > 20) throw bad("1–20 items per order");
-    if (items.some((i) => i.kind !== "hosting")) {
+    if (items.some(isDomainItem)) {
       if (ctx.cfg.registrar.purchasesOff) throw bad("ordering opens soon — we are not taking domain orders yet", 503);
       const paused = (await db.query("SELECT value FROM settings WHERE key = 'domain_sales_paused'")).rows[0]?.value;
       if (paused?.paused) throw bad("domain registration is briefly unavailable — please try again later", 503);
@@ -104,6 +114,21 @@ export function createBilling(ctx) {
         const d = it.domain ? parseDomain(it.domain) : null;
         if (it.domain && !d) throw bad("invalid domain for hosting");
         lines.push({ kind: "hosting", description: `${plan.name} hosting · ${cycle}${d ? ` · ${d.domain}` : ""}`, ref: { planId: plan.id, cycle, domain: d?.domain ?? null }, amount, wholesale: null, tax: 0 });
+      } else if (it.kind === "service") {
+        const { rows: [pkg] } = await db.query("SELECT * FROM service_packages WHERE id = $1 AND active", [it.packageId]);
+        if (!pkg) throw bad("that service isn't available");
+        let renewOf = null;
+        if (it.renewOf) {
+          const { rows: [r] } = await db.query("SELECT * FROM service_requests WHERE id = $1 AND customer_id = $2", [it.renewOf, customer.id]).catch(() => ({ rows: [] }));
+          if (!r || r.package_id !== pkg.id || pkg.billing !== "yearly") throw bad("you can only renew your own yearly service");
+          renewOf = r;
+        }
+        const d = renewOf ? parseDomain(renewOf.domain_name) : it.domain ? parseDomain(it.domain) : null;
+        if (it.domain && !d && !renewOf) throw bad(`invalid domain ${it.domain}`);
+        if (pkg.needs_domain && !d) throw bad(`${pkg.name} needs a domain — add one from our shop or enter the one you already own`);
+        const details = renewOf ? {} : serviceDetails(it.details);
+        lines.push({ kind: "service", description: `${renewOf ? "Renew " : ""}${pkg.name}${pkg.billing === "yearly" ? " · 1 year" : ""}${d ? ` · ${d.domain}` : ""}`,
+          ref: { packageId: pkg.id, domain: d?.domain ?? null, details, ...(renewOf ? { renewOf: renewOf.id } : {}) }, amount: Number(pkg.price), wholesale: null, tax: 0 });
       } else throw bad(`unknown item kind ${it.kind}`);
     }
     // Live: refuse before payment if the registrar balance (last checked by the admin service) can't cover this
@@ -142,6 +167,7 @@ export function createBilling(ctx) {
 
   // Called by the verified webhook AND by the server-side verify after redirect. Idempotent: first one wins.
   async function confirmPayment({ reference, amount, currency, providerTxnId, source, raw }) {
+    let services = false;
     const out = await db.tx(async (t) => {
       const { rows: [inv] } = await t.query("SELECT * FROM invoices WHERE reference = $1 FOR UPDATE", [reference]);
       if (!inv) return { ignored: "unknown reference" };
@@ -167,11 +193,26 @@ export function createBilling(ctx) {
               [it.customer_id, it.ref.planId, it.ref.domain, it.ref.cycle]);
             await t.query("UPDATE order_items SET ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ serviceId: svc.id })]);
           }
+          // Services are done by the team, not the provisioning worker: a renewal extends the existing request,
+          // anything else becomes a new request in Admin → Client services.
+          if (it.kind === "service") {
+            services = true;
+            if (it.ref.renewOf) {
+              await t.query("UPDATE service_requests SET renews_at = GREATEST(COALESCE(renews_at, now()), now()) + interval '1 year', updated_at = now() WHERE id = $1 AND customer_id = $2", [it.ref.renewOf, it.customer_id]);
+              await t.query("UPDATE order_items SET status = 'done' WHERE id = $1", [it.id]);
+            } else {
+              const { rows: [pkg] } = await t.query("SELECT billing FROM service_packages WHERE id = $1", [it.ref.packageId]);
+              await t.query(`INSERT INTO service_requests (customer_id, package_id, order_item_id, domain_name, details, renews_at) VALUES ($1,$2,$3,$4,$5, ${pkg?.billing === "yearly" ? "now() + interval '1 year'" : "NULL"}) ON CONFLICT (order_item_id) DO NOTHING`,
+                [it.customer_id, it.ref.packageId, it.id, it.ref.domain, JSON.stringify(it.ref.details ?? {})]);
+            }
+            continue;
+          }
           await t.query("INSERT INTO provisioning_jobs (order_item_id, kind) VALUES ($1, $2) ON CONFLICT (order_item_id) DO NOTHING", [it.id, it.kind]);
         }
       }
       return { ok: true, invoice: inv };
     });
+    if (out.ok && services) await refreshOrderStatus(out.invoice.order_id);
     if (out.ok && out.invoice.vps_id) await ctx.hooks?.onVpsPaid?.(out.invoice);
     if (out.ok && out.invoice.order_id) {
       await notify(out.invoice.customer_id, "payment_receipt", `Payment received · ${out.invoice.number ?? out.invoice.reference}`,

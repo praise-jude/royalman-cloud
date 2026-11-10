@@ -1,0 +1,115 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { makeApp, login } from "./helpers.js";
+import { buildPortalApp } from "../src/portal/app.js";
+import { createContext } from "../src/context.js";
+import { seedCatalog } from "../src/seed.js";
+
+let admin, portal, cfg, staff, readonly;
+
+before(async () => {
+  ({ app: admin, cfg } = await makeApp({ serviceToken: "svc-test-token", portalUrl: "http://portal.test", korapaySecret: "" }));
+  await seedCatalog(admin.ctx.db);
+  const pctx = await createContext({ ...cfg, service: "portal", portalUrl: "http://portal.test" },
+    { db: admin.ctx.db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
+  pctx.ownsDb = false;
+  portal = await buildPortalApp({ ...cfg, portalUrl: "http://portal.test" }, { ctx: pctx });
+  staff = await login(admin, "praise@royalman.ng");
+  readonly = await login(admin, "ada@royalman.ng");
+});
+after(async () => { await portal.close(); await admin.close(); });
+
+// No registrant contact on purpose: services don't need one, only domains do.
+async function customer(email) {
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email, password: "correct-horse-battery", name: "Service Customer", acceptTerms: true } });
+  assert.equal(r.statusCode, 201, r.body);
+  await admin.ctx.db.query("UPDATE customers SET email_verified_at = now() WHERE email = $1", [email]);
+  const cookie = r.cookies.find((c) => c.name === "rc_customer").value;
+  return (method, url, payload) => portal.inject({ method, url, payload, headers: { cookie: `rc_customer=${cookie}` } });
+}
+const order = (call, items) => call("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), items });
+async function pay(call, o) {
+  await call("POST", `/api/account/invoices/${o.invoice.id}/pay`, {});
+  await portal.inject({ method: "POST", url: "/api/dev/simulate-payment", payload: { reference: o.invoice.reference } });
+  assert.equal((await call("POST", "/api/account/payments/verify", { reference: o.invoice.reference })).json().status, "paid");
+}
+const details = { business: "Ada's Kitchen", whatsapp: "+234 803 000 0000", notes: "Menu and prices, open 8am–9pm" };
+
+test("services: hidden until switched on; ordered, paid, worked on by staff, seen by the customer", async () => {
+  assert.deepEqual((await portal.inject({ method: "GET", url: "/api/public/services" })).json().packages, [], "suggested packages stay off the site until the owner switches them on");
+  const me = await customer("svc1@example.com");
+  assert.equal((await order(me, [{ kind: "service", packageId: "business-email", domain: "adaskitchen.com", details }])).statusCode, 400);
+
+  const list = (await staff("GET", "/api/client-services")).json();
+  const email = list.packages.find((p) => p.id === "business-email");
+  assert.equal((await readonly("PUT", "/api/client-services/packages/business-email", { ...email, active: true })).statusCode, 403);
+  assert.equal((await staff("PUT", "/api/client-services/packages/business-email", { ...email, active: true, price: 1200000 })).statusCode, 200);
+  const pub = (await portal.inject({ method: "GET", url: "/api/public/services" })).json();
+  assert.deepEqual(pub.packages.map((p) => [p.id, p.price]), [["business-email", 1200000]]);
+
+  assert.match((await order(me, [{ kind: "service", packageId: "business-email", details }])).json().error, /needs a domain/);
+  assert.match((await order(me, [{ kind: "service", packageId: "business-email", domain: "adaskitchen.com", details: { business: "Ada" } }])).json().error, /WhatsApp/);
+  const r = await order(me, [{ kind: "service", packageId: "business-email", domain: "adaskitchen.com", details }]);
+  assert.equal(r.statusCode, 201, r.body);
+  const o = r.json();
+  assert.equal(o.total, 1200000, "the server prices the service, not the browser");
+  await pay(me, o);
+
+  const open = (await staff("GET", "/api/client-services")).json().requests;
+  assert.equal(open.length, 1);
+  assert.equal(open[0].status, "new");
+  assert.equal(open[0].details.business, "Ada's Kitchen");
+  assert.equal(open[0].order_number, o.number);
+  assert.equal((await staff("GET", "/api/nav")).json().client_services, 1);
+  assert.equal((await admin.ctx.db.query("SELECT count(*)::int AS n FROM provisioning_jobs")).rows[0].n, 0, "services never go to the registrar worker");
+
+  const id = open[0].id;
+  assert.equal((await readonly("PATCH", `/api/client-services/${id}`, { status: "done" })).statusCode, 403);
+  assert.equal((await staff("PATCH", `/api/client-services/${id}`, { status: "waiting_customer", customerNote: "Please send your logo on WhatsApp.", internalNote: "Zoho free plan" })).statusCode, 200);
+  let mine = (await me("GET", "/api/account/service-requests")).json();
+  assert.equal(mine[0].status, "waiting_customer");
+  assert.equal(mine[0].customer_note, "Please send your logo on WhatsApp.");
+  assert.equal(mine[0].internal_note, undefined, "staff notes never reach the customer");
+  const { rows: mail } = await admin.ctx.db.query("SELECT subject, body FROM notifications WHERE kind = 'service_update'");
+  assert.match(mail[0].body, /logo/);
+
+  await staff("PATCH", `/api/client-services/${id}`, { status: "done", customerNote: "Your mailboxes are ready — log in at mail.zoho.com." });
+  mine = (await me("GET", "/api/account/service-requests")).json();
+  assert.equal(mine[0].status, "done");
+  assert.equal((await me("GET", `/api/account/orders/${o.id}`)).json().status, "completed");
+  assert.equal((await staff("GET", "/api/client-services")).json().requests.length, 0);
+  assert.equal((await staff("GET", "/api/client-services?status=closed")).json().requests[0].id, id);
+});
+
+test("services: yearly care plan renews the same request; domains and services in one order", async () => {
+  const list = (await staff("GET", "/api/client-services")).json();
+  const care = list.packages.find((p) => p.id === "care-plan");
+  await staff("PUT", "/api/client-services/packages/care-plan", { ...care, active: true });
+  const me = await customer("svc2@example.com");
+  const other = await customer("svc3@example.com");
+
+  const o = (await order(me, [{ kind: "service", packageId: "care-plan", domain: "shop.com.ng", details }])).json();
+  await pay(me, o);
+  const [req1] = (await me("GET", "/api/account/service-requests")).json();
+  assert.ok(new Date(req1.renews_at) > new Date(Date.now() + 360 * 86400e3));
+  assert.equal((await order(other, [{ kind: "service", packageId: "care-plan", renewOf: req1.id }])).statusCode, 400, "can't renew someone else's plan");
+
+  const renew = (await order(me, [{ kind: "service", packageId: "care-plan", renewOf: req1.id }])).json();
+  assert.match(renew.items[0].description, /^Renew Yearly care plan/);
+  await pay(me, renew);
+  const after = (await me("GET", "/api/account/service-requests")).json();
+  assert.equal(after.length, 1, "a renewal doesn't open a new job");
+  assert.ok(new Date(after[0].renews_at) > new Date(Date.now() + 725 * 86400e3));
+  assert.equal((await me("GET", `/api/account/orders/${renew.id}`)).json().status, "completed");
+
+  // A domain in the same order still needs registrant details first.
+  const mixed = await order(me, [{ kind: "domain_register", domain: "adasnewshop.com" }, { kind: "service", packageId: "care-plan", domain: "adasnewshop.com", details }]);
+  assert.equal(mixed.json().code, "contact_required");
+});
+
+test("services: partner links must be https and show on the public page", async () => {
+  assert.equal((await staff("PUT", "/api/client-services/partners", [{ name: "Bad", url: "http://example.com" }])).statusCode, 400);
+  assert.equal((await staff("PUT", "/api/client-services/partners", [{ name: "Zoho Mail", url: "https://www.zoho.com/mail/", note: "Free business email" }])).statusCode, 200);
+  assert.equal((await portal.inject({ method: "GET", url: "/api/public/services" })).json().partners[0].name, "Zoho Mail");
+});

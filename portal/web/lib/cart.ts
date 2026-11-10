@@ -2,7 +2,9 @@
 // Cart lives in the browser only. Prices shown here are for display; the server recomputes every price at checkout.
 import { useEffect, useState } from "react";
 
-export type CartItem = { kind: "domain_register" | "domain_transfer" | "domain_renew" | "hosting"; domain?: string; years?: number; planId?: string; cycle?: "monthly" | "annual"; authCode?: string; label: string };
+export type ServiceDetails = { business: string; whatsapp: string; notes?: string };
+export type CartItem = { kind: "domain_register" | "domain_transfer" | "domain_renew" | "hosting" | "service"; domain?: string; years?: number; planId?: string; cycle?: "monthly" | "annual"; authCode?: string;
+  packageId?: string; renewOf?: string; details?: ServiceDetails; label: string };
 const KEY = "rc_cart_v1";
 const EVT = "rc-cart";
 
@@ -11,13 +13,14 @@ const write = (items: CartItem[]) => { try { localStorage.setItem(KEY, JSON.stri
 
 export const cart = {
   add(item: CartItem) {
-    const items = read().filter((i) => !(i.domain && i.domain === item.domain && i.kind === item.kind));
+    const same = (i: CartItem) => i.kind === item.kind && (item.kind === "service" ? i.packageId === item.packageId && i.domain === item.domain && i.renewOf === item.renewOf : !!i.domain && i.domain === item.domain);
+    const items = read().filter((i) => !same(i));
     write([...items, item]);
   },
   remove(idx: number) { const items = read(); items.splice(idx, 1); write(items); },
   update(idx: number, patch: Partial<CartItem>) { const items = read(); items[idx] = { ...items[idx], ...patch }; write(items); },
   clear() { write([]); },
-  has(domain: string) { return read().some((i) => i.domain === domain); },
+  has(domain: string) { return read().some((i) => i.domain === domain && i.kind !== "service"); },
 };
 
 export function useCart() {

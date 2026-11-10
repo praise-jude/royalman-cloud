@@ -51,5 +51,5 @@ export const STATUS: Record<string, [string, string]> = {
   expired: ["Expired", "bad"], transfer_pending: ["Transfer pending", "gold"], suspended: ["Suspended", "bad"], failed: ["Failed", "bad"],
   pending_provisioning: ["Pending provisioning", "gold"], provisioning: ["Provisioning", "gold"], cancellation_scheduled: ["Cancellation scheduled", "warn"], terminated: ["Terminated", ""],
   paid: ["Paid", "ok"], pending: ["Unpaid", "warn"], fulfilling: ["Processing", "gold"], completed: ["Completed", "ok"], partially_failed: ["Partly failed", "warn"], cancelled: ["Cancelled", ""], refunded: ["Refunded", ""],
-  done: ["Done", "ok"], uncertain: ["Checking with registrar", "gold"], open: ["Open", "gold"], awaiting_customer: ["Awaiting your reply", "warn"], awaiting_staff: ["Awaiting support", "gold"], closed: ["Closed", ""],
+  done: ["Done", "ok"], new: ["New", "gold"], in_progress: ["In progress", "gold"], waiting_customer: ["We need you", "warn"], uncertain: ["Checking with registrar", "gold"], open: ["Open", "gold"], awaiting_customer: ["Awaiting your reply", "warn"], awaiting_staff: ["Awaiting support", "gold"], closed: ["Closed", ""],
 };

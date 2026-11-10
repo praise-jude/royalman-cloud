@@ -37,6 +37,7 @@ const TITLE: Record<string, [string, string]> = {
   "/maintenance": ["Maintenance", "Health checks and self-repair · checked every 10 minutes"],
   "/deploys": ["Deploys", "Push-to-deploy from GitHub · full build logs"],
   "/live-chat": ["Live chat", "Customer chats · the AI assistant answers first, you take over when needed"],
+  "/client-services": ["Client services", "Done-for-you websites, email and Google listings · paid jobs to work through"],
   "/security": ["Security", "Host hardening, exposure and audit log"],
   "/users": ["Users & permissions", "Role-based · MFA required for Admin"],
 };
@@ -46,6 +47,7 @@ const NAV: { href: string; label: string; badge?: string; sep?: boolean }[] = [
   { href: "/overview", label: "Overview" },
   { href: "/business", label: "Business" },
   { href: "/live-chat", label: "Live chat", badge: "chat" },
+  { href: "/client-services", label: "Client services", badge: "client_services" },
   { href: "/pricing", label: "Pricing", sep: true },
   { href: "/stack", label: "Software stack" },
   { href: "/vps", label: "VPS service", badge: "vps" },
@@ -119,7 +121,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     <div key={n.href}>
                       <Link href={n.href} className={on ? "on" : ""}>
                         <span style={{ display: "flex", alignItems: "center", gap: 10 }}><span className="sq" />{n.label}</span>
-                        <span className="badge" style={{ color: (n.badge === "security" || n.badge === "pending" || n.badge === "chat") && b ? C.warn : undefined }}>{b}</span>
+                        <span className="badge" style={{ color: (n.badge === "security" || n.badge === "pending" || n.badge === "chat" || n.badge === "client_services") && b ? C.warn : undefined }}>{b}</span>
                       </Link>
                       {n.sep && <div className="sep" />}
                     </div>

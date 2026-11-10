@@ -5,10 +5,12 @@ import { api, ngn } from "@/lib/api";
 import { cart, useCart } from "@/lib/cart";
 import { TestModeBanner, useCatalog } from "@/lib/catalog";
 import { ContactForm } from "@/components/contact-form";
+import { useServices } from "@/lib/services";
 
 export default function Cart() {
   const items = useCart();
   const { data: cat } = useCatalog();
+  const { data: svc } = useServices();
   const [me, setMe] = useState<any | null | undefined>(undefined);
   const [ov, setOv] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -18,14 +20,15 @@ export default function Cart() {
 
   // Display estimate only — the server recomputes all prices when the order is created.
   const priced = useMemo(() => items.map((i) => {
-    const t = i.domain ? cat?.tlds.find((x) => i.domain!.endsWith("." + x.tld)) : null;
+    const t = i.domain && i.kind !== "service" ? cat?.tlds.find((x) => i.domain!.endsWith("." + x.tld)) : null;
+    const pkg = i.kind === "service" ? svc?.packages.find((x) => x.id === i.packageId) : null;
     const p = i.planId ? cat?.plans.find((x) => x.id === i.planId) : null;
     const years = i.years ?? 1;
-    const amount = i.kind === "domain_register" && t ? (t.promo ?? t.register) + t.renew * (years - 1) : i.kind === "domain_transfer" && t ? t.transfer : p ? (i.cycle === "annual" ? p.price_annual : p.price_monthly) : null;
-    return { ...i, t, amount };
-  }), [items, cat]);
+    const amount = i.kind === "domain_register" && t ? (t.promo ?? t.register) + t.renew * (years - 1) : i.kind === "domain_transfer" && t ? t.transfer : pkg ? pkg.price : p ? (i.cycle === "annual" ? p.price_annual : p.price_monthly) : null;
+    return { ...i, t, pkg, amount };
+  }), [items, cat, svc]);
   const total = priced.reduce((s, i) => s + (i.amount ?? 0), 0);
-  const needsContact = items.some((i) => i.kind !== "hosting") && ov && !ov.hasContact;
+  const needsContact = items.some((i) => i.kind.startsWith("domain_")) && ov && !ov.hasContact;
 
   const checkout = async () => {
     if (cat?.preLaunch) { setErr("Ordering opens soon — we are not taking payments yet."); return; }
@@ -54,7 +57,7 @@ export default function Cart() {
           <div className="card flush">
             {priced.map((i, idx) => (
               <div key={idx} className="result">
-                <span className="name">{i.label}<span className="muted xs" style={{ display: "block", fontWeight: 400 }}>{i.kind === "domain_register" ? "Domain registration" : i.kind === "domain_transfer" ? "Domain transfer (+1 year)" : i.kind === "hosting" ? `Hosting · ${i.cycle}` : "Renewal"}</span></span>
+                <span className="name">{i.label}<span className="muted xs" style={{ display: "block", fontWeight: 400 }}>{i.kind === "domain_register" ? "Domain registration" : i.kind === "domain_transfer" ? "Domain transfer (+1 year)" : i.kind === "hosting" ? `Hosting · ${i.cycle}` : i.kind === "service" ? (i.renewOf ? "Service renewal · 1 year" : i.pkg?.billing === "yearly" ? "Done-for-you service · yearly" : "Done-for-you service") : "Renewal"}</span></span>
                 {i.kind === "domain_register" && i.t && (
                   <select className="input" style={{ width: 120, height: 36 }} value={i.years ?? 1} onChange={(e) => cart.update(idx, { years: Number(e.target.value) })} aria-label={`Years for ${i.domain}`}>
                     {Array.from({ length: i.t.years[1] - i.t.years[0] + 1 }, (_, k) => k + i.t!.years[0]).map((y) => <option key={y} value={y}>{y} year{y > 1 ? "s" : ""}</option>)}
@@ -70,6 +73,9 @@ export default function Cart() {
             <div className="result" style={{ background: "var(--surface-2)" }}><span className="name">Estimated total</span><span className="price" style={{ fontSize: 20 }}>{ngn(total)}</span></div>
           </div>
           <p className="muted xs">Final price and any tax are calculated on our server when you check out. Domains are checked for availability again before payment.</p>
+          {!!svc?.packages.length && items.some((i) => i.kind === "domain_register") && !items.some((i) => i.kind === "service") && (
+            <div className="banner">Want us to set up <b>business email</b> or a <b>website</b> on your new domain? <Link href="/services">See done-for-you services</Link> and add one to this order.</div>
+          )}
 
           {me === null && <div className="card row between"><span>Sign in or create an account to check out.</span><span className="row"><Link href="/login?next=/cart" className="btn">Sign in</Link><Link href="/register?next=/cart" className="btn primary">Create account</Link></span></div>}
           {me && needsContact && <div className="card stack"><h3>Registrant details</h3><ContactForm defaults={{ name: me.name, email: me.email, phone: me.phone }} onSaved={loadMe} /></div>}

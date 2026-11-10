@@ -1,0 +1,6 @@
+"use client";
+import { useApi } from "./api";
+
+export type ServicePackage = { id: string; name: string; tagline: string; description: string; features: string[]; price: number; billing: "once" | "yearly"; needs_domain: boolean; delivery_days: number };
+export type Partner = { name: string; url: string; note: string };
+export const useServices = () => useApi<{ packages: ServicePackage[]; partners: Partner[] }>("/api/public/services");

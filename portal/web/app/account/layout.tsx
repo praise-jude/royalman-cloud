@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { HelpChat } from "@/components/chat";
 
-const LINKS = [["/account", "Overview"], ["/account/domains", "Domains"], ["/account/services", "Hosting"], ["/account/orders", "Orders"], ["/account/invoices", "Invoices"], ["/account/tickets", "Support"], ["/account/settings", "Settings"]];
+const LINKS = [["/account", "Overview"], ["/account/domains", "Domains"], ["/account/services", "Services"], ["/account/orders", "Orders"], ["/account/invoices", "Invoices"], ["/account/tickets", "Support"], ["/account/settings", "Settings"]];
 
 export default function AccountLayout({ children }: { children: React.ReactNode }) {
   const path = usePathname();
