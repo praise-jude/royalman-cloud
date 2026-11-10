@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ngn } from "@/lib/api";
 import { TestModeBanner, useCatalog } from "@/lib/catalog";
 import { SearchBox } from "@/components/search";
+import { HeroShapes } from "@/components/backdrop";
 
 export default function Home() {
   const { data: cat } = useCatalog();
@@ -10,8 +11,9 @@ export default function Home() {
     <>
       <TestModeBanner cat={cat} />
       <section className="hero wrap">
+        <HeroShapes />
         <span className="tag gold">Royalman Digital Concepts</span>
-        <h1 style={{ marginTop: 16 }}>Your Domains. Your Hosting.<br />Your Cloud.</h1>
+        <h1 style={{ marginTop: 16 }}>Your Domains. Your Hosting.<br /><span className="grad">Your Cloud.</span></h1>
         <p className="lead">Register .com, .net and .org names, point them anywhere, and renew on time — with clear prices in naira and the renewal price shown up front.</p>
         <SearchBox autoFocus />
         <div className="tldstrip">

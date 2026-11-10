@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import "./backdrop.css";
 import { Footer, Header, ToastProvider } from "@/components/site";
+import { Backdrop } from "@/components/backdrop";
 
 export const metadata: Metadata = {
   title: { default: "Royalman Cloud — Domains, Hosting & Cloud", template: "%s · Royalman Cloud" },
@@ -18,6 +20,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: THEME }} /></head>
       <body>
+        <Backdrop />
         <ToastProvider>
           <a href="#main" className="sr-skip" style={{ position: "absolute", left: -9999 }}>Skip to content</a>
           <Header />

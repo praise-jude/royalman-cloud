@@ -1,0 +1,75 @@
+/* 3D colour backdrop (components/backdrop.tsx): drifting colour glows, a perspective grid floor, glass cards and
+   floating cubes beside the home hero. Transforms and gradients only — no blur filters on the moving layers. */
+:root {
+  --c1: #E9B949; --c2: #7C5CFF; --c3: #00C2A8; --c4: #FF5FA2; --c5: #2F9BFF;
+  --orb-alpha: .34; --grid-line: rgba(124, 92, 255, .22); --glass: color-mix(in srgb, var(--surface) 78%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --orb-alpha: .42; --grid-line: rgba(233, 185, 73, .2); --glass: color-mix(in srgb, var(--surface) 70%, transparent); }
+}
+:root[data-theme="dark"] { --orb-alpha: .42; --grid-line: rgba(233, 185, 73, .2); --glass: color-mix(in srgb, var(--surface) 70%, transparent); }
+
+body { position: relative; isolation: isolate; }
+.bd { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: var(--bg); }
+.bd-orb { position: absolute; width: 62vmax; height: 62vmax; border-radius: 50%; opacity: var(--orb-alpha); will-change: transform; }
+.bd-orb.o1 { background: radial-gradient(circle at center, var(--c1) 0%, transparent 62%); top: -24vmax; left: -18vmax; animation: drift1 26s ease-in-out infinite alternate; }
+.bd-orb.o2 { background: radial-gradient(circle at center, var(--c2) 0%, transparent 62%); top: -20vmax; right: -22vmax; animation: drift2 31s ease-in-out infinite alternate; }
+.bd-orb.o3 { background: radial-gradient(circle at center, var(--c3) 0%, transparent 62%); top: 30vh; left: 20vw; width: 50vmax; height: 50vmax; animation: drift3 36s ease-in-out infinite alternate; }
+.bd-orb.o4 { background: radial-gradient(circle at center, var(--c4) 0%, transparent 62%); bottom: -26vmax; right: -10vmax; animation: drift1 40s ease-in-out infinite alternate-reverse; }
+.bd-orb.o5 { background: radial-gradient(circle at center, var(--c5) 0%, transparent 62%); bottom: -30vmax; left: -20vmax; width: 54vmax; height: 54vmax; animation: drift2 34s ease-in-out infinite alternate-reverse; }
+@keyframes drift1 { to { transform: translate3d(14vw, 10vh, 0) scale(1.12); } }
+@keyframes drift2 { to { transform: translate3d(-12vw, 14vh, 0) scale(.9); } }
+@keyframes drift3 { to { transform: translate3d(-16vw, -12vh, 0) scale(1.18); } }
+
+.bd-floor { position: absolute; left: -50%; right: -50%; bottom: 0; height: 46vh; perspective: 340px; perspective-origin: 50% 0%;
+  -webkit-mask-image: linear-gradient(to top, #000 10%, transparent 92%); mask-image: linear-gradient(to top, #000 10%, transparent 92%); }
+.bd-grid { position: absolute; inset: -100% 0 0 0; transform: rotateX(62deg); transform-origin: 50% 100%;
+  background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 56px 56px; animation: gridmove 6s linear infinite; }
+@keyframes gridmove { to { background-position: 0 56px, 0 0; } }
+.bd-noise { position: absolute; inset: 0; opacity: .05; background-image: radial-gradient(rgba(128, 128, 128, .9) .6px, transparent .6px); background-size: 3px 3px; }
+
+/* Glass cards so the colours glow through */
+.card, .result, .banner { background: var(--glass); -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%); }
+.card { box-shadow: 0 1px 0 rgba(255, 255, 255, .06) inset, 0 10px 30px -18px rgba(20, 10, 60, .35); transition: transform .25s ease, box-shadow .25s ease; }
+a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1px 0 rgba(255, 255, 255, .08) inset, 0 18px 40px -20px rgba(124, 92, 255, .45); }
+.foot { background: color-mix(in srgb, var(--bg) 72%, transparent); }
+
+/* Hero: colour headline and floating 3D shapes */
+.hero { position: relative; }
+.hero > :not(.shapes) { position: relative; z-index: 1; }
+.grad { background: linear-gradient(100deg, var(--c1), var(--c4) 45%, var(--c2) 70%, var(--c3)); background-size: 200% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: shine 8s ease-in-out infinite alternate; }
+@keyframes shine { to { background-position: 100% 0; } }
+.shapes { position: absolute; inset: 0; pointer-events: none; perspective: 900px; }
+.cube { position: absolute; width: var(--s); height: var(--s); animation: float 7s ease-in-out infinite alternate; }
+.cube-in { position: absolute; inset: 0; transform-style: preserve-3d; animation: spin 18s linear infinite; }
+.face { position: absolute; inset: 0; border-radius: 14%; border: 1px solid rgba(255, 255, 255, .35);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--a) 70%, transparent), color-mix(in srgb, var(--b) 45%, transparent)); box-shadow: 0 0 24px -6px var(--a) inset; }
+.face.f { transform: translateZ(calc(var(--s) / 2)); }
+.face.b { transform: rotateY(180deg) translateZ(calc(var(--s) / 2)); }
+.face.l { transform: rotateY(-90deg) translateZ(calc(var(--s) / 2)); }
+.face.r { transform: rotateY(90deg) translateZ(calc(var(--s) / 2)); }
+.face.t { transform: rotateX(90deg) translateZ(calc(var(--s) / 2)); }
+.face.u { transform: rotateX(-90deg) translateZ(calc(var(--s) / 2)); }
+.cube.c1 { --s: 74px; --a: var(--c2); --b: var(--c4); top: 14%; left: 4%; }
+.cube.c2 { --s: 52px; --a: var(--c1); --b: var(--c3); top: 58%; right: 6%; animation-delay: -3s; }
+.cube.c2 .cube-in { animation-duration: 14s; animation-direction: reverse; }
+.cube.c3 { --s: 34px; --a: var(--c3); --b: var(--c5); top: 8%; right: 18%; animation-delay: -5s; }
+.ring { position: absolute; border-radius: 50%; border: 10px solid transparent; animation: float 9s ease-in-out infinite alternate; opacity: .75;
+  background: linear-gradient(var(--bg), var(--bg)) padding-box, conic-gradient(var(--c1), var(--c4), var(--c2), var(--c3), var(--c1)) border-box; }
+.ring.r1 { width: 96px; height: 96px; bottom: 6%; left: 10%; transform: rotateX(64deg) rotateZ(20deg); }
+.ring.r2 { width: 60px; height: 60px; top: 30%; right: 2%; transform: rotateX(58deg) rotateY(18deg); animation-delay: -4s; }
+@keyframes spin { from { transform: rotateX(-24deg) rotateY(0deg); } to { transform: rotateX(-24deg) rotateY(360deg); } }
+@keyframes float { from { translate: 0 0; } to { translate: 0 -18px; } }
+
+@media (max-width: 720px) {
+  .cube.c1 { --s: 46px; top: 4%; left: 2%; }
+  .cube.c2 { --s: 34px; top: auto; bottom: 4%; right: 4%; }
+  .cube.c3, .ring.r2 { display: none; }
+  .ring.r1 { width: 58px; height: 58px; border-width: 7px; bottom: 2%; left: 4%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bd-orb, .bd-grid, .cube, .cube-in, .ring, .grad { animation: none !important; }
+  .card { transition: none; }
+}
