@@ -36,6 +36,7 @@ const TITLE: Record<string, [string, string]> = {
   "/backups": ["Backups", "restic · encrypted · 3-2-1"],
   "/maintenance": ["Maintenance", "Health checks and self-repair · checked every 10 minutes"],
   "/deploys": ["Deploys", "Push-to-deploy from GitHub · full build logs"],
+  "/live-chat": ["Live chat", "Customer chats · the AI assistant answers first, you take over when needed"],
   "/security": ["Security", "Host hardening, exposure and audit log"],
   "/users": ["Users & permissions", "Role-based · MFA required for Admin"],
 };
@@ -44,6 +45,7 @@ const NAV: { href: string; label: string; badge?: string; sep?: boolean }[] = [
   { href: "/control", label: "Control Center", badge: "pending" },
   { href: "/overview", label: "Overview" },
   { href: "/business", label: "Business" },
+  { href: "/live-chat", label: "Live chat", badge: "chat" },
   { href: "/pricing", label: "Pricing", sep: true },
   { href: "/stack", label: "Software stack" },
   { href: "/vps", label: "VPS service", badge: "vps" },
@@ -117,7 +119,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     <div key={n.href}>
                       <Link href={n.href} className={on ? "on" : ""}>
                         <span style={{ display: "flex", alignItems: "center", gap: 10 }}><span className="sq" />{n.label}</span>
-                        <span className="badge" style={{ color: (n.badge === "security" || n.badge === "pending") && b ? C.warn : undefined }}>{b}</span>
+                        <span className="badge" style={{ color: (n.badge === "security" || n.badge === "pending" || n.badge === "chat") && b ? C.warn : undefined }}>{b}</span>
                       </Link>
                       {n.sep && <div className="sep" />}
                     </div>

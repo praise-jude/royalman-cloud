@@ -13,6 +13,8 @@ import { createMailer } from "./lib/mailer.js";
 import { createBilling } from "./lib/billing.js";
 import { createAppAlerts } from "./lib/app-alerts.js";
 import { createJobRunner } from "./lib/app-jobs.js";
+import { createSupportAI } from "./lib/support-ai.js";
+import { createSupportChat } from "./lib/support-chat.js";
 
 export async function createContext(cfg, deps = {}, log) {
   const db = deps.db ?? (await createDb(cfg));
@@ -63,6 +65,8 @@ export async function createContext(cfg, deps = {}, log) {
     ctx.registrar = deps.registrar !== undefined ? deps.registrar : remoteRegistrar(cfg);
   }
   ctx.billing = createBilling(ctx);
+  ctx.supportAi = deps.supportAi ?? createSupportAI(cfg, { db, registrar: ctx.registrar, log });
+  ctx.supportChat = createSupportChat({ db, cfg, supportAi: ctx.supportAi, log });
   ctx.close = async () => { ctx.automation?.stop(); await redis?.quit?.().catch(() => {}); if (ctx.ownsDb) await db.close(); };
   return ctx;
 }

@@ -9,6 +9,7 @@ import { createContext } from "../context.js";
 import { MUTATING, errorHandler, logger, routeTableHook } from "../app.js";
 import portalRoutes from "./routes.js";
 import korapayWebhook from "../routes/korapay-webhook.js";
+import chatRoutes from "./chat.js";
 
 export async function buildPortalApp(cfg, deps = {}) {
   cfg = { ...cfg, service: "portal" };
@@ -37,7 +38,7 @@ export async function buildPortalApp(cfg, deps = {}) {
     const { rows: [row] } = await ctx.db.query(
       "SELECT s.id AS session_id, c.* FROM customer_sessions s JOIN customers c ON c.id = s.customer_id WHERE s.token_hash = $1 AND s.expires_at > now()", [sha256(token)]);
     if (!row || row.status === "closed") return reply.code(401).send({ error: "session expired — please sign in" });
-    if (row.status === "suspended" && MUTATING.has(req.method) && !req.url.startsWith("/api/account/tickets") && req.url !== "/api/account/logout") {
+    if (row.status === "suspended" && MUTATING.has(req.method) && !req.url.startsWith("/api/account/tickets") && !req.url.startsWith("/api/account/chat") && req.url !== "/api/account/logout") {
       return reply.code(403).send({ error: "your account is suspended — contact support" });
     }
     req.customer = row;
@@ -47,6 +48,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   app.setErrorHandler(errorHandler(cfg));
   app.get("/api/health", { config: { public: true } }, async () => { await ctx.db.query("SELECT 1"); return { ok: true }; });
   await app.register(portalRoutes, { ctx });
+  await app.register(chatRoutes, { ctx });
   await app.register(korapayWebhook, { ctx });
   app.addHook("onClose", async () => { if (!deps.ctx) await ctx.close(); });
   return app;

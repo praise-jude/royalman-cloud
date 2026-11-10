@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { HelpChat } from "@/components/chat";
 
 const LINKS = [["/account", "Overview"], ["/account/domains", "Domains"], ["/account/services", "Hosting"], ["/account/orders", "Orders"], ["/account/invoices", "Invoices"], ["/account/tickets", "Support"], ["/account/settings", "Settings"]];
 
@@ -15,6 +16,7 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
         <button className="btn sm ghost" style={{ marginTop: 8, justifyContent: "flex-start" }} onClick={async () => { await api("POST", "/api/account/logout").catch(() => {}); router.replace("/"); router.refresh(); }}>Sign out</button>
       </nav>
       <div className="stack" style={{ gap: 18, minWidth: 0 }}>{children}</div>
+      <HelpChat />
     </div>
   );
 }

@@ -94,7 +94,7 @@ export default async function overviewRoutes(app, { ctx }) {
       (SELECT count(*) FROM apps)::int AS apps, (SELECT count(*) FROM domains)::int AS domains,
       (SELECT count(*) FROM databases)::int AS databases, (SELECT count(*) FROM users WHERE NOT disabled)::int AS users,
       (SELECT count(*) FROM vps WHERE deleted_at IS NULL)::int AS vps, (SELECT count(*) FROM vpn_nodes WHERE status = 'LIVE')::int AS vpn,
-      (SELECT count(*) FROM integrations)::int AS api`)).rows[0];
+      (SELECT count(*) FROM integrations)::int AS api, (SELECT count(*) FROM chat_conversations WHERE status = 'waiting')::int AS chat`)).rows[0];
     const host = await getSetting(db, "host_report");
     const security = host?.checks ? host.checks.filter((c) => !c.ok).length : 0;
     const homeApps = (await getSetting(db, "home", { apps: [] })).apps;

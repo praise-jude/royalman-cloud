@@ -29,6 +29,7 @@ export const PERMS = {
   "approvals.decide": ["admin"],
   "billing.manage": ["admin"],
   "automation.manage": ["admin"],
+  "support.reply": ["admin", "developer"], // answer customers in Live chat
   "self": ["admin", "developer", "readonly"], // own profile / own MFA only
 };
 

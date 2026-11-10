@@ -105,6 +105,8 @@ export function loadConfig(overrides = {}) {
 
     // Approval and alert notifications (optional).
     telegram: { token: env.TELEGRAM_BOT_TOKEN || "", chatId: env.TELEGRAM_CHAT_ID || "" },
+    // Customer support chat assistant (Claude). Without a key the chat goes straight to the team.
+    supportAi: { apiKey: env.ANTHROPIC_API_KEY || "", model: env.SUPPORT_AI_MODEL || "claude-opus-5-5", perHour: int(env.SUPPORT_AI_PER_HOUR, 30) },
     dashboardUrl: env.DASHBOARD_URL || "",
     automationIntervalMs: int(env.AUTOMATION_INTERVAL_MS, 60_000),
 
