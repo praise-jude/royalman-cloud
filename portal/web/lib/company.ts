@@ -2,7 +2,7 @@
 export const COMPANY = {
   legalName: "Royalman Digital Concepts",
   // CAC registration (e.g. "BN 1234567" or "RC 1234567"); shown wherever the company is named once set.
-  registration: null as string | null,
+  registration: "BN 8040965" as string | null,
   location: "Abuja, Nigeria",
   email: "royalmandigitalconcept@gmail.com",
   // Customers reach us on WhatsApp (chat), not by phone call.
