@@ -123,3 +123,11 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
   .side .btn { margin-top: 0 !important; flex: none; }
 }
 @media (prefers-reduced-motion: reduce) { .nav a, .side a, .hdr .icon-btn, .hdr .btn, .side .btn { transition: none; } }
+
+/* Floating WhatsApp button (components/whatsapp-button.tsx) */
+.wa-fab { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: inline-flex; align-items: center; gap: 8px; height: 52px; padding: 0 18px 0 14px;
+  border-radius: 999px; background: #25D366; color: #fff !important; font-weight: 700; font-size: 14px; text-decoration: none !important;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .35) inset, 0 4px 0 -1px #128C4B, 0 12px 24px -10px rgba(37, 211, 102, .8); transition: transform .18s ease; }
+.wa-fab:hover { transform: translateY(-2px); }
+@media (max-width: 560px) { .wa-fab { right: 16px; bottom: 16px; width: 52px; padding: 0; justify-content: center; } .wa-fab .wa-label { display: none; } }
+@media print { .wa-fab { display: none; } }

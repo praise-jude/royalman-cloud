@@ -3,6 +3,7 @@ import "./globals.css";
 import "./backdrop.css";
 import { Footer, Header, ToastProvider } from "@/components/site";
 import { Backdrop } from "@/components/backdrop";
+import { WhatsAppButton } from "@/components/whatsapp-button";
 
 export const metadata: Metadata = {
   title: { default: "Royalman Cloud — Domains, Hosting & Cloud", template: "%s · Royalman Cloud" },
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <Header />
           <main id="main">{children}</main>
           <Footer />
+          <WhatsAppButton />
         </ToastProvider>
       </body>
     </html>
