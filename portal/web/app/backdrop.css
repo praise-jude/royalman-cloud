@@ -63,11 +63,20 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
 @keyframes spin { from { transform: rotateX(-24deg) rotateY(0deg); } to { transform: rotateX(-24deg) rotateY(360deg); } }
 @keyframes float { from { translate: 0 0; } to { translate: 0 -18px; } }
 
-@media (max-width: 720px) {
-  .cube.c1 { --s: 46px; top: 4%; left: 2%; }
-  .cube.c2 { --s: 34px; top: auto; bottom: 4%; right: 4%; }
-  .cube.c3, .ring.r2 { display: none; }
-  .ring.r1 { width: 58px; height: 58px; border-width: 7px; bottom: 2%; left: 4%; }
+/* Smaller screens: shapes shrink into the corners and fade so they never sit on top of the heading or search. */
+@media (max-width: 1100px) {
+  .shapes { opacity: .6; }
+  .cube.c1 { --s: 54px; top: 2%; left: -14px; }
+  .cube.c2 { --s: 40px; top: auto; bottom: 0; right: -10px; }
+  .cube.c3 { top: 0; right: 2%; }
+  .ring.r1 { width: 64px; height: 64px; border-width: 7px; bottom: -2%; left: -10px; }
+  .ring.r2 { display: none; }
+}
+@media (max-width: 560px) {
+  .shapes { opacity: .5; }
+  .cube.c1 { --s: 34px; top: -6px; left: -12px; }
+  .cube.c2 { --s: 28px; right: -8px; bottom: -10px; }
+  .cube.c3, .ring.r1 { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bd-orb, .bd-grid, .cube, .cube-in, .ring, .grad { animation: none !important; }

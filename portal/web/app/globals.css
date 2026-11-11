@@ -49,7 +49,7 @@ p { margin: 0; }
 .small { font-size: 13px; }
 .xs { font-size: 12px; }
 .wrap { max-width: 1160px; margin: 0 auto; padding: 0 20px; }
-.section { padding: 56px 0; }
+.section { padding-block: 56px; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
 .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .between { justify-content: space-between; }
@@ -105,7 +105,7 @@ table.t tr:last-child td { border-bottom: 0; }
 .foot a { color: var(--soft); display: block; padding: 3px 0; }
 
 /* hero / search */
-.hero { padding: 64px 0 40px; text-align: center; }
+.hero { padding-block: 64px 40px; text-align: center; }
 .hero p.lead { font-size: clamp(16px, 2vw, 19px); color: var(--soft); margin: 14px auto 0; max-width: 640px; }
 .search { display: flex; gap: 8px; max-width: 680px; margin: 28px auto 0; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 6px; }
 .search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font-size: 17px; padding: 0 12px; font-family: inherit; }
@@ -117,7 +117,7 @@ table.t tr:last-child td { border-bottom: 0; }
 .result .name { flex: 1; min-width: 180px; font-size: 16px; font-weight: 650; }
 
 /* account */
-.acct { display: grid; grid-template-columns: 220px 1fr; gap: 24px; padding: 28px 0 40px; }
+.acct { display: grid; grid-template-columns: 220px 1fr; gap: 24px; padding-block: 28px 40px; }
 .side { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 84px; align-self: start; }
 .side a { color: var(--soft); padding: 9px 12px; border-radius: 9px; font-size: 14px; font-weight: 600; text-decoration: none; }
 .side a:hover, .side a.on { background: var(--surface-2); color: var(--text); }
@@ -132,6 +132,9 @@ html, body { overflow-x: clip; }
 img, video, svg { max-width: 100%; height: auto; }
 pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .result .name, .card, .stat { overflow-wrap: anywhere; }
+/* Tables keep whole words (headings never split mid-word); a wide table scrolls sideways inside its card. */
+table.t th, table.t td { overflow-wrap: normal; word-break: normal; }
+@media (max-width: 560px) { table.t th, table.t td { padding: 9px 8px; font-size: 12.5px; } table.t th { letter-spacing: .02em; } }
 
 @media (max-width: 900px) {
   .nav { display: none; }
@@ -142,11 +145,9 @@ pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
   .acct { grid-template-columns: 1fr; }
   .side { position: static; flex-direction: row; overflow-x: auto; }
   .side a { white-space: nowrap; }
-  .search { flex-direction: column; }
-  .search input { height: 46px; }
-  .search .btn { width: 100%; }
-  .section { padding: 40px 0; }
-  .hero { padding: 40px 0 28px; }
+  .section { padding-block: 40px; }
+  .hero { padding-block: 40px 28px; }
+  .foot .grid { grid-template-columns: 1fr 1fr; gap: 24px; }
 }
 @media (max-width: 560px) {
   .wrap { padding: 0 16px; }
@@ -160,9 +161,20 @@ pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
   .result .name { min-width: 0; flex-basis: 100%; }
   .foot .grid { grid-template-columns: 1fr 1fr; }
   .toast { left: 16px; right: 16px; bottom: 16px; }
+  .search { flex-direction: column; }
+  .search input { height: 46px; }
+  .search .btn { width: 100%; }
+}
+/* Phones: the logo alone, slightly smaller header buttons, so signed-in icons (bell, cart, account, menu) fit. */
+@media (max-width: 520px) {
+  .brand-name { display: none; }
+  .hdr .in { gap: 8px; }
+  .icon-btn { width: 36px; height: 36px; }
+  .hdr .btn.sm { padding: 0 10px; }
 }
 @media (max-width: 380px) {
-  .brand-name { display: none; }
+  .hdr .right { gap: 5px; }
+  .icon-btn { width: 34px; height: 34px; }
   .foot .grid { grid-template-columns: 1fr; }
 }
 

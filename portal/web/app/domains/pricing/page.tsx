@@ -12,7 +12,7 @@ export default function Pricing() {
         {error && <div className="banner warn">{error}</div>}
         <div className="card flush tscroll">
           <table className="t">
-            <thead><tr><th>Extension</th><th>Register (1st year)</th><th>Renew (per year)</th><th>Transfer</th><th>Years</th></tr></thead>
+            <thead><tr><th>Domain</th><th>1st year</th><th>Renewal / yr</th><th>Transfer</th><th className="hide-sm">Years</th></tr></thead>
             <tbody>
               {cat?.tlds.map((t) => (
                 <tr key={t.tld}>
@@ -23,7 +23,7 @@ export default function Pricing() {
                   </td>
                   <td className="price">{ngn(t.renew)}</td>
                   <td className="price">{t.transfer_supported ? ngn(t.transfer) : "—"}</td>
-                  <td className="small muted">{t.years[0]}–{t.years[1]}</td>
+                  <td className="small muted hide-sm">{t.years[0]}–{t.years[1]}</td>
                 </tr>
               ))}
             </tbody>
