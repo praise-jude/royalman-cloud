@@ -133,3 +133,38 @@ test("inbox: the team messages a customer; it shows under their bell and can be 
   assert.equal((await me("GET", "/api/account/notifications")).json().unread, 0);
   assert.equal((await staff("GET", `/api/billing/customers/${c.id}/messages`)).json()[0].subject, "Your logo");
 });
+
+test("email customers: everyone or news-only, inbox at once, emails paced, one-click unsubscribe", async () => {
+  const a = await customer("bc1@example.com");
+  await customer("bc2@example.com");
+  await admin.ctx.db.query("UPDATE customers SET email_news = false WHERE email = 'bc2@example.com'");
+  const realMailer = admin.ctx.mailer;
+  const delivered = [];
+  admin.ctx.mailer = { configured: true, async deliver(id) { delivered.push(id); await admin.ctx.db.query("UPDATE notifications SET sent_at = now() WHERE id = $1", [id]); } };
+  try {
+    assert.equal((await readonly("POST", "/api/billing/broadcasts", { subject: "Hello", body: "A message for everyone", audience: "everyone" })).statusCode, 403);
+    const info = (await staff("GET", "/api/billing/broadcasts")).json();
+    assert.ok(info.audience.everyone > info.audience.news, "opted-out customers are left out of news");
+
+    const r = await staff("POST", "/api/billing/broadcasts", { subject: "New: business email", body: "We now set up business email for you.", audience: "news" });
+    assert.equal(r.statusCode, 200, r.body);
+    const { rows: got } = await admin.ctx.db.query("SELECT c.email, n.body FROM notifications n JOIN customers c ON c.id = n.customer_id WHERE n.broadcast_id = $1", [r.json().id]);
+    assert.ok(got.some((x) => x.email === "bc1@example.com"));
+    assert.ok(!got.some((x) => x.email === "bc2@example.com"), "unsubscribed customers don't get news");
+    const mine = got.find((x) => x.email === "bc1@example.com");
+    assert.match(mine.body, /unsubscribe\?t=[0-9a-f-]{36}/);
+
+    const inbox = (await a("GET", "/api/account/notifications")).json();
+    assert.ok(inbox.items.some((n) => n.subject === "New: business email"), "shows under the bell straight away");
+
+    await admin.ctx.broadcasts.tick();
+    assert.ok(delivered.length > 0 && delivered.length <= 10, "sent in small batches");
+
+    const token = /unsubscribe\?t=([0-9a-f-]{36})/.exec(mine.body)[1];
+    assert.equal((await portal.inject({ method: "POST", url: "/api/public/unsubscribe", payload: { token } })).statusCode, 200);
+    assert.equal((await a("GET", "/api/account/me")).json().customer.emailNews, false);
+    assert.equal((await a("POST", "/api/account/email-preferences", { news: true })).statusCode, 200);
+    assert.equal((await a("GET", "/api/account/me")).json().customer.emailNews, true);
+    assert.equal((await portal.inject({ method: "POST", url: "/api/public/unsubscribe", payload: { token: "00000000-0000-4000-8000-000000000000" } })).statusCode, 404);
+  } finally { admin.ctx.mailer = realMailer; }
+});

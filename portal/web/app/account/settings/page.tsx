@@ -36,6 +36,15 @@ export default function Settings() {
       </form>
 
       <div className="card stack">
+        <h3>Emails from us</h3>
+        <label className="small" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={c.emailNews} onChange={(e) => act(() => api("POST", "/api/account/email-preferences", { news: e.target.checked }), e.target.checked ? "You'll get news and offers" : "No more news and offers")} />
+          Send me news and offers from Royalman Cloud
+        </label>
+        <p className="muted xs">Emails about your own orders, payments, domains and services are always sent.</p>
+      </div>
+
+      <div className="card stack">
         <div className="row between"><h3>Registrant contacts</h3><button className="btn sm" onClick={() => setAddContact(!addContact)}>+ Add contact</button></div>
         {contacts?.length === 0 && <p className="muted small">None yet — you need one before registering domains.</p>}
         {contacts?.map((x) => <div key={x.id} className="small soft">{x.name} · {x.email} · {x.phone} · {x.address?.city}{x.is_default && <span className="tag gold" style={{ marginLeft: 8 }}>Default</span>}</div>)}

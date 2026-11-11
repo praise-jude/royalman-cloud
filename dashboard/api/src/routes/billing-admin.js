@@ -198,6 +198,29 @@ export default async function billingAdminRoutes(app, { ctx }) {
   app.get("/api/billing/customers/:id/messages", { config: { perm: "read" } }, async (req) =>
     (await db.query("SELECT id, subject, body, sender, channel, sent_at, read_at, error, created_at FROM notifications WHERE customer_id = $1 AND kind = 'staff_message' ORDER BY created_at DESC LIMIT 30", [req.params.id]).catch(() => ({ rows: [] }))).rows);
 
+  // ---------- email customers (broadcasts) ----------
+  app.get("/api/billing/broadcasts", { config: { perm: "read" } }, async () => ({
+    audience: await ctx.broadcasts.audience(), dailyLimit: ctx.broadcasts.dailyLimit, sentToday: await ctx.broadcasts.sentToday(),
+    emailOn: !!ctx.mailer?.configured, testAddress: cfg.mail.staffAddress || null, list: await ctx.broadcasts.list(),
+  }));
+  const broadcastBody = z.object({ subject: z.string().trim().min(3).max(150), body: z.string().trim().min(10).max(8000) });
+  app.post("/api/billing/broadcasts/test", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const b = broadcastBody.parse(req.body ?? {});
+    if (!cfg.mail.staffAddress) return reply.code(400).send({ error: "set STAFF_EMAIL on the server to receive test emails" });
+    const { rows: [n] } = await db.query("INSERT INTO notifications (customer_id, kind, subject, body, sender) VALUES (NULL, 'broadcast_test', $1, $2, $3) RETURNING id", [`[TEST] ${b.subject}`, b.body, req.user.name]);
+    await ctx.mailer?.deliver(n.id).catch(() => {});
+    const { rows: [r] } = await db.query("SELECT sent_at, error FROM notifications WHERE id = $1", [n.id]);
+    if (!r.sent_at) return reply.code(502).send({ error: r.error || "the test email could not be sent" });
+    return { ok: true, to: cfg.mail.staffAddress };
+  });
+  app.post("/api/billing/broadcasts", { config: { perm: "billing.manage" } }, async (req) => {
+    const b = broadcastBody.extend({ audience: z.enum(["everyone", "news"]) }).parse(req.body ?? {});
+    const out = await ctx.broadcasts.create({ ...b, by: req.user.name });
+    await audit(db, req, "billing.broadcast", out.id, { audience: b.audience, recipients: out.recipients, subject: b.subject });
+    ctx.broadcasts.tick().catch(() => {}); // start sending now rather than on the next pass
+    return out;
+  });
+
   app.get("/api/billing/tickets", { config: { perm: "read" } }, async () =>
     (await db.query("SELECT t.*, c.email FROM support_tickets t JOIN customers c ON c.id = t.customer_id ORDER BY (t.status = 'closed'), t.updated_at DESC LIMIT 100")).rows);
 
@@ -274,6 +297,8 @@ export default async function billingAdminRoutes(app, { ctx }) {
   automation.addCheck(async () => { await billing.runJobs(20).catch((e) => ctx.log?.warn({ err: e.message }, "provisioning pass failed")); return []; });
   // 🛒 paid orders, ✅/❌ finished items and the 📊 daily summary on Telegram
   startSalesAlerts(ctx);
+  // Email customers: send the next small batch of broadcast emails (within the daily allowance).
+  automation.addCheck(async () => { await ctx.broadcasts.tick().catch((e) => ctx.log?.warn({ err: e.message }, "broadcast pass failed")); return []; });
   // Reseller balance: warn when low; pause domain sales when it can't cover the cheapest domain on sale.
   automation.addCheck(async () => {
     if (!ctx.registrar?.balance) return [];

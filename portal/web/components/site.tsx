@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useCart } from "@/lib/cart";
-import { api, STATUS } from "@/lib/api";
+import { api, getMe, STATUS } from "@/lib/api";
 import { COMPANY, companyLine } from "@/lib/company";
 
 const NAV = [["/domains", "Domains"], ["/services", "Websites & email"], ["/hosting", "Hosting"], ["/ssl", "SSL"], ["/migration", "Migration"], ["/kb", "Help"], ["/contact", "Contact"]];
@@ -39,7 +39,12 @@ export function Header() {
   const items = useCart();
   const [open, setOpen] = useState(false);
   const [me, setMe] = useState<{ name: string } | null>(null);
-  useEffect(() => { api("GET", "/api/account/me").then((r) => setMe(r.customer)).catch(() => setMe(null)); }, [path]);
+  useEffect(() => {
+    const load = () => getMe().then(setMe);
+    load();
+    window.addEventListener("rc-auth", load);
+    return () => window.removeEventListener("rc-auth", load);
+  }, []);
   useEffect(() => setOpen(false), [path]);
   return (
     <header className="hdr">

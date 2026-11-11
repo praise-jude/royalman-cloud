@@ -2,7 +2,7 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, authChanged } from "@/lib/api";
 import { PasswordInput } from "@/components/password-input";
 
 function Register() {
@@ -14,7 +14,7 @@ function Register() {
   const [busy, setBusy] = useState(false);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setErr(null);
-    try { await api("POST", "/api/account/register", { ...f, phone: f.phone || undefined }); router.replace(next); router.refresh(); }
+    try { await api("POST", "/api/account/register", { ...f, phone: f.phone || undefined }); authChanged(); router.replace(next); }
     catch (x: any) { setErr(x.message); setBusy(false); }
   };
   return (

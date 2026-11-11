@@ -10,7 +10,7 @@ const password = z.string().min(10, "at least 10 characters").max(200);
 const LOCK_AFTER = 8;
 
 function publicCustomer(c) {
-  return { id: c.id, email: c.email, name: c.name, phone: c.phone, company: c.company, country: c.country, emailVerified: !!c.email_verified_at, totpEnabled: c.totp_enabled, status: c.status };
+  return { id: c.id, email: c.email, name: c.name, phone: c.phone, company: c.company, country: c.country, emailVerified: !!c.email_verified_at, totpEnabled: c.totp_enabled, status: c.status, emailNews: c.email_news !== false };
 }
 
 export default async function portalRoutes(app, { ctx }) {
@@ -301,6 +301,20 @@ export default async function portalRoutes(app, { ctx }) {
   });
   app.post("/api/account/notifications/read", { config: { customer: true } }, async (req) => {
     await db.query(`UPDATE notifications SET read_at = now() WHERE ${INBOX} AND read_at IS NULL`, [req.customer.id]);
+    return { ok: true };
+  });
+
+  // News and offers emails: the customer's own switch, and the one-click unsubscribe link in those emails.
+  app.post("/api/account/email-preferences", { config: { customer: true } }, async (req) => {
+    const { news } = z.object({ news: z.boolean() }).parse(req.body ?? {});
+    await db.query("UPDATE customers SET email_news = $2 WHERE id = $1", [req.customer.id, news]);
+    return { ok: true, news };
+  });
+  app.post("/api/public/unsubscribe", { config: { public: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "unsubscribe", 20))) return;
+    const { token } = z.object({ token: z.string().uuid() }).parse(req.body ?? {});
+    const { rowCount } = await db.query("UPDATE customers SET email_news = false WHERE unsubscribe_token = $1", [token]);
+    if (!rowCount) return reply.code(404).send({ error: "this unsubscribe link isn't valid" });
     return { ok: true };
   });
 

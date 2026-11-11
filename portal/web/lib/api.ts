@@ -5,7 +5,24 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public body?: any) { super(message); }
 }
 
+// Every request crosses Cloudflare (often via Europe), so each one costs about a second from Nigeria. Pages keep what
+// they last loaded in memory and show it at once while refreshing; any change (POST/PUT/…) empties that memory.
+const cache = new Map<string, unknown>();
+let mePromise: Promise<any | null> | null = null;
+
+// Signed-in customer, asked once per visit; authChanged() after sign-in/out asks again and tells the header.
+export function getMe(): Promise<any | null> {
+  mePromise ??= api<any>("GET", "/api/account/me").then((r) => r.customer).catch(() => null);
+  return mePromise;
+}
+export function authChanged() {
+  mePromise = null;
+  cache.clear();
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("rc-auth"));
+}
+
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+  if (method !== "GET") cache.clear();
   const res = await fetch(path, {
     method, credentials: "same-origin",
     headers: body !== undefined ? { "content-type": "application/json" } : undefined,
@@ -25,12 +42,12 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
 }
 
 export function useApi<T = any>(path: string | null, interval = 0) {
-  const [data, setData] = useState<T | null>(null);
+  const [data, setData] = useState<T | null>(() => (path ? (cache.get(path) as T) ?? null : null));
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
   const load = useCallback(async () => {
     if (!path) return;
-    try { const d = await api<T>("GET", path); if (alive.current) { setData(d); setError(null); } }
+    try { const d = await api<T>("GET", path); cache.set(path, d); if (alive.current) { setData(d); setError(null); } }
     catch (e: any) { if (alive.current) setError(e.message); }
   }, [path]);
   useEffect(() => {

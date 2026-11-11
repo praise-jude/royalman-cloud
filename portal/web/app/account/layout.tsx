@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, authChanged } from "@/lib/api";
 import { HelpChat } from "@/components/chat";
 
 const LINKS = [["/account", "Overview"], ["/account/messages", "Messages"], ["/account/domains", "Domains"], ["/account/services", "Services"], ["/account/orders", "Orders"], ["/account/invoices", "Invoices"], ["/account/tickets", "Support"], ["/account/settings", "Settings"]];
@@ -13,7 +13,7 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
     <div className="wrap acct">
       <nav className="side" aria-label="Account">
         {LINKS.map(([h, l]) => <Link key={h} href={h} className={(h === "/account" ? path === h : path.startsWith(h)) ? "on" : ""}>{l}</Link>)}
-        <button className="btn sm ghost" style={{ marginTop: 8, justifyContent: "flex-start" }} onClick={async () => { await api("POST", "/api/account/logout").catch(() => {}); router.replace("/"); router.refresh(); }}>Sign out</button>
+        <button className="btn sm ghost" style={{ marginTop: 8, justifyContent: "flex-start" }} onClick={async () => { await api("POST", "/api/account/logout").catch(() => {}); authChanged(); router.replace("/"); }}>Sign out</button>
       </nav>
       <div className="stack" style={{ gap: 18, minWidth: 0 }}>{children}</div>
       <HelpChat />

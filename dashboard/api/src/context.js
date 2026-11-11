@@ -10,6 +10,7 @@ import { createAutomation } from "./lib/automation.js";
 import { createRegistrar } from "./lib/registrar.js";
 import { createPayments } from "./lib/payments.js";
 import { createMailer } from "./lib/mailer.js";
+import { createBroadcasts } from "./lib/broadcasts.js";
 import { createBilling } from "./lib/billing.js";
 import { createAppAlerts } from "./lib/app-alerts.js";
 import { createJobRunner } from "./lib/app-jobs.js";
@@ -28,6 +29,7 @@ export async function createContext(cfg, deps = {}, log) {
   const ctx = { cfg, db, sealer, redis, log, hooks: {}, ownsDb: !deps.db };
   ctx.limiter = createLimiter(redis);
   ctx.mailer = createMailer(cfg, db);
+  ctx.broadcasts = createBroadcasts(ctx);
   ctx.payments = deps.payments !== undefined ? deps.payments : createPayments(cfg);
 
   if (cfg.service !== "portal") {

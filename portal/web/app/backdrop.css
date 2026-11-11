@@ -1,39 +1,45 @@
 /* 3D colour backdrop (components/backdrop.tsx): drifting colour glows, a perspective grid floor, glass cards and
    floating cubes beside the home hero. Transforms and gradients only — no blur filters on the moving layers. */
+/* Speed: only two glows move (on bigger screens), the grid moves by transform (no repainting), and cards are frosted
+   by colour alone — a backdrop blur on every card was re-blurred on each animation frame and made pages sluggish. */
 :root {
   --c1: #E9B949; --c2: #7C5CFF; --c3: #00C2A8; --c4: #FF5FA2; --c5: #2F9BFF;
-  --orb-alpha: .34; --grid-line: rgba(124, 92, 255, .22); --glass: color-mix(in srgb, var(--surface) 78%, transparent);
+  --orb-alpha: .34; --grid-line: rgba(124, 92, 255, .22); --glass: color-mix(in srgb, var(--surface) 90%, transparent);
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --orb-alpha: .42; --grid-line: rgba(233, 185, 73, .2); --glass: color-mix(in srgb, var(--surface) 70%, transparent); }
+  :root:not([data-theme="light"]) { --orb-alpha: .42; --grid-line: rgba(233, 185, 73, .2); --glass: color-mix(in srgb, var(--surface) 86%, transparent); }
 }
-:root[data-theme="dark"] { --orb-alpha: .42; --grid-line: rgba(233, 185, 73, .2); --glass: color-mix(in srgb, var(--surface) 70%, transparent); }
+:root[data-theme="dark"] { --orb-alpha: .42; --grid-line: rgba(233, 185, 73, .2); --glass: color-mix(in srgb, var(--surface) 86%, transparent); }
 
 body { position: relative; isolation: isolate; }
-.bd { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: var(--bg); }
-.bd-orb { position: absolute; width: 62vmax; height: 62vmax; border-radius: 50%; opacity: var(--orb-alpha); will-change: transform; }
-.bd-orb.o1 { background: radial-gradient(circle at center, var(--c1) 0%, transparent 62%); top: -24vmax; left: -18vmax; animation: drift1 26s ease-in-out infinite alternate; }
-.bd-orb.o2 { background: radial-gradient(circle at center, var(--c2) 0%, transparent 62%); top: -20vmax; right: -22vmax; animation: drift2 31s ease-in-out infinite alternate; }
-.bd-orb.o3 { background: radial-gradient(circle at center, var(--c3) 0%, transparent 62%); top: 30vh; left: 20vw; width: 50vmax; height: 50vmax; animation: drift3 36s ease-in-out infinite alternate; }
-.bd-orb.o4 { background: radial-gradient(circle at center, var(--c4) 0%, transparent 62%); bottom: -26vmax; right: -10vmax; animation: drift1 40s ease-in-out infinite alternate-reverse; }
-.bd-orb.o5 { background: radial-gradient(circle at center, var(--c5) 0%, transparent 62%); bottom: -30vmax; left: -20vmax; width: 54vmax; height: 54vmax; animation: drift2 34s ease-in-out infinite alternate-reverse; }
+.bd { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: var(--bg); contain: strict; }
+.bd-orb { position: absolute; width: 62vmax; height: 62vmax; border-radius: 50%; opacity: var(--orb-alpha); }
+.bd-orb.o1 { background: radial-gradient(circle at center, var(--c1) 0%, transparent 62%); top: -24vmax; left: -18vmax; will-change: transform; animation: drift1 30s ease-in-out infinite alternate; }
+.bd-orb.o2 { background: radial-gradient(circle at center, var(--c2) 0%, transparent 62%); top: -20vmax; right: -22vmax; will-change: transform; animation: drift2 36s ease-in-out infinite alternate; }
+.bd-orb.o3 { background: radial-gradient(circle at center, var(--c3) 0%, transparent 62%); top: 30vh; left: 20vw; width: 50vmax; height: 50vmax; }
+.bd-orb.o4 { background: radial-gradient(circle at center, var(--c4) 0%, transparent 62%); bottom: -26vmax; right: -10vmax; }
+.bd-orb.o5 { background: radial-gradient(circle at center, var(--c5) 0%, transparent 62%); bottom: -30vmax; left: -20vmax; width: 54vmax; height: 54vmax; }
 @keyframes drift1 { to { transform: translate3d(14vw, 10vh, 0) scale(1.12); } }
 @keyframes drift2 { to { transform: translate3d(-12vw, 14vh, 0) scale(.9); } }
-@keyframes drift3 { to { transform: translate3d(-16vw, -12vh, 0) scale(1.18); } }
 
 .bd-floor { position: absolute; left: -50%; right: -50%; bottom: 0; height: 46vh; perspective: 340px; perspective-origin: 50% 0%;
   -webkit-mask-image: linear-gradient(to top, #000 10%, transparent 92%); mask-image: linear-gradient(to top, #000 10%, transparent 92%); }
-.bd-grid { position: absolute; inset: -100% 0 0 0; transform: rotateX(62deg); transform-origin: 50% 100%;
+.bd-grid { position: absolute; inset: -100% 0 0 0; transform: rotateX(62deg); transform-origin: 50% 100%; will-change: transform;
   background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
   background-size: 56px 56px; animation: gridmove 6s linear infinite; }
-@keyframes gridmove { to { background-position: 0 56px, 0 0; } }
-.bd-noise { position: absolute; inset: 0; opacity: .05; background-image: radial-gradient(rgba(128, 128, 128, .9) .6px, transparent .6px); background-size: 3px 3px; }
+@keyframes gridmove { from { transform: rotateX(62deg) translateY(0); } to { transform: rotateX(62deg) translateY(56px); } }
 
-/* Glass cards so the colours glow through */
-.card, .result, .banner { background: var(--glass); -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%); }
+/* Frosted cards so the colours glow through */
+.card, .result, .banner { background: var(--glass); }
 .card { box-shadow: 0 1px 0 rgba(255, 255, 255, .06) inset, 0 10px 30px -18px rgba(20, 10, 60, .35); transition: transform .25s ease, box-shadow .25s ease; }
 a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1px 0 rgba(255, 255, 255, .08) inset, 0 18px 40px -20px rgba(124, 92, 255, .45); }
-.foot { background: color-mix(in srgb, var(--bg) 72%, transparent); }
+.foot { background: color-mix(in srgb, var(--bg) 80%, transparent); }
+.hdr { background: color-mix(in srgb, var(--bg) 94%, transparent) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+/* Phones and tablets: the background stays still (saves battery and keeps scrolling smooth); the cubes still turn. */
+@media (max-width: 900px) {
+  .bd-orb, .bd-grid, .grad { animation: none !important; will-change: auto; }
+}
 
 /* Hero: colour headline and floating 3D shapes */
 .hero { position: relative; }

@@ -22,7 +22,7 @@ export default function Messages() {
             <span className="muted xs">{!n.read_at && <span className="tag gold" style={{ marginRight: 8 }}>New</span>}{date(n.created_at)}</span>
           </div>
           <p className="small soft" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{n.body}</p>
-          <span className="muted xs">{n.kind === "staff_message" ? `From ${n.sender ?? "our team"} at Royalman Cloud` : "Account notice"}</span>
+          <span className="muted xs">{n.kind === "staff_message" ? `From ${n.sender ?? "our team"} at Royalman Cloud` : n.kind === "broadcast" ? "Announcement from Royalman Cloud" : "Account notice"}</span>
         </div>
       ))}
     </>

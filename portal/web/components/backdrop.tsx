@@ -1,11 +1,10 @@
-// Site-wide decorative background: soft drifting colour glows over a 3D perspective grid. Pure CSS (transforms
-// and gradients only, no blur filters or scripts) so it stays smooth on low-end phones. Hidden from screen readers.
+// Site-wide decorative background: soft colour glows over a 3D perspective grid. Pure CSS (transforms and gradients
+// only, no blur filters or scripts) so it stays smooth on low-end phones. Hidden from screen readers.
 export function Backdrop() {
   return (
     <div className="bd" aria-hidden="true">
       <div className="bd-orb o1" /><div className="bd-orb o2" /><div className="bd-orb o3" /><div className="bd-orb o4" /><div className="bd-orb o5" />
       <div className="bd-floor"><div className="bd-grid" /></div>
-      <div className="bd-noise" />
     </div>
   );
 }

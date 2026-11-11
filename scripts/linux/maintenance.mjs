@@ -1,8 +1,9 @@
 // Maintenance & self-repair for the Linux VPS — the counterpart of scripts/windows/maintenance.mjs.
 // Run as root every 2 minutes by royalman-maintenance.timer (installed by server-setup.sh). A full check runs every
 // 10 minutes, or within 2 minutes when an admin presses "Run now" in the dashboard (Maintenance screen).
-// Checks the services, start-at-boot, database, website, disk, logs, backups, security updates, firewall and alerts;
-// repairs what the admin allows (auto-fix) and reports to the API. Problems that appear are sent to Telegram.
+// Checks the services, start-at-boot, database, website, admin dashboard, tunnel, memory, disk, logs, backups, security
+// updates, firewall and alerts; repairs what the admin allows (auto-fix) and reports to the API. Problems that appear,
+// and problems that clear, are sent to Telegram. Frozen services are checked on every 2-minute run.
 import fs from "node:fs";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
@@ -28,11 +29,41 @@ let settings;
 try { settings = await (await fetch(`${base}/maintenance-settings`, { headers, signal: AbortSignal.timeout(10000) })).json(); }
 catch { settings = { autoFix: {} }; } // API down: still check and repair, just can't read the switches
 const state = readState();
-const requested = settings.runRequestedAt && (!state.lastFull || settings.runRequestedAt > state.lastFull);
-if (!requested && state.lastFull && Date.now() - new Date(state.lastFull).getTime() < FULL_EVERY_MS) process.exit(0);
-
 const auto = (k) => settings.autoFix?.[k] !== false; // on unless the admin switched it off
 const checks = [], repairs = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const answers = async (url) => { try { return (await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(8000) })).status < 500; } catch { return false; } };
+const telegram = (text) => env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+  method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(10000),
+  body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text }),
+}).catch(() => {}) : null;
+
+// Frozen services (every run): a unit can be "active" yet hang. Each must answer on its own port; one that fails twice
+// in a row, 10 s apart, is restarted. Takes a few milliseconds when everything is healthy.
+const PROBES = [
+  ["royalman-api", `http://127.0.0.1:${env.PORT || 8080}/api/health`, "admin API"],
+  ["royalman-api", `http://127.0.0.1:${env.PORTAL_PORT || 8090}/api/health`, "customer API"],
+  ["royalman-storefront", "http://127.0.0.1:3100/", "shop website"],
+  ["royalman-dashboard", "http://127.0.0.1:3000/", "admin control center"],
+];
+const frozen = [];
+for (const [unit, url, label] of PROBES) {
+  if (!exists(unit) || !unitActive(unit) || frozen.some((f) => f.unit === unit)) continue;
+  if (await answers(url)) continue;
+  await sleep(10000);
+  if (!(await answers(url))) frozen.push({ unit, label });
+}
+const quickFixes = [];
+for (const f of frozen) {
+  if (!auto("frozen")) continue;
+  const r = sh("systemctl", ["restart", f.unit]);
+  quickFixes.push({ at: now(), what: `Restarted ${f.unit} — the ${f.label} had stopped answering`, ok: r.ok, detail: r.ok ? undefined : r.out.slice(-300), by: "maintenance" });
+}
+if (quickFixes.length) await telegram(`🛠 Royalman auto-repair\n${quickFixes.map((x) => `• ${x.ok ? "" : "FAILED: "}${x.what}`).join("\n")}`);
+
+const requested = settings.runRequestedAt && (!state.lastFull || settings.runRequestedAt > state.lastFull);
+if (!requested && !frozen.length && state.lastFull && Date.now() - new Date(state.lastFull).getTime() < FULL_EVERY_MS) process.exit(0);
+repairs.push(...quickFixes);
 const add = (key, title, status, detail, needsYou = null) => checks.push({ key, title, status, detail, needsYou, autoFix: key in (settings.autoFix ?? {}) ? auto(key) : null });
 const repair = (key, what, fn) => {
   if (!auto(key)) return false;
@@ -49,6 +80,15 @@ const repair = (key, what, fn) => {
   add("services", "Royalman services", still.length ? "bad" : "ok",
     still.length ? `Not running: ${still.join(", ")}` : `Running: shop, customer API, admin dashboard, Cloudflare tunnel`,
     still.length && !auto("services") ? `On the server: systemctl restart ${still.join(" ")}` : null);
+}
+
+{
+  if (quickFixes.length) await sleep(15000); // give restarted services a moment before judging them
+  const still = [];
+  for (const [unit, url, label] of PROBES) if (exists(unit) && unitActive(unit) && !(await answers(url))) still.push(label);
+  add("frozen", "Services answering", still.length ? "bad" : "ok",
+    still.length ? `Running but not answering: ${still.join(", ")}` : "Admin API, customer API, shop and admin control center all answer",
+    still.length && !auto("frozen") ? "On the server: systemctl restart royalman-api royalman-storefront royalman-dashboard" : null);
 }
 
 // Start at power-on
@@ -69,12 +109,47 @@ const repair = (key, what, fn) => {
   add("database", "Database", ready ? "ok" : "bad", ready ? "PostgreSQL 16 is answering" : "PostgreSQL is not answering", ready ? null : `On the server: systemctl status ${PG_SERVICE}`);
 }
 
-// Website, as visitors see it (through Cloudflare)
+// Website and admin control center, as people see them (through Cloudflare). If they fail from the internet while the
+// same services answer on the server, the Cloudflare tunnel is the broken link: restart it and look again.
 {
-  const url = env.PORTAL_URL || "https://royalmancloud.com";
-  let code = 0;
-  try { code = (await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(20000) })).status; } catch {}
-  add("website", "Website from the internet", code >= 200 && code < 400 ? "ok" : "bad", code ? `${url.replace("https://", "")} answers (HTTP ${code})` : `${url.replace("https://", "")} is not reachable`);
+  const sites = [["website", "Website from the internet", env.PORTAL_URL || "https://royalmancloud.com", "http://127.0.0.1:3100/"]];
+  if (env.DASHBOARD_URL) sites.push(["admin", "Admin control center from the internet", env.DASHBOARD_URL, "http://127.0.0.1:3000/"]);
+  const status = async (url) => { try { return (await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(20000) })).status; } catch { return 0; } };
+  const okCode = (c) => c >= 200 && c < 500;
+  const codes = {};
+  for (const [key, , url] of sites) codes[key] = await status(url);
+  const broken = sites.filter(([key]) => !okCode(codes[key]));
+  if (broken.length && exists("royalman-tunnel")) {
+    const localOk = (await Promise.all(broken.map(([, , , local]) => answers(local)))).every(Boolean);
+    if (localOk && repair("tunnel", "Restarted the Cloudflare tunnel — the site worked on the server but not from the internet", () => sh("systemctl", ["restart", "royalman-tunnel"]))) {
+      await sleep(20000);
+      for (const [key, , url] of broken) codes[key] = await status(url);
+    }
+  }
+  for (const [key, title, url] of sites) {
+    const code = codes[key], host = url.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    add(key, title, okCode(code) ? "ok" : "bad", code ? `${host} answers (HTTP ${code})` : `${host} is not reachable`,
+      okCode(code) ? null : "Check the tunnel: systemctl status royalman-tunnel, and Cloudflare Zero Trust → Tunnels");
+  }
+}
+
+// Memory: a 2 GB server needs swap, so a busy moment slows it down instead of killing a service.
+{
+  const mem = Object.fromEntries(fs.readFileSync("/proc/meminfo", "utf8").split("\n").map((l) => /^(\w+):\s+(\d+)/.exec(l)).filter(Boolean).map((m) => [m[1], Number(m[2]) / 1024]));
+  let swap = mem.SwapTotal || 0;
+  const diskFreeGb = Number(sh("df", ["--output=avail", "-BG", "/"]).out.split("\n").pop().replace(/\D/g, ""));
+  if (swap < 256 && diskFreeGb > 5 && !fs.existsSync("/swapfile")) {
+    const made = repair("memory", "Added a 1 GB swap file (/swapfile) so the server doesn't run out of memory", () => {
+      for (const [c, a] of [["fallocate", ["-l", "1G", "/swapfile"]], ["chmod", ["600", "/swapfile"]], ["mkswap", ["/swapfile"]], ["swapon", ["/swapfile"]]]) { const r = sh(c, a); if (!r.ok) return r; }
+      if (!fs.readFileSync("/etc/fstab", "utf8").includes("/swapfile")) fs.appendFileSync("/etc/fstab", "/swapfile none swap sw 0 0\n");
+      return { ok: true, out: "" };
+    });
+    if (made) swap = 1024;
+  }
+  const avail = Math.round(mem.MemAvailable || 0), total = Math.round(mem.MemTotal || 0);
+  add("memory", "Memory", avail < 120 ? "bad" : avail < 250 || swap < 256 ? "warn" : "ok",
+    `${avail} MB free of ${total} MB${swap >= 256 ? ` · ${Math.round(swap)} MB swap` : " · no swap"}`,
+    avail < 250 ? "The server is short of memory — consider the RAM upgrade" : null);
 }
 
 // Disk
@@ -158,12 +233,8 @@ try {
 } catch {}
 const bad = checks.filter((c) => c.status === "bad").map((c) => c.key);
 const fresh = bad.filter((k) => !(state.bad ?? []).includes(k));
-if (fresh.length && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
-  const lines = checks.filter((c) => fresh.includes(c.key)).map((c) => `• ${c.title}: ${c.detail}`);
-  await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-    method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(10000),
-    body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: `🔴 Royalman server problem\n${lines.join("\n")}` }),
-  }).catch(() => {});
-}
+const recovered = (state.bad ?? []).filter((k) => !bad.includes(k) && checks.some((c) => c.key === k));
+if (fresh.length) await telegram(`🔴 Royalman server problem\n${checks.filter((c) => fresh.includes(c.key)).map((c) => `• ${c.title}: ${c.detail}`).join("\n")}`);
+if (recovered.length) await telegram(`✅ Royalman back to normal\n${checks.filter((c) => recovered.includes(c.key)).map((c) => `• ${c.title}: ${c.detail}`).join("\n")}`);
 fs.mkdirSync("/var/lib/royalman", { recursive: true });
 fs.writeFileSync(STATE, JSON.stringify({ lastFull: now(), bad }));

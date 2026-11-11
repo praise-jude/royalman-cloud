@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { api, ngn } from "@/lib/api";
+import { api, getMe, ngn } from "@/lib/api";
 import { cart, useCart } from "@/lib/cart";
 import { TestModeBanner, useCatalog } from "@/lib/catalog";
 import { ContactForm } from "@/components/contact-form";
@@ -15,7 +15,7 @@ export default function Cart() {
   const [ov, setOv] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const loadMe = () => api("GET", "/api/account/me").then((r) => { setMe(r.customer); return api("GET", "/api/account/overview").then(setOv); }).catch(() => setMe(null));
+  const loadMe = () => getMe().then((c) => { setMe(c); return c ? api("GET", "/api/account/overview").then(setOv) : null; }).catch(() => setMe(null));
   useEffect(() => { loadMe(); }, []);
 
   // Display estimate only — the server recomputes all prices when the order is created.

@@ -2,7 +2,7 @@
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, authChanged } from "@/lib/api";
 import { PasswordInput } from "@/components/password-input";
 
 function Login() {
@@ -26,7 +26,7 @@ function Login() {
         try { if (remember) localStorage.setItem("rc_last_email", email); else localStorage.removeItem("rc_last_email"); } catch {}
         if (r.mfa === "required") { setStep("code"); setBusy(false); return; }
       } else await api("POST", "/api/account/login/totp", { code, remember });
-      router.replace(next); router.refresh();
+      authChanged(); router.replace(next);
     } catch (x: any) { setErr(x.message); }
     setBusy(false);
   };

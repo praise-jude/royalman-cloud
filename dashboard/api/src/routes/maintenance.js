@@ -1,8 +1,8 @@
 // Maintenance & self-repair for the server. A host script checks the machine, repairs what it may, and reports here:
 //   Windows PC: scripts/windows/maintenance.mjs (autostart, watchdog, database, disk, logs, sleep, services, backups,
 //               deploys), run by the supervisor; restarting crashed services is the supervisor's own job.
-//   Linux VPS:  scripts/linux/maintenance.mjs (services, boot, database, website, disk, logs, backups, updates,
-//               firewall, alerts), run by royalman-maintenance.timer; systemd restarts crashed services.
+//   Linux VPS:  scripts/linux/maintenance.mjs (services, frozen services, boot, database, website, admin dashboard,
+//               tunnel, memory, disk, logs, backups, updates, firewall, alerts), run by royalman-maintenance.timer; systemd restarts crashed services.
 // Admins choose which repairs run by themselves (auto-fix) and can ask for a run now.
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
@@ -17,6 +17,9 @@ const LINUX_REPAIRS = {
   database: "Restart PostgreSQL if it stops answering",
   disk: "Free space when the disk is nearly full (system log, package cache)",
   logs: "Shrink the system log when it grows over 500 MB",
+  frozen: "Restart a service that is running but has stopped answering (checked every 2 minutes)",
+  tunnel: "Restart the Cloudflare tunnel when the site can't be reached from the internet but works on the server",
+  memory: "Add a 1 GB swap file if the server has none, so it doesn't run out of memory",
 };
 const WINDOWS_REPAIRS = {
   supervisor: "Start the supervisor again if it stops (watchdog, every 5 minutes)",
