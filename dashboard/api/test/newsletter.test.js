@@ -116,7 +116,7 @@ test("the mailer sends a subscriber's email to the subscriber, never to staff", 
     const [mail] = await confirmMail("waiting@example.com");
     await admin.ctx.db.query("UPDATE notifications SET sent_at = NULL WHERE id = $1", [mail.id]);
     await mailer.deliver(mail.id);
-    assert.equal(sent[0].to, "waiting@example.com");
+    assert.deepEqual(sent[0].to, ["waiting@example.com"]);
   } finally { globalThis.fetch = realFetch; }
 });
 

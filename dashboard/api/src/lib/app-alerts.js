@@ -4,6 +4,8 @@
 // The owner is stack_config.alertEmail (set on the app's Settings tab; a hosting customer's email once hosting is
 // sold). The platform owner always gets the same alert on Telegram and STAFF_EMAIL. One alert per app and kind per
 // 30 minutes, so a crash loop doesn't flood anyone.
+import { emailProvider } from "./email-send.js";
+
 const QUIET_MS = 30 * 60 * 1000;
 
 export function createAppAlerts(cfg, { log } = {}) {
@@ -11,13 +13,11 @@ export function createAppAlerts(cfg, { log } = {}) {
   const link = (app) => (cfg.adminHost ? `https://${cfg.adminHost}/apps/${app.id}` : cfg.dashboardUrl ? `${cfg.dashboardUrl}/apps/${app.id}` : "");
   const appUrl = (app) => app.domain || (cfg.appsBaseDomain ? `${app.id}.${cfg.appsBaseDomain}` : app.id);
 
+  const provider = emailProvider(cfg.mail);
   async function email(to, subject, text) {
-    if (!cfg.mail?.resendApiKey || !to.length) return;
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST", headers: { authorization: `Bearer ${cfg.mail.resendApiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ from: cfg.mail.from, to, subject, text: `${text}\n\n— Royalman Cloud` }), signal: AbortSignal.timeout(15000),
-    }).catch((e) => ({ ok: false, statusText: e.message }));
-    if (!res.ok) log?.warn({ to, status: res.status, err: res.statusText }, "app alert email failed");
+    if (!provider.configured || !to.length) return;
+    const r = await provider.send({ to, subject, text: `${text}\n\n— Royalman Cloud` });
+    if (!r.ok) log?.warn({ to, err: r.error }, "app alert email failed");
   }
   async function telegram(text) {
     const t = cfg.telegram;

@@ -12,7 +12,7 @@
     "migrate": "node src/migrate.js",
     "seed": "node src/seed.js",
     "registrar:check": "node --env-file-if-exists=.env.local src/cli/registrar-check.js",
-    "test": "node --test --test-concurrency=1 --test-timeout=60000 test/api.test.js test/portal.test.js test/mfa-off.test.js test/korapay.test.js test/registrar-balance.test.js test/dynadot.test.js test/platform-deploys.test.js test/app-databases.test.js test/app-alerts.test.js test/app-jobs.test.js test/support-chat.test.js test/client-services.test.js test/newsletter.test.js"
+    "test": "node --test --test-concurrency=1 --test-timeout=60000 test/api.test.js test/portal.test.js test/mfa-off.test.js test/korapay.test.js test/registrar-balance.test.js test/dynadot.test.js test/platform-deploys.test.js test/app-databases.test.js test/app-alerts.test.js test/app-jobs.test.js test/support-chat.test.js test/client-services.test.js test/newsletter.test.js test/email-send.test.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.7.0",

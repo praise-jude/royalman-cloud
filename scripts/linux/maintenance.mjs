@@ -211,7 +211,7 @@ const repair = (key, what, fn) => {
 // Alerts
 {
   const tg = env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID;
-  const mail = env.RESEND_API_KEY && env.STAFF_EMAIL && env.MAIL_FROM;
+  const mail = (env.RESEND_API_KEY || (env.MAILGUN_API_KEY && env.MAILGUN_DOMAIN)) && env.STAFF_EMAIL && env.MAIL_FROM;
   add("alerts", "Alert messages", tg || mail ? "ok" : "warn", [tg && "Telegram", mail && "email"].filter(Boolean).join(" and ") || "No channel set up",
     tg || mail ? null : "Add TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID to dashboard/api/.env.production");
 }
