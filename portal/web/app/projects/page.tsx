@@ -33,21 +33,21 @@ const PROJECTS: Project[] = [
     tech: ["React Native", "Expo"],
   },
   {
-    name: "Wealthora Bet", initials: "WB", colors: ["var(--c1)", "var(--c4)"], status: "Live", started: "Oct 2026", link: ["https://wealthora-web.vercel.app", "wealthora-web.vercel.app"],
+    name: "Wealthora Bet", initials: "WB", colors: ["var(--c1)", "var(--c4)"], status: "Live", started: "Oct 2026", link: ["https://wealthorabet.com", "wealthorabet.com"],
     what: "A sports betting site: members fund a wallet and back their team at fixed odds, singles or accumulators.",
     points: ["Wallet with atomic transactions", "Staff roles and an audit log", "Clear odds, fast payouts"],
     tech: ["Next.js", "TypeScript", "Tailwind CSS", "PostgreSQL (Neon)"],
   },
   {
-    name: "Royal Inventra", initials: "RI", colors: ["var(--c2)", "var(--c3)"], status: "In development", started: "Jul 2026",
+    name: "Royal Inventra", initials: "RI", colors: ["var(--c2)", "var(--c3)"], status: "Live", started: "Jul 2026", link: ["https://royalinventra.com.ng", "royalinventra.com.ng"],
     what: "Inventory and business management for shops with several branches.",
     points: ["Stock, warehouses, suppliers and supply records", "Cash register, invoices, debtors and expenses", "Approvals, audit log and a developer API"],
     tech: ["Next.js", "TypeScript", "Prisma", "Supabase"],
   },
   {
-    name: "Inventra Mobile", initials: "IM", colors: ["var(--c3)", "var(--c1)"], status: "In development", started: "Jul 2026",
+    name: "Inventra Mobile", initials: "IM", colors: ["var(--c3)", "var(--c1)"], status: "Live", started: "Jul 2026", link: ["https://play.google.com/store/apps/details?id=com.judeewah.royalinventra", "Get it on Google Play"],
     what: "Royal Inventra on the phone, for staff on the shop floor.",
-    points: ["Being tested with the web version"],
+    points: ["Android app on Google Play", "Inventory in your pocket, for staff on the shop floor"],
     tech: ["React Native", "Expo"],
   },
   {
@@ -69,7 +69,7 @@ const PROJECTS: Project[] = [
     tech: ["Mobile web design"],
   },
   {
-    name: "Founder portfolio", initials: "JO", colors: ["var(--c2)", "var(--c5)"], status: "Live", started: "Aug 2026", link: ["https://jude-omini-ewah.vercel.app", "jude-omini-ewah.vercel.app"],
+    name: "Founder portfolio", initials: "JO", colors: ["var(--c2)", "var(--c5)"], status: "Live", started: "Aug 2026", link: ["https://jude-omini-ewah.com.ng", "jude-omini-ewah.com.ng"],
     what: "The founder's own site: intelligent software for real business and security problems.",
     points: [],
     tech: ["Next.js", "TypeScript"],
