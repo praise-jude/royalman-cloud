@@ -1,9 +1,11 @@
 // Site Builder — customer API (lib/sites.js, migration 012_sites.sql). Every query is scoped to req.customer.id.
 import { z } from "zod";
+import { createCustomDomains, hostnameProblem } from "../lib/custom-domains.js";
 import { FREE_LIMITS, MAX_IMAGES_PER_CUSTOMER, MAX_IMAGE_BYTES, MAX_SITES_PER_CUSTOMER, PRO_LIMITS, TEMPLATES, contentSchema, imageIds, imageType, isPro, pageSlugs, renderSite, sitePrices, slugProblem, starterContent } from "../lib/sites.js";
 
 export default async function siteRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
+  const domains = ctx.customDomains ?? createCustomDomains(cfg);
   const base = cfg.appsBaseDomain || "royalmancloud.com";
   const siteUrl = (slug) => `https://${slug}.${base}`;
   const limit = async (req, reply, key, perMin) => {
@@ -26,6 +28,8 @@ export default async function siteRoutes(app, { ctx }) {
   const view = (s, unread = 0) => ({
     id: s.id, slug: s.slug, url: siteUrl(s.slug), template: s.template, content: s.content, status: s.status,
     plan: isPro(s) ? "pro" : "free", proUntil: s.pro_until, pageSlugs: pageSlugs(s.content?.pages ?? []),
+    domain: s.custom_domain ? { host: s.custom_domain, status: s.domain_status, error: s.domain_error, checkedAt: s.domain_checked_at, target: domains.target } : null,
+    domainsAvailable: domains.configured,
     suspendedReason: s.status === "suspended" ? s.suspended_reason : null, publishedAt: s.published_at, updatedAt: s.updated_at,
     unpublishedChanges: s.status === "published" && (JSON.stringify(s.content) !== JSON.stringify(s.published_content) || s.template !== s.published_template),
     unread,
@@ -132,8 +136,50 @@ export default async function siteRoutes(app, { ctx }) {
     const s = await own(req, reply);
     if (!s) return;
     if (s.status === "suspended") return reply.code(403).send({ error: "this website is suspended — contact support" });
+    if (s.domain_cf_id && domains.configured) await domains.remove(s.domain_cf_id).catch(() => {});
     await db.query("DELETE FROM sites WHERE id = $1", [s.id]);
     return { ok: true };
+  });
+
+  // Own domain (Website Pro): add it at Cloudflare, then the customer adds one CNAME record; we check until it's live.
+  async function refreshDomain(s) {
+    if (!s.domain_cf_id || !domains.configured) return s;
+    const st = await domains.check(s.domain_cf_id).catch((e) => ({ status: s.domain_status, error: e.message }));
+    const { rows: [u] } = await db.query("UPDATE sites SET domain_status = $2, domain_error = $3, domain_checked_at = now() WHERE id = $1 RETURNING *", [s.id, st.status, st.error]);
+    return u;
+  }
+  app.put("/api/account/sites/:id/domain", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "site-domain", 10))) return;
+    const s = await own(req, reply);
+    if (!s) return;
+    if (!domains.configured) return reply.code(503).send({ error: "own domains are coming soon" });
+    if (!isPro(s)) return reply.code(403).send({ error: "using your own domain comes with Website Pro" });
+    if (s.status === "suspended") return reply.code(403).send({ error: "this website is suspended — contact support" });
+    const { host, problem } = hostnameProblem(z.object({ domain: z.string().max(260) }).parse(req.body).domain, base);
+    if (problem) return reply.code(400).send({ error: problem });
+    if (s.custom_domain === host) return view(await refreshDomain(s));
+    const { rows: taken } = await db.query("SELECT 1 FROM sites WHERE custom_domain = $1 AND id <> $2", [host, s.id]);
+    if (taken.length) return reply.code(400).send({ error: "this domain is already connected to another website" });
+    if (s.domain_cf_id) await domains.remove(s.domain_cf_id);
+    const st = await domains.add(host).catch((e) => ({ failed: e.message }));
+    if (st.failed) return reply.code(400).send({ error: `Cloudflare couldn't add this domain: ${st.failed}` });
+    const { rows: [u] } = await db.query(
+      "UPDATE sites SET custom_domain = $2, domain_cf_id = $3, domain_status = $4, domain_error = $5, domain_checked_at = now(), updated_at = now() WHERE id = $1 RETURNING *",
+      [s.id, host, st.cfId, st.status, st.error]);
+    return view(u);
+  });
+  app.post("/api/account/sites/:id/domain/check", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "site-domain-check", 20))) return;
+    const s = await own(req, reply);
+    if (!s) return;
+    return view(await refreshDomain(s));
+  });
+  app.delete("/api/account/sites/:id/domain", { config: { customer: true } }, async (req, reply) => {
+    const s = await own(req, reply);
+    if (!s) return;
+    if (s.domain_cf_id && domains.configured) await domains.remove(s.domain_cf_id);
+    const { rows: [u] } = await db.query("UPDATE sites SET custom_domain = NULL, domain_cf_id = NULL, domain_status = NULL, domain_error = NULL, updated_at = now() WHERE id = $1 RETURNING *", [s.id]);
+    return view(u);
   });
 
   app.get("/api/account/sites/:id/messages", { config: { customer: true } }, async (req, reply) => {

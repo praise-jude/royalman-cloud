@@ -6,6 +6,7 @@ import { api, useApi } from "@/lib/api";
 import { useToast } from "@/components/site";
 import { Content, type Page as SitePage, Service, Site, Template, imgUrl, shrinkImage } from "@/lib/sites";
 import { GoPro, proDate } from "@/components/site-pro";
+import { SiteDomain } from "@/components/site-domain";
 
 type Msg = { id: string; name: string; reply: string; message: string; created_at: string; read_at: string | null };
 const area = { height: "auto", padding: "10px 12px", fontFamily: "inherit" } as const;
@@ -149,6 +150,9 @@ function Editor() {
       {tab === "messages" ? <Messages id={id} /> : (
         <div className="sb-grid">
           <div className={`stack sb-form ${tab === "preview" ? "sb-hide-narrow" : ""}`} style={{ gap: 12 }}>
+            <Section title="Your own domain" open={!!site.domain && site.domain.status !== "active"}>
+              <SiteDomain site={site} onChange={setData} />
+            </Section>
             <Section title="Design" open>
               <div className="grid" style={{ gap: 8, gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
                 {tpl?.templates.map((t) => <button type="button" key={t.id} className={`btn sm ${template === t.id ? "primary" : ""}`} onClick={() => { setTemplate(t.id); setSave("dirty"); }}>{t.name}</button>)}

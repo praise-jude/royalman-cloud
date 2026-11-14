@@ -140,6 +140,8 @@ export function loadConfig(overrides = {}) {
     // Pricing policy (optional): retail = cost × fx × (1 + markup), rounded up. Applied at startup and from the admin Pricing screen.
     pricing: { fx: Number(env.PRICING_FX_NGN_PER_USD) || 0, markupPct: env.PRICING_MARKUP_PCT === undefined ? null : Number(env.PRICING_MARKUP_PCT), roundTo: int(env.PRICING_ROUND_TO_NGN, 100) },
     // Email provider (lib/email-send.js): Mailgun or Resend; MAIL_PROVIDER picks one when both are set.
+    // Cloudflare: cache purge after deploys (scripts) and customers' own domains for Site Builder sites (lib/custom-domains.js).
+    cloudflare: { zoneId: env.CF_ZONE_ID || "", apiToken: env.CF_API_TOKEN || "", sitesTarget: env.SITES_CNAME_TARGET || "" },
     mail: {
       provider: (env.MAIL_PROVIDER || "").toLowerCase(),
       resendApiKey: env.RESEND_API_KEY || "",

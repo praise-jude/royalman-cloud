@@ -12,6 +12,7 @@ import { createPayments } from "./lib/payments.js";
 import { createMailer } from "./lib/mailer.js";
 import { createUptime } from "./lib/uptime.js";
 import { createSitePro } from "./lib/site-pro.js";
+import { createCustomDomains } from "./lib/custom-domains.js";
 import { createBroadcasts } from "./lib/broadcasts.js";
 import { createBilling } from "./lib/billing.js";
 import { createAppAlerts } from "./lib/app-alerts.js";
@@ -66,7 +67,7 @@ export async function createContext(cfg, deps = {}, log) {
     ctx.automation = createAutomation(ctx);
     // Customers' website uptime checks (lib/uptime.js); started by index.js, not in tests.
     ctx.uptime = createUptime({ db, mailer: () => ctx.mailer, portalUrl: cfg.portalUrl, log });
-    ctx.sitePro = createSitePro({ db, mailer: () => ctx.mailer, cfg, log }); // Website Pro reminders, started by index.js
+    ctx.sitePro = createSitePro({ db, mailer: () => ctx.mailer, cfg, log, domains: createCustomDomains(cfg) }); // Website Pro reminders, started by index.js
   } else {
     // The public portal holds no registrar credentials: it asks the admin service over the private network.
     ctx.registrar = deps.registrar !== undefined ? deps.registrar : remoteRegistrar(cfg);

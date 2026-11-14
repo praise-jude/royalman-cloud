@@ -10,15 +10,16 @@ export function createSiteHost(cfg, { db, mailer, log }) {
   const cache = new Map(); // slug → { at, site }
   const hits = new Map();  // ip → [timestamps] for the contact form
 
-  async function find(slug) {
-    const c = cache.get(slug);
+  // key: a slug (<slug>.<base>) or "@" + a customer's own domain.
+  async function find(key) {
+    const c = cache.get(key);
     if (c && Date.now() - c.at < CACHE_MS) return c.site;
     const { rows: [s] } = await db.query(
-      `SELECT s.id, s.slug, s.customer_id, s.published_template, s.published_content, s.pro_until FROM sites s JOIN customers c ON c.id = s.customer_id
-       WHERE s.slug = $1 AND s.status = 'published' AND c.status = 'active'`, [slug]).catch(() => ({ rows: [] }));
+      `SELECT s.id, s.slug, s.customer_id, s.published_template, s.published_content, s.pro_until, s.custom_domain, s.domain_status FROM sites s JOIN customers c ON c.id = s.customer_id
+       WHERE ${key.startsWith("@") ? "s.custom_domain = $1 AND s.domain_status = 'active'" : "s.slug = $1"} AND s.status = 'published' AND c.status = 'active'`, [key.replace(/^@/, "")]).catch(() => ({ rows: [] }));
     const site = s?.published_content ? s : null;
     if (cache.size > 5000) cache.clear();
-    cache.set(slug, { at: Date.now(), site });
+    cache.set(key, { at: Date.now(), site });
     return site;
   }
 
@@ -64,13 +65,20 @@ export function createSiteHost(cfg, { db, mailer, log }) {
     res.end();
   }
 
-  // Returns true when it handled the request (the host is <slug>.<base>), false otherwise.
+  // Returns true when it handled the request (<slug>.<base>, or a customer's own domain), false otherwise.
   return async function handle(req, res, host) {
-    if (!base || !host.endsWith(`.${base}`)) return false;
-    const slug = host.slice(0, -(base.length + 1));
-    if (slug.includes(".")) return false;
-    const site = await find(slug);
+    if (!base) return false;
+    const own = !host.endsWith(`.${base}`);
+    const slug = own ? null : host.slice(0, -(base.length + 1));
+    if (slug?.includes(".")) return false;
+    const site = await find(own ? `@${host}` : slug);
+    if (!site && own) return false;
     if (!site) { notFound(res, host); return true; }
+    // Pro sites with a live own domain: the <slug>.<base> address forwards there. If Pro has ended, the own domain
+    // forwards back to the <slug>.<base> address (which keeps working as a free site).
+    const pro = isPro(site);
+    if (!own && pro && site.custom_domain && site.domain_status === "active") { res.writeHead(301, { location: `https://${site.custom_domain}${req.url}` }); res.end(); return true; }
+    if (own && !pro) { res.writeHead(302, { location: `https://${site.slug}.${base}${req.url}` }); res.end(); return true; }
     const url = new URL(req.url, `https://${host}`);
     if (req.method === "POST" && url.pathname === "/_contact") { await contact(req, res, site); return true; }
     if (req.method !== "GET" && req.method !== "HEAD") { send(res, 405, "Method not allowed", { allow: "GET, HEAD" }); return true; }
@@ -79,7 +87,7 @@ export function createSiteHost(cfg, { db, mailer, log }) {
     const page = /^\/p\/([a-z0-9-]{1,50})\/?$/.exec(url.pathname)?.[1];
     if (url.pathname !== "/" && !page) { res.writeHead(302, { location: "/" }); res.end(); return true; }
     const sent = url.searchParams.get("sent") === "1";
-    const html = renderSite(site.published_template, site.published_content, { imgBase, sent, url: `https://${host}${url.pathname}`, pro: isPro(site), page });
+    const html = renderSite(site.published_template, site.published_content, { imgBase, sent, url: `https://${host}${url.pathname}`, pro, page });
     if (!html) { res.writeHead(302, { location: "/" }); res.end(); return true; }
     send(res, 200, req.method === "HEAD" ? "" : html, { "content-security-policy": siteCsp(imgBase), "cache-control": sent ? "no-store" : "public, max-age=60", "x-frame-options": "DENY" });
     return true;

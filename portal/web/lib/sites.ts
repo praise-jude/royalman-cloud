@@ -7,7 +7,8 @@ export type Content = {
   services: Service[]; hours: string; address: string; phone: string; whatsapp: string; email: string;
   instagram: string; facebook: string; tiktok: string; contactForm: boolean; pages: Page[];
 };
-export type Site = { id: string; slug: string; url: string; template: string; content: Content; status: "draft" | "published" | "suspended"; plan: "free" | "pro"; proUntil: string | null; pageSlugs: string[]; suspendedReason: string | null; publishedAt: string | null; updatedAt: string; unpublishedChanges: boolean; unread: number };
+export type Site = { id: string; slug: string; url: string; template: string; content: Content; status: "draft" | "published" | "suspended"; plan: "free" | "pro"; proUntil: string | null; pageSlugs: string[];
+  domain: { host: string; status: "pending" | "active" | "failed"; error: string | null; checkedAt: string | null; target: string } | null; domainsAvailable: boolean; suspendedReason: string | null; publishedAt: string | null; updatedAt: string; unpublishedChanges: boolean; unread: number };
 export type Template = { id: string; name: string; for: string; color: string; listTitle: string };
 
 export const imgUrl = (id: string) => `/api/public/site-images/${id}`;
