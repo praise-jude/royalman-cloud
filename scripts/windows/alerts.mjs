@@ -12,10 +12,12 @@ const envFile = path.join(root, "dashboard", "api", ".env.production");
 
 export const readEnvFile = (file) => Object.fromEntries(fs.readFileSync(file, "utf8").split(/\r?\n/).map((l) => l.match(/^([A-Z0-9_]+)=(.*)$/)).filter(Boolean).map((m) => [m[1], m[2].trim()]));
 const settings = () => (fs.existsSync(envFile) ? readEnvFile(envFile) : {});
+// Email alerts go through Mailgun (MAILGUN_API_KEY + MAILGUN_DOMAIN) or Resend (RESEND_API_KEY), like dashboard/api.
+const mailReady = (env) => !!((env.RESEND_API_KEY || (env.MAILGUN_API_KEY && env.MAILGUN_DOMAIN)) && env.STAFF_EMAIL);
 
 export function alertChannels() {
   const env = settings();
-  return [env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID && "telegram", env.RESEND_API_KEY && env.STAFF_EMAIL && "email"].filter(Boolean);
+  return [env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID && "telegram", mailReady(env) && "email"].filter(Boolean);
 }
 
 export async function sendAlert(subject, body = "") {
@@ -31,12 +33,19 @@ export async function sendAlert(subject, body = "") {
       signal: AbortSignal.timeout(10000),
     })]);
   }
-  if (env.RESEND_API_KEY && env.STAFF_EMAIL) {
-    sends.push(["email", fetch("https://api.resend.com/emails", {
-      method: "POST", headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({ from: env.MAIL_FROM, to: env.STAFF_EMAIL, subject: `[Royalman Cloud] ${subject}`, text }),
-      signal: AbortSignal.timeout(10000),
-    })]);
+  if (mailReady(env)) {
+    const useMailgun = env.MAIL_PROVIDER === "mailgun" || (env.MAIL_PROVIDER !== "resend" && env.MAILGUN_API_KEY && env.MAILGUN_DOMAIN);
+    sends.push(["email", useMailgun
+      ? fetch(`https://${env.MAILGUN_REGION === "eu" ? "api.eu.mailgun.net" : "api.mailgun.net"}/v3/${encodeURIComponent(env.MAILGUN_DOMAIN)}/messages`, {
+        method: "POST", headers: { authorization: `Basic ${Buffer.from(`api:${env.MAILGUN_API_KEY}`).toString("base64")}` },
+        body: new URLSearchParams({ from: env.MAIL_FROM, to: env.STAFF_EMAIL, subject: `[Royalman Cloud] ${subject}`, text }),
+        signal: AbortSignal.timeout(10000),
+      })
+      : fetch("https://api.resend.com/emails", {
+        method: "POST", headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({ from: env.MAIL_FROM, to: env.STAFF_EMAIL, subject: `[Royalman Cloud] ${subject}`, text }),
+        signal: AbortSignal.timeout(10000),
+      })]);
   }
   let sent = 0;
   for (const [channel, p] of sends) {

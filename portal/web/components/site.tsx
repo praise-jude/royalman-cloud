@@ -75,8 +75,35 @@ export function Footer() {
         <div><h4>Company</h4><Link href="/about">About us</Link><Link href="/projects">Our projects</Link><Link href="/contact">Contact & support</Link><Link href="/kb">Knowledge base</Link><Link href="/migration">Website migration</Link><Link href="/status">Service status</Link></div>
         <div><h4>Legal</h4><Link href="/legal/terms">Terms of service</Link><Link href="/legal/privacy">Privacy policy</Link><Link href="/legal/aup">Acceptable use</Link><Link href="/legal/refunds">Refunds & cancellation</Link><Link href="/contact?topic=abuse">Report abuse</Link></div>
       </div>
+      <NewsletterSignup />
       <div className="wrap muted xs" style={{ marginTop: 24 }}>© {new Date().getFullYear()} {companyLine()}. Prices in Nigerian naira (₦).</div>
     </footer>
+  );
+}
+
+// News and offers for anyone, no account needed. The address only gets news after clicking the link we email it.
+function NewsletterSignup() {
+  const [email, setEmail] = useState("");
+  const [state, setState] = useState<"ready" | "busy" | "done" | "error">("ready");
+  const [msg, setMsg] = useState("");
+  const go = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setState("busy");
+    try { const r = await api<{ message: string }>("POST", "/api/public/newsletter", { email: email.trim(), source: "footer" }); setMsg(r.message); setState("done"); }
+    catch (x: any) { setMsg(x.status === 400 ? "Please enter a valid email address." : x.message); setState("error"); }
+  };
+  return (
+    <div className="wrap" style={{ marginTop: 28 }}>
+      <h4>News & offers</h4>
+      {state === "done" ? <div className="okmsg" role="status">{msg}</div> : (
+        <form onSubmit={go} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", maxWidth: 520 }}>
+          <input className="input" type="email" required placeholder="you@example.com" aria-label="Your email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} style={{ flex: "1 1 220px", minWidth: 0 }} />
+          <button className="btn primary" disabled={state === "busy"}>{state === "busy" ? "…" : "Subscribe"}</button>
+          <span className="muted xs" style={{ flexBasis: "100%" }}>Deals on domains and hosting, new services. No spam — unsubscribe in one click.</span>
+          {state === "error" && <div className="err" role="alert" style={{ flexBasis: "100%" }}>{msg}</div>}
+        </form>
+      )}
+    </div>
   );
 }
 

@@ -314,8 +314,48 @@ export default async function portalRoutes(app, { ctx }) {
     if (!(await limit(req, reply, "unsubscribe", 20))) return;
     const { token } = z.object({ token: z.string().uuid() }).parse(req.body ?? {});
     const { rowCount } = await db.query("UPDATE customers SET email_news = false WHERE unsubscribe_token = $1", [token]);
-    if (!rowCount) return reply.code(404).send({ error: "this unsubscribe link isn't valid" });
-    return { ok: true };
+    if (rowCount) return { ok: true, kind: "customer" };
+    const { rowCount: sub } = await db.query("UPDATE subscribers SET status = 'unsubscribed', unsubscribed_at = COALESCE(unsubscribed_at, now()) WHERE unsubscribe_token = $1", [token]);
+    if (!sub) return reply.code(404).send({ error: "this unsubscribe link isn't valid" });
+    return { ok: true, kind: "subscriber" };
+  });
+
+  // Newsletter sign-up for anyone (009_newsletter.sql). The answer is the same whatever the address's state, so the form
+  // can't be used to find out who is subscribed. Confirmation emails share the small daily email allowance (Resend's
+  // free plan), so they are capped per day and resent at most every 10 minutes per address.
+  const confirmDaily = Number(process.env.NEWSLETTER_CONFIRM_DAILY) || 30;
+  const SIGNED_UP = { ok: true, message: "Check your inbox: click the link in our email to confirm. Nothing is sent until you do." };
+  app.post("/api/public/newsletter", { config: { public: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "newsletter", 5))) return;
+    const b = z.object({ email, source: z.string().max(40).optional() }).parse(req.body ?? {});
+    const { rows: [s] } = await db.query(
+      `INSERT INTO subscribers (email, source, ip) VALUES ($1, $2, $3)
+       ON CONFLICT (email) DO UPDATE SET
+         status = CASE WHEN subscribers.status = 'unsubscribed' THEN 'pending' ELSE subscribers.status END,
+         confirm_token = CASE WHEN subscribers.status = 'unsubscribed' THEN gen_random_uuid() ELSE subscribers.confirm_token END,
+         confirm_sent_at = CASE WHEN subscribers.status = 'unsubscribed' THEN NULL ELSE subscribers.confirm_sent_at END
+       RETURNING *`, [b.email, b.source ?? null, req.ip]);
+    if (s.status !== "pending") return SIGNED_UP;
+    if (s.confirm_sent_at && Date.now() - new Date(s.confirm_sent_at).getTime() < 10 * 60_000) return SIGNED_UP;
+    const { rows: [today] } = await db.query("SELECT count(*)::int AS n FROM notifications WHERE kind = 'newsletter_confirm' AND created_at > now() - interval '1 day'");
+    if (today.n >= confirmDaily) { req.log.warn("newsletter: daily confirmation limit reached"); return SIGNED_UP; }
+    const portal = (cfg.portalUrl || "https://royalmancloud.com").replace(/\/$/, "");
+    const { rows: [n] } = await db.query(
+      "INSERT INTO notifications (subscriber_id, kind, subject, body, channel) VALUES ($1, 'newsletter_confirm', $2, $3, 'email') RETURNING id",
+      [s.id, "Confirm your Royalman Cloud newsletter sign-up",
+        `Someone (hopefully you) asked to get news and offers from Royalman Cloud at this address.\n\nConfirm here: ${portal}/newsletter/confirm?t=${s.confirm_token}\n\nDidn't ask for this? Ignore this email — you won't hear from us again.`]);
+    await db.query("UPDATE subscribers SET confirm_sent_at = now() WHERE id = $1", [s.id]);
+    await ctx.mailer?.deliver(n.id).catch(() => {});
+    return SIGNED_UP;
+  });
+  app.post("/api/public/newsletter/confirm", { config: { public: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "newsletter-confirm", 20))) return;
+    const { token } = z.object({ token: z.string().uuid() }).parse(req.body ?? {});
+    const { rows: [s] } = await db.query(
+      "UPDATE subscribers SET status = 'active', confirmed_at = COALESCE(confirmed_at, now()) WHERE confirm_token = $1 AND status <> 'unsubscribed' RETURNING email",
+      [token]);
+    if (!s) return reply.code(404).send({ error: "this confirmation link isn't valid any more — sign up again at the bottom of any page" });
+    return { ok: true, email: s.email };
   });
 
   // ---------------- orders, invoices, payments ----------------
