@@ -1,7 +1,8 @@
 // Email customers (Admin → Email customers). A broadcast becomes one notification per recipient straight away (so it
 // shows under their bell), and the admin service emails them in small batches, never more than BROADCAST_DAILY_LIMIT a
 // day — Resend's free plan allows about 100 emails a day in total, and receipts and order emails need room too.
-// "news" broadcasts go only to customers who accept news and offers, and carry a one-click unsubscribe link.
+// "news" broadcasts go only to customers who accept news and offers, plus confirmed newsletter subscribers, and carry
+// a one-click unsubscribe link.
 const LAGOS_MS = 3600_000; // Africa/Lagos is UTC+1 all year
 
 export function createBroadcasts(ctx) {
@@ -19,7 +20,11 @@ export function createBroadcasts(ctx) {
       count(*) FILTER (WHERE c.email_news)::int AS news,
       count(*) FILTER (WHERE c.email_verified_at IS NULL)::int AS unverified
       FROM customers c WHERE ${base}`);
-    return a;
+    const { rows: [s] } = await db.query(`SELECT
+      count(*) FILTER (WHERE status = 'active')::int AS subscribers,
+      count(*) FILTER (WHERE status = 'pending')::int AS pending
+      FROM subscribers`);
+    return { ...a, subscribers: s.subscribers, subscribersPending: s.pending };
   }
 
   async function sentToday() {
@@ -40,8 +45,16 @@ export function createBroadcasts(ctx) {
                 $4::uuid, 'bc:' || $4::text || ':' || c.id::text
          FROM customers c WHERE ${base} AND ${WHO[who]}`,
         [subject, body, by, b.id, unsubscribe]);
-      await t.query("UPDATE broadcasts SET recipients = $2 WHERE id = $1", [b.id, rowCount]);
-      return { ...b, recipients: rowCount };
+      // News also reaches confirmed newsletter subscribers (009_newsletter.sql), once per address: someone who is
+      // also a customer getting news already has a copy above.
+      const { rowCount: subs } = who !== "news" ? { rowCount: 0 } : await t.query(
+        `INSERT INTO notifications (subscriber_id, kind, subject, body, sender, channel, broadcast_id, dedupe_key)
+         SELECT s.id, 'broadcast', $1::text, $2::text || $5::text || s.unsubscribe_token::text, $3::text, 'email', $4::uuid, 'bc:' || $4::text || ':s:' || s.id::text
+         FROM subscribers s WHERE s.status = 'active'
+           AND NOT EXISTS (SELECT 1 FROM customers c WHERE lower(c.email) = s.email AND ${base} AND c.email_news AND c.email_verified_at IS NOT NULL)`,
+        [subject, body, by, b.id, unsubscribe]);
+      await t.query("UPDATE broadcasts SET recipients = $2 WHERE id = $1", [b.id, rowCount + subs]);
+      return { ...b, recipients: rowCount + subs };
     });
   }
 

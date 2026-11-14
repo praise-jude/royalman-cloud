@@ -4,9 +4,9 @@ export function createMailer(cfg, db) {
   return {
     configured: !!cfg.mail.resendApiKey,
     async deliver(notificationId) {
-      const { rows: [n] } = await db.query("SELECT n.*, c.email FROM notifications n LEFT JOIN customers c ON c.id = n.customer_id WHERE n.id = $1 AND n.sent_at IS NULL", [notificationId]);
+      const { rows: [n] } = await db.query("SELECT n.*, COALESCE(c.email, s.email) AS email FROM notifications n LEFT JOIN customers c ON c.id = n.customer_id LEFT JOIN subscribers s ON s.id = n.subscriber_id WHERE n.id = $1 AND n.sent_at IS NULL", [notificationId]);
       if (!n) return;
-      const to = n.email || cfg.mail.staffAddress;
+      const to = n.email || (n.subscriber_id ? null : cfg.mail.staffAddress); // a subscriber's mail never falls back to staff
       if (!cfg.mail.resendApiKey || !to) {
         await db.query("UPDATE notifications SET error = $2 WHERE id = $1", [n.id, cfg.mail.resendApiKey ? "no recipient" : "email provider not configured (RESEND_API_KEY)"]);
         return;

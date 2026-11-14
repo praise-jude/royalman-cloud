@@ -8,7 +8,7 @@ import { useCan } from "@/components/shell";
 // under the bell in their account. Emails go out in small batches within the daily allowance of the free email plan.
 type Broadcast = { id: string; subject: string; audience: "everyone" | "news"; created_by: string; recipients: number; status: string; created_at: string; finished_at: string | null;
   emailed: number; waiting: number; failed: number; inbox_only: number; opened: number };
-type Data = { audience: { everyone: number; news: number; unverified: number }; dailyLimit: number; sentToday: number; emailOn: boolean; testAddress: string | null; list: Broadcast[] };
+type Data = { audience: { everyone: number; news: number; unverified: number; subscribers: number; subscribersPending: number }; dailyLimit: number; sentToday: number; emailOn: boolean; testAddress: string | null; list: Broadcast[] };
 
 export default function EmailCustomers() {
   const can = useCan();
@@ -21,7 +21,8 @@ export default function EmailCustomers() {
   const [confirm, setConfirm] = useState(false);
   if (!data) return <Loading error={error} />;
   const mayEdit = can("billing.manage");
-  const count = data.audience[audience];
+  // News also goes to confirmed newsletter subscribers (sign-up form on the website); an address on both lists gets one copy.
+  const count = audience === "news" ? data.audience.news + data.audience.subscribers : data.audience[audience];
   const ready = subject.trim().length >= 3 && body.trim().length >= 10;
   const days = Math.max(1, Math.ceil((count - data.audience.unverified) / data.dailyLimit));
   const field = { height: "auto", padding: "10px 12px", fontFamily: "inherit" } as const;
@@ -42,7 +43,7 @@ export default function EmailCustomers() {
         {mayEdit ? (
           <div style={{ display: "grid", gap: 10, maxWidth: 720 }}>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              {([["news", `Customers who accept news & offers (${data.audience.news})`], ["everyone", `Everyone who signed up (${data.audience.everyone}) — service notices only`]] as const).map(([k, l]) => (
+              {([["news", `News & offers: ${data.audience.news} customers + ${data.audience.subscribers} newsletter subscribers`], ["everyone", `Everyone who signed up (${data.audience.everyone}) — service notices only`]] as const).map(([k, l]) => (
                 <button key={k} className={`btn sm ${audience === k ? "primary" : ""}`} onClick={() => setAudience(k)}>{l}</button>
               ))}
             </div>
@@ -56,7 +57,7 @@ export default function EmailCustomers() {
               {!confirm
                 ? <button className="btn sm primary" disabled={busy || !ready || !count} onClick={() => setConfirm(true)}>Send to {count} customer{count === 1 ? "" : "s"}…</button>
                 : <>
-                    <span className="small" style={{ color: C.warn }}>Send “{subject.trim()}” to {count} customers? {count - data.audience.unverified > data.dailyLimit ? `Emails will take about ${days} days to all go out.` : ""}</span>
+                    <span className="small" style={{ color: C.warn }}>Send “{subject.trim()}” to {count} {audience === "news" ? "people" : "customers"}? {count - data.audience.unverified > data.dailyLimit ? `Emails will take about ${days} days to all go out.` : ""}</span>
                     <button className="btn sm primary" disabled={busy} onClick={send}>Yes, send it</button>
                     <button className="btn sm" disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
                   </>}
@@ -71,7 +72,7 @@ export default function EmailCustomers() {
           <div key={b.id} className="trow" style={{ gridTemplateColumns: "minmax(0,1fr) auto" }}>
             <span style={{ minWidth: 0 }}>
               <b style={{ fontWeight: 600 }}>{b.subject}</b>
-              <span className="note" style={{ display: "block" }}>{b.audience === "news" ? "News & offers" : "Everyone"} · {b.recipients} customers · by {b.created_by} · {ago(b.created_at)}</span>
+              <span className="note" style={{ display: "block" }}>{b.audience === "news" ? "News & offers" : "Everyone"} · {b.recipients} {b.audience === "news" ? "people" : "customers"} · by {b.created_by} · {ago(b.created_at)}</span>
             </span>
             <span className="small" style={{ textAlign: "right" }}>
               <span style={{ color: b.status === "done" ? C.ok : C.gold, fontWeight: 600 }}>{b.status === "done" ? "Finished" : "Sending"}</span>
