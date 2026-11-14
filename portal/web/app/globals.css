@@ -205,3 +205,13 @@ table.t th, table.t td { overflow-wrap: normal; word-break: normal; }
 .linkish:disabled { opacity: .5; cursor: default; }
 @media (max-width: 520px) { .chat { right: 16px; left: 16px; width: auto; } .chat-fab { right: 16px; bottom: 16px; } }
 @media (prefers-reduced-motion: reduce) { .bubble.typing span { animation: none; } }
+
+/* Site Builder editor: form beside a live preview on wide screens; Edit / Preview tabs on phones. */
+.sb-grid{display:grid;gap:18px;grid-template-columns:minmax(0,420px) minmax(0,1fr);align-items:start}
+.sb-preview{position:sticky;top:84px}
+.sb-frame{border:1px solid var(--border);border-radius:14px;overflow:hidden;background:#fff;box-shadow:0 12px 40px rgba(0,0,0,.18)}
+.sb-frame iframe{display:block;width:100%;height:min(78vh,900px);border:0;background:#fff}
+.sb-chrome{display:flex;align-items:center;gap:6px;padding:9px 12px;background:#eceef1;color:#555;font-size:12px}
+.sb-chrome span{width:10px;height:10px;border-radius:50%;background:#c9ccd1}.sb-chrome em{font-style:normal;margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sb-only-narrow{display:none}
+@media (max-width:1180px){.sb-grid{grid-template-columns:minmax(0,1fr)}.sb-preview{position:static}.sb-hide-narrow{display:none}.sb-only-narrow{display:inline-flex}.sb-frame iframe{height:75vh}}

@@ -50,7 +50,7 @@ if (cfg.service === "portal") {
     const { createRouter } = await import("./runtime/router.js");
     const { startAutoDeploy } = await import("./deploy/autodeploy.js");
     await admin.ctx.docker.boot();
-    await createRouter(cfg, { db, runtime: admin.ctx.docker, log: admin.log }).listen();
+    await createRouter(cfg, { db, runtime: admin.ctx.docker, log: admin.log, mailer: () => admin.ctx.mailer }).listen();
     startAutoDeploy({ ...admin.ctx, log: admin.log });
     admin.ctx.jobs?.start(); // scheduled jobs of hosted apps (lib/app-jobs.js)
   }

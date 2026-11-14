@@ -10,6 +10,7 @@ import { MUTATING, errorHandler, logger, routeTableHook } from "../app.js";
 import portalRoutes from "./routes.js";
 import korapayWebhook from "../routes/korapay-webhook.js";
 import chatRoutes from "./chat.js";
+import siteRoutes from "./sites.js";
 
 export async function buildPortalApp(cfg, deps = {}) {
   cfg = { ...cfg, service: "portal" };
@@ -49,6 +50,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   app.get("/api/health", { config: { public: true } }, async () => { await ctx.db.query("SELECT 1"); return { ok: true }; });
   await app.register(portalRoutes, { ctx });
   await app.register(chatRoutes, { ctx });
+  await app.register(siteRoutes, { ctx });
   await app.register(korapayWebhook, { ctx });
   app.addHook("onClose", async () => { if (!deps.ctx) await ctx.close(); });
   return app;

@@ -6,14 +6,16 @@
 import http from "node:http";
 import net from "node:net";
 import { createStatusPage } from "./status-page.js";
+import { createSiteHost } from "./site-host.js";
 
 // Never served by an app, whatever its id: the storefront, the admin dashboard and the deploy status page.
 const RESERVED = new Set(["www", "cloud", "admin", "api", "mail", "status"]);
 
-export function createRouter(cfg, { db, runtime, log }) {
+export function createRouter(cfg, { db, runtime, log, mailer }) {
   let hosts = new Map(); // host → app id
   const statusHost = cfg.appsBaseDomain ? `status.${cfg.appsBaseDomain}` : null;
   const status = createStatusPage(cfg, { db, runtime });
+  const sites = createSiteHost(cfg, { db, mailer, log }); // Site Builder websites for hosts that are not apps
   async function refresh() {
     const { rows } = await db.query("SELECT id, domain FROM apps WHERE status NOT IN ('draft','stopped')");
     const next = new Map();
@@ -35,7 +37,10 @@ export function createRouter(cfg, { db, runtime, log }) {
     const t = target(req);
     if (t.host === statusHost) return status(req, res);
     if (t.admin && !t.port) return page(res, 403, "The admin dashboard is only available on the server PC while admin authenticator codes are off (ADMIN_MFA_REQUIRED=false). Turn them on to use it from anywhere.");
-    if (!t.id && !t.admin) return page(res, 404, `No application is deployed at ${t.host}.`);
+    if (!t.id && !t.admin) {
+      return sites(req, res, t.host).then((done) => { if (!done) page(res, 404, `No application is deployed at ${t.host}.`); })
+        .catch((e) => { log?.warn({ err: e.message }, "site failed"); if (!res.headersSent) page(res, 500, "Something went wrong. Please try again."); });
+    }
     if (!t.port) return page(res, 503, `${t.host} is stopped or starting. Try again in a minute.`);
     const headers = { ...req.headers, "x-forwarded-host": t.host, "x-forwarded-proto": req.headers["x-forwarded-proto"] || "https" };
     // agent: false → a fresh local connection per request, so an app closing an idle keep-alive socket can't cause a 502.

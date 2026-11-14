@@ -35,7 +35,7 @@ export default function Review() {
           <div role="radiogroup" aria-label="Rating" style={{ display: "flex", gap: 4 }}>
             {[1, 2, 3, 4, 5].map((n) => (
               <button type="button" key={n} role="radio" aria-checked={f.rating === n} aria-label={`${n} star${n > 1 ? "s" : ""}`} onClick={() => setF({ ...f, rating: n })}
-                style={{ background: "none", border: 0, cursor: "pointer", fontSize: 30, lineHeight: 1, padding: 2, color: n <= f.rating ? "var(--gold, #E9B949)" : "var(--line, #444)" }}>★</button>
+                style={{ background: "none", border: 0, cursor: "pointer", fontSize: 30, lineHeight: 1, padding: 2, color: n <= f.rating ? "var(--gold, #E9B949)" : "var(--border)" }}>★</button>
             ))}
           </div>
           <label className="field">Your review<textarea className="input" required minLength={20} maxLength={1000} rows={5} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} style={{ height: "auto", padding: "10px 12px", fontFamily: "inherit" }} placeholder="What did we help you with? How was it?" /></label>

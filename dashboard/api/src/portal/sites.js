@@ -1,0 +1,163 @@
+// Site Builder — customer API (lib/sites.js, migration 012_sites.sql). Every query is scoped to req.customer.id.
+import { z } from "zod";
+import { MAX_IMAGES_PER_CUSTOMER, MAX_IMAGE_BYTES, MAX_SITES_PER_CUSTOMER, TEMPLATES, contentSchema, imageType, renderSite, slugProblem, starterContent } from "../lib/sites.js";
+
+export default async function siteRoutes(app, { ctx }) {
+  const { db, cfg, limiter } = ctx;
+  const base = cfg.appsBaseDomain || "royalmancloud.com";
+  const siteUrl = (slug) => `https://${slug}.${base}`;
+  const limit = async (req, reply, key, perMin) => {
+    const r = await limiter.take(`${key}:${req.ip}`, cfg.env === "test" ? perMin * 100 : perMin);
+    if (!r.ok) { reply.code(429).header("retry-after", String(r.retryAfterSec)).send({ error: "too many requests, slow down" }); return false; }
+    return true;
+  };
+  const appIds = async () => (await db.query("SELECT id FROM apps")).rows.map((r) => r.id);
+  const slugCheck = async (slug) => {
+    const p = slugProblem(slug, await appIds());
+    if (p) return p;
+    const { rows } = await db.query("SELECT 1 FROM sites WHERE slug = $1", [slug]);
+    return rows.length ? "this name is taken" : null;
+  };
+  const own = async (req, reply) => {
+    const { rows: [s] } = await db.query("SELECT * FROM sites WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
+    if (!s) reply.code(404).send({ error: "site not found" });
+    return s;
+  };
+  const view = (s, unread = 0) => ({
+    id: s.id, slug: s.slug, url: siteUrl(s.slug), template: s.template, content: s.content, status: s.status, plan: s.plan,
+    suspendedReason: s.status === "suspended" ? s.suspended_reason : null, publishedAt: s.published_at, updatedAt: s.updated_at,
+    unpublishedChanges: s.status === "published" && (JSON.stringify(s.content) !== JSON.stringify(s.published_content) || s.template !== s.published_template),
+    unread,
+  });
+  const parseContent = (raw, reply) => {
+    const r = contentSchema.safeParse(raw);
+    if (!r.success) { reply.code(400).send({ error: r.error.issues.map((i) => `${i.path.join(".") || "content"}: ${i.message}`).join("; ") }); return null; }
+    return r.data;
+  };
+  // Image ids in content must be this customer's own uploads.
+  const ownImages = async (customerId, c) => {
+    const ids = [c.logo, c.hero, ...c.gallery].filter(Boolean);
+    if (!ids.length) return true;
+    const { rows: [n] } = await db.query("SELECT count(DISTINCT id)::int AS n FROM site_images WHERE customer_id = $1 AND id = ANY($2::uuid[])", [customerId, ids]);
+    return n.n === new Set(ids).size;
+  };
+
+  app.get("/api/public/sites/templates", { config: { public: true } }, async () => ({ base, templates: Object.entries(TEMPLATES).map(([id, t]) => ({ id, ...t })) }));
+  app.get("/api/public/sites/check", { config: { public: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "site-check", 60))) return;
+    const slug = String(req.query.slug || "").toLowerCase();
+    const problem = await slugCheck(slug);
+    return { slug, available: !problem, problem, url: problem ? null : siteUrl(slug) };
+  });
+  // A sample of each template, filled in, for the public builder page.
+  app.get("/api/public/sites/sample/:template", { config: { public: true } }, async (req, reply) => {
+    const t = TEMPLATES[req.params.template] ? req.params.template : "pro";
+    const sample = {
+      boutique: { name: "Ada's Fabrics", tagline: "Ankara, lace and aso-oke — tailored for you", about: "Family-run fabric shop in Aba since 2009. We stock the latest Ankara prints, lace and aso-oke, and our tailors can sew your outfit in 5 days.", services: [{ name: "Ankara (6 yards)", price: "₦9,500", description: "Over 200 prints in stock" }, { name: "Swiss lace (5 yards)", price: "₦45,000", description: "Wedding and owambe favourites" }, { name: "Tailoring", price: "from ₦15,000", description: "Ready in 5 days" }], hours: "Mon–Sat: 8am – 7pm\nSunday: closed", address: "12 Market Road, Aba, Abia", whatsapp: "08030000000", phone: "08030000000", instagram: "adasfabrics" },
+      food: { name: "Mama Nkechi's Kitchen", tagline: "Home-style Nigerian food, delivered hot", about: "Jollof, soups and swallow cooked fresh every morning. Eat in, take away, or order for your party.", services: [{ name: "Jollof rice & chicken", price: "₦3,500", description: "Smoky party jollof, fried plantain" }, { name: "Egusi & pounded yam", price: "₦4,000", description: "With assorted meat" }, { name: "Party trays", price: "from ₦45,000", description: "Feeds 20 — order 2 days ahead" }], hours: "Every day: 9am – 9pm", address: "5 Allen Avenue, Ikeja, Lagos", whatsapp: "08030000000", phone: "08030000000" },
+      pro: { name: "Okafor & Co. Accountants", tagline: "Tax, bookkeeping and CAC registration for small businesses", about: "Chartered accountants helping Nigerian SMEs stay compliant and grow. Fixed monthly fees, no surprises.", services: [{ name: "Monthly bookkeeping", price: "₦40,000/mo", description: "Your books done every month, with a simple report" }, { name: "Tax filing (FIRS & state)", price: "from ₦60,000", description: "Annual returns filed on time" }, { name: "CAC business registration", price: "₦35,000", description: "Business name or company" }], hours: "Mon–Fri: 9am – 5pm", address: "Plot 4, Wuse 2, Abuja", phone: "08030000000", email: "hello@example.com" },
+    }[t];
+    reply.header("content-type", "text/html; charset=utf-8").header("cache-control", "public, max-age=600");
+    return renderSite(t, sample, { preview: true, imgBase: "" });
+  });
+
+  app.get("/api/account/sites", { config: { customer: true } }, async (req) => {
+    const { rows } = await db.query(
+      `SELECT s.*, (SELECT count(*)::int FROM site_messages m WHERE m.site_id = s.id AND m.read_at IS NULL) AS unread
+       FROM sites s WHERE s.customer_id = $1 ORDER BY s.created_at`, [req.customer.id]);
+    return { max: MAX_SITES_PER_CUSTOMER, base, sites: rows.map((s) => view(s, s.unread)) };
+  });
+
+  app.post("/api/account/sites", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "site-create", 10))) return;
+    const b = z.object({ slug: z.string().trim().toLowerCase(), template: z.enum(Object.keys(TEMPLATES)), name: z.string().trim().min(2).max(60) }).parse(req.body);
+    const { rows: [n] } = await db.query("SELECT count(*)::int AS n FROM sites WHERE customer_id = $1", [req.customer.id]);
+    if (n.n >= MAX_SITES_PER_CUSTOMER) return reply.code(400).send({ error: `you can have ${MAX_SITES_PER_CUSTOMER} free website for now` });
+    const problem = await slugCheck(b.slug);
+    if (problem) return reply.code(400).send({ error: problem });
+    const { rows: [s] } = await db.query("INSERT INTO sites (customer_id, slug, template, content) VALUES ($1,$2,$3,$4) ON CONFLICT (slug) DO NOTHING RETURNING *",
+      [req.customer.id, b.slug, b.template, JSON.stringify(starterContent(b.name, b.template))]);
+    if (!s) return reply.code(400).send({ error: "this name is taken" });
+    return reply.code(201).send(view(s));
+  });
+
+  app.get("/api/account/sites/:id", { config: { customer: true } }, async (req, reply) => {
+    const s = await own(req, reply);
+    return s && view(s);
+  });
+
+  app.put("/api/account/sites/:id", { config: { customer: true } }, async (req, reply) => {
+    const s = await own(req, reply);
+    if (!s) return;
+    const b = z.object({ template: z.enum(Object.keys(TEMPLATES)), content: z.unknown() }).parse(req.body);
+    const c = parseContent(b.content, reply);
+    if (!c) return;
+    if (!(await ownImages(req.customer.id, c))) return reply.code(400).send({ error: "one of the photos isn't yours — upload it again" });
+    const { rows: [u] } = await db.query("UPDATE sites SET template = $2, content = $3, updated_at = now() WHERE id = $1 RETURNING *", [s.id, b.template, JSON.stringify(c)]);
+    return view(u);
+  });
+
+  app.post("/api/account/sites/:id/preview", { config: { customer: true } }, async (req, reply) => {
+    const b = z.object({ template: z.enum(Object.keys(TEMPLATES)), content: z.unknown() }).parse(req.body);
+    const c = parseContent(b.content, reply);
+    if (!c) return;
+    reply.header("content-type", "text/html; charset=utf-8").header("cache-control", "no-store");
+    return renderSite(b.template, c, { preview: true, imgBase: "" });
+  });
+
+  app.post("/api/account/sites/:id/publish", { config: { customer: true } }, async (req, reply) => {
+    const s = await own(req, reply);
+    if (!s) return;
+    if (s.status === "suspended") return reply.code(403).send({ error: "this website is suspended — contact support" });
+    if (!req.customer.email_verified_at) return reply.code(403).send({ error: "please confirm your email address first (check your inbox), then publish" });
+    const { rows: [u] } = await db.query(
+      "UPDATE sites SET status = 'published', published_content = content, published_template = template, published_at = now(), updated_at = now() WHERE id = $1 RETURNING *", [s.id]);
+    return view(u);
+  });
+
+  app.post("/api/account/sites/:id/unpublish", { config: { customer: true } }, async (req, reply) => {
+    const s = await own(req, reply);
+    if (!s) return;
+    if (s.status === "suspended") return reply.code(403).send({ error: "this website is suspended — contact support" });
+    const { rows: [u] } = await db.query("UPDATE sites SET status = 'draft', updated_at = now() WHERE id = $1 RETURNING *", [s.id]);
+    return view(u);
+  });
+
+  app.delete("/api/account/sites/:id", { config: { customer: true } }, async (req, reply) => {
+    const s = await own(req, reply);
+    if (!s) return;
+    if (s.status === "suspended") return reply.code(403).send({ error: "this website is suspended — contact support" });
+    await db.query("DELETE FROM sites WHERE id = $1", [s.id]);
+    return { ok: true };
+  });
+
+  app.get("/api/account/sites/:id/messages", { config: { customer: true } }, async (req, reply) => {
+    const s = await own(req, reply);
+    if (!s) return;
+    const { rows } = await db.query("SELECT id, name, reply, message, created_at, read_at FROM site_messages WHERE site_id = $1 ORDER BY created_at DESC LIMIT 200", [s.id]);
+    await db.query("UPDATE site_messages SET read_at = now() WHERE site_id = $1 AND read_at IS NULL", [s.id]);
+    return rows;
+  });
+
+  // Photos: resized in the browser, sent as base64. Only real JPEG/PNG/WebP files (checked by their first bytes).
+  app.post("/api/account/site-images", { config: { customer: true }, bodyLimit: Math.ceil(MAX_IMAGE_BYTES * 1.4) + 1024 }, async (req, reply) => {
+    if (!(await limit(req, reply, "site-image", 30))) return;
+    const { data } = z.object({ data: z.string().max(Math.ceil(MAX_IMAGE_BYTES * 1.37)) }).parse(req.body);
+    const buf = Buffer.from(data.replace(/^data:[^,]*,/, ""), "base64");
+    const mime = imageType(buf);
+    if (!mime) return reply.code(400).send({ error: "please upload a JPG, PNG or WebP photo" });
+    if (buf.length > MAX_IMAGE_BYTES) return reply.code(400).send({ error: "this photo is too large" });
+    const { rows: [n] } = await db.query("SELECT count(*)::int AS n FROM site_images WHERE customer_id = $1", [req.customer.id]);
+    if (n.n >= MAX_IMAGES_PER_CUSTOMER) return reply.code(400).send({ error: `photo limit reached (${MAX_IMAGES_PER_CUSTOMER})` });
+    const { rows: [img] } = await db.query("INSERT INTO site_images (customer_id, mime, bytes, size) VALUES ($1,$2,$3,$4) RETURNING id", [req.customer.id, mime, buf, buf.length]);
+    return reply.code(201).send({ id: img.id });
+  });
+
+  app.get("/api/public/site-images/:id", { config: { public: true } }, async (req, reply) => {
+    const { rows: [img] } = await db.query("SELECT mime, bytes FROM site_images WHERE id = $1", [req.params.id]).catch(() => ({ rows: [] }));
+    if (!img) return reply.code(404).send({ error: "not found" });
+    reply.header("content-type", img.mime).header("cache-control", "public, max-age=31536000, immutable").header("x-content-type-options", "nosniff")
+      .header("content-security-policy", "default-src 'none'; sandbox");
+    return Buffer.from(img.bytes);
+  });
+}
