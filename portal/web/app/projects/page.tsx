@@ -51,10 +51,10 @@ const PROJECTS: Project[] = [
     tech: ["React Native", "Expo"],
   },
   {
-    name: "Royal-VPN", initials: "RV", colors: ["var(--c5)", "var(--c3)"], status: "Live", started: "Aug 2026", link: ["https://web-vpn-beryl.vercel.app", "web-vpn-beryl.vercel.app"],
+    name: "Royal-VPN", initials: "RV", colors: ["var(--c5)", "var(--c3)"], status: "Live", started: "Aug 2026", link: ["https://vpn.royalmancloud.com", "vpn.royalmancloud.com"],
     what: "A fast, private VPN: an Android app with its own native VPN service, and a website.",
-    points: ["Android app with a native VPN service (Kotlin)", "Website at the link below"],
-    tech: ["React Native", "Expo", "Kotlin", "Next.js"],
+    points: ["Android app with a native WireGuard VPN service (Kotlin)", "Kill Switch, split tunnelling and ad blocking", "Hosted on Royalman Cloud"],
+    tech: ["React Native", "Expo", "Kotlin", "WireGuard"],
   },
   {
     name: "FraudShield AI", initials: "FS", colors: ["var(--c4)", "var(--c2)"], status: "Live", started: "Jul 2026", link: ["https://www.fraudshield.com.ng", "fraudshield.com.ng"],
