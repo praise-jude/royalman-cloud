@@ -5,7 +5,7 @@ export type Page = { title: string; body: string; image: string | null };
 export type Content = {
   name: string; tagline: string; about: string; color?: string; logo: string | null; hero: string | null; gallery: string[];
   services: Service[]; hours: string; address: string; phone: string; whatsapp: string; email: string;
-  instagram: string; facebook: string; tiktok: string; contactForm: boolean; pages: Page[];
+  instagram: string; facebook: string; tiktok: string; contactForm: boolean; pages: Page[]; googleVerification?: string;
 };
 export type Site = { id: string; slug: string; url: string; template: string; content: Content; status: "draft" | "published" | "suspended"; plan: "free" | "pro"; proUntil: string | null; pageSlugs: string[];
   domain: { host: string; status: "pending" | "active" | "failed"; error: string | null; checkedAt: string | null; target: string } | null; domainsAvailable: boolean; suspendedReason: string | null; publishedAt: string | null; updatedAt: string; unpublishedChanges: boolean; unread: number };

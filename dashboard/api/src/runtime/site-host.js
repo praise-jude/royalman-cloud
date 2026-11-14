@@ -1,6 +1,6 @@
 // Serves Site Builder websites (lib/sites.js) at <slug>.<APPS_BASE_DOMAIN> for the app router, plus their contact form
 // (POST /_contact → site_messages + an email to the owner). Rendered pages are kept for 10 seconds.
-import { isPro, renderSite, siteCsp } from "../lib/sites.js";
+import { isPro, pageSlugs, renderSite, siteCsp } from "../lib/sites.js";
 
 const CACHE_MS = 10_000;
 
@@ -9,6 +9,23 @@ export function createSiteHost(cfg, { db, mailer, log }) {
   const imgBase = cfg.portalUrl ? new URL(cfg.portalUrl).origin : "";
   const cache = new Map(); // slug → { at, site }
   const hits = new Map();  // ip → [timestamps] for the contact form
+  // Visitor counts: added up in memory and written once a minute (one row per site per day).
+  const views = new Map(); // "siteId|YYYY-MM-DD" → count
+  const BOT = /bot|crawl|spider|slurp|preview|monitor|uptime|curl|wget|python|httpclient|headless|facebookexternalhit|whatsapp/i;
+  const countView = (req, site) => {
+    if (BOT.test(String(req.headers["user-agent"] || "")) || !req.headers["user-agent"]) return;
+    const k = `${site.id}|${new Date().toISOString().slice(0, 10)}`;
+    views.set(k, (views.get(k) ?? 0) + 1);
+  };
+  async function flush() {
+    const batch = [...views]; views.clear();
+    for (const [k, n] of batch) {
+      const [id, day] = k.split("|");
+      await db.query("INSERT INTO site_visits (site_id, day, views) VALUES ($1, $2, $3) ON CONFLICT (site_id, day) DO UPDATE SET views = site_visits.views + EXCLUDED.views", [id, day, n])
+        .catch((e) => log?.warn({ err: e.message }, "visit count failed"));
+    }
+  }
+  const flusher = setInterval(() => flush().catch(() => {}), 60_000); flusher.unref?.();
 
   // key: a slug (<slug>.<base>) or "@" + a customer's own domain.
   async function find(key) {
@@ -66,7 +83,7 @@ export function createSiteHost(cfg, { db, mailer, log }) {
   }
 
   // Returns true when it handled the request (<slug>.<base>, or a customer's own domain), false otherwise.
-  return async function handle(req, res, host) {
+  async function handle(req, res, host) {
     if (!base) return false;
     const own = !host.endsWith(`.${base}`);
     const slug = own ? null : host.slice(0, -(base.length + 1));
@@ -82,14 +99,25 @@ export function createSiteHost(cfg, { db, mailer, log }) {
     const url = new URL(req.url, `https://${host}`);
     if (req.method === "POST" && url.pathname === "/_contact") { await contact(req, res, site); return true; }
     if (req.method !== "GET" && req.method !== "HEAD") { send(res, 405, "Method not allowed", { allow: "GET, HEAD" }); return true; }
-    if (url.pathname === "/robots.txt") { res.writeHead(200, { "content-type": "text/plain" }); res.end(`User-agent: *\nAllow: /\n`); return true; }
+    if (url.pathname === "/robots.txt") { res.writeHead(200, { "content-type": "text/plain" }); res.end(`User-agent: *\nAllow: /\nSitemap: https://${host}/sitemap.xml\n`); return true; }
+    if (url.pathname === "/sitemap.xml") {
+      const pages = pro ? pageSlugs(site.published_content.pages ?? []) : [];
+      const urls = ["/", ...pages.map((p) => `/p/${p}`)].map((p) => `<url><loc>https://${host}${p}</loc></url>`).join("");
+      res.writeHead(200, { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" });
+      res.end(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`);
+      return true;
+    }
     // Home page at /, Website Pro extra pages at /p/<slug>; anything else goes home.
     const page = /^\/p\/([a-z0-9-]{1,50})\/?$/.exec(url.pathname)?.[1];
     if (url.pathname !== "/" && !page) { res.writeHead(302, { location: "/" }); res.end(); return true; }
     const sent = url.searchParams.get("sent") === "1";
     const html = renderSite(site.published_template, site.published_content, { imgBase, sent, url: `https://${host}${url.pathname}`, pro, page });
     if (!html) { res.writeHead(302, { location: "/" }); res.end(); return true; }
+    if (req.method === "GET" && !sent) countView(req, site);
     send(res, 200, req.method === "HEAD" ? "" : html, { "content-security-policy": siteCsp(imgBase), "cache-control": sent ? "no-store" : "public, max-age=60", "x-frame-options": "DENY" });
     return true;
-  };
+  }
+  handle.flush = flush;
+  handle.close = () => clearInterval(flusher);
+  return handle;
 }

@@ -154,7 +154,7 @@ function Editor() {
               <SiteDomain site={site} onChange={setData} />
             </Section>
             <Section title="Design" open>
-              <div className="grid" style={{ gap: 8, gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+              <div className="grid" style={{ gap: 8, gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))" }}>
                 {tpl?.templates.map((t) => <button type="button" key={t.id} className={`btn sm ${template === t.id ? "primary" : ""}`} onClick={() => { setTemplate(t.id); setSave("dirty"); }}>{t.name}</button>)}
               </div>
               <label className="field">Main colour
@@ -234,6 +234,15 @@ function Editor() {
               <label className="field">Address (shows a map)<input className="input" maxLength={200} value={c.address} onChange={(e) => set({ address: e.target.value })} placeholder="12 Market Road, Aba, Abia" /></label>
               <label className="field">Opening hours<textarea className="input" rows={3} maxLength={400} value={c.hours} onChange={(e) => set({ hours: e.target.value })} style={area} placeholder={"Mon–Sat: 8am – 7pm\nSunday: closed"} /></label>
               <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={c.contactForm} onChange={(e) => set({ contactForm: e.target.checked })} /> Show a contact form (messages come to your email)</label>
+            </Section>
+            <Section title="Google">
+              <p className="small soft" style={{ margin: 0 }}>Your website already tells Google about itself (a sitemap at <b>{(site.domain?.status === "active" ? `https://${site.domain.host}` : site.url).replace("https://", "")}/sitemap.xml</b>). To appear faster and see your searches, add it to Google Search Console:</p>
+              <ol className="small soft" style={{ margin: 0, paddingLeft: 18 }}>
+                <li>Open <a href="https://search.google.com/search-console" target="_blank" rel="noopener noreferrer">Google Search Console</a> → Add property → <b>URL prefix</b> → type your website address.</li>
+                <li>Choose <b>HTML tag</b>. Copy only the code inside <code>content="…"</code> and paste it below. Publish, then press Verify at Google.</li>
+                <li>In Search Console → Sitemaps, submit <b>sitemap.xml</b>.</li>
+              </ol>
+              <label className="field">Google verification code<input className="input" maxLength={100} value={c.googleVerification ?? ""} onChange={(e) => set({ googleVerification: e.target.value.replace(/^.*content="?/, "").replace(/".*$/, "").trim() })} placeholder="e.g. DhyDfESEI5l8_V5yNeXk096x…" /></label>
             </Section>
             <Section title="Social media">
               {(["instagram", "facebook", "tiktok"] as const).map((k) => (

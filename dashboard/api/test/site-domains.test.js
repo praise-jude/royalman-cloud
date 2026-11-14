@@ -98,3 +98,43 @@ test("own domain: Pro only; pending until the DNS record is in; then live, old a
   assert.ok(cf.removed.includes("cf-www.adasfabrics.com.ng"));
   assert.equal((await visit("www.adasfabrics.com.ng")).handled, false);
 });
+
+test("stage 4: 6 designs; visitor counts (bots left out); sitemap, robots and the Google code", async () => {
+  const { renderSite, TEMPLATES } = await import("../src/lib/sites.js");
+  assert.deepEqual(Object.keys(TEMPLATES).sort(), ["beauty", "boutique", "community", "food", "personal", "pro"]);
+  for (const t of Object.keys(TEMPLATES)) {
+    const sample = await portal.inject({ method: "GET", url: `/api/public/sites/sample/${t}` });
+    assert.equal(sample.statusCode, 200);
+    assert.ok(sample.body.includes(TEMPLATES[t].listTitle), `${t} sample shows its list`);
+  }
+  assert.throws(() => renderSite("pro", { name: "Shop", googleVerification: '"><script>' }));
+  assert.match(renderSite("pro", { name: "Shop", googleVerification: "abc_DEF-123" }), /<meta name="google-site-verification" content="abc_DEF-123">/);
+
+  const eve = await customer("eve-stats@example.com");
+  const site = (await eve("POST", "/api/account/sites", { slug: "eves-stats", template: "beauty", name: "Eve Glow" })).json();
+  await eve("PUT", `/api/account/sites/${site.id}`, { template: "beauty", content: { name: "Eve Glow", googleVerification: "eveCode123" } });
+  await eve("POST", `/api/account/sites/${site.id}/publish`);
+  const host = createSiteHost({ appsBaseDomain: "example.com", portalUrl: "http://portal.test" }, { db });
+  const hit = async (path, ua) => {
+    const out = { status: 0, body: "", headers: {} };
+    await host({ method: "GET", url: path, headers: ua ? { "user-agent": ua } : {}, socket: {} }, { writeHead(c, h = {}) { out.status = c; out.headers = h; }, end(b = "") { out.body = String(b); } }, "eves-stats.example.com");
+    return out;
+  };
+  const chrome = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36";
+  assert.match((await hit("/", chrome)).body, /google-site-verification" content="eveCode123"/);
+  await hit("/", chrome); await hit("/", chrome);
+  await hit("/", "Googlebot/2.1 (+http://www.google.com/bot.html)"); await hit("/", "WhatsApp/2.23"); await hit("/"); // not people
+  await hit("/?sent=1", chrome); // the thank-you page after a message isn't a new visit
+  await host.flush(); host.close();
+  const stats = (await eve("GET", `/api/account/sites/${site.id}/stats`)).json();
+  assert.equal(stats.today, 3);
+  assert.equal(stats.month, 3);
+  assert.equal(stats.days.length, 30);
+
+  const robots = await hit("/robots.txt");
+  assert.match(robots.body, /Sitemap: https:\/\/eves-stats\.example\.com\/sitemap\.xml/);
+  const map = await hit("/sitemap.xml");
+  assert.equal(map.headers["content-type"], "application/xml; charset=utf-8");
+  assert.match(map.body, /<loc>https:\/\/eves-stats\.example\.com\/<\/loc>/);
+  assert.ok(!map.body.includes("/p/"), "free sites list only the home page");
+});

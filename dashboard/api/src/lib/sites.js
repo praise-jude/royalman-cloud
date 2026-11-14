@@ -38,6 +38,9 @@ export const TEMPLATES = {
   boutique: { name: "Boutique", for: "Shops, fashion, beauty, gifts", color: "#B0306A", listTitle: "Our products" },
   food: { name: "Kitchen", for: "Restaurants, food, catering, bakeries", color: "#D9480F", listTitle: "Our menu" },
   pro: { name: "Professional", for: "Services, consultants, clinics, agencies", color: "#1F5FBF", listTitle: "Our services" },
+  beauty: { name: "Glow", for: "Salons, spas, barbers, makeup artists", color: "#9B4F96", listTitle: "Our treatments" },
+  community: { name: "Gather", for: "Churches, mosques, schools, clubs, events", color: "#0F766E", listTitle: "What we do" },
+  personal: { name: "Profile", for: "Freelancers, artists, coaches, CVs", color: "#1E293B", listTitle: "What I offer" },
 };
 
 const id = z.string().uuid();
@@ -60,9 +63,13 @@ export const contentSchema = z.object({
   email: z.union([z.literal(""), z.string().trim().email().max(100)]).default(""),
   instagram: handle, facebook: handle, tiktok: handle,
   contactForm: z.boolean().default(true),
+  // Google Search Console "HTML tag" check: only the code inside content="…".
+  googleVerification: z.string().trim().max(100).regex(/^[A-Za-z0-9_-]*$/, "paste only the code from Google's tag").default(""),
 });
+const STARTER_TAGLINES = { boutique: "Quality you can feel", food: "Fresh food, made with love", pro: "Reliable service you can count on",
+  beauty: "Look good, feel amazing", community: "Everyone is welcome", personal: "Let's work together" };
 export const starterContent = (name, template) => contentSchema.parse({
-  name, tagline: template === "food" ? "Fresh food, made with love" : template === "pro" ? "Reliable service you can count on" : "Quality you can feel",
+  name, tagline: STARTER_TAGLINES[template] ?? STARTER_TAGLINES.pro,
   about: "", services: [], contactForm: true,
 });
 
@@ -79,6 +86,9 @@ const nl2br = (s) => esc(s).replace(/\n/g, "<br>");
 const THEMES = {
   boutique: { font: `Georgia, "Times New Roman", serif`, body: `-apple-system, "Segoe UI", Roboto, sans-serif`, bg: "#FFF9F7", ink: "#2B1D22", soft: "#7A6168", card: "#fff", line: "#F0E1E4", radius: "18px", heroAlign: "center" },
   food: { font: `"Trebuchet MS", "Segoe UI", sans-serif`, body: `-apple-system, "Segoe UI", Roboto, sans-serif`, bg: "#FFFBF5", ink: "#2A1A0E", soft: "#7B6450", card: "#fff", line: "#F2E4D3", radius: "14px", heroAlign: "left" },
+  beauty: { font: `Georgia, "Times New Roman", serif`, body: `-apple-system, "Segoe UI", Roboto, sans-serif`, bg: "#FCF8FB", ink: "#2C1A2B", soft: "#7A6378", card: "#fff", line: "#F0E3EE", radius: "26px", heroAlign: "center" },
+  community: { font: `"Trebuchet MS", "Segoe UI", sans-serif`, body: `-apple-system, "Segoe UI", Roboto, sans-serif`, bg: "#F4FAF9", ink: "#0F2A27", soft: "#56716D", card: "#fff", line: "#DAEAE7", radius: "12px", heroAlign: "center" },
+  personal: { font: `-apple-system, "Segoe UI", Roboto, sans-serif`, body: `-apple-system, "Segoe UI", Roboto, sans-serif`, bg: "#FFFFFF", ink: "#0F172A", soft: "#64748B", card: "#F8FAFC", line: "#E2E8F0", radius: "6px", heroAlign: "left" },
   pro: { font: `-apple-system, "Segoe UI", Roboto, sans-serif`, body: `-apple-system, "Segoe UI", Roboto, sans-serif`, bg: "#F6F8FB", ink: "#0F1B2D", soft: "#5A6B80", card: "#fff", line: "#E2E8F0", radius: "10px", heroAlign: "left" },
 };
 
@@ -117,7 +127,7 @@ export function renderSite(template, raw, opts = {}) {
   const nav = [["about", c.about], ["list", c.services.length], ["gallery", c.gallery.length], ["visit", c.address || c.hours], ["contact", true]]
     .filter(([, v]) => v).map(([k]) => `<a href="${home}#${k}">${{ about: "About", list: (([w]) => w[0].toUpperCase() + w.slice(1))([TEMPLATES[t].listTitle.replace(/^Our /, "")]), gallery: "Photos", visit: "Visit", contact: "Contact" }[k]}</a>`).join("") + c.pages.map((p, i) => `<a href="/p/${slugs[i]}"${i === pageIdx ? ' aria-current="page"' : ""}>${esc(p.title)}</a>`).join("");
 
-  if (c.about) sections.push(`<section id="about" class="wrap about"><h2>About us</h2><p>${nl2br(c.about)}</p></section>`);
+  if (c.about) sections.push(`<section id="about" class="wrap about"><h2>${t === "personal" ? "About me" : "About us"}</h2><p>${nl2br(c.about)}</p></section>`);
   if (c.services.length) {
     sections.push(`<section id="list" class="wrap"><h2>${TEMPLATES[t].listTitle}</h2><div class="items">${c.services.map((s) => `
       <div class="item">${s.image ? `<img class="pic" src="${img(s.image)}" alt="" loading="lazy">` : ""}<div class="row"><h3>${esc(s.name)}</h3>${s.price ? `<span class="price">${esc(s.price)}</span>` : ""}</div>${s.description ? `<p>${esc(s.description)}</p>` : ""}</div>`).join("")}</div>
@@ -187,7 +197,7 @@ nav a[aria-current]{color:${color};font-weight:700}
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${pageIdx >= 0 ? `${esc(c.pages[pageIdx].title)} — ` : ""}${esc(c.name)}${pageIdx < 0 && c.tagline ? ` — ${esc(c.tagline)}` : ""}</title><meta name="description" content="${esc(desc)}"><meta name="theme-color" content="${color}">
 <meta property="og:title" content="${esc(c.name)}"><meta property="og:description" content="${esc(desc)}">${c.hero ? `<meta property="og:image" content="${img(c.hero)}">` : ""}${opts.url ? `<link rel="canonical" href="${esc(opts.url)}">` : ""}
-${c.logo ? `<link rel="icon" href="${img(c.logo)}">` : ""}<style>${css}</style></head><body>
+${c.logo ? `<link rel="icon" href="${img(c.logo)}">` : ""}${c.googleVerification ? `<meta name="google-site-verification" content="${esc(c.googleVerification)}">` : ""}<style>${css}</style></head><body>
 <header><div class="bar"><a class="brand" href="${home || "#top"}">${c.logo ? `<img src="${img(c.logo)}" alt="">` : ""}<span>${esc(c.name)}</span></a><nav>${nav}</nav></div></header>
 <main id="top">${pageIdx >= 0 ? pageMain(c.pages[pageIdx]) : `<section class="hero"><div class="wrap"><h1>${esc(c.name)}</h1>${c.tagline ? `<p>${esc(c.tagline)}</p>` : ""}
 ${waLink ? `<a class="btn" href="${waLink}" target="_blank" rel="noopener">Chat on WhatsApp</a>` : ""}${tel ? `<a class="btn ghost" href="tel:+${tel}">Call us</a>` : ""}${!waLink && !tel ? `<a class="btn" href="#contact">Contact us</a>` : ""}</div></section>

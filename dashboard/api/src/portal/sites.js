@@ -60,6 +60,9 @@ export default async function siteRoutes(app, { ctx }) {
     const sample = {
       boutique: { name: "Ada's Fabrics", tagline: "Ankara, lace and aso-oke — tailored for you", about: "Family-run fabric shop in Aba since 2009. We stock the latest Ankara prints, lace and aso-oke, and our tailors can sew your outfit in 5 days.", services: [{ name: "Ankara (6 yards)", price: "₦9,500", description: "Over 200 prints in stock" }, { name: "Swiss lace (5 yards)", price: "₦45,000", description: "Wedding and owambe favourites" }, { name: "Tailoring", price: "from ₦15,000", description: "Ready in 5 days" }], hours: "Mon–Sat: 8am – 7pm\nSunday: closed", address: "12 Market Road, Aba, Abia", whatsapp: "08030000000", phone: "08030000000", instagram: "adasfabrics" },
       food: { name: "Mama Nkechi's Kitchen", tagline: "Home-style Nigerian food, delivered hot", about: "Jollof, soups and swallow cooked fresh every morning. Eat in, take away, or order for your party.", services: [{ name: "Jollof rice & chicken", price: "₦3,500", description: "Smoky party jollof, fried plantain" }, { name: "Egusi & pounded yam", price: "₦4,000", description: "With assorted meat" }, { name: "Party trays", price: "from ₦45,000", description: "Feeds 20 — order 2 days ahead" }], hours: "Every day: 9am – 9pm", address: "5 Allen Avenue, Ikeja, Lagos", whatsapp: "08030000000", phone: "08030000000" },
+      beauty: { name: "Glow by Funke", tagline: "Hair, nails and makeup in Lekki", about: "A calm, clean studio where you leave looking your best. Walk-ins welcome; book ahead on Saturdays.", services: [{ name: "Knotless braids", price: "₦25,000", description: "Medium length, hair included" }, { name: "Gel manicure", price: "₦8,000", description: "Lasts up to 3 weeks" }, { name: "Bridal makeup", price: "from ₦60,000", description: "Trial session included" }], hours: "Tue–Sat: 9am – 7pm\nSunday: 1pm – 6pm", address: "Admiralty Way, Lekki Phase 1, Lagos", whatsapp: "08030000000", instagram: "glowbyfunke" },
+      community: { name: "Grace Assembly Enugu", tagline: "A family of faith in the heart of Enugu", about: "Join us every Sunday for worship, the word and fellowship. Children's church runs during the main service.", services: [{ name: "Sunday worship", price: "8am & 10:30am", description: "Main auditorium" }, { name: "Midweek Bible study", price: "Wed 6pm", description: "In person and on WhatsApp" }, { name: "Youth fellowship", price: "Sat 4pm", description: "Ages 13–25" }], hours: "Office: Mon–Fri 9am – 4pm", address: "Ogui Road, Enugu", phone: "08030000000", whatsapp: "08030000000" },
+      personal: { name: "Tolu Adeyemi", tagline: "Brand designer and illustrator, Ibadan", about: "I help small businesses look as good as they are: logos, flyers, packaging and social media designs. 8 years, 200+ happy clients.", services: [{ name: "Logo design", price: "from ₦50,000", description: "3 ideas, unlimited changes" }, { name: "Social media pack", price: "₦30,000", description: "10 branded post templates" }, { name: "Flyer design", price: "₦10,000", description: "Ready in 48 hours" }], email: "hello@example.com", whatsapp: "08030000000", instagram: "tolu.designs" },
       pro: { name: "Okafor & Co. Accountants", tagline: "Tax, bookkeeping and CAC registration for small businesses", about: "Chartered accountants helping Nigerian SMEs stay compliant and grow. Fixed monthly fees, no surprises.", services: [{ name: "Monthly bookkeeping", price: "₦40,000/mo", description: "Your books done every month, with a simple report" }, { name: "Tax filing (FIRS & state)", price: "from ₦60,000", description: "Annual returns filed on time" }, { name: "CAC business registration", price: "₦35,000", description: "Business name or company" }], hours: "Mon–Fri: 9am – 5pm", address: "Plot 4, Wuse 2, Abuja", phone: "08030000000", email: "hello@example.com" },
     }[t];
     reply.header("content-type", "text/html; charset=utf-8").header("cache-control", "public, max-age=600");
@@ -180,6 +183,17 @@ export default async function siteRoutes(app, { ctx }) {
     if (s.domain_cf_id && domains.configured) await domains.remove(s.domain_cf_id);
     const { rows: [u] } = await db.query("UPDATE sites SET custom_domain = NULL, domain_cf_id = NULL, domain_status = NULL, domain_error = NULL, updated_at = now() WHERE id = $1 RETURNING *", [s.id]);
     return view(u);
+  });
+
+  // Visitor counts (runtime/site-host.js counts real page views, not bots): today, 7 and 30 days, and each of the last 30 days.
+  app.get("/api/account/sites/:id/stats", { config: { customer: true } }, async (req, reply) => {
+    const s = await own(req, reply);
+    if (!s) return;
+    const { rows } = await db.query("SELECT to_char(day, 'YYYY-MM-DD') AS day, views FROM site_visits WHERE site_id = $1 AND day > current_date - 30 ORDER BY day", [s.id]);
+    const by = new Map(rows.map((r) => [r.day, Number(r.views)]));
+    const days = Array.from({ length: 30 }, (_, i) => { const d = new Date(Date.now() - (29 - i) * 86400000).toISOString().slice(0, 10); return { day: d, views: by.get(d) ?? 0 }; });
+    const sum = (n) => days.slice(-n).reduce((a, d) => a + d.views, 0);
+    return { today: sum(1), week: sum(7), month: sum(30), days };
   });
 
   app.get("/api/account/sites/:id/messages", { config: { customer: true } }, async (req, reply) => {

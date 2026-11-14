@@ -66,6 +66,21 @@ function NewSite({ base }: { base: string }) {
   );
 }
 
+type Stats = { today: number; week: number; month: number; days: { day: string; views: number }[] };
+function Visitors({ id }: { id: string }) {
+  const { data } = useApi<Stats>(`/api/account/sites/${id}/stats`, 60000);
+  if (!data) return null;
+  const max = Math.max(1, ...data.days.map((d) => d.views));
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div className="row small" style={{ gap: 16, flexWrap: "wrap" }}><span>👁 Visitors today: <b>{data.today}</b></span><span>Last 7 days: <b>{data.week}</b></span><span>Last 30 days: <b>{data.month}</b></span></div>
+      <div aria-hidden="true" style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 36 }}>
+        {data.days.map((d) => <span key={d.day} title={`${d.day}: ${d.views}`} style={{ flex: 1, minWidth: 2, height: `${Math.max(4, (d.views / max) * 100)}%`, background: d.views ? "var(--gold)" : "var(--border)", borderRadius: 2 }} />)}
+      </div>
+    </div>
+  );
+}
+
 function Sites() {
   const { data, error, reload } = useApi<List>("/api/account/sites");
   const toast = useToast();
@@ -90,6 +105,7 @@ function Sites() {
           <div className="small soft">{s.plan === "pro" ? `⭐ Website Pro until ${proDate(s.proUntil)}` : "Free plan"}</div>
           {s.status === "draft" && <div className="banner">Your website isn't public yet. When you're happy with it, press <b>Publish now</b> and it goes live at {s.url.replace("https://", "")}.</div>}
           {s.status === "suspended" && <div className="banner warn">This website was suspended{s.suspendedReason ? `: ${s.suspendedReason}` : ""}. Contact support.</div>}
+          {s.status === "published" && <Visitors id={s.id} />}
           {s.unpublishedChanges && <div className="small soft">You have changes that aren't live yet. Open the editor and press Publish.</div>}
           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
             {s.status === "draft" && <button className="btn primary sm" onClick={() => publish(s)}>Publish now</button>}
