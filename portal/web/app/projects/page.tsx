@@ -57,7 +57,7 @@ const PROJECTS: Project[] = [
     tech: ["React Native", "Expo", "Kotlin", "Next.js"],
   },
   {
-    name: "FraudShield AI", initials: "FS", colors: ["var(--c4)", "var(--c2)"], status: "Prototype", started: "Jul 2026",
+    name: "FraudShield AI", initials: "FS", colors: ["var(--c4)", "var(--c2)"], status: "Live", started: "Jul 2026", link: ["https://www.fraudshield.com.ng", "fraudshield.com.ng"],
     what: "Real-time fraud monitoring for payment transactions, on the web and on mobile.",
     points: ["Live transaction feed and case management", "Rules engine and reports", "Audit log and organisation sign-in"],
     tech: ["Next.js", "TypeScript", "Supabase", "Expo"],
