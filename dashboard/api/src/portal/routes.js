@@ -354,7 +354,7 @@ export default async function portalRoutes(app, { ctx }) {
     const n = (k) => (Number(k) / 100).toLocaleString("en-NG", { minimumFractionDigits: 2 });
     const pdf = invoicePdf({
       number: inv.number, issued: new Date(inv.created_at).toDateString(), due: inv.due_at ? new Date(inv.due_at).toDateString() : "-", status: inv.status,
-      seller: { line1: "Royalman Digital Concepts", line2: "Nigeria", email: cfg.mail.staffAddress || "billing@royalmancloud.com" },
+      seller: { line1: "Royalman Digital Concepts", line2: "Nigeria", email: cfg.mail.contactAddress || "info@royalmancloud.com" },
       buyer: { name: req.customer.name, email: req.customer.email, company: req.customer.company },
       lines: items.map((i) => ({ description: i.description, amount: n(i.amount) })), subtotal: n(Number(inv.amount_kobo) - Number(inv.tax_kobo)), tax: n(inv.tax_kobo), total: `NGN ${n(inv.amount_kobo)}`,
       reference: inv.reference, footer: inv.status === "paid" ? `Paid ${new Date(inv.paid_at).toDateString()} via Korapay.` : "Pay online from your Royalman Cloud account.",

@@ -13,7 +13,8 @@ export function createMailer(cfg, db) {
       }
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST", headers: { authorization: `Bearer ${cfg.mail.resendApiKey}`, "content-type": "application/json" },
-        body: JSON.stringify({ from: cfg.mail.from, to, subject: n.subject, text: `${n.body}\n\n— Royalman Cloud\n${cfg.portalUrl || ""}` }),
+        // Replies from customers go to the public contact inbox, not the sending address.
+        body: JSON.stringify({ from: cfg.mail.from, to, ...(cfg.mail.contactAddress ? { reply_to: cfg.mail.contactAddress } : {}), subject: n.subject, text: `${n.body}\n\n— Royalman Cloud\n${cfg.portalUrl || ""}` }),
         signal: AbortSignal.timeout(10000),
       }).catch((e) => ({ ok: false, statusText: e.message }));
       if (res.ok) await db.query("UPDATE notifications SET sent_at = now(), error = NULL WHERE id = $1", [n.id]);

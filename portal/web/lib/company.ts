@@ -4,7 +4,7 @@ export const COMPANY = {
   // CAC registration (e.g. "BN 1234567" or "RC 1234567"); shown wherever the company is named once set.
   registration: "BN 8040965" as string | null,
   location: "Abuja, Nigeria",
-  email: "royalmandigitalconcept@gmail.com",
+  email: "info@royalmancloud.com",
   // Customers reach us on WhatsApp (chat), not by phone call.
   whatsapp: "+234 803 630 5562",
   whatsappHref: "https://wa.me/2348036305562",

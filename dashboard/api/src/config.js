@@ -139,7 +139,8 @@ export function loadConfig(overrides = {}) {
     },
     // Pricing policy (optional): retail = cost × fx × (1 + markup), rounded up. Applied at startup and from the admin Pricing screen.
     pricing: { fx: Number(env.PRICING_FX_NGN_PER_USD) || 0, markupPct: env.PRICING_MARKUP_PCT === undefined ? null : Number(env.PRICING_MARKUP_PCT), roundTo: int(env.PRICING_ROUND_TO_NGN, 100) },
-    mail: { resendApiKey: env.RESEND_API_KEY || "", from: env.MAIL_FROM || "Royalman Cloud <billing@royalmancloud.com>", staffAddress: env.STAFF_EMAIL || "" },
+    // staffAddress gets internal copies; contactAddress is the public one customers see (invoices, Reply-To).
+    mail: { resendApiKey: env.RESEND_API_KEY || "", from: env.MAIL_FROM || "Royalman Cloud <billing@royalmancloud.com>", staffAddress: env.STAFF_EMAIL || "", contactAddress: env.CONTACT_EMAIL || "info@royalmancloud.com" },
 
     // The dashboard can never switch live order execution on; this only mirrors the env flag.
     forexExecutionEnabled: bool(env.FOREX_EXECUTION_ENABLED, false),
