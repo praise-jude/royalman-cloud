@@ -13,6 +13,7 @@ const RESERVED = new Set(["www", "cloud", "admin", "api", "mail", "status"]);
 
 export function createRouter(cfg, { db, runtime, log, mailer }) {
   let hosts = new Map(); // host → app id
+  let hosting = new Set(); // web hosting sites (docs/HOSTING.md) → nginx on 127.0.0.1:<hostingPort>
   const statusHost = cfg.appsBaseDomain ? `status.${cfg.appsBaseDomain}` : null;
   const status = createStatusPage(cfg, { db, runtime });
   const sites = createSiteHost(cfg, { db, mailer, log }); // Site Builder websites for hosts that are not apps
@@ -24,11 +25,14 @@ export function createRouter(cfg, { db, runtime, log, mailer }) {
       if (a.domain) next.set(a.domain.toLowerCase(), a.id);
     }
     hosts = next;
+    const { rows: hs } = await db.query("SELECT h.domain FROM hosting_sites h JOIN hosting_services s ON s.id = h.service_id WHERE h.status = 'active' AND s.status IN ('active', 'suspended')").catch(() => ({ rows: [] }));
+    hosting = new Set(hs.filter((r) => typeof r.domain === "string").map((r) => r.domain.toLowerCase()).filter((d) => !hosts.has(d)));
   }
   const target = (req) => {
     const host = String(req.headers.host || "").split(":")[0].toLowerCase();
     if (cfg.adminHost && host === cfg.adminHost) return { host, admin: true, port: cfg.adminMfaRequired ? cfg.dashboardPort : null };
     const id = hosts.get(host);
+    if (!id && hosting.has(host)) return { host, id: `hosting:${host}`, port: cfg.hostingPort || 8200 };
     return { host, id, port: id ? runtime.portOf(id) : null };
   };
   const page = (res, code, text) => { res.writeHead(code, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }); res.end(text); };

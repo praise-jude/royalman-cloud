@@ -12,6 +12,7 @@ import { createPayments } from "./lib/payments.js";
 import { createMailer } from "./lib/mailer.js";
 import { createUptime } from "./lib/uptime.js";
 import { createSitePro } from "./lib/site-pro.js";
+import { createHostQueue, createHosting } from "./lib/hosting.js";
 import { createCustomDomains } from "./lib/custom-domains.js";
 import { createBroadcasts } from "./lib/broadcasts.js";
 import { createBilling } from "./lib/billing.js";
@@ -67,6 +68,8 @@ export async function createContext(cfg, deps = {}, log) {
     ctx.automation = createAutomation(ctx);
     // Customers' website uptime checks (lib/uptime.js); started by index.js, not in tests.
     ctx.uptime = createUptime({ db, mailer: () => ctx.mailer, portalUrl: cfg.portalUrl, log });
+    // Web hosting accounts (lib/hosting.js); off until scripts/linux/hosting-setup.sh has run on this server.
+    ctx.hosting = createHosting({ db, cfg, queue: deps.hostQueue ?? createHostQueue(cfg.hostingJobsDir), mailer: () => ctx.mailer, log });
     ctx.sitePro = createSitePro({ db, mailer: () => ctx.mailer, cfg, log, domains: createCustomDomains(cfg) }); // Website Pro reminders, started by index.js
   } else {
     // The public portal holds no registrar credentials: it asks the admin service over the private network.
@@ -75,7 +78,7 @@ export async function createContext(cfg, deps = {}, log) {
   ctx.billing = createBilling(ctx);
   ctx.supportAi = deps.supportAi ?? createSupportAI(cfg, { db, registrar: ctx.registrar, log });
   ctx.supportChat = createSupportChat({ db, cfg, supportAi: ctx.supportAi, log });
-  ctx.close = async () => { ctx.automation?.stop(); ctx.uptime?.stop(); ctx.sitePro?.stop(); await redis?.quit?.().catch(() => {}); if (ctx.ownsDb) await db.close(); };
+  ctx.close = async () => { ctx.automation?.stop(); ctx.uptime?.stop(); ctx.sitePro?.stop(); ctx.hosting?.stop(); await redis?.quit?.().catch(() => {}); if (ctx.ownsDb) await db.close(); };
   return ctx;
 }
 

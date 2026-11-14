@@ -44,6 +44,7 @@ if (cfg.service === "portal") {
   await admin.ctx.automation.tick().catch((e) => admin.log.warn(e, "first automation pass failed"));
   admin.ctx.automation.start(cfg.service === "all" ? 15_000 : cfg.automationIntervalMs);
   admin.ctx.uptime?.start(); // customers' website uptime checks, every minute (lib/uptime.js)
+  admin.ctx.hosting?.start(); // sets up paid hosting orders (lib/hosting.js), when the server has hosting installed
   admin.ctx.sitePro?.start(); // Website Pro reminders + own-domain checks, every 10 minutes (lib/site-pro.js)
 
   // Native runtime: bring hosted apps back up, route <app>.<base domain> to them, deploy new GitHub commits.

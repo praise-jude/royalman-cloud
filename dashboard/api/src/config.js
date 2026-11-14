@@ -49,6 +49,9 @@ export function loadConfig(overrides = {}) {
     appsDir: env.APPS_DIR || path.join(dataDir, "apps"),
     appsBaseDomain: (env.APPS_BASE_DOMAIN || "").toLowerCase(),
     routerPort: int(env.ROUTER_PORT, 8100),
+    // Web hosting (docs/HOSTING.md): job folder shared with scripts/linux/hostctl.mjs, and nginx's local port.
+    hostingJobsDir: env.HOSTING_JOBS_DIR ?? "/var/lib/royalman/host-jobs",
+    hostingPort: int(env.HOSTING_PORT, 8200),
     appPortRange: [int(env.APP_PORT_MIN, 4100), int(env.APP_PORT_MAX, 4999)],
     gitBin: env.GIT_BIN || "git",
     // Push-to-deploy of Royalman Cloud itself (scripts/linux/deploy.mjs): what it follows and where it keeps its logs.
