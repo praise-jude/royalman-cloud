@@ -1,6 +1,6 @@
 // Serves Site Builder websites (lib/sites.js) at <slug>.<APPS_BASE_DOMAIN> for the app router, plus their contact form
 // (POST /_contact → site_messages + an email to the owner). Rendered pages are kept for 10 seconds.
-import { renderSite, siteCsp } from "../lib/sites.js";
+import { isPro, renderSite, siteCsp } from "../lib/sites.js";
 
 const CACHE_MS = 10_000;
 
@@ -14,7 +14,7 @@ export function createSiteHost(cfg, { db, mailer, log }) {
     const c = cache.get(slug);
     if (c && Date.now() - c.at < CACHE_MS) return c.site;
     const { rows: [s] } = await db.query(
-      `SELECT s.id, s.slug, s.customer_id, s.published_template, s.published_content, s.plan FROM sites s JOIN customers c ON c.id = s.customer_id
+      `SELECT s.id, s.slug, s.customer_id, s.published_template, s.published_content, s.pro_until FROM sites s JOIN customers c ON c.id = s.customer_id
        WHERE s.slug = $1 AND s.status = 'published' AND c.status = 'active'`, [slug]).catch(() => ({ rows: [] }));
     const site = s?.published_content ? s : null;
     if (cache.size > 5000) cache.clear();
@@ -75,9 +75,12 @@ export function createSiteHost(cfg, { db, mailer, log }) {
     if (req.method === "POST" && url.pathname === "/_contact") { await contact(req, res, site); return true; }
     if (req.method !== "GET" && req.method !== "HEAD") { send(res, 405, "Method not allowed", { allow: "GET, HEAD" }); return true; }
     if (url.pathname === "/robots.txt") { res.writeHead(200, { "content-type": "text/plain" }); res.end(`User-agent: *\nAllow: /\n`); return true; }
-    if (url.pathname !== "/") { res.writeHead(302, { location: "/" }); res.end(); return true; }
+    // Home page at /, Website Pro extra pages at /p/<slug>; anything else goes home.
+    const page = /^\/p\/([a-z0-9-]{1,50})\/?$/.exec(url.pathname)?.[1];
+    if (url.pathname !== "/" && !page) { res.writeHead(302, { location: "/" }); res.end(); return true; }
     const sent = url.searchParams.get("sent") === "1";
-    const html = renderSite(site.published_template, site.published_content, { imgBase, sent, url: `https://${host}/`, badge: site.plan === "free" ? true : false });
+    const html = renderSite(site.published_template, site.published_content, { imgBase, sent, url: `https://${host}${url.pathname}`, pro: isPro(site), page });
+    if (!html) { res.writeHead(302, { location: "/" }); res.end(); return true; }
     send(res, 200, req.method === "HEAD" ? "" : html, { "content-security-policy": siteCsp(imgBase), "cache-control": sent ? "no-store" : "public, max-age=60", "x-frame-options": "DENY" });
     return true;
   };

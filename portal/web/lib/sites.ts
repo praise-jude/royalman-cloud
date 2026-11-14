@@ -1,12 +1,13 @@
 "use client";
 // Site Builder helpers shared by the public page, the site list and the editor.
-export type Service = { name: string; price: string; description: string };
+export type Service = { name: string; price: string; description: string; image?: string | null };
+export type Page = { title: string; body: string; image: string | null };
 export type Content = {
   name: string; tagline: string; about: string; color?: string; logo: string | null; hero: string | null; gallery: string[];
   services: Service[]; hours: string; address: string; phone: string; whatsapp: string; email: string;
-  instagram: string; facebook: string; tiktok: string; contactForm: boolean;
+  instagram: string; facebook: string; tiktok: string; contactForm: boolean; pages: Page[];
 };
-export type Site = { id: string; slug: string; url: string; template: string; content: Content; status: "draft" | "published" | "suspended"; plan: string; suspendedReason: string | null; publishedAt: string | null; updatedAt: string; unpublishedChanges: boolean; unread: number };
+export type Site = { id: string; slug: string; url: string; template: string; content: Content; status: "draft" | "published" | "suspended"; plan: "free" | "pro"; proUntil: string | null; pageSlugs: string[]; suspendedReason: string | null; publishedAt: string | null; updatedAt: string; unpublishedChanges: boolean; unread: number };
 export type Template = { id: string; name: string; for: string; color: string; listTitle: string };
 
 export const imgUrl = (id: string) => `/api/public/site-images/${id}`;

@@ -1,6 +1,6 @@
 // Site Builder — customer API (lib/sites.js, migration 012_sites.sql). Every query is scoped to req.customer.id.
 import { z } from "zod";
-import { MAX_IMAGES_PER_CUSTOMER, MAX_IMAGE_BYTES, MAX_SITES_PER_CUSTOMER, TEMPLATES, contentSchema, imageType, renderSite, slugProblem, starterContent } from "../lib/sites.js";
+import { FREE_LIMITS, MAX_IMAGES_PER_CUSTOMER, MAX_IMAGE_BYTES, MAX_SITES_PER_CUSTOMER, PRO_LIMITS, TEMPLATES, contentSchema, imageIds, imageType, isPro, pageSlugs, renderSite, sitePrices, slugProblem, starterContent } from "../lib/sites.js";
 
 export default async function siteRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
@@ -24,7 +24,8 @@ export default async function siteRoutes(app, { ctx }) {
     return s;
   };
   const view = (s, unread = 0) => ({
-    id: s.id, slug: s.slug, url: siteUrl(s.slug), template: s.template, content: s.content, status: s.status, plan: s.plan,
+    id: s.id, slug: s.slug, url: siteUrl(s.slug), template: s.template, content: s.content, status: s.status,
+    plan: isPro(s) ? "pro" : "free", proUntil: s.pro_until, pageSlugs: pageSlugs(s.content?.pages ?? []),
     suspendedReason: s.status === "suspended" ? s.suspended_reason : null, publishedAt: s.published_at, updatedAt: s.updated_at,
     unpublishedChanges: s.status === "published" && (JSON.stringify(s.content) !== JSON.stringify(s.published_content) || s.template !== s.published_template),
     unread,
@@ -36,13 +37,13 @@ export default async function siteRoutes(app, { ctx }) {
   };
   // Image ids in content must be this customer's own uploads.
   const ownImages = async (customerId, c) => {
-    const ids = [c.logo, c.hero, ...c.gallery].filter(Boolean);
+    const ids = imageIds(c);
     if (!ids.length) return true;
     const { rows: [n] } = await db.query("SELECT count(DISTINCT id)::int AS n FROM site_images WHERE customer_id = $1 AND id = ANY($2::uuid[])", [customerId, ids]);
     return n.n === new Set(ids).size;
   };
 
-  app.get("/api/public/sites/templates", { config: { public: true } }, async () => ({ base, templates: Object.entries(TEMPLATES).map(([id, t]) => ({ id, ...t })) }));
+  app.get("/api/public/sites/templates", { config: { public: true } }, async () => ({ base, prices: sitePrices(), limits: { free: FREE_LIMITS, pro: PRO_LIMITS }, templates: Object.entries(TEMPLATES).map(([id, t]) => ({ id, ...t })) }));
   app.get("/api/public/sites/check", { config: { public: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "site-check", 60))) return;
     const slug = String(req.query.slug || "").toLowerCase();
@@ -98,11 +99,15 @@ export default async function siteRoutes(app, { ctx }) {
   });
 
   app.post("/api/account/sites/:id/preview", { config: { customer: true } }, async (req, reply) => {
-    const b = z.object({ template: z.enum(Object.keys(TEMPLATES)), content: z.unknown() }).parse(req.body);
+    const s = await own(req, reply);
+    if (!s) return;
+    const b = z.object({ template: z.enum(Object.keys(TEMPLATES)), content: z.unknown(), page: z.string().max(60).optional() }).parse(req.body);
     const c = parseContent(b.content, reply);
     if (!c) return;
+    // Previews show what visitors will see on this site's plan (a free site hides the Pro extras).
+    const html = renderSite(b.template, c, { preview: true, imgBase: "", pro: isPro(s), page: b.page || undefined }) ?? renderSite(b.template, c, { preview: true, imgBase: "", pro: isPro(s) });
     reply.header("content-type", "text/html; charset=utf-8").header("cache-control", "no-store");
-    return renderSite(b.template, c, { preview: true, imgBase: "" });
+    return html;
   });
 
   app.post("/api/account/sites/:id/publish", { config: { customer: true } }, async (req, reply) => {

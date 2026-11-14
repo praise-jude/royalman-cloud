@@ -3,6 +3,8 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, useApi } from "@/lib/api";
+import { useToast } from "@/components/site";
+import { GoPro, proDate } from "@/components/site-pro";
 import { Site, Template, slugify } from "@/lib/sites";
 
 type List = { max: number; base: string; sites: Site[] };
@@ -65,7 +67,11 @@ function NewSite({ base }: { base: string }) {
 }
 
 function Sites() {
-  const { data, error } = useApi<List>("/api/account/sites");
+  const { data, error, reload } = useApi<List>("/api/account/sites");
+  const toast = useToast();
+  const publish = async (s: Site) => {
+    try { await api("POST", `/api/account/sites/${s.id}/publish`); toast("Your website is live!"); await reload(); } catch (x: any) { toast(x.message); }
+  };
   return (
     <>
       <div className="stack" style={{ gap: 6 }}>
@@ -81,12 +87,16 @@ function Sites() {
               <a href={s.url} target="_blank" rel="noopener noreferrer" className="small" style={{ overflowWrap: "anywhere" }}>{s.url.replace("https://", "")}</a></div>
             <span className={`tag ${s.status === "published" ? "ok" : s.status === "suspended" ? "bad" : "gold"}`}>{s.status === "published" ? "Live" : s.status === "suspended" ? "Suspended" : "Draft — not public yet"}</span>
           </div>
+          <div className="small soft">{s.plan === "pro" ? `⭐ Website Pro until ${proDate(s.proUntil)}` : "Free plan"}</div>
+          {s.status === "draft" && <div className="banner">Your website isn't public yet. When you're happy with it, press <b>Publish now</b> and it goes live at {s.url.replace("https://", "")}.</div>}
           {s.status === "suspended" && <div className="banner warn">This website was suspended{s.suspendedReason ? `: ${s.suspendedReason}` : ""}. Contact support.</div>}
           {s.unpublishedChanges && <div className="small soft">You have changes that aren't live yet. Open the editor and press Publish.</div>}
           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-            <Link href={`/account/sites/${s.id}`} className="btn primary sm">Edit website</Link>
+            {s.status === "draft" && <button className="btn primary sm" onClick={() => publish(s)}>Publish now</button>}
+            <Link href={`/account/sites/${s.id}`} className={`btn sm ${s.status === "draft" ? "" : "primary"}`}>Edit website</Link>
             {s.status === "published" && <a href={s.url} target="_blank" rel="noopener noreferrer" className="btn sm">View live site</a>}
             <Link href={`/account/sites/${s.id}?tab=messages`} className="btn sm">Messages{s.unread ? ` (${s.unread} new)` : ""}</Link>
+            <GoPro site={s} compact />
           </div>
         </div>
       ))}

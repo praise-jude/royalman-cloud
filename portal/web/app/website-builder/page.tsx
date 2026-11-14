@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { api, getMe, useApi } from "@/lib/api";
+import { api, getMe, ngn, useApi } from "@/lib/api";
 import { Template, slugify } from "@/lib/sites";
 import { HeroShapes } from "@/components/backdrop";
 
@@ -30,7 +30,7 @@ function Sample({ t }: { t: Template }) {
 
 export default function WebsiteBuilder() {
   const router = useRouter();
-  const { data } = useApi<{ base: string; templates: Template[] }>("/api/public/sites/templates");
+  const { data } = useApi<{ base: string; templates: Template[]; prices: { monthly: number; annual: number } }>("/api/public/sites/templates");
   const base = data?.base ?? "royalmancloud.com";
   const [name, setName] = useState("");
   const [check, setCheck] = useState<{ available: boolean; problem: string | null } | null>(null);
@@ -84,6 +84,22 @@ export default function WebsiteBuilder() {
             ["🔒 Safe and free", "Secure HTTPS address, no hosting bills, change anything any time."],
           ].map(([t, d]) => <div key={t}><h3 style={{ fontSize: 16 }}>{t}</h3><p className="muted small" style={{ marginTop: 6 }}>{d}</p></div>)}
         </div>
+      </section>
+
+      <section className="section wrap stack" style={{ gap: 18 }}>
+        <h2 style={{ fontSize: 28 }}>Free, or Pro when you're ready</h2>
+        <div className="grid" style={{ gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(min(280px, 100%), 1fr))" }}>
+          <div className="card stack" style={{ gap: 10 }}>
+            <h3 style={{ margin: 0 }}>Free</h3><div><span className="price" style={{ fontSize: 28 }}>₦0</span><span className="muted small"> forever</span></div>
+            <ul className="small soft" style={{ margin: 0, paddingLeft: 18 }}><li>One-page website at yourname.{base}</li><li>All 3 designs, WhatsApp, map, contact form</li><li>8 photos, 20 products or services</li><li>Small “Made with Royalman Cloud” link</li></ul>
+          </div>
+          <div className="card stack hl" style={{ gap: 10 }}>
+            <div className="row between"><h3 style={{ margin: 0 }}>⭐ Pro</h3><span className="tag gold">Popular</span></div>
+            <div><span className="price" style={{ fontSize: 28 }}>{data ? ngn(data.prices.annual) : "₦25,000"}</span><span className="muted small"> / year</span><span className="muted small"> · or {data ? ngn(data.prices.monthly) : "₦2,500"} / month</span></div>
+            <ul className="small soft" style={{ margin: 0, paddingLeft: 18 }}><li>Everything in Free</li><li>Up to 4 extra pages</li><li>24 photos, 60 items each with its own photo</li><li>No badge — fully your brand</li></ul>
+          </div>
+        </div>
+        <p className="muted small">Start free; upgrade from your account any time. Pay by card or bank transfer.</p>
       </section>
 
       <section className="section wrap stack" style={{ gap: 10 }}>

@@ -3,6 +3,7 @@
 // becomes active only after the registrar confirms it, and uncertain outcomes are reconciled before any retry.
 import crypto from "node:crypto";
 import { RegistrarError, UncertainError, registrarName } from "./registrar.js";
+import { sitePrices } from "./sites.js";
 
 // Wholesale costs are stored in kobo. Convert to the registrar balance's currency for float checks.
 export function koboToBalanceCurrency(kobo, currency, fx) {
@@ -129,6 +130,14 @@ export function createBilling(ctx) {
         const details = renewOf ? {} : serviceDetails(it.details);
         lines.push({ kind: "service", description: `${renewOf ? "Renew " : ""}${pkg.name}${pkg.billing === "yearly" ? " · 1 year" : ""}${d ? ` · ${d.domain}` : ""}`,
           ref: { packageId: pkg.id, domain: d?.domain ?? null, details, ...(renewOf ? { renewOf: renewOf.id } : {}) }, amount: Number(pkg.price), wholesale: null, tax: 0 });
+      } else if (it.kind === "site_pro") {
+        // Website Pro for one of the customer's own Site Builder sites; a renewal is just another purchase.
+        const { rows: [site] } = await db.query("SELECT id, slug, status FROM sites WHERE id = $1 AND customer_id = $2", [it.siteId, customer.id]).catch(() => ({ rows: [] }));
+        if (!site) throw bad("website not found");
+        if (site.status === "suspended") throw bad("this website is suspended — contact support");
+        const cycle = it.cycle === "annual" ? "annual" : "monthly";
+        const host = `${site.slug}.${ctx.cfg.appsBaseDomain || "royalmancloud.com"}`;
+        lines.push({ kind: "site_pro", description: `Website Pro · ${host} · ${cycle === "annual" ? "1 year" : "1 month"}`, ref: { siteId: site.id, cycle, host }, amount: sitePrices()[cycle], wholesale: null, tax: 0 });
       } else throw bad(`unknown item kind ${it.kind}`);
     }
     // Live: refuse before payment if the registrar balance (last checked by the admin service) can't cover this
@@ -168,6 +177,7 @@ export function createBilling(ctx) {
   // Called by the verified webhook AND by the server-side verify after redirect. Idempotent: first one wins.
   async function confirmPayment({ reference, amount, currency, providerTxnId, source, raw }) {
     let services = false;
+    const proActivated = [];
     const out = await db.tx(async (t) => {
       const { rows: [inv] } = await t.query("SELECT * FROM invoices WHERE reference = $1 FOR UPDATE", [reference]);
       if (!inv) return { ignored: "unknown reference" };
@@ -193,6 +203,16 @@ export function createBilling(ctx) {
               [it.customer_id, it.ref.planId, it.ref.domain, it.ref.cycle]);
             await t.query("UPDATE order_items SET ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ serviceId: svc.id })]);
           }
+          // Website Pro starts (or extends) at once: from now, or from the current end if it's still running.
+          if (it.kind === "site_pro") {
+            services = true;
+            const { rows: [site] } = await t.query(
+              `UPDATE sites SET plan = 'pro', pro_until = GREATEST(COALESCE(pro_until, now()), now()) + interval '${it.ref.cycle === "annual" ? "1 year" : "1 month"}', updated_at = now()
+               WHERE id = $1 AND customer_id = $2 RETURNING pro_until`, [it.ref.siteId, it.customer_id]);
+            await t.query("UPDATE order_items SET status = $2, result = $3 WHERE id = $1", [it.id, site ? "done" : "failed", JSON.stringify(site ? { proUntil: site.pro_until } : { error: "website was deleted" })]);
+            if (site) proActivated.push({ customerId: it.customer_id, host: it.ref.host, until: site.pro_until, itemId: it.id });
+            continue;
+          }
           // Services are done by the team, not the provisioning worker: a renewal extends the existing request,
           // anything else becomes a new request in Admin → Client services.
           if (it.kind === "service") {
@@ -213,6 +233,10 @@ export function createBilling(ctx) {
       return { ok: true, invoice: inv };
     });
     if (out.ok && services) await refreshOrderStatus(out.invoice.order_id);
+    for (const p of proActivated) {
+      await notify(p.customerId, "site_pro", `Website Pro is on for ${p.host}`,
+        `Thank you! ${p.host} is now on Website Pro until ${new Date(p.until).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}: no badge, extra pages, a bigger gallery and photos on your items. Open the editor to add them, then press Publish.`, `site_pro:${p.itemId}`);
+    }
     if (out.ok && out.invoice.vps_id) await ctx.hooks?.onVpsPaid?.(out.invoice);
     if (out.ok && out.invoice.order_id) {
       await notify(out.invoice.customer_id, "payment_receipt", `Payment received · ${out.invoice.number ?? out.invoice.reference}`,

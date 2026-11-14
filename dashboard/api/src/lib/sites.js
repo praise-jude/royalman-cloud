@@ -9,6 +9,15 @@ import { z } from "zod";
 export const MAX_SITES_PER_CUSTOMER = 1;
 export const MAX_IMAGES_PER_CUSTOMER = 40;
 export const MAX_IMAGE_BYTES = 700 * 1024;
+// Free sites show the first 8 photos and 20 items (no item photos, no extra pages) and the "Made with" badge.
+// Website Pro (paid, migration 013_site_pro.sql) lifts that. Prices in kobo; SITE_PRO_MONTHLY_NGN / _ANNUAL_NGN override.
+export const FREE_LIMITS = { gallery: 8, services: 20 };
+export const PRO_LIMITS = { gallery: 24, services: 60, pages: 4 };
+export const sitePrices = (env = process.env) => ({
+  monthly: (Number(env.SITE_PRO_MONTHLY_NGN) || 2500) * 100,
+  annual: (Number(env.SITE_PRO_ANNUAL_NGN) || 25000) * 100,
+});
+export const isPro = (s, now = Date.now()) => !!s?.pro_until && new Date(s.pro_until).getTime() > now;
 
 // Names that must never be a customer site: our own hosts, and anything that could pass as us, a bank or a big brand.
 const RESERVED = new Set(["www", "cloud", "admin", "api", "mail", "status", "my", "app", "apps", "portal", "dashboard", "help", "support", "billing",
@@ -41,8 +50,9 @@ export const contentSchema = z.object({
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   logo: id.nullable().default(null),
   hero: id.nullable().default(null),
-  gallery: z.array(id).max(8).default([]),
-  services: z.array(z.object({ name: z.string().trim().min(1).max(60), price: text(30), description: text(200) })).max(20).default([]),
+  gallery: z.array(id).max(PRO_LIMITS.gallery).default([]),
+  services: z.array(z.object({ name: z.string().trim().min(1).max(60), price: text(30), description: text(200), image: id.nullable().default(null) })).max(PRO_LIMITS.services).default([]),
+  pages: z.array(z.object({ title: z.string().trim().min(2, "give each page a title").max(40), body: text(5000), image: id.nullable().default(null) })).max(PRO_LIMITS.pages).default([]),
   hours: text(400),
   address: text(200),
   phone: z.string().trim().max(30).regex(/^[0-9+()\s-]*$/, "phone: numbers only").default(""),
@@ -72,9 +82,27 @@ const THEMES = {
   pro: { font: `-apple-system, "Segoe UI", Roboto, sans-serif`, body: `-apple-system, "Segoe UI", Roboto, sans-serif`, bg: "#F6F8FB", ink: "#0F1B2D", soft: "#5A6B80", card: "#fff", line: "#E2E8F0", radius: "10px", heroAlign: "left" },
 };
 
-// opts: { imgBase: "https://royalmancloud.com", preview: bool, sent: bool, badge: bool, url }
+// Extra pages live at /p/<slug>; slugs come from the titles ("Our work" → our-work), numbered if two match.
+export function pageSlugs(pages) {
+  const seen = new Map();
+  return pages.map((p) => {
+    const b = p.title.toLowerCase().replace(/['’`]/g, "").normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "page";
+    const n = (seen.get(b) ?? 0) + 1; seen.set(b, n);
+    return n === 1 ? b : `${b}-${n}`;
+  });
+}
+// Every photo id a site uses (to check the customer owns them).
+export const imageIds = (c) => [c.logo, c.hero, ...c.gallery, ...c.services.map((s) => s.image), ...c.pages.map((p) => p.image)].filter(Boolean);
+
+// opts: { imgBase: "https://royalmancloud.com", preview: bool, sent: bool, pro: bool, page: "<page slug>", url }
+// Returns null when opts.page names a page that doesn't exist.
 export function renderSite(template, raw, opts = {}) {
-  const c = contentSchema.parse(raw);
+  let c = contentSchema.parse(raw);
+  if (!opts.pro) c = { ...c, gallery: c.gallery.slice(0, FREE_LIMITS.gallery), services: c.services.slice(0, FREE_LIMITS.services).map((x) => ({ ...x, image: null })), pages: [] };
+  const slugs = pageSlugs(c.pages);
+  const pageIdx = opts.page ? slugs.indexOf(opts.page) : -1;
+  if (opts.page && pageIdx < 0) return null;
+  const home = pageIdx < 0 ? "" : "/"; // section links point back to the home page from an extra page
   const t = TEMPLATES[template] ? template : "pro";
   const th = THEMES[t];
   const color = c.color || TEMPLATES[t].color;
@@ -87,12 +115,12 @@ export function renderSite(template, raw, opts = {}) {
   const sections = [];
 
   const nav = [["about", c.about], ["list", c.services.length], ["gallery", c.gallery.length], ["visit", c.address || c.hours], ["contact", true]]
-    .filter(([, v]) => v).map(([k]) => `<a href="#${k}">${{ about: "About", list: (([w]) => w[0].toUpperCase() + w.slice(1))([TEMPLATES[t].listTitle.replace(/^Our /, "")]), gallery: "Photos", visit: "Visit", contact: "Contact" }[k]}</a>`).join("");
+    .filter(([, v]) => v).map(([k]) => `<a href="${home}#${k}">${{ about: "About", list: (([w]) => w[0].toUpperCase() + w.slice(1))([TEMPLATES[t].listTitle.replace(/^Our /, "")]), gallery: "Photos", visit: "Visit", contact: "Contact" }[k]}</a>`).join("") + c.pages.map((p, i) => `<a href="/p/${slugs[i]}"${i === pageIdx ? ' aria-current="page"' : ""}>${esc(p.title)}</a>`).join("");
 
   if (c.about) sections.push(`<section id="about" class="wrap about"><h2>About us</h2><p>${nl2br(c.about)}</p></section>`);
   if (c.services.length) {
     sections.push(`<section id="list" class="wrap"><h2>${TEMPLATES[t].listTitle}</h2><div class="items">${c.services.map((s) => `
-      <div class="item"><div class="row"><h3>${esc(s.name)}</h3>${s.price ? `<span class="price">${esc(s.price)}</span>` : ""}</div>${s.description ? `<p>${esc(s.description)}</p>` : ""}</div>`).join("")}</div>
+      <div class="item">${s.image ? `<img class="pic" src="${img(s.image)}" alt="" loading="lazy">` : ""}<div class="row"><h3>${esc(s.name)}</h3>${s.price ? `<span class="price">${esc(s.price)}</span>` : ""}</div>${s.description ? `<p>${esc(s.description)}</p>` : ""}</div>`).join("")}</div>
       ${waLink ? `<p class="center"><a class="btn" href="${waLink}" rel="noopener" target="_blank">Order on WhatsApp</a></p>` : ""}</section>`);
   }
   if (c.gallery.length) sections.push(`<section id="gallery" class="wrap"><h2>Photos</h2><div class="gallery">${c.gallery.map((g) => `<img src="${img(g)}" alt="" loading="lazy">`).join("")}</div></section>`);
@@ -120,6 +148,9 @@ export function renderSite(template, raw, opts = {}) {
   const socials = [["instagram", "Instagram", "https://instagram.com/"], ["facebook", "Facebook", "https://facebook.com/"], ["tiktok", "TikTok", "https://tiktok.com/@"]]
     .filter(([k]) => c[k]).map(([k, l, base]) => `<a href="${base}${encodeURIComponent(c[k])}" target="_blank" rel="noopener">${l}</a>`).join(" · ");
 
+  const pageMain = (p) => `<section class="hero page-hero"><div class="wrap"><h1>${esc(p.title)}</h1></div></section>
+<section class="wrap page-body">${p.image ? `<img src="${img(p.image)}" alt="">` : ""}<p>${nl2br(p.body)}</p>
+${waLink ? `<p><a class="btn" href="${waLink}" target="_blank" rel="noopener">Chat on WhatsApp</a></p>` : `<p><a class="btn" href="/#contact">Contact us</a></p>`}</section>`;
   const hero = c.hero ? `background-image:linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.55)),url('${img(c.hero)}');` : "";
   const css = `*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:${th.bg};color:${th.ink};font:16px/1.6 ${th.body};-webkit-font-smoothing:antialiased}
 img{max-width:100%;display:block}a{color:${color}}h1,h2,h3{font-family:${th.font};line-height:1.2;margin:0 0 .5em}h2{font-size:clamp(24px,4vw,32px)}h3{font-size:18px}
@@ -147,18 +178,21 @@ nav{margin-left:auto;display:flex;gap:18px}nav a{color:${th.soft};text-decoratio
 footer{border-top:1px solid ${th.line};color:${th.soft};font-size:14px}footer .wrap{padding:28px 20px;display:flex;flex-wrap:wrap;gap:10px 20px;justify-content:space-between}footer a{color:${th.soft}}
 .made{font-size:12px;opacity:.8}.wa{position:fixed;right:18px;bottom:18px;background:#25D366;color:#fff;width:58px;height:58px;border-radius:50%;display:grid;place-items:center;font-size:28px;text-decoration:none;box-shadow:0 6px 20px rgba(0,0,0,.25);z-index:9}
 section.wrap+section.wrap{padding-top:8px}
+.item .pic{width:calc(100% + 40px);max-width:none;margin:-20px -20px 14px;aspect-ratio:4/3;object-fit:cover;border-radius:${th.radius} ${th.radius} 0 0}
+.page-hero .wrap{padding:64px 20px 40px}.page-body{font-size:18px;max-width:760px}.page-body img{border-radius:${th.radius};margin:0 0 24px;width:100%;max-height:520px;object-fit:cover}
+nav a[aria-current]{color:${color};font-weight:700}
 @media (max-width:640px){nav{display:none}.wrap{padding:40px 16px}.hero .wrap{padding:72px 16px}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}`;
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(c.name)}${c.tagline ? ` — ${esc(c.tagline)}` : ""}</title><meta name="description" content="${esc(desc)}"><meta name="theme-color" content="${color}">
+<title>${pageIdx >= 0 ? `${esc(c.pages[pageIdx].title)} — ` : ""}${esc(c.name)}${pageIdx < 0 && c.tagline ? ` — ${esc(c.tagline)}` : ""}</title><meta name="description" content="${esc(desc)}"><meta name="theme-color" content="${color}">
 <meta property="og:title" content="${esc(c.name)}"><meta property="og:description" content="${esc(desc)}">${c.hero ? `<meta property="og:image" content="${img(c.hero)}">` : ""}${opts.url ? `<link rel="canonical" href="${esc(opts.url)}">` : ""}
 ${c.logo ? `<link rel="icon" href="${img(c.logo)}">` : ""}<style>${css}</style></head><body>
-<header><div class="bar"><a class="brand" href="#top">${c.logo ? `<img src="${img(c.logo)}" alt="">` : ""}<span>${esc(c.name)}</span></a><nav>${nav}</nav></div></header>
-<main id="top"><section class="hero"><div class="wrap"><h1>${esc(c.name)}</h1>${c.tagline ? `<p>${esc(c.tagline)}</p>` : ""}
+<header><div class="bar"><a class="brand" href="${home || "#top"}">${c.logo ? `<img src="${img(c.logo)}" alt="">` : ""}<span>${esc(c.name)}</span></a><nav>${nav}</nav></div></header>
+<main id="top">${pageIdx >= 0 ? pageMain(c.pages[pageIdx]) : `<section class="hero"><div class="wrap"><h1>${esc(c.name)}</h1>${c.tagline ? `<p>${esc(c.tagline)}</p>` : ""}
 ${waLink ? `<a class="btn" href="${waLink}" target="_blank" rel="noopener">Chat on WhatsApp</a>` : ""}${tel ? `<a class="btn ghost" href="tel:+${tel}">Call us</a>` : ""}${!waLink && !tel ? `<a class="btn" href="#contact">Contact us</a>` : ""}</div></section>
-${sections.join("\n")}</main>
-<footer><div class="wrap"><span>© ${new Date().getFullYear()} ${esc(c.name)}${socials ? ` · ${socials}` : ""}</span>${opts.badge === false ? "" : `<a class="made" href="https://royalmancloud.com/website-builder" target="_blank" rel="noopener">Made with Royalman Cloud</a>`}</div></footer>
+${sections.join("\n")}`}</main>
+<footer><div class="wrap"><span>© ${new Date().getFullYear()} ${esc(c.name)}${socials ? ` · ${socials}` : ""}</span>${opts.pro ? "" : `<a class="made" href="https://royalmancloud.com/website-builder" target="_blank" rel="noopener">Made with Royalman Cloud</a>`}</div></footer>
 ${waLink ? `<a class="wa" href="${waLink}" target="_blank" rel="noopener" aria-label="Chat on WhatsApp">💬</a>` : ""}
 </body></html>`;
 }
