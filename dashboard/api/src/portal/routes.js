@@ -464,6 +464,34 @@ export default async function portalRoutes(app, { ctx }) {
     return { ok: true };
   });
 
+  // Reviews (migration 011_reviews.sql): paying customers write one each; public only after the owner approves it.
+  app.get("/api/public/reviews", { config: { public: true } }, async () => {
+    const { rows } = await db.query("SELECT rating, body, display_name, business, approved_at FROM reviews WHERE status = 'approved' ORDER BY approved_at DESC LIMIT 12");
+    const { rows: [s] } = await db.query("SELECT count(*)::int AS n, round(avg(rating)::numeric, 1)::float AS avg FROM reviews WHERE status = 'approved'");
+    return { count: s.n, average: s.n ? s.avg : null, reviews: rows.map((r) => ({ rating: r.rating, body: r.body, name: r.display_name, business: r.business, date: r.approved_at })) };
+  });
+  const paying = async (customerId) => (await db.query("SELECT 1 FROM invoices WHERE customer_id = $1 AND status = 'paid' LIMIT 1", [customerId])).rows.length > 0;
+  app.get("/api/account/review", { config: { customer: true } }, async (req) => {
+    const { rows: [r] } = await db.query("SELECT rating, body, display_name, business, status FROM reviews WHERE customer_id = $1", [req.customer.id]);
+    return { canReview: await paying(req.customer.id), review: r ?? null };
+  });
+  app.put("/api/account/review", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "review", 5))) return;
+    if (!(await paying(req.customer.id))) return reply.code(403).send({ error: "reviews open after your first paid order" });
+    const b = z.object({
+      rating: z.number().int().min(1).max(5), body: z.string().trim().min(20, "please write at least a sentence or two").max(1000),
+      displayName: z.string().trim().min(2).max(60), business: z.string().trim().max(80).optional(),
+    }).parse(req.body);
+    await db.query(
+      `INSERT INTO reviews (customer_id, rating, body, display_name, business) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (customer_id) DO UPDATE SET rating = EXCLUDED.rating, body = EXCLUDED.body, display_name = EXCLUDED.display_name,
+         business = EXCLUDED.business, status = 'pending', updated_at = now()`,
+      [req.customer.id, b.rating, b.body, b.displayName, b.business || null]);
+    await db.query("INSERT INTO notifications (kind, subject, body, channel) VALUES ('review', $1, $2, 'staff')",
+      [`New review (${b.rating}★) from ${b.displayName}`, `${b.body}\n\nApprove or hide it in Admin → Reviews.`]);
+    return { ok: true, status: "pending" };
+  });
+
   // Uptime monitoring (lib/uptime.js): free for every account, up to 5 websites, checked every 5 minutes.
   const monitorRow = (m) => ({
     id: m.id, url: m.url, status: m.status, lastCheckedAt: m.last_checked_at, lastCode: m.last_code, lastMs: m.last_ms,

@@ -4,6 +4,7 @@ import { ngn } from "@/lib/api";
 import { TestModeBanner, useCatalog } from "@/lib/catalog";
 import { SearchBox } from "@/components/search";
 import { HeroShapes } from "@/components/backdrop";
+import { Reviews } from "@/components/reviews";
 
 export default function Home() {
   const { data: cat } = useCatalog();
@@ -46,6 +47,8 @@ export default function Home() {
           ].map(([t, d]) => <div key={t}><h3 style={{ fontSize: 15 }}>{t}</h3><p className="muted small" style={{ marginTop: 6 }}>{d}</p></div>)}
         </div>
       </section>
+
+      <Reviews />
     </>
   );
 }
