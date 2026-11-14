@@ -9,6 +9,7 @@ import path from "node:path";
 import { LABEL_APP, LABEL_ROLE, LABEL_SHA, webAlias } from "../docker/index.js";
 import { packContext } from "./source.js";
 import { resolveDockerfile } from "./dockerfiles.js";
+import { assertDeployAllowed, healthTriesFor } from "../lib/always-on.js";
 
 export const STEPS = ["Fetch repo", "Install deps", "Run tests", "Build image", "Start new container", "Health check", "Switch traffic", "Keep previous"];
 export const ROLLBACK_STEPS = ["Start previous image", "Health check", "Switch traffic", "Swap tags"];
@@ -32,7 +33,6 @@ export function createDeployer({ db, docker, source, cfg, envFor, log: appLog })
   // Compose files must give them fixed names (`networks: { vidora: { name: vidora } }`).
   const extraNetworks = (app) => app.stack_config?.networks ?? [];
   const workerNetwork = (app) => extraNetworks(app)[0] ?? app.id;
-  const healthTries = cfg.healthTries ?? 30;
   const healthInterval = cfg.healthIntervalMs ?? 2000;
 
   async function liveWeb(appId) {
@@ -104,6 +104,7 @@ export function createDeployer({ db, docker, source, cfg, envFor, log: appLog })
   }
 
   async function healthCheck(app, host, line) {
+    const healthTries = healthTriesFor(app, cfg);
     for (let t = 1; t <= healthTries; t++) {
       if (await docker.probe(host, app.container_port, app.health_path)) { line(`[health] ${host}:${app.container_port}${app.health_path} → OK (try ${t})`); return; }
       if (t < healthTries) await sleep(healthInterval);
@@ -137,6 +138,9 @@ export function createDeployer({ db, docker, source, cfg, envFor, log: appLog })
 
   async function begin(app, kind, user) {
     if (running.has(app.id)) { const e = new Error(`a ${kind} of ${app.id} is already running`); e.statusCode = 409; throw e; }
+    // This pipeline always starts the new container next to the old one, which a single-instance app must never do.
+    if (app.stack_config?.singleInstance) { const e = new Error(`${app.name} is a single-instance app — it deploys only on a server with the native app runtime (APP_RUNTIME=native)`); e.statusCode = 409; throw e; }
+    assertDeployAllowed(app, `${kind}s`);
     const { rows: [dep] } = await db.query(
       "INSERT INTO deployments (app_id, kind, status, triggered_by, sha, message) VALUES ($1, $2, 'running', $3, $4, $5) RETURNING *",
       [app.id, kind, user?.name ?? "github", kind === "rollback" ? app.previous_sha : null, kind === "rollback" ? `Roll back to ${short(app.previous_sha)}` : null]);

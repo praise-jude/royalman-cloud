@@ -24,6 +24,7 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
   const { data: appDb, reload: reloadDb } = useApi<any>(tab === "env" ? `/api/apps/${id}/database` : null);
   const { data: alertsCfg, reload: reloadAlerts } = useApi<any>(tab === "settings" ? `/api/apps/${id}/alerts` : null);
   const { data: jobsCfg, reload: reloadJobs } = useApi<any>(tab === "settings" ? `/api/apps/${id}/jobs` : null, { interval: tab === "settings" ? 15000 : 0 });
+  const { data: aon, reload: reloadAon } = useApi<any>(tab === "settings" ? `/api/apps/${id}/always-on` : null, { interval: tab === "settings" ? 30000 : 0 });
   const { run, setModal, modalEl, toast } = useActions();
   useHeader(app ? [app.name, `${app.repo} · isolated container + network`] : null);
 
@@ -65,6 +66,13 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
     body: "If a deploy fails (the previous version keeps serving) or the app keeps crashing, this address gets an email asking them to fix it and deploy again. Leave empty to only alert the platform owner.",
     fields: [{ key: "email", label: "Owner's email", placeholder: "developer@example.com" }],
     run: async (v) => { await api("PUT", `/api/apps/${id}/alerts`, { email: (v.email || "").trim() }); toast(v.email ? `Alerts go to ${v.email}` : "Owner alerts off"); reloadAlerts(); } });
+  const aonOn = !!aon && (aon.singleInstance || aon.noDeployHours.length > 0 || !!aon.monitor);
+  const setTradingBot = () => setModal({ title: `Run ${app.name} as an always-on trading bot?`, cta: "Turn on",
+    body: "Deploys stop the old copy completely before the new one starts (two copies would place every trade twice) — expect a few minutes offline per deploy. The new version gets 5 minutes to pass its health check. No deploys, rollbacks or restarts Mon–Fri 07:00–11:00 UTC (London breakout); a push in that window deploys after it. Every 5 minutes the broker connection, engine mode and system alerts are checked; you're alerted on Telegram if something stays wrong. Needs DASHBOARD_ACCESS_PASSWORD in the environment.",
+    run: async () => { await api("PUT", `/api/apps/${id}/always-on`, { preset: "forex-ai" }); toast("Always-on settings on"); reloadAon(); reload(); } });
+  const clearAlwaysOn = () => setModal({ title: "Turn the always-on settings off?", cta: "Turn off", danger: true,
+    body: "Deploys go back to starting the new version next to the old one, the no-deploy hours are removed and the health monitor stops.",
+    run: async () => { await api("PUT", `/api/apps/${id}/always-on`, { singleInstance: false, healthGraceSec: null, noDeployHours: [], monitor: null }); toast("Always-on settings off"); reloadAon(); reload(); } });
   const saveJobs = (jobs: any[]) => api("PUT", `/api/apps/${id}/jobs`, { jobs: jobs.map(({ id: jid, name, schedule, command }: any) => ({ id: jid, name, schedule, command })) });
   const addJob = () => setModal({ title: "Add a scheduled job", cta: "Add job",
     body: "Runs a command in this app's live version, with its environment, on a schedule (server time, Lagos). Schedule = minute hour day month weekday — e.g. \"0 2 * * *\" every day at 02:00, \"*/15 * * * *\" every 15 minutes, \"0 8 * * 1\" Mondays at 08:00. Output goes to the app's logs; a failure alerts the owner.",
@@ -181,6 +189,27 @@ export default function AppDetail({ params }: { params: Promise<{ id: string }> 
                 <br /><span style={{ color: C.dim }}>Crashes are restarted automatically; the message asks the owner to fix and deploy again.</span>
               </div>
               {can("app.settings") && <button className="btn sm" style={{ marginTop: 10 }} onClick={setAlertEmail}>{alertsCfg.email ? "Change email" : "Set owner email"}</button>}
+            </div>
+          )}
+          {aon && (
+            <div className="card" style={{ padding: "14px 16px" }}>
+              <div className="label" style={{ marginBottom: 10 }}>Always on</div>
+              <div className="small" style={{ lineHeight: 1.55 }}>
+                {!aonOn && <span style={{ color: C.dim }}>Off. For long-running apps like a trading bot: one copy only, no deploys during trading hours, health monitor.</span>}
+                {aon.singleInstance && <div>Single instance: the old copy stops before the new one starts{aon.healthGraceSec ? ` · ${Math.round(aon.healthGraceSec / 60)} min to pass the health check` : ""}.</div>}
+                {aon.noDeployHours.length > 0 && <div>No deploys: {aon.noDeployHours.map((w: any) => `${w.days} ${w.from}–${w.to} UTC`).join("; ")}{aon.blockedNow && <b style={{ color: C.gold }}> · paused now, until {hhmm(aon.blockedNow.until)}</b>}</div>}
+                {aon.monitor && <div>Monitor: {!aon.monitorAvailable ? <span style={{ color: C.dim }}>runs only on a server with the native app runtime</span>
+                  : aon.monitorState?.paused ? <span style={{ color: C.bad }}>paused — {aon.monitorState.paused}</span>
+                  : !aon.monitorState?.lastRun ? <span style={{ color: C.dim }}>first check within 5 minutes</span>
+                  : <>checked {ago(aon.monitorState.lastRun)}{aon.monitorState.checks.filter((c: any) => c.name !== "down").map((c: any) => <span key={c.name} className="mono" style={{ color: c.failingSince ? C.bad : C.ok, marginLeft: 8 }}>{c.name}: {String(c.value ?? "—")}</span>)}</>}</div>}
+              </div>
+              {can("app.settings") && (
+                <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+                  {!aonOn && <button className="btn sm" onClick={setTradingBot}>Set up as trading bot</button>}
+                  {aon.monitorState?.paused && <button className="btn sm" onClick={() => run(async () => { await api("POST", `/api/apps/${id}/always-on/resume-monitor`, {}); reloadAon(); }, "Monitor resumed")}>Resume monitor</button>}
+                  {aonOn && <button className="btn sm danger" onClick={clearAlwaysOn}>Turn off</button>}
+                </div>
+              )}
             </div>
           )}
           {jobsCfg?.available && (

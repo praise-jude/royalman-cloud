@@ -52,6 +52,7 @@ if (cfg.service === "portal") {
     await createRouter(cfg, { db, runtime: admin.ctx.docker, log: admin.log }).listen();
     startAutoDeploy({ ...admin.ctx, log: admin.log });
     admin.ctx.jobs?.start(); // scheduled jobs of hosted apps (lib/app-jobs.js)
+    admin.ctx.monitor?.start(); // health endpoints of always-on apps (lib/app-monitor.js)
   }
 
   if (cfg.service === "all") {

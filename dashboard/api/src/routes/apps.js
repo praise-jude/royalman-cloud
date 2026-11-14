@@ -6,6 +6,8 @@ import { LABEL_APP } from "../docker/index.js";
 import { STEPS, parseLimits } from "../deploy/pipeline.js";
 import { createAppDatabases, dbNameFor } from "../lib/app-databases.js";
 import { parseSchedule } from "../lib/app-jobs.js";
+import { PRESETS, deployBlock, describeWindow, healthTriesFor, parseDays, parseHHMM } from "../lib/always-on.js";
+import { MONITOR_PRESETS, monitorConfig } from "../lib/app-monitor.js";
 
 const APP_ID = z.string().regex(/^[a-z][a-z0-9-]{1,38}$/, "lowercase letters, digits and dashes");
 const ENV_KEY = z.string().regex(/^[A-Z_][A-Z0-9_]{0,127}$/, "UPPER_SNAKE_CASE");
@@ -39,6 +41,16 @@ export default async function appRoutes(app, { ctx }) {
     return a;
   };
   const containersOf = (id) => docker.listContainers({ [LABEL_APP]: id });
+  const alwaysOnRows = (a) => {
+    const s = a.stack_config ?? {}, m = monitorConfig(a);
+    return [
+      ...(s.singleInstance ? [{ k: "Deploys", v: "single instance: old copy stops before the new one starts" }] : []),
+      ...(s.noDeployHours?.length ? [{ k: "No deploys", v: s.noDeployHours.map(describeWindow).join("; ") }] : []),
+      ...(m ? [{ k: "Monitor", v: `${m.checks.map((c) => c.path).join(", ")} every ${Math.round((cfg.appMonitorMs ?? 300_000) / 60_000)} min` }] : []),
+    ];
+  };
+  // Deploys, rollbacks and restarts wait while the app is inside its no-deploy hours (lib/always-on.js).
+  const blocked = (a, what) => { const b = deployBlock(a); return b ? `${a.name}: ${what} are paused during ${b.text} — try again after ${b.untilText}` : null; };
   const nameOf = (c) => (c.Names?.[0] || c.name || "").replace(/^\//, "");
 
   app.get("/api/apps", { config: { perm: "read" } }, async () => {
@@ -59,7 +71,8 @@ export default async function appRoutes(app, { ctx }) {
       settings: [
         { group: "Build & run", rows: [{ k: "Build", v: a.build_cmd || (docker.kind === "native" ? "npm run build (if the repo has one)" : "(Dockerfile)") }, { k: "Start", v: a.start_cmd || (docker.kind === "native" ? "next start / npm start" : "(Dockerfile)") }, ...(a.worker_cmd ? [{ k: "Worker", v: a.worker_cmd }] : []), ...(a.test_cmd ? [{ k: "Tests", v: a.test_cmd }] : [])] },
         { group: "Resource limits", rows: [{ k: "web", v: a.web_limits }, ...(a.worker_limits ? [{ k: "worker", v: a.worker_limits }] : []), { k: "Restarts (7d)", v: String(restarts.n) }] },
-        { group: "Health check", rows: [{ k: "Path", v: a.health_path }, { k: "Interval", v: "2s · 30 tries" }, { k: "On fail", v: "old version keeps serving" }] },
+        { group: "Health check", rows: [{ k: "Path", v: a.health_path }, { k: "Interval", v: `${(cfg.healthIntervalMs ?? 2000) / 1000}s · ${healthTriesFor(a, cfg)} tries` }, { k: "On fail", v: a.stack_config?.singleInstance ? "new version stopped, old one started again" : "old version keeps serving" }] },
+        ...(alwaysOnRows(a).length ? [{ group: "Always on", rows: alwaysOnRows(a) }] : []),
         { group: "Storage", rows: a.storage ? Object.entries(a.storage).map(([k, v]) => ({ k, v: String(v) })) : [{ k: "Uploads", v: "none" }] },
       ],
     };
@@ -153,6 +166,8 @@ export default async function appRoutes(app, { ctx }) {
 
   app.post("/api/apps/:id/deploy", { config: { perm: "app.deploy", appParam: "id" } }, async (req, reply) => {
     const a = await getApp(req.params.id);
+    const why = blocked(a, "deploys");
+    if (why) return reply.code(409).send({ error: why });
     const r = await automation.request({ kind: "app.deploy", title: `Deploy ${a.name} (${a.branch})`, summary: `Build ${a.repo}@${a.branch}, test, health check and switch traffic.`, payload: { appId: a.id }, dedupeKey: `app.deploy:${a.id}`, req });
     return reply.code(202).send(gated(r));
   });
@@ -160,13 +175,18 @@ export default async function appRoutes(app, { ctx }) {
   app.post("/api/apps/:id/rollback", { config: { perm: "app.rollback", appParam: "id" } }, async (req, reply) => {
     const a = await getApp(req.params.id);
     if (!a.previous_sha) return reply.code(409).send({ error: "no previous version to roll back to" });
+    const why = blocked(a, "rollbacks");
+    if (why) return reply.code(409).send({ error: why });
     const r = await automation.request({ kind: "app.rollback", title: `Roll back ${a.name} to ${a.previous_sha.slice(0, 7)}`, summary: "Traffic switches to the previous image. Databases and uploads are untouched.", payload: { appId: a.id }, dedupeKey: `app.rollback:${a.id}`, req });
     return reply.code(202).send(gated(r));
   });
 
   // Restart one container at a time so there is always something serving.
-  app.post("/api/apps/:id/restart", { config: { perm: "app.restart", appParam: "id" } }, async (req) => {
+  app.post("/api/apps/:id/restart", { config: { perm: "app.restart", appParam: "id" } }, async (req, reply) => {
     const a = await getApp(req.params.id);
+    const why = blocked(a, "restarts");
+    if (why) return reply.code(409).send({ error: why });
+    if (a.stack_config?.singleInstance && deployer.isRunning(a.id)) return reply.code(409).send({ error: `${a.name} is being deployed — wait for the deploy to finish` });
     const list = await containersOf(a.id);
     for (const c of list) await docker.restart(nameOf(c));
     await audit(db, req, "app.restart", a.id, { containers: list.length });
@@ -251,6 +271,57 @@ export default async function appRoutes(app, { ctx }) {
     return { ok: true, email: email || null };
   });
 
+  // ---------- always-on apps: single-instance deploys, no-deploy hours, health monitor (lib/always-on.js) ----------
+  const WINDOW = z.object({
+    days: z.string().trim().refine((s) => { try { parseDays(s); return true; } catch { return false; } }, "days like mon-fri, sat,sun or daily"),
+    from: z.string().trim().refine((s) => { try { return parseHHMM(s) < 24 * 60; } catch { return false; } }, "UTC time like 07:00"),
+    to: z.string().trim().refine((s) => { try { parseHHMM(s); return true; } catch { return false; } }, "UTC time like 11:00"),
+  }).refine((w) => w.from !== w.to, "a window needs different start and end times");
+  const CHECK = z.object({
+    name: z.string().regex(/^[a-z0-9-]{1,30}$/), path: z.string().startsWith("/").max(200), field: z.string().max(100),
+    ok: z.array(z.string().max(60)).max(10).optional(), bad: z.array(z.string().max(60)).max(10).optional(),
+    alertAfterMin: z.number().int().min(0).max(1440).default(10), weekdaysOnly: z.boolean().default(false), title: z.string().max(80).optional(),
+  });
+  const MONITOR = z.union([
+    z.object({ preset: z.enum(Object.keys(MONITOR_PRESETS)) }),
+    z.object({ authEnv: ENV_KEY.optional(), webhookEnv: ENV_KEY.optional(), downAfterMin: z.number().int().min(0).max(1440).default(5), checks: z.array(CHECK).min(1).max(10) }),
+  ]);
+  const ALWAYS_ON = z.object({
+    preset: z.enum(Object.keys(PRESETS)).optional(),
+    singleInstance: z.boolean().optional(),
+    healthGraceSec: z.number().int().min(10).max(1800).nullable().optional(),
+    noDeployHours: z.array(WINDOW).max(6).optional(),
+    monitor: MONITOR.nullable().optional(),
+  });
+  const alwaysOnOf = (a) => ({
+    singleInstance: !!a.stack_config?.singleInstance, healthGraceSec: a.stack_config?.healthGraceSec ?? null,
+    noDeployHours: a.stack_config?.noDeployHours ?? [], monitor: a.stack_config?.monitor ?? null,
+    blockedNow: deployBlock(a) ? { text: deployBlock(a).text, until: deployBlock(a).until.toISOString() } : null,
+    monitorState: ctx.monitor?.snapshot(a.id) ?? null, monitorAvailable: !!ctx.monitor,
+  });
+
+  app.get("/api/apps/:id/always-on", { config: { perm: "read" } }, async (req) => alwaysOnOf(await getApp(req.params.id)));
+
+  app.put("/api/apps/:id/always-on", { config: { perm: "app.settings" } }, async (req) => {
+    const a = await getApp(req.params.id);
+    const { preset, ...b } = ALWAYS_ON.parse(req.body);
+    const merged = { ...(preset ? PRESETS[preset] : {}), ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined)) };
+    // null clears a setting; everything else in stack_config (jobs, alert email, …) is kept.
+    const keep = Object.fromEntries(Object.entries(merged).filter(([, v]) => v !== null));
+    const drop = Object.keys(merged).filter((k) => merged[k] === null);
+    await db.query("UPDATE apps SET stack_config = (COALESCE(stack_config, '{}'::jsonb) - $3::text[]) || $2::jsonb WHERE id = $1", [a.id, JSON.stringify(keep), drop]);
+    await audit(db, req, "app.always-on", a.id, { preset: preset ?? null, set: Object.keys(keep), cleared: drop });
+    if (merged.monitor !== undefined) ctx.monitor?.resume(a.id);
+    return alwaysOnOf(await getApp(a.id));
+  });
+
+  app.post("/api/apps/:id/always-on/resume-monitor", { config: { perm: "app.settings" } }, async (req) => {
+    const a = await getApp(req.params.id);
+    ctx.monitor?.resume(a.id);
+    await audit(db, req, "app.monitor.resume", a.id);
+    return { ok: true };
+  });
+
   // ---------- scheduled jobs (lib/app-jobs.js) ----------
   const JOB = z.object({
     id: z.string().regex(/^[a-z0-9-]{1,40}$/).optional(),
@@ -326,6 +397,7 @@ export default async function appRoutes(app, { ctx }) {
       const started = [];
       for (const a of rows) {
         if (deployer.isRunning(a.id)) continue;
+        if (deployBlock(a)) { started.push({ app: a.id, deferred: "no-deploy hours — auto-deploy picks the commit up after the window" }); continue; }
         const pusher = { id: null, name: `github:${req.body.pusher?.name ?? "push"}` };
         const r = await automation.request({
           kind: "app.deploy", title: `Deploy ${a.name} ${String(req.body.after ?? "").slice(0, 7)} (push to ${branch})`,

@@ -3,8 +3,10 @@
 // through the normal "app.deploy" action (policy, audit, Control Center) — the same path as the Deploy button.
 // A commit whose deploy failed is not retried by itself; push a fix or press Deploy.
 // Apps opt out with stack_config.autoDeploy = false. Drafts and stopped apps are skipped.
+// Inside an app's no-deploy hours (lib/always-on.js) the new commit waits; the first check after the window deploys it.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { deployBlock } from "../lib/always-on.js";
 
 const run = promisify(execFile);
 
@@ -24,7 +26,7 @@ export function startAutoDeploy({ db, deployer, automation, cfg, log }) {
     try {
       const { rows } = await db.query("SELECT * FROM apps WHERE status NOT IN ('draft','stopped') AND COALESCE(stack_config->>'autoDeploy', 'true') <> 'false'");
       for (const a of rows) {
-        if (deployer.isRunning(a.id)) continue;
+        if (deployer.isRunning(a.id) || deployBlock(a)) continue;
         const sha = await remoteSha(a).catch((e) => { log?.warn({ app: a.id, err: e.message.slice(0, 200) }, "auto-deploy: could not read GitHub"); return null; });
         if (!sha || sha === a.current_sha) continue;
         const { rows: [last] } = await db.query("SELECT sha, status FROM deployments WHERE app_id = $1 AND kind = 'deploy' ORDER BY started_at DESC LIMIT 1", [a.id]);

@@ -27,13 +27,20 @@ export function createAppAlerts(cfg, { log } = {}) {
     }).catch(() => {});
   }
 
-  async function send(app, kind, subject, text) {
+  // The app's own alert channel (e.g. Forex AI's ALERT_WEBHOOK_URL: a Telegram sendMessage URL or a Discord webhook).
+  // Same superset body the app itself sends: Telegram reads `text`, Discord reads `content`.
+  async function webhook(url, text) {
+    if (!/^https:\/\//.test(url || "")) return;
+    await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, content: text }), signal: AbortSignal.timeout(15000) }).catch(() => {});
+  }
+
+  async function send(app, kind, subject, text, { icon = "⚠️", webhookUrl } = {}) {
     const key = `${app.id}|${kind}`;
     if (Date.now() - (last.get(key) ?? 0) < QUIET_MS) return false;
     last.set(key, Date.now());
     const owner = String(app.stack_config?.alertEmail || "").trim();
     const to = [...new Set([owner, cfg.mail?.staffAddress].filter((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e || "")))];
-    await Promise.all([email(to, subject, text), telegram(`⚠️ ${subject}\n${text}`)]);
+    await Promise.all([email(to, subject, text), telegram(`${icon} ${subject}\n${text}`), webhook(webhookUrl, `${icon} ${subject}\n${text}`)]);
     return true;
   }
 
@@ -53,6 +60,13 @@ export function createAppAlerts(cfg, { log } = {}) {
       return send(app, "crash", `${app.name} keeps crashing`,
         `Your app ${app.name} (${appUrl(app)}) has stopped ${restarts} times in a row. We restart it automatically, waiting longer each time, `
         + `but the code needs a fix.\n\nCheck its logs${link(app) ? ` at ${link(app)}` : ""} for the error, push a fix to ${app.repo}@${app.branch}, and deploy again.`);
+    },
+    // lib/app-monitor.js: a watched condition has stayed wrong (and later: it is fine again).
+    monitorProblem(app, check, detail, { webhookUrl } = {}) {
+      return send(app, `monitor:${check}`, `${app.name}: ${detail.title}`, `${detail.text}${link(app) ? `\n\nApp: ${link(app)}` : ""}`, { webhookUrl });
+    },
+    monitorRecovered(app, check, title, { webhookUrl } = {}) {
+      return send(app, `monitor-ok:${check}`, `${app.name}: ${title}`, "Back to normal — no action needed.", { icon: "✅", webhookUrl });
     },
   };
 }

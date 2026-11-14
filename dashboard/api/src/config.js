@@ -55,6 +55,7 @@ export function loadConfig(overrides = {}) {
     deploy: { repo: env.DEPLOY_REPO || "praise-jude/royalman-cloud", branch: env.DEPLOY_BRANCH || "main" },
     platformDeployDir: env.PLATFORM_DEPLOY_DIR || "/var/lib/royalman/deploys",
     autoDeployPollMs: int(env.AUTO_DEPLOY_POLL_MS, 120_000),
+    appMonitorMs: int(env.APP_MONITOR_MS, 300_000), // health endpoints of always-on apps (lib/app-monitor.js)
     statusPassword: env.STATUS_PASSWORD || "", // status.<APPS_BASE_DOMAIN> deploy status page; unset = off
 
     // GitHub App (deploys)

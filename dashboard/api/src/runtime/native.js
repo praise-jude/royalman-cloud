@@ -47,6 +47,26 @@ export function createNativeRuntime(cfg, { db, log }) {
     signalGroup(pid, "SIGTERM");
     setTimeout(() => { if (alive(pid)) signalGroup(pid, "SIGKILL"); }, 5000).unref();
   };
+  // Linux: the whole process group, not just its leader — `sh -c` can exit before the app it started has.
+  const treeAlive = (pid) => {
+    if (!pid) return false;
+    if (WIN) return alive(pid);
+    try { process.kill(-pid, 0); return true; } catch (e) { return e.code === "EPERM" || alive(pid); }
+  };
+  // Stops a process tree and waits until nothing of it is left: a polite stop first (an app can close its
+  // connections), for good after graceMs. Throws if it is still there, so the caller never starts a second copy.
+  async function stopAndWait(pid, { graceMs = 20_000 } = {}) {
+    if (!treeAlive(pid)) return;
+    if (WIN) killTree(pid); else signalGroup(pid, "SIGTERM");
+    const hard = Date.now() + graceMs, giveUp = hard + 10_000;
+    while (treeAlive(pid)) {
+      if (!WIN && Date.now() > hard) signalGroup(pid, "SIGKILL");
+      if (Date.now() > giveUp) throw new Error(`the old process (pid ${pid}) did not stop — not starting a second copy`);
+      await sleep(250);
+    }
+  }
+  // Apps whose live process a single-instance deploy stopped on purpose: the watchdog must not bring it back meanwhile.
+  const held = new Set();
   const logFile = (appId, sha) => path.join(cfg.appsDir, appId, "logs", `${short(sha)}.log`);
   const releasesDir = (appId) => path.join(cfg.appsDir, appId, "releases");
 
@@ -113,7 +133,9 @@ export function createNativeRuntime(cfg, { db, log }) {
   async function revive(appId, why) {
     const e = entry(appId), cur = e.current, app = await getApp(appId);
     if (!cur || !app || !fs.existsSync(cur.dir)) return false;
-    killTree(cur.pid);
+    if (held.has(appId)) throw Object.assign(new Error(`${app.name} is being deployed — wait for the deploy to finish`), { statusCode: 409 });
+    if (app.stack_config?.singleInstance) await stopAndWait(cur.pid); // never two copies, even for a moment
+    else killTree(cur.pid);
     let next;
     try { next = await launch(app, cur, { port: cur.port }); } catch { next = await launch(app, cur); } // port taken meanwhile → new port
     e.current = next; e.stopped = false; save();
@@ -125,7 +147,7 @@ export function createNativeRuntime(cfg, { db, log }) {
   const crashes = {};
   async function watchdog() {
     for (const [appId, e] of Object.entries(state)) {
-      if (e.stopped || !e.current) continue;
+      if (e.stopped || !e.current || held.has(appId)) continue;
       if (alive(e.current.pid)) { if (crashes[appId] && Date.now() - crashes[appId].at > 10 * 60 * 1000) delete crashes[appId]; continue; }
       const c = (crashes[appId] ??= { n: 0, at: 0 });
       if (Date.now() - c.at < Math.min(10 * 60 * 1000, 5000 * 2 ** c.n)) continue; // back off when it keeps crashing
@@ -199,11 +221,22 @@ export function createNativeRuntime(cfg, { db, log }) {
       e.current = { ...proc, memLimit };
       if (old && old.dir !== proc.dir) e.previous = { sha: old.sha, dir: old.dir };
       e.stopped = false;
+      delete e.candidatePid;
+      held.delete(appId);
       save();
       if (old && old.pid !== proc.pid) killTree(old.pid);
       return old;
     },
     discard(proc) { if (proc) killTree(proc.pid); },
+    // ---- single-instance deploys (lib/always-on.js) ----
+    stopAndWait: (pid, opts) => stopAndWait(pid, opts),
+    hold(appId) { held.add(appId); },
+    // Remembered on disk: if the API dies mid-deploy, boot() stops this half-started copy before the watchdog
+    // brings the live release back — so a crash can't leave two copies running either.
+    trackCandidate(appId, pid) { entry(appId).candidatePid = pid; save(); },
+    release(appId) { held.delete(appId); delete entry(appId).candidatePid; save(); },
+    restartCurrent: (appId, why) => revive(appId, why),
+    isHeld: (appId) => held.has(appId),
     // Keep only the live and previous release folders.
     prune(appId) {
       const e = entry(appId), keep = new Set([e.current?.dir, e.previous?.dir].filter(Boolean).map((d) => path.resolve(d)));
@@ -215,6 +248,12 @@ export function createNativeRuntime(cfg, { db, log }) {
       }
     },
     async boot() {
+      for (const [appId, e] of Object.entries(state)) {
+        if (!e.candidatePid) continue;
+        await stopAndWait(e.candidatePid).catch((err) => log?.error({ app: appId, err: err.message }, "could not stop a half-started deploy"));
+        delete e.candidatePid;
+        save();
+      }
       await watchdog().catch(() => {});
       timer = setInterval(() => watchdog().catch(() => {}), 30_000);
     },

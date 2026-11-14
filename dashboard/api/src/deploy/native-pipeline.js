@@ -4,16 +4,19 @@
 //  4 build  5 start the new release on a free port, next to the old one  6 health check
 //  7 switch traffic (the router follows the live port)  8 keep previous (old release kept for rollback)
 // A failure at any step stops the candidate and leaves the old version serving. Databases are never touched.
+// Single-instance apps (stack_config.singleInstance, e.g. a trading bot): steps 1–4 still run while the old version
+// serves, but step 5 stops it completely before the new one starts — never two copies. A failed health check stops
+// the new one and starts the old one again.
 import fs from "node:fs";
 import path from "node:path";
 import { STEPS, ROLLBACK_STEPS, parseLimits } from "./pipeline.js";
+import { assertDeployAllowed, healthTriesFor } from "../lib/always-on.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const short = (sha) => (sha || "").slice(0, 7);
 
 export function createNativeDeployer({ db, runtime, source, cfg, envFor, alerts, log: appLog }) {
   const running = new Map(); // appId → deployment id
-  const healthTries = cfg.healthTries ?? 30;
   const healthInterval = cfg.healthIntervalMs ?? 2000;
 
   async function execute(dep, app, stepLabels, body) {
@@ -23,7 +26,7 @@ export function createNativeDeployer({ db, runtime, source, cfg, envFor, alerts,
       db.query("UPDATE deployments SET steps = $2, log = $3, step = $4, sha = COALESCE($5, sha), message = COALESCE($6, message) WHERE id = $1",
         [dep.id, JSON.stringify(steps), logText, steps.findIndex((s) => s.state === "running"), extra.sha ?? null, extra.message ?? null]);
     const line = (t) => { logText += `${new Date().toISOString().slice(11, 19)}  ${t}\n`; if (logText.length > 400_000) logText = logText.slice(-300_000); };
-    const state = { candidate: null, release: null };
+    const state = { candidate: null, release: null, stoppedOld: false, stuck: false };
 
     let i = 0;
     const step = async (fn, extra) => {
@@ -44,7 +47,10 @@ export function createNativeDeployer({ db, runtime, source, cfg, envFor, alerts,
       if (steps[i]) { steps[i].state = "failed"; steps[i].endedAt = new Date().toISOString(); }
       for (let j = i + 1; j < steps.length; j++) steps[j].state = "cancelled";
       line(`[deploy] FAILED at "${steps[i]?.label}": ${err.message}`);
-      if (state.candidate) { runtime.discard(state.candidate); line(`[deploy] stopped the new version; the previous version is still serving`); }
+      if (state.stoppedOld) await restoreOld(app, state, line);
+      else if (state.candidate) { runtime.discard(state.candidate); line(`[deploy] stopped the new version; the previous version is still serving`); }
+      // A new version that won't stop keeps the hold, so the watchdog can't start the old one next to it.
+      if (app.stack_config?.singleInstance && !state.stuck) runtime.release(app.id);
       if (state.release && state.release !== runtime.current(app.id)?.dir && state.release !== runtime.previous(app.id)?.dir) fs.rmSync(state.release, { recursive: true, force: true });
       await db.query("UPDATE deployments SET status = 'failed', error = $2, finished_at = now(), steps = $3, log = $4, step = $5 WHERE id = $1",
         [dep.id, err.message.slice(0, 2000), JSON.stringify(steps), logText, i]);
@@ -58,7 +64,30 @@ export function createNativeDeployer({ db, runtime, source, cfg, envFor, alerts,
     }
   }
 
+  // Single instance, after a failure once the old version was stopped: the new one must be gone before the old one
+  // starts again. If it won't stop, nothing is started — one stuck copy is safer than two running ones.
+  async function restoreOld(app, state, line) {
+    if (state.candidate) {
+      try { await runtime.stopAndWait(state.candidate.pid); line("[deploy] stopped the new version"); }
+      catch (e) { state.stuck = true; line(`[deploy] ${e.message} — the previous version was NOT restarted, so two copies can't run; stop it by hand`); return; }
+    }
+    runtime.release(app.id);
+    await runtime.restartCurrent(app.id, "deploy failed — previous version restarted")
+      .then((ok) => line(ok ? "[deploy] previous version started again" : "[deploy] there was no previous version to start"))
+      .catch((e) => line(`[deploy] could not start the previous version: ${e.message}`));
+  }
+
+  // Single instance: stop the live process for good before anything new starts.
+  async function stopLive(app, live, state, line) {
+    if (!app.stack_config?.singleInstance || !live) return;
+    runtime.hold(app.id);
+    await runtime.stopAndWait(live.pid);
+    state.stoppedOld = true;
+    line(`[run] single instance: stopped ${short(live.sha)} first — two copies never run at once`);
+  }
+
   async function healthCheck(app, proc, line) {
+    const healthTries = healthTriesFor(app, cfg);
     for (let t = 1; t <= healthTries; t++) {
       if (await runtime.probe(proc.port, app.health_path)) { line(`[health] 127.0.0.1:${proc.port}${app.health_path} → OK (try ${t})`); return; }
       if (t < healthTries) await sleep(healthInterval);
@@ -68,6 +97,7 @@ export function createNativeDeployer({ db, runtime, source, cfg, envFor, alerts,
 
   async function begin(app, kind, user) {
     if (running.has(app.id)) { const e = new Error(`a ${kind} of ${app.id} is already running`); e.statusCode = 409; throw e; }
+    assertDeployAllowed(app, `${kind}s`);
     const { rows: [dep] } = await db.query(
       "INSERT INTO deployments (app_id, kind, status, triggered_by, sha, message) VALUES ($1, $2, 'running', $3, $4, $5) RETURNING *",
       [app.id, kind, user?.name ?? "github", kind === "rollback" ? app.previous_sha : null, kind === "rollback" ? `Roll back to ${short(app.previous_sha)}` : null]);
@@ -101,14 +131,18 @@ export function createNativeDeployer({ db, runtime, source, cfg, envFor, alerts,
       const old = runtime.current(app.id);
       let candidate;
       await step(async () => {
+        await stopLive(app, old, state, line);
+        if (app.stack_config?.singleInstance) runtime.hold(app.id);
         candidate = await runtime.launch(app, { sha: src.sha, dir: release });
         state.candidate = candidate;
-        line(`[run] ${app.id} ${short(src.sha)} started on 127.0.0.1:${candidate.port} next to ${old ? `${short(old.sha)} on :${old.port}` : "nothing (first deploy)"}`);
+        if (app.stack_config?.singleInstance) runtime.trackCandidate(app.id, candidate.pid);
+        line(`[run] ${app.id} ${short(src.sha)} started on 127.0.0.1:${candidate.port} ${state.stoppedOld ? `(${short(old.sha)} is stopped)` : `next to ${old ? `${short(old.sha)} on :${old.port}` : "nothing (first deploy)"}`}`);
       });
       await step(() => healthCheck(app, candidate, line));
       await step(async () => {
         runtime.promote(app.id, candidate, { memLimit: memLimit(app) });
         state.candidate = null; // the new version is serving now; never stop it on a later failure
+        state.stoppedOld = false; // …nor bring the old one back
         line(`[switch] ${app.domain || `${app.id}.${cfg.appsBaseDomain}`} → :${candidate.port}`);
       });
       await step(async () => {
@@ -127,9 +161,16 @@ export function createNativeDeployer({ db, runtime, source, cfg, envFor, alerts,
     const dep = await begin(app, "rollback", user);
     const run = execute(dep, app, ROLLBACK_STEPS, async ({ step, line, state }) => {
       let candidate;
-      await step(async () => { candidate = await runtime.launch(app, prev); state.candidate = candidate; line(`[run] ${short(prev.sha)} started on :${candidate.port}`); });
+      await step(async () => {
+        await stopLive(app, runtime.current(app.id), state, line);
+        if (app.stack_config?.singleInstance) runtime.hold(app.id);
+        candidate = await runtime.launch(app, prev);
+        state.candidate = candidate;
+        if (app.stack_config?.singleInstance) runtime.trackCandidate(app.id, candidate.pid);
+        line(`[run] ${short(prev.sha)} started on :${candidate.port}`);
+      });
       await step(() => healthCheck(app, candidate, line));
-      await step(async () => { runtime.promote(app.id, candidate, { memLimit: memLimit(app) }); state.candidate = null; line(`[switch] traffic → ${short(prev.sha)}`); });
+      await step(async () => { runtime.promote(app.id, candidate, { memLimit: memLimit(app) }); state.candidate = null; state.stoppedOld = false; line(`[switch] traffic → ${short(prev.sha)}`); });
       await step(async () => {
         await db.query("UPDATE apps SET current_sha = previous_sha, previous_sha = current_sha, status = 'running' WHERE id = $1", [app.id]);
         await db.query("UPDATE deployments SET status = 'rolled_back' WHERE app_id = $1 AND status = 'live' AND id <> $2", [app.id, dep.id]);

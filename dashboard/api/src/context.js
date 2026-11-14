@@ -13,6 +13,7 @@ import { createMailer } from "./lib/mailer.js";
 import { createBroadcasts } from "./lib/broadcasts.js";
 import { createBilling } from "./lib/billing.js";
 import { createAppAlerts } from "./lib/app-alerts.js";
+import { createAppMonitor } from "./lib/app-monitor.js";
 import { createJobRunner } from "./lib/app-jobs.js";
 import { createSupportAI } from "./lib/support-ai.js";
 import { createSupportChat } from "./lib/support-chat.js";
@@ -54,6 +55,7 @@ export async function createContext(cfg, deps = {}, log) {
       const { createNativeDeployer } = await import("./deploy/native-pipeline.js");
       ctx.deployer = createNativeDeployer({ db, runtime: docker, source, cfg, envFor: ctx.envFor, alerts: ctx.appAlerts, log });
       ctx.jobs = createJobRunner({ db, runtime: docker, envFor: ctx.envFor, alerts: ctx.appAlerts, log });
+      ctx.monitor = createAppMonitor({ db, runtime: docker, deployer: ctx.deployer, envFor: ctx.envFor, alerts: ctx.appAlerts, cfg, log });
     } else {
       ctx.deployer = createDeployer({ db, docker, source, cfg, envFor: ctx.envFor, log });
     }
@@ -69,7 +71,7 @@ export async function createContext(cfg, deps = {}, log) {
   ctx.billing = createBilling(ctx);
   ctx.supportAi = deps.supportAi ?? createSupportAI(cfg, { db, registrar: ctx.registrar, log });
   ctx.supportChat = createSupportChat({ db, cfg, supportAi: ctx.supportAi, log });
-  ctx.close = async () => { ctx.automation?.stop(); await redis?.quit?.().catch(() => {}); if (ctx.ownsDb) await db.close(); };
+  ctx.close = async () => { ctx.automation?.stop(); ctx.monitor?.stop(); await redis?.quit?.().catch(() => {}); if (ctx.ownsDb) await db.close(); };
   return ctx;
 }
 
