@@ -4,6 +4,7 @@ import { z } from "zod";
 import { burnPasswordCheck, hashPassword, newTotpSecret, otpauthUrl, randomToken, sha256, verifyPassword, verifyTotp } from "../lib/crypto.js";
 import { isDomainItem, parseDomain, promoActive } from "../lib/billing.js";
 import { invoicePdf } from "../lib/pdf.js";
+import { MAX_MONITORS, assertPublic, normalizeUrl } from "../lib/uptime.js";
 
 const email = z.string().email().max(200).transform((s) => s.toLowerCase());
 const password = z.string().min(10, "at least 10 characters").max(200);
@@ -463,4 +464,33 @@ export default async function portalRoutes(app, { ctx }) {
     return { ok: true };
   });
 
+  // Uptime monitoring (lib/uptime.js): free for every account, up to 5 websites, checked every 5 minutes.
+  const monitorRow = (m) => ({
+    id: m.id, url: m.url, status: m.status, lastCheckedAt: m.last_checked_at, lastCode: m.last_code, lastMs: m.last_ms,
+    lastError: m.last_error, downSince: m.down_since, createdAt: m.created_at,
+    uptimePct: m.checks ? Math.round((m.checks_up / m.checks) * 10000) / 100 : null,
+  });
+  app.get("/api/account/monitors", { config: { customer: true } }, async (req) => ({
+    max: MAX_MONITORS,
+    monitors: (await db.query("SELECT * FROM uptime_monitors WHERE customer_id = $1 ORDER BY created_at", [req.customer.id])).rows.map(monitorRow),
+  }));
+  app.post("/api/account/monitors", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "monitor-add", 10))) return;
+    const { url: raw } = z.object({ url: z.string().min(3).max(500) }).parse(req.body);
+    let url;
+    try {
+      url = normalizeUrl(raw);
+      await assertPublic(url, ctx.resolveHost);
+    } catch (e) { return reply.code(400).send({ error: e.message }); }
+    const { rows: [n] } = await db.query("SELECT count(*)::int AS n FROM uptime_monitors WHERE customer_id = $1", [req.customer.id]);
+    if (n.n >= MAX_MONITORS) return reply.code(400).send({ error: `you can monitor up to ${MAX_MONITORS} websites — remove one first` });
+    const { rows: [m] } = await db.query("INSERT INTO uptime_monitors (customer_id, url) VALUES ($1, $2) ON CONFLICT (customer_id, url) DO NOTHING RETURNING *", [req.customer.id, url]);
+    if (!m) return reply.code(400).send({ error: "you're already monitoring this website" });
+    return reply.code(201).send(monitorRow(m));
+  });
+  app.delete("/api/account/monitors/:id", { config: { customer: true } }, async (req, reply) => {
+    const { rowCount } = await db.query("DELETE FROM uptime_monitors WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rowCount: 0 }));
+    if (!rowCount) return reply.code(404).send({ error: "not found" });
+    return { ok: true };
+  });
 }

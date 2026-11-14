@@ -43,6 +43,7 @@ if (cfg.service === "portal") {
   await admin.listen({ port: cfg.port, host: cfg.host });
   await admin.ctx.automation.tick().catch((e) => admin.log.warn(e, "first automation pass failed"));
   admin.ctx.automation.start(cfg.service === "all" ? 15_000 : cfg.automationIntervalMs);
+  admin.ctx.uptime?.start(); // customers' website uptime checks, every minute (lib/uptime.js)
 
   // Native runtime: bring hosted apps back up, route <app>.<base domain> to them, deploy new GitHub commits.
   if (admin.ctx.docker.kind === "native") {
