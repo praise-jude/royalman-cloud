@@ -8,9 +8,9 @@ APP=/srv/royalman/app
 say() { printf '\n== %s\n' "$*"; }
 
 say "Packages: nginx, PHP 8.2 (FPM + common extensions), MariaDB 10.11, ACL tools"
-dnf -y -q module reset php nginx mariadb >/dev/null
+for m in php nginx mariadb; do dnf -y -q module reset "$m" >/dev/null 2>&1 || true; done
 if dnf -q module list php 2>/dev/null | grep -q '^php *8\.2'; then dnf -y -q module enable php:8.2; else dnf -y -q module enable php:8.1; fi
-dnf -y -q module enable nginx:1.24 mariadb:10.11
+dnf -y -q module enable mariadb:10.11   # nginx stays on the stream PHP 8.2 selects (1.14, maintained by AlmaLinux)
 dnf -y -q install nginx php-fpm php-cli php-mysqlnd php-gd php-xml php-mbstring php-intl php-opcache php-pdo php-process \
   php-pecl-zip mariadb-server acl >/dev/null || dnf -y -q install nginx php-fpm php-cli php-mysqlnd php-gd php-xml php-mbstring php-intl php-opcache php-pdo mariadb-server acl
 php -v | head -1; nginx -v 2>&1; mysql --version
@@ -28,6 +28,7 @@ cat > /etc/nginx/nginx.conf <<'NGINX'
 # Royalman Cloud web hosting (scripts/linux/hosting-setup.sh). Sites: /etc/nginx/hosting.d/<account>.conf
 user nginx;
 worker_processes auto;
+worker_rlimit_nofile 8192;
 error_log /var/log/nginx/error.log warn;
 pid /run/nginx.pid;
 include /usr/share/nginx/modules/*.conf;
@@ -37,6 +38,7 @@ http {
   default_type application/octet-stream;
   log_format main '$remote_addr - $host [$time_local] "$request" $status $body_bytes_sent "$http_user_agent"';
   sendfile on; tcp_nopush on; keepalive_timeout 30; server_tokens off;
+  server_names_hash_bucket_size 128; server_names_hash_max_size 4096;
   gzip on; gzip_types text/css application/javascript application/json image/svg+xml text/plain text/xml;
   set_real_ip_from 127.0.0.1; real_ip_header CF-Connecting-IP;
   # Unknown hosts get nothing.
@@ -60,6 +62,9 @@ ExecStart=/usr/sbin/php-fpm --nodaemonize --fpm-config /etc/php-fpm.d/accounts/%
 ExecReload=/bin/kill -USR2 $MAINPID
 Restart=on-failure
 PrivateTmp=true
+# /run/php-fpm is shared by every account and must survive any one of them stopping.
+RuntimeDirectory=php-fpm
+RuntimeDirectoryPreserve=yes
 ProtectSystem=full
 [Install]
 WantedBy=multi-user.target

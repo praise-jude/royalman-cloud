@@ -31,8 +31,12 @@ const sitesFile = (user) => `${paths(user).home}/.sites.json`; // root-owned rec
 const readSites = (sys, user) => (sys.exists(sitesFile(user)) ? JSON.parse(sys.read(sitesFile(user))) : []);
 
 function writeWeb(sys, user, sites, suspended) {
-  sys.write(paths(user).nginx, nginxSites(user, sites, { suspended }));
-  sys.run("nginx", ["-t", "-q"]);
+  // A config nginx rejects must never stay on disk (it would block every later reload): put the old one back.
+  const file = paths(user).nginx;
+  const before = sys.exists(file) ? sys.read(file) : null;
+  sys.write(file, nginxSites(user, sites, { suspended }));
+  try { sys.run("nginx", ["-t", "-q"]); }
+  catch (e) { if (before === null) sys.remove(file); else sys.write(file, before); throw e; }
   sys.run("systemctl", ["reload", "nginx"]);
 }
 

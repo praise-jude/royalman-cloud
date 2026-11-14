@@ -38,7 +38,7 @@ daemonize = no
 
 [${user}]
 user = ${user}
-group = ${user}
+group = hostsftp
 listen = ${p.sock}
 listen.owner = nginx
 listen.group = nginx

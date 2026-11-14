@@ -23,7 +23,7 @@ test("names and limits", () => {
   assert.deepEqual(limitsFor(plan), { ramMb: 512, cpuPct: 50, workers: 5, storageGb: 10, sites: 1 });
   assert.match(unitLimits(limitsFor({ ram_mb: 2048, cpu: 2 })), /MemoryMax=2048M[\s\S]*CPUQuota=200%/);
   const pool = phpPool("habc234", limitsFor(plan));
-  assert.match(pool, /user = habc234/);
+  assert.match(pool, /user = habc234\ngroup = hostsftp/);
   assert.match(pool, /open_basedir\] = \/srv\/hosting\/habc234\//);
   assert.match(pool, /disable_functions\] = exec,passthru,shell_exec,system/);
   const ng = nginxSites("habc234", [{ domain: "adasfabrics.com.ng", aliases: ["www.adasfabrics.com.ng"] }]);
@@ -87,4 +87,19 @@ test("anything else is refused", () => {
   }
   assert.equal(sys.cmds.length, 0, "nothing ran");
   assert.ok(ACTIONS.create_account);
+});
+
+test("a site config nginx rejects is taken back out, so it can't block later changes", () => {
+  const sys = fakeSystem();
+  runJob(sys, { action: "create_account", user: "habc234", sftpPassword: PW, dbPassword: PW, domain: "h-habc234.royalmancloud.com", plan });
+  const good = sys.files.get("/etc/nginx/hosting.d/habc234.conf");
+  const run = sys.run;
+  sys.run = (c, a, i) => { if (c === "nginx") throw new Error("nginx: [emerg] test failed"); return run(c, a, i); };
+  const r = runJob(sys, { action: "add_site", user: "habc234", domain: "adasfabrics.com.ng" });
+  assert.equal(r.ok, false);
+  assert.equal(sys.files.get("/etc/nginx/hosting.d/habc234.conf"), good, "previous config restored");
+  const fresh = fakeSystem();
+  fresh.run = (c) => { if (c === "nginx") throw new Error("bad"); return ""; };
+  runJob(fresh, { action: "add_site", user: "hnew123", domain: "x.com.ng" });
+  assert.equal(fresh.files.has("/etc/nginx/hosting.d/hnew123.conf"), false, "a first config that fails is removed");
 });

@@ -37,4 +37,4 @@ visitor ─▶ Cloudflare (HTTPS; customer domains via Cloudflare for SaaS) ─�
 ## Status
 
 - 2026-11-14: plan written; VPS still shows 1 vCPU / 2 GB (upgrade not applied yet — needs a restart from the Truehost panel).
-- 2026-11-14: H1 code done and tested (hosting-config.js, hostctl.mjs, hosting-setup.sh, lib/hosting.js provisioner, router → nginx, migration 016). Not installed on the server yet: run `bash scripts/linux/hosting-setup.sh` as root once the VPS shows 4 vCPU, then restart royalman-api. Sales stay off.
+- 2026-11-15: H1 INSTALLED on the VPS (PHP 8.2.35, nginx 1.14.1, MariaDB 10.11.18, chrooted SFTP, royalman-hostctl.path). Real self-test passed: static + PHP site, PHP runs as the account, /etc/passwd and exec blocked, SFTP login works and is chrooted, shell refused, 512 MB / 50 % CPU limits applied, queue round trip 0.5 s as the royalman user, delete removes user/files/nginx/db. Fixes found by the real test: nginx server_names_hash_bucket_size, rollback of a rejected nginx config, pool group hostsftp, /run/php-fpm kept via RuntimeDirectoryPreserve. VPS still 1 vCPU / 2 GB.
