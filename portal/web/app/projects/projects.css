@@ -1,0 +1,87 @@
+/* /projects: 3D project cards in the site's palette (app/backdrop.css: --c1 … --c5). Each card has its own colour pair
+   (--a, --b): a glowing gradient border, a coloured top band with a spinning 3D cube, and a tilt toward the pointer
+   on hover. Touch screens get no tilt; reduced motion gets a still page. */
+.pj-hero { padding-block: 56px 28px; }
+.pj-hero h1 { font-size: clamp(32px, 6vw, 56px); line-height: 1.05; letter-spacing: -.03em; margin: 0; }
+.pj-hero .lead { font-size: clamp(15px, 2.2vw, 18px); max-width: 640px; margin: 14px 0 0; }
+
+.pj-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 26px; max-width: 560px; perspective: 800px; }
+.pj-stat { padding: 14px 16px; border-radius: 16px; background: var(--glass); border: 1px solid var(--border); transform: rotateX(8deg); transform-origin: 50% 100%;
+  box-shadow: 0 14px 24px -16px color-mix(in srgb, var(--a) 70%, transparent), 0 2px 0 color-mix(in srgb, var(--a) 40%, transparent) inset; }
+.pj-stat b { display: block; font-size: clamp(24px, 4vw, 32px); line-height: 1; background: linear-gradient(120deg, var(--a), var(--b)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.pj-stat span { font-size: 12.5px; color: var(--soft); }
+
+.pj-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 22px; perspective: 1400px; }
+
+.pj { position: relative; display: flex; flex-direction: column; border-radius: 20px; padding: 1.5px; min-width: 0;
+  background: linear-gradient(140deg, var(--a), transparent 45%, transparent 60%, var(--b));
+  box-shadow: 0 24px 40px -28px color-mix(in srgb, var(--a) 80%, transparent), 0 10px 22px -18px color-mix(in srgb, var(--b) 70%, transparent);
+  transform-style: preserve-3d; transition: transform .35s cubic-bezier(.2, .7, .2, 1), box-shadow .35s ease; }
+.pj-in { display: flex; flex-direction: column; gap: 12px; flex: 1; border-radius: 19px; overflow: hidden; background: var(--surface); }
+.pj-top { position: relative; height: 104px; background: linear-gradient(130deg, var(--a), var(--b)); perspective: 500px; }
+.pj-top::after { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 85% -20%, rgba(255, 255, 255, .45), transparent 55%),
+  repeating-linear-gradient(115deg, rgba(255, 255, 255, .08) 0 2px, transparent 2px 14px); }
+.pj-status { position: absolute; top: 12px; right: 12px; z-index: 1; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: .04em;
+  background: rgba(10, 10, 20, .55); color: #fff; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.pj-status::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--dot, #fff); box-shadow: 0 0 8px var(--dot, #fff); }
+
+/* The emblem: a small 3D cube with the project's initials on its faces. */
+.pj-cube { position: absolute; left: 20px; bottom: -26px; z-index: 1; width: 58px; height: 58px; }
+.pj-cube-in { position: absolute; inset: 0; transform-style: preserve-3d; animation: pj-spin 14s linear infinite; }
+.pj-face { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 14px; font-weight: 900; font-size: 19px; color: #fff; letter-spacing: -.02em;
+  background: linear-gradient(140deg, var(--b), var(--a)); border: 1px solid rgba(255, 255, 255, .45); box-shadow: inset 0 0 18px rgba(255, 255, 255, .25); }
+.pj-face.f { transform: translateZ(29px); }
+.pj-face.k { transform: rotateY(180deg) translateZ(29px); }
+.pj-face.l { transform: rotateY(-90deg) translateZ(29px); }
+.pj-face.r { transform: rotateY(90deg) translateZ(29px); }
+@keyframes pj-spin { from { transform: rotateX(-18deg) rotateY(0deg); } to { transform: rotateX(-18deg) rotateY(360deg); } }
+
+.pj-body { display: flex; flex-direction: column; gap: 10px; flex: 1; padding: 34px 20px 18px; }
+.pj-body h2 { font-size: 20px; margin: 0; letter-spacing: -.02em; }
+.pj-body p { margin: 0; line-height: 1.5; }
+.pj-body ul { margin: 0; padding-left: 18px; line-height: 1.55; }
+.pj-tech { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px; }
+.pj-tech span { font-size: 11.5px; font-weight: 700; padding: 4px 9px; border-radius: 8px; color: var(--text);
+  background: color-mix(in srgb, var(--a) 14%, transparent); border: 1px solid color-mix(in srgb, var(--a) 35%, transparent); }
+.pj-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--muted); }
+.pj-foot a { font-weight: 700; overflow-wrap: anywhere; }
+
+/* Pointer devices only: the card tilts and lifts toward the viewer. */
+@media (hover: hover) and (pointer: fine) {
+  .pj:hover { transform: rotateX(4deg) rotateY(-5deg) translateY(-6px) translateZ(18px);
+    box-shadow: 0 36px 50px -26px color-mix(in srgb, var(--a) 90%, transparent), 0 18px 30px -18px color-mix(in srgb, var(--b) 80%, transparent); }
+  .pj:nth-child(3n):hover { transform: rotateX(4deg) rotateY(5deg) translateY(-6px) translateZ(18px); }
+  .pj:hover .pj-cube-in { animation-duration: 4s; }
+}
+
+.pj-cta { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-top: 8px; padding: 22px; border-radius: 20px; color: #fff;
+  background: linear-gradient(120deg, var(--c2), var(--c4) 55%, var(--c1)); box-shadow: 0 24px 40px -26px var(--c2); }
+.pj-cta strong { font-size: clamp(17px, 2.6vw, 21px); }
+.pj-cta .btn { background: #fff; color: #1a1030; border-color: transparent; }
+
+@media (max-width: 760px) {
+  .pj-grid { gap: 16px; }
+  .pj-hero { padding-block: 36px 18px; }
+}
+@media (max-width: 480px) {
+  .pj-stats { gap: 8px; }
+  .pj-stat { padding: 10px 10px; border-radius: 13px; transform: none; }
+  .pj-stat span { font-size: 11px; }
+  .pj-top { height: 86px; }
+  .pj-cube { width: 48px; height: 48px; left: 16px; bottom: -22px; }
+  .pj-face { font-size: 16px; border-radius: 12px; }
+  .pj-face.f { transform: translateZ(24px); } .pj-face.k { transform: rotateY(180deg) translateZ(24px); }
+  .pj-face.l { transform: rotateY(-90deg) translateZ(24px); } .pj-face.r { transform: rotateY(90deg) translateZ(24px); }
+  .pj-body { padding: 30px 16px 16px; }
+  .pj-cta { padding: 18px; }
+  .pj-cta .btn { width: 100%; justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pj, .pj-cube-in { transition: none; animation: none; }
+}
+
+/* Hero: tiles centred under the centred heading; the hero ring would sit on top of them. */
+.pj-hero .pj-stats { margin-inline: auto; }
+.pj-hero .ring.r1 { display: none; }
+/* Initials on the front and back faces only, so the cube never reads "RC RC". */
+.pj-face.l, .pj-face.r { color: transparent; }
