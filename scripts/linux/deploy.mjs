@@ -40,6 +40,16 @@ const tell = async (text) => {
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return;
   await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text }), signal: AbortSignal.timeout(15000) }).catch(() => {});
 };
+// Cloudflare keeps copies of the public pages (a cache rule, 10 minutes). After the code changes — a deploy or a
+// rollback — they are cleared so visitors see the new version at once. CF_API_TOKEN may only purge this zone's cache.
+const purgeCdn = async () => {
+  if (!env.CF_ZONE_ID || !env.CF_API_TOKEN) return "skipped (CF_ZONE_ID / CF_API_TOKEN not set)";
+  const res = await fetch(`https://api.cloudflare.com/client/v4/zones/${env.CF_ZONE_ID}/purge_cache`, {
+    method: "POST", headers: { authorization: `Bearer ${env.CF_API_TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ purge_everything: true }), signal: AbortSignal.timeout(20000),
+  }).catch((e) => ({ ok: false, status: e.message }));
+  return res.ok ? "cleared" : `FAILED (${res.status}) — pages update within 10 minutes anyway`;
+};
 
 // ---- history + live log ----
 fs.mkdirSync(DIR, { recursive: true });
@@ -170,6 +180,7 @@ try {
   if (await healthy()) {
     writeState({ live: head, previous: state.live ?? null, failed: null, message, ok: true, error: null });
     log(`\n✅ Live: ${head.slice(0, 7)} ${message}`);
+    log(`Cloudflare cache: ${await purgeCdn()}`);
     done({ status: "live" });
     await tell(`🚀 Royalman Cloud deployed ${head.slice(0, 7)}: ${message}`);
   } else {
@@ -182,6 +193,7 @@ try {
     const back = await healthy();
     writeState({ failed: head, message, ok: false, error: "health check failed after the swap" });
     log(`\n↩ Rolled back to ${String(state.live ?? "the previous version").slice(0, 7)}${back ? "" : " — ⚠ the site is still not healthy"}`);
+    log(`Cloudflare cache: ${await purgeCdn()}`); // pages from the failed version may have been cached meanwhile
     done({ status: "rolled_back", error: "health check failed after the swap — rolled back" });
     await tell(`🔴 Deploy of ${head.slice(0, 7)} (${message}) failed its health check — rolled back to ${String(state.live ?? "the previous version").slice(0, 7)}${back ? "" : " (⚠ the site is still not healthy, check the server)"}.`);
   }
