@@ -43,6 +43,7 @@ export default function ControlCenter() {
 
   return (
     <div className="screen">
+      <HostingSwitch />
       <div className="grid g200">
         {[
           { label: "Waiting for you", value: s.pending, note: s.pending ? "approvals in the queue" : "nothing to approve", c: s.pending ? C.warn : C.ok },
@@ -153,5 +154,20 @@ export default function ControlCenter() {
       </Card>
       {modalEl}
     </div>
+  );
+}
+
+// Hosting sales at a glance, with the switch one click away (Admin → Hosting has the full checklist).
+function HostingSwitch() {
+  const { data } = useApi<any>("/api/hosting", { interval: 30000 });
+  if (!data) return null;
+  const missing = data.checks.filter((c: any) => !c.ok).map((c: any) => c.label).join(" · ");
+  return (
+    <Card title="Web hosting sales" note={data.salesOpen ? "Customers can buy hosting plans now." : data.ready ? "The server is ready — you can open hosting sales." : "Not ready yet: " + missing}>
+      <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+        <b style={{ color: data.salesOpen ? C.ok : data.ready ? C.gold : C.dim }}>{data.salesOpen ? "● ON" : "○ OFF"}</b>
+        <Link className={"btn sm " + (!data.salesOpen && data.ready ? "primary" : "")} href="/hosting">{data.salesOpen ? "Manage hosting" : data.ready ? "Turn hosting sales on" : "See what's missing"}</Link>
+      </div>
+    </Card>
   );
 }

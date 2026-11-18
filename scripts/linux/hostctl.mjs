@@ -107,6 +107,15 @@ export const ACTIONS = {
     return { ok: true };
   },
 
+  // New password for the account's database user (shown to the customer once).
+  set_db_password(sys, j) {
+    must(isAccount(j.user), "account"); must(isPassword(j.dbPassword), "password");
+    sys.run("mysql", ["--batch"], `ALTER USER '${j.user}'@'localhost' IDENTIFIED BY '${j.dbPassword}';
+FLUSH PRIVILEGES;
+`);
+    return { ok: true };
+  },
+
   create_db(sys, j) {
     must(isAccount(j.user), "account"); must(isDbName(j.name), "database name");
     const db = `${j.user}_${j.name}`;

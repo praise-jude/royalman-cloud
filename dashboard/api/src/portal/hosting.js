@@ -1,0 +1,117 @@
+// Web hosting — customer API (docs/HOSTING.md, stage H2). Every query is scoped to req.customer.id; every change on
+// the server is a job for scripts/linux/hostctl.mjs (root) through the queue in lib/hosting.js.
+import { z } from "zod";
+import { createHostQueue, newPassword } from "../lib/hosting.js";
+import { createCustomDomains, hostnameProblem } from "../lib/custom-domains.js";
+
+export default async function hostingRoutes(app, { ctx }) {
+  const { db, cfg, limiter } = ctx;
+  const queue = ctx.hostQueue ?? createHostQueue(cfg.hostingJobsDir);
+  const domains = ctx.customDomains ?? createCustomDomains(cfg);
+  const base = cfg.appsBaseDomain || "royalmancloud.com";
+  const sftpHost = cfg.hostingSftpHost || `ssh.${base}`;
+  const limit = async (req, reply, key, perMin) => {
+    const r = await limiter.take(`${key}:${req.ip}`, cfg.env === "test" ? perMin * 100 : perMin);
+    if (!r.ok) { reply.code(429).header("retry-after", String(r.retryAfterSec)).send({ error: "too many requests, slow down" }); return false; }
+    return true;
+  };
+  const bad = (reply, code, error) => { reply.code(code).send({ error }); return null; };
+
+  // The customer's own, set-up (active) account, or a reply explaining why not.
+  async function own(req, reply, { active = true } = {}) {
+    const { rows: [s] } = await db.query(
+      "SELECT s.*, p.name AS plan_name, p.sites AS max_sites, p.storage_gb, p.ram_mb, p.cpu FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id WHERE s.id = $1 AND s.customer_id = $2",
+      [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
+    if (!s) return bad(reply, 404, "hosting not found");
+    if (active && s.status !== "active") return bad(reply, 409, s.status === "suspended" ? "this hosting is paused — renew it or contact support" : "your hosting is still being set up — try again in a minute");
+    if (!queue.enabled) return bad(reply, 503, "hosting is being updated — try again shortly");
+    return s;
+  }
+  const view = async (s) => {
+    const { rows: sites } = await db.query("SELECT id, domain, temporary, status, cf_status, cf_error FROM hosting_sites WHERE service_id = $1 ORDER BY temporary DESC, created_at", [s.id]);
+    const { rows: dbs } = await db.query("SELECT name, created_at FROM hosting_databases WHERE service_id = $1 ORDER BY created_at", [s.id]);
+    return {
+      id: s.id, plan: s.plan_name, planId: s.plan_id, status: s.status, cycle: s.billing_cycle, paidUntil: s.paid_until, suspendReason: s.suspend_reason, createdAt: s.created_at,
+      limits: { sites: s.max_sites, storageGb: s.storage_gb, ramMb: s.ram_mb, cpu: Number(s.cpu) }, diskMb: s.disk_mb,
+      sftp: s.account ? { host: sftpHost, port: 22, user: s.account, folder: "sites/<your domain>/public_html" } : null,
+      database: s.account ? { host: "localhost", user: s.account, prefix: `${s.account}_` } : null,
+      cnameTarget: domains.target,
+      sites: sites.map((x) => ({ id: x.id, domain: x.domain, temporary: x.temporary, live: x.status === "active" && (x.temporary || x.cf_status === "active"), status: x.status, cfStatus: x.cf_status, cfError: x.cf_error })),
+      databases: dbs.map((d) => d.name),
+    };
+  };
+
+  app.get("/api/account/hosting", { config: { customer: true } }, async (req) => {
+    const { rows } = await db.query(
+      "SELECT s.*, p.name AS plan_name, p.sites AS max_sites, p.storage_gb, p.ram_mb, p.cpu FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id WHERE s.customer_id = $1 AND s.status <> 'terminated' ORDER BY s.created_at", [req.customer.id]);
+    return Promise.all(rows.map(view));
+  });
+
+  // Passwords are made here, sent to the server once and shown to the customer once — never stored.
+  app.post("/api/account/hosting/:id/sftp-password", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-pw", 5))) return;
+    const s = await own(req, reply); if (!s) return;
+    const password = newPassword();
+    await queue.run({ action: "set_sftp_password", user: s.account, sftpPassword: password });
+    return { user: s.account, host: sftpHost, port: 22, password };
+  });
+  app.post("/api/account/hosting/:id/db-password", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-pw", 5))) return;
+    const s = await own(req, reply); if (!s) return;
+    const password = newPassword();
+    await queue.run({ action: "set_db_password", user: s.account, dbPassword: password });
+    return { user: s.account, host: "localhost", password };
+  });
+
+  app.post("/api/account/hosting/:id/databases", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-db", 10))) return;
+    const s = await own(req, reply); if (!s) return;
+    const { name } = z.object({ name: z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_]{0,15}$/, "use up to 16 letters, numbers or _ (start with a letter)") }).parse(req.body);
+    const { rows: [n] } = await db.query("SELECT count(*)::int AS n FROM hosting_databases WHERE service_id = $1", [s.id]);
+    if (n.n >= Math.max(5, s.max_sites * 3)) return bad(reply, 400, "database limit reached for your plan");
+    const r = await queue.run({ action: "create_db", user: s.account, name });
+    await db.query("INSERT INTO hosting_databases (service_id, name) VALUES ($1,$2) ON CONFLICT (name) DO NOTHING", [s.id, r.database]);
+    return reply.code(201).send({ database: r.database });
+  });
+
+  // Own domain: Cloudflare custom hostname (HTTPS) + the site on the server; the customer adds one CNAME record.
+  app.post("/api/account/hosting/:id/sites", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-site", 10))) return;
+    const s = await own(req, reply); if (!s) return;
+    if (!domains.configured) return bad(reply, 503, "adding your own domain is briefly unavailable");
+    const { host, problem } = hostnameProblem(z.object({ domain: z.string().max(260) }).parse(req.body).domain, base);
+    if (problem) return bad(reply, 400, problem);
+    const { rows: [n] } = await db.query("SELECT count(*)::int AS n FROM hosting_sites WHERE service_id = $1 AND NOT temporary", [s.id]);
+    if (n.n >= s.max_sites) return bad(reply, 400, `your ${s.plan_name} plan includes ${s.max_sites} website${s.max_sites > 1 ? "s" : ""} — upgrade for more`);
+    const { rows: taken } = await db.query("SELECT 1 FROM hosting_sites WHERE domain = $1 UNION SELECT 1 FROM sites WHERE custom_domain = $1", [host]);
+    if (taken.length) return bad(reply, 400, "this domain is already connected to a website");
+    const cf = await domains.add(host).catch((e) => ({ failed: e.message }));
+    if (cf.failed) return bad(reply, 400, `Cloudflare couldn't add this domain: ${cf.failed}`);
+    const { rows: [site] } = await db.query("INSERT INTO hosting_sites (service_id, domain, status, cf_id, cf_status, cf_error) VALUES ($1,$2,'pending',$3,$4,$5) RETURNING id", [s.id, host, cf.cfId, cf.status, cf.error]);
+    try { await queue.run({ action: "add_site", user: s.account, domain: host }); }
+    catch (e) { await domains.remove(cf.cfId).catch(() => {}); await db.query("DELETE FROM hosting_sites WHERE id = $1", [site.id]); throw e; }
+    await db.query("UPDATE hosting_sites SET status = 'active' WHERE id = $1", [site.id]);
+    return reply.code(201).send(await view(s));
+  });
+  app.post("/api/account/hosting/:id/sites/:siteId/check", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-check", 20))) return;
+    const s = await own(req, reply, { active: false }); if (!s) return;
+    const { rows: [site] } = await db.query("SELECT * FROM hosting_sites WHERE id = $1 AND service_id = $2", [req.params.siteId, s.id]).catch(() => ({ rows: [] }));
+    if (!site) return bad(reply, 404, "site not found");
+    if (site.cf_id) {
+      const st = await domains.check(site.cf_id).catch((e) => ({ status: site.cf_status, error: e.message }));
+      await db.query("UPDATE hosting_sites SET cf_status = $2, cf_error = $3 WHERE id = $1", [site.id, st.status, st.error]);
+    }
+    return view(s);
+  });
+  app.delete("/api/account/hosting/:id/sites/:siteId", { config: { customer: true } }, async (req, reply) => {
+    const s = await own(req, reply); if (!s) return;
+    const { rows: [site] } = await db.query("SELECT * FROM hosting_sites WHERE id = $1 AND service_id = $2", [req.params.siteId, s.id]).catch(() => ({ rows: [] }));
+    if (!site) return bad(reply, 404, "site not found");
+    if (site.temporary) return bad(reply, 400, "the temporary address can't be removed");
+    await queue.run({ action: "remove_site", user: s.account, domain: site.domain });
+    if (site.cf_id) await domains.remove(site.cf_id).catch(() => {});
+    await db.query("DELETE FROM hosting_sites WHERE id = $1", [site.id]);
+    return view(s);
+  });
+}

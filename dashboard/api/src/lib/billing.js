@@ -108,13 +108,20 @@ export function createBilling(ctx) {
         const price = domainPrice(p, "domain_renew", years);
         lines.push({ kind: "domain_renew", description: `Renew ${dom.name} · ${years} year${years > 1 ? "s" : ""}`, ref: { domain: dom.name, domainId: dom.id, years }, amount: price.amount, wholesale: price.wholesale, tax: Math.round((price.amount * Number(p.tax_pct)) / 100) });
       } else if (it.kind === "hosting") {
-        const { rows: [plan] } = await db.query("SELECT * FROM hosting_plans WHERE id = $1 AND active", [it.planId]);
+        // A renewal (renewOf = the customer's hosting) keeps its plan and adds time from the current end date.
+        let renew = null;
+        if (it.renewOf) {
+          const { rows: [svc] } = await db.query("SELECT * FROM hosting_services WHERE id = $1 AND customer_id = $2 AND status NOT IN ('terminated', 'failed')", [it.renewOf, customer.id]).catch(() => ({ rows: [] }));
+          if (!svc) throw bad("you can only renew your own hosting");
+          renew = svc;
+        }
+        const { rows: [plan] } = await db.query(renew ? "SELECT * FROM hosting_plans WHERE id = $1" : "SELECT * FROM hosting_plans WHERE id = $1 AND active", [renew ? renew.plan_id : it.planId]);
         if (!plan) throw bad("unknown hosting plan");
         const cycle = it.cycle === "annual" ? "annual" : "monthly";
         const amount = Number(cycle === "annual" ? plan.price_annual : plan.price_monthly);
         const d = it.domain ? parseDomain(it.domain) : null;
         if (it.domain && !d) throw bad("invalid domain for hosting");
-        lines.push({ kind: "hosting", description: `${plan.name} hosting · ${cycle}${d ? ` · ${d.domain}` : ""}`, ref: { planId: plan.id, cycle, domain: d?.domain ?? null }, amount, wholesale: null, tax: 0 });
+        lines.push({ kind: "hosting", description: `${renew ? "Renew " : ""}${plan.name} hosting · ${cycle}${d ? ` · ${d.domain}` : ""}`, ref: { planId: plan.id, cycle, domain: d?.domain ?? null, ...(renew ? { renewOf: renew.id } : {}) }, amount, wholesale: null, tax: 0 });
       } else if (it.kind === "service") {
         const { rows: [pkg] } = await db.query("SELECT * FROM service_packages WHERE id = $1 AND active", [it.packageId]);
         if (!pkg) throw bad("that service isn't available");
@@ -197,6 +204,13 @@ export function createBilling(ctx) {
           if (it.kind === "domain_register" || it.kind === "domain_transfer") {
             await t.query(`INSERT INTO customer_domains (customer_id, name, tld, provider_id, status) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (name) DO NOTHING`,
               [it.customer_id, it.ref.domain, it.ref.tld, ctx.cfg.registrar.provider, it.kind === "domain_register" ? "registration_pending" : "transfer_pending"]);
+          }
+          if (it.kind === "hosting" && it.ref.renewOf) {
+            // Renewal: more paid time; an account paused for non-payment is switched back on by the hosting worker.
+            services = true;
+            await t.query(`UPDATE hosting_services SET paid_until = GREATEST(COALESCE(paid_until, now()), now()) + interval '${it.ref.cycle === "annual" ? "12 months" : "1 month"}' WHERE id = $1 AND customer_id = $2`, [it.ref.renewOf, it.customer_id]);
+            await t.query("UPDATE order_items SET status = 'done' WHERE id = $1", [it.id]);
+            continue;
           }
           if (it.kind === "hosting") {
             const { rows: [svc] } = await t.query("INSERT INTO hosting_services (customer_id, plan_id, domain_name, status, billing_cycle) VALUES ($1,$2,$3,'pending_provisioning',$4) RETURNING id",

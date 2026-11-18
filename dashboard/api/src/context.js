@@ -69,7 +69,7 @@ export async function createContext(cfg, deps = {}, log) {
     // Customers' website uptime checks (lib/uptime.js); started by index.js, not in tests.
     ctx.uptime = createUptime({ db, mailer: () => ctx.mailer, portalUrl: cfg.portalUrl, log });
     // Web hosting accounts (lib/hosting.js); off until scripts/linux/hosting-setup.sh has run on this server.
-    ctx.hosting = createHosting({ db, cfg, queue: deps.hostQueue ?? createHostQueue(cfg.hostingJobsDir), mailer: () => ctx.mailer, log });
+    ctx.hosting = createHosting({ db, cfg, queue: deps.hostQueue ?? createHostQueue(cfg.hostingJobsDir), mailer: () => ctx.mailer, log, domains: createCustomDomains(cfg) });
     ctx.sitePro = createSitePro({ db, mailer: () => ctx.mailer, cfg, log, domains: createCustomDomains(cfg) }); // Website Pro reminders, started by index.js
   } else {
     // The public portal holds no registrar credentials: it asks the admin service over the private network.
