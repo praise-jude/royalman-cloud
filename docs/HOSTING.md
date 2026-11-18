@@ -1,7 +1,7 @@
 # Web hosting: build plan
 
 Owner asked on 2026-11-14 to build real web hosting so the Starter / Business / Professional plans can go on sale.
-The VPS is being upgraded to 4 vCPU (Truehost); sales stay OFF (`settings.hosting_sales_open`) until stage H4.
+The VPS has 2 vCPU / 3.8 GB (Truehost; hosting needs at least 2); sales stay OFF (`settings.hosting_sales_open`) until stage H4.
 
 ## How it works
 

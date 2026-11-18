@@ -5,7 +5,7 @@ import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { createHostQueue } from "../lib/hosting.js";
 
-const MIN_CPUS = 4;
+const MIN_CPUS = 2; // the VPS has 2 CPU / 3.8 GB (owner, 2026-11-18); plans are sized to it at H4
 const isActive = (unit) => new Promise((resolve) => execFile("systemctl", ["is-active", unit], { timeout: 5000 }, (e, out) => resolve(String(out || "").trim() === "active")));
 
 export default async function hostingAdminRoutes(app, { ctx }) {
@@ -18,7 +18,7 @@ export default async function hostingAdminRoutes(app, { ctx }) {
     const [nginx, mariadb, runner] = linux ? await Promise.all(["nginx", "mariadb", "royalman-hostctl.path"].map(isActive)) : [false, false, false];
     const cpus = os.cpus().length, memMb = Math.round(os.totalmem() / 1048576);
     const checks = [
-      { key: "server", label: `Server size: ${cpus} CPU, ${(memMb / 1024).toFixed(1)} GB memory`, ok: cpus >= MIN_CPUS, help: cpus >= MIN_CPUS ? "" : `Waiting for the ${MIN_CPUS}-CPU upgrade (restart the VPS from the Truehost panel once it's paid).` },
+      { key: "server", label: `Server size: ${cpus} CPU, ${(memMb / 1024).toFixed(1)} GB memory`, ok: cpus >= MIN_CPUS, help: cpus >= MIN_CPUS ? "" : `Hosting needs at least ${MIN_CPUS} CPUs. Upgrade the VPS in the Truehost panel, then restart it.` },
       { key: "web", label: "Web server (nginx)", ok: nginx },
       { key: "db", label: "Customer databases (MariaDB)", ok: mariadb },
       { key: "runner", label: "Hosting job runner", ok: runner && queue.enabled },
