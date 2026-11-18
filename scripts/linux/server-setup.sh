@@ -346,11 +346,11 @@ TimeoutStartSec=3600
 EOF
 cat > /etc/systemd/system/royalman-deploy.timer <<'EOF'
 [Unit]
-Description=Check GitHub for new Royalman Cloud commits every 5 minutes
+Description=Check GitHub for new Royalman Cloud commits every minute
 
 [Timer]
-OnCalendar=*:0/5
-RandomizedDelaySec=30
+OnCalendar=*:0/1
+RandomizedDelaySec=5
 
 [Install]
 WantedBy=timers.target

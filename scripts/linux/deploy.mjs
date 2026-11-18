@@ -1,5 +1,5 @@
 // Push-to-deploy for Royalman Cloud itself on the Linux VPS (the hosted apps have their own deployer).
-// Run as root by royalman-deploy.timer (every 5 minutes) and royalman-deploy.path (at once when the admin
+// Run as root by royalman-deploy.timer (every minute; the check is one `git ls-remote`) and royalman-deploy.path (at once when the admin
 // dashboard asks for a deploy). When the deploy branch on GitHub has a new commit, or a deploy was requested:
 //   1. clone it into a staging folder, install, run the API tests and build both websites there (the live site
 //      keeps serving meanwhile);
@@ -10,6 +10,9 @@
 // entry in history.json — both shown on the admin dashboard's Deploys page. Results also go to Telegram.
 //   node deploy.mjs           deploy if there is a new commit (or a request from the dashboard)
 //   node deploy.mjs --force   deploy the branch head even if it is already live
+//   node deploy.mjs --force --rebuild   …and build both websites even if their code did not change
+// A website whose folder is unchanged since the live build (same git tree, same Node) is not rebuilt: its live
+// node_modules and .next are copied into staging instead (seconds instead of minutes). The API tests always run.
 // GitHub access: read-only deploy key /root/.ssh/royalman_deploy (added to the repo as a deploy key).
 import fs from "node:fs";
 import path from "node:path";
@@ -26,6 +29,8 @@ const PARTS = ["dashboard/api", "dashboard/web", "portal/web", "scripts"];
 // Server-only things inside the code folders that a deploy must never replace.
 const KEEP = { "dashboard/api": [".env.production", ".secrets", ".data-live", ".data", ".logs", ".db-secrets.local"] };
 const SERVICES = ["royalman-api", "royalman-storefront", "royalman-dashboard"];
+const WEBS = [["portal/web", "Storefront"], ["dashboard/web", "Admin dashboard"]];
+const BUILD_ID = ".royalman-build"; // written next to a finished build: what it was built from
 
 // Root's own copy of the scripts root runs (deploy, maintenance, backups, hosting jobs). The app folder belongs to the
 // royalman user, so root must never run code from there: the copy is taken straight from the fresh GitHub clone,
@@ -153,6 +158,10 @@ try {
   saveEntry({ message, step: "testing" });
   log(`commit: ${message}`);
   stageRootCode(STAGE); // before the chown below: from here on royalman can change the staging folder
+  // Each website's identity: the git tree of its folder plus the Node version (read while the clone is root's).
+  const nodeVersion = sh("node", ["-v"]);
+  const buildId = Object.fromEntries(WEBS.map(([web]) => [web, `${sh("git", ["-C", STAGE, "rev-parse", `HEAD:${web}`])} node ${nodeVersion}`]));
+  const rebuild = process.argv.includes("--rebuild") || !!request?.rebuild;
   sh("chown", ["-R", "royalman:royalman", STAGE]);
   step("API: installing packages");
   await run(null, "npm ci --no-audit --no-fund", { cwd: `${STAGE}/dashboard/api`, asApp: true });
@@ -160,11 +169,14 @@ try {
   await run(null, "NODE_ENV=test npm test", { cwd: `${STAGE}/dashboard/api`, asApp: true });
   await run(null, "npm prune --omit=dev --no-audit --no-fund", { cwd: `${STAGE}/dashboard/api`, asApp: true });
   saveEntry({ step: "building" });
-  for (const [web, name] of [["portal/web", "Storefront"], ["dashboard/web", "Admin dashboard"]]) {
+  for (const [web, name] of WEBS) {
+    if (!rebuild && await reuseBuild(web, name, buildId[web])) continue;
     step(`${name}: installing packages`);
     await run(null, "npm ci --no-audit --no-fund", { cwd: `${STAGE}/${web}`, asApp: true });
     step(`${name}: building`);
     await run(null, "NODE_ENV=production npm run build", { cwd: `${STAGE}/${web}`, asApp: true });
+    // written as royalman: root never writes inside a folder royalman controls (a planted symlink would aim it elsewhere)
+    await run(null, `printf '%s' '${buildId[web]}' > ${BUILD_ID}`, { cwd: `${STAGE}/${web}`, asApp: true });
   }
 
   // 2. swap, carrying the server-only files over
@@ -216,6 +228,24 @@ try {
 } finally {
   if (logFd !== null) fs.closeSync(logFd);
   fs.rmSync(LOCK, { force: true });
+}
+
+// When the live build of a website came from exactly this code, copy it (as royalman, who owns both folders) instead
+// of building again. Any problem → false, and the caller builds as usual.
+async function reuseBuild(web, name, id) {
+  const live = `${APP}/${web}`;
+  let liveId = "";
+  try { liveId = fs.readFileSync(`${live}/${BUILD_ID}`, "utf8").trim(); } catch {}
+  if (liveId !== id || !fs.existsSync(`${live}/.next/BUILD_ID`) || !fs.existsSync(`${live}/node_modules`)) return false;
+  step(`${name}: unchanged since the live build — reusing it`);
+  try {
+    await run(null, `cp -a "${live}/node_modules" "${live}/.next" "${live}/${BUILD_ID}" .`, { cwd: `${STAGE}/${web}`, asApp: true, timeoutMs: 600000 });
+    return true;
+  } catch (e) {
+    log(`could not copy the live build (${e.message}) — building instead`);
+    await run(null, "rm -rf node_modules .next", { cwd: `${STAGE}/${web}`, asApp: true }).catch(() => {});
+    return false;
+  }
 }
 
 // The root scripts of a clone → ROOT_NEXT (root:root, nobody else may write). Done right after cloning, as root.

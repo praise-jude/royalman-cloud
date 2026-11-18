@@ -71,7 +71,7 @@ export default function Deploys() {
         <div className="card">
           <div className="label">Follows</div>
           <div style={{ fontSize: 18, fontWeight: 700, margin: "8px 0 4px" }}>{data.branch}</div>
-          <div className="small" style={{ color: "rgba(236,237,239,.5)", lineHeight: 1.45 }}><a href={`https://github.com/${data.repo}/commits/${data.branch}`} target="_blank" rel="noreferrer">{data.repo}</a> · checked every 5 minutes</div>
+          <div className="small" style={{ color: "rgba(236,237,239,.5)", lineHeight: 1.45 }}><a href={`https://github.com/${data.repo}/commits/${data.branch}`} target="_blank" rel="noreferrer">{data.repo}</a> · checked every minute</div>
         </div>
         <div className="card">
           <div className="label">Deploy</div>
@@ -116,9 +116,10 @@ export default function Deploys() {
       </Card>
 
       <Rules title="How deploys work" items={[
-        "Every 5 minutes the server checks GitHub for a new commit on the branch it follows.",
+        "Every minute the server checks GitHub for a new commit on the branch it follows.",
         "A new commit is cloned, tested and built on the side while the live site keeps serving.",
-        "Only if every test passes and both websites build does it go live (a few seconds' restart).",
+        "A website whose code didn't change is not built again: its live build is copied (seconds instead of minutes). The tests always run.",
+        "Only if every test passes and both websites are ready does it go live (a few seconds' restart).",
         "After going live the shop, customer API and admin dashboard must answer; if not, the previous version is put back automatically.",
         "Each result is also sent to Telegram.",
       ]} />

@@ -32,7 +32,8 @@ export async function createDb(cfg) {
   }
   const { PGlite } = await import("@electric-sql/pglite");
   if (cfg.pgliteDir) fs.mkdirSync(cfg.pgliteDir, { recursive: true });
-  const lite = new PGlite(cfg.pgliteDir || undefined);
+  const snapshot = !cfg.pgliteDir && (cfg.env === "test" || process.env.NODE_TEST_CONTEXT) ? await testSnapshot(PGlite) : null;
+  const lite = snapshot ? new PGlite({ loadDataDir: snapshot }) : new PGlite(cfg.pgliteDir || undefined);
   await lite.waitReady;
   return {
     kind: "pglite",
@@ -40,6 +41,33 @@ export async function createDb(cfg) {
     tx: (fn) => lite.transaction((t) => fn({ query: (q, p) => t.query(q, p) })),
     close: () => lite.close(),
   };
+}
+
+// Tests only: starting an empty in-memory PGlite takes 5–10 s (it runs initdb), once per test file. Instead the
+// first file saves an already-migrated database to ~/.cache/royalman-test and every later one loads it in about a
+// second. The file name carries a hash of the migrations and the PGlite version, so a new migration makes a new one.
+async function testSnapshot(PGlite) {
+  const { createHash } = await import("node:crypto");
+  const os = await import("node:os");
+  const h = createHash("sha256");
+  for (const f of fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) h.update(f).update(fs.readFileSync(path.join(MIGRATIONS, f)));
+  try { h.update(fs.readFileSync(path.join(path.dirname(MIGRATIONS), "..", "node_modules", "@electric-sql", "pglite", "package.json"))); } catch {}
+  const dir = path.join(os.homedir(), ".cache", "royalman-test");
+  const file = path.join(dir, `pglite-${h.digest("hex").slice(0, 16)}.tar`);
+  try { return new Blob([fs.readFileSync(file)]); } catch {}
+  const lite = new PGlite();
+  await lite.waitReady;
+  await migrate({ query: (q, p) => lite.query(q, p), tx: (fn) => lite.transaction((t) => fn({ query: (q, p) => t.query(q, p) })) });
+  const blob = await lite.dumpDataDir("none");
+  await lite.close();
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    for (const old of fs.readdirSync(dir)) if (old.startsWith("pglite-") && old !== path.basename(file)) fs.rmSync(path.join(dir, old), { force: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, Buffer.from(await blob.arrayBuffer()));
+    fs.renameSync(tmp, file); // atomic: a file running alongside never reads half a snapshot
+  } catch {}
+  return blob;
 }
 
 export async function migrate(db) {
