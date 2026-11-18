@@ -91,9 +91,22 @@ NoNewPrivileges=true
 `;
 }
 
+// Shared nginx limits (included at http level, before the accounts' files). Bots hammer WordPress logins and
+// xmlrpc all day; each visitor IP (the router passes the real one from Cloudflare) gets 10 tries a minute.
+export const NGINX_LIMITS = { file: "/etc/nginx/hosting.d/00-royalman-limits.conf", text: `# Royalman hosting (generated — do not edit)
+limit_req_zone $binary_remote_addr zone=royalman_login:10m rate=10r/m;
+limit_req_status 429;
+` };
+
 // nginx: every site of the account. Requests come only from the app router on localhost (Cloudflare in front).
 export function nginxSites(user, sites, { suspended = false } = {}) {
   const p = paths(user);
+  const php = `try_files $uri =404;
+    include fastcgi_params;
+    fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+    fastcgi_param HTTPS on;
+    fastcgi_pass unix:${p.sock};
+    fastcgi_read_timeout 120s;`;
   return `# Royalman hosting account ${user} (generated — do not edit)\n` + sites.map((s) => {
     must(isDomain(s.domain), "domain");
     const names = [s.domain, ...(s.aliases ?? [])];
@@ -109,13 +122,12 @@ export function nginxSites(user, sites, { suspended = false } = {}) {
   error_log ${p.logs}/${s.domain}.error.log warn;
 ${suspended ? "  return 503;\n" : ""}  location ~ /\\.(?!well-known) { deny all; }
   location / { try_files $uri $uri/ /index.php?$args; }
+  location ~ ^/(wp-login|xmlrpc)\\.php$ {
+    limit_req zone=royalman_login burst=5 nodelay;
+    ${php}
+  }
   location ~ \\.php$ {
-    try_files $uri =404;
-    include fastcgi_params;
-    fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
-    fastcgi_param HTTPS on;
-    fastcgi_pass unix:${p.sock};
-    fastcgi_read_timeout 120s;
+    ${php}
   }
 }
 `;

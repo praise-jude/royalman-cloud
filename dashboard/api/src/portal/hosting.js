@@ -10,7 +10,7 @@ export default async function hostingRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
   const queue = ctx.hostQueue ?? createHostQueue(cfg.hostingJobsDir);
   const domains = ctx.customDomains ?? createCustomDomains(cfg);
-  const jobs = createHostingJobs({ db, queue, log: app.log });
+  const jobs = createHostingJobs({ db, queue, log: app.log, diskUsedPct: ctx.diskUsedPct }); // ctx.diskUsedPct: tests only
   const backupsDir = cfg.hostingBackupsDir || BACKUP_ROOT;
   const base = cfg.appsBaseDomain || "royalmancloud.com";
   const sftpHost = cfg.hostingSftpHost || `ssh.${base}`;
@@ -151,6 +151,20 @@ export default async function hostingRoutes(app, { ctx }) {
     const { what } = z.object({ what: z.enum(["files", "databases", "all"]) }).parse(req.body);
     await jobs.restore(s, b, what);
     return reply.code(202).send(await view({ ...s, job: "restore", job_error: null }));
+  });
+
+  // The end of a log (newest last): a site's visits or errors, or the account's PHP errors.
+  app.get("/api/account/hosting/:id/logs", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-logs", 20))) return;
+    const s = await own(req, reply, { active: false }); if (!s) return;
+    const { log, site: siteId } = z.object({ log: z.enum(["access", "error", "php"]), site: z.string().uuid().optional() }).parse(req.query);
+    let domain;
+    if (log !== "php") {
+      const { rows: [site] } = await db.query("SELECT domain FROM hosting_sites WHERE id = $1 AND service_id = $2", [siteId ?? null, s.id]).catch(() => ({ rows: [] }));
+      if (!site) return bad(reply, 404, "site not found");
+      domain = site.domain;
+    }
+    return queue.run({ action: "tail_log", user: s.account, log, domain, lines: 200 });
   });
 
   // One-click WordPress on a site whose folder is still empty. The admin password is shown once, here.

@@ -115,6 +115,40 @@ function Backups({ h, reload }: { h: Hosting; reload: () => void }) {
   );
 }
 
+// Logs: the newest 200 lines of a site's visits or errors, or the account's PHP errors.
+function Logs({ h }: { h: Hosting }) {
+  const toast = useToast();
+  const [site, setSite] = useState(h.sites[0]?.id ?? "");
+  const [log, setLog] = useState<"error" | "access" | "php">("error");
+  const [lines, setLines] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    setBusy(true);
+    try { setLines((await api("GET", `/api/account/hosting/${h.id}/logs?log=${log}${log === "php" ? "" : `&site=${site}`}`)).lines); }
+    catch (x: any) { toast(x.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <h3 style={{ margin: 0 }}>Logs</h3>
+      <span className="small soft">See what your websites are doing — handy when a page shows an error.</span>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <select className="input" style={{ width: "auto" }} value={log} onChange={(e) => setLog(e.target.value as any)} aria-label="Which log">
+          <option value="error">Website errors</option><option value="php">PHP errors</option><option value="access">Visits</option>
+        </select>
+        {log !== "php" && (
+          <select className="input" style={{ width: "auto", minWidth: 0, maxWidth: "100%" }} value={site} onChange={(e) => setSite(e.target.value)} aria-label="Which website">
+            {h.sites.map((x) => <option key={x.id} value={x.id}>{x.domain}</option>)}
+          </select>
+        )}
+        <button className="btn sm" disabled={busy} onClick={load}>{busy ? "Loading…" : lines ? "Refresh" : "Show"}</button>
+      </div>
+      {lines && (lines.length
+        ? <pre className="xs" style={{ margin: 0, maxHeight: 360, overflow: "auto", whiteSpace: "pre-wrap", overflowWrap: "anywhere", background: "var(--surface-2)", padding: 10, borderRadius: 8 }}>{lines.join("\n")}</pre>
+        : <span className="small muted">Nothing in this log yet.</span>)}
+    </div>
+  );
+}
+
 function Account({ h, reload }: { h: Hosting; reload: () => void }) {
   const toast = useToast();
   const router = useRouter();
@@ -191,6 +225,7 @@ function Account({ h, reload }: { h: Hosting; reload: () => void }) {
       )}
 
       {h.sftp && <Backups h={h} reload={reload} />}
+      {h.sftp && h.sites.length > 0 && <Logs h={h} />}
 
       {h.database && (
         <div className="card stack" style={{ gap: 10 }}>

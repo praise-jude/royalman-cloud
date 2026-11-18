@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { BACKUP_KINDS, BACKUP_ROOT, backupDir, docroot, isAccount, isBackupFile, isDbName, isDomain, isEmail, isStamp, isWpTitle, isWpUser, limitsFor, nginxSites, paths, phpPool, unitLimits, welcomePage } from "../../dashboard/api/src/lib/hosting-config.js";
+import { BACKUP_KINDS, BACKUP_ROOT, NGINX_LIMITS, backupDir, docroot, isAccount, isBackupFile, isDbName, isDomain, isEmail, isStamp, isWpTitle, isWpUser, limitsFor, nginxSites, paths, phpPool, unitLimits, welcomePage } from "../../dashboard/api/src/lib/hosting-config.js";
 
 export const JOBS_DIR = process.env.HOSTCTL_JOBS_DIR || "/var/lib/royalman/host-jobs";
 const isPassword = (p) => typeof p === "string" && /^[A-Za-z0-9]{20,64}$/.test(p);
@@ -91,6 +91,7 @@ function prune(sys, user, keep) {
 function writeWeb(sys, user, sites, suspended) {
   // A config nginx rejects must never stay on disk (it would block every later reload): put the old one back.
   const file = paths(user).nginx;
+  if (!sys.exists(NGINX_LIMITS.file) || sys.read(NGINX_LIMITS.file) !== NGINX_LIMITS.text) sys.write(NGINX_LIMITS.file, NGINX_LIMITS.text);
   const before = sys.exists(file) ? sys.read(file) : null;
   sys.write(file, nginxSites(user, sites, { suspended }));
   try { sys.run("nginx", ["-t", "-q"]); }
@@ -198,6 +199,9 @@ FLUSH PRIVILEGES;
     must(isAccount(j.user), "account");
     const p = paths(j.user);
     secureLogs(sys, j.user);
+    // Older accounts pick up newer site settings (e.g. the login limits); only active accounts get here.
+    const sites = readSites(sys, j.user);
+    if (sites.length && sys.exists(p.nginx) && sys.read(p.nginx) !== nginxSites(j.user, sites)) writeWeb(sys, j.user, sites, false);
     const out = sys.run("du", ["-sm", p.home]);
     let bytes = 0, requests = 0, rotated = false;
     for (const s of readSites(sys, j.user)) {
@@ -209,6 +213,22 @@ FLUSH PRIVILEGES;
     }
     if (rotated) sys.run("nginx", ["-s", "reopen"]);
     return { diskMb: Number(String(out).split(/\s/)[0]) || 0, trafficMb: Math.round((bytes / 1048576) * 10) / 10, requests };
+  },
+
+  // The end of a log for the customer's panel: a site's visits or errors, or the account's PHP errors.
+  tail_log(sys, j) {
+    must(isAccount(j.user), "account"); must(["access", "error", "php"].includes(j.log), "log");
+    const p = paths(j.user);
+    secureLogs(sys, j.user); // root reads here: no planted symlinks, even on an account not yet fixed by the daily check
+    let file = `${p.logs}/php-error.log`;
+    if (j.log !== "php") {
+      must(isDomain(j.domain), "domain");
+      if (!readSites(sys, j.user).some((s) => s.domain === j.domain)) throw new Error("that website isn't on this account");
+      file = `${p.logs}/${j.domain}.${j.log}.log`;
+    }
+    if (!sys.exists(file)) return { lines: [] };
+    const lines = Math.max(10, Math.min(500, Number.isInteger(j.lines) ? j.lines : 200));
+    return { lines: sys.run("tail", ["-n", String(lines), "--", file]).split("\n").filter(Boolean).map((l) => l.slice(0, 2000)) };
   },
 
   // Full backup: every site's files + a dump of every database, as one archive outside the account. Old ones pruned.

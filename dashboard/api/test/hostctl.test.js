@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ACTIONS, countTraffic, runJob } from "../../../scripts/linux/hostctl.mjs";
-import { isDomain, limitsFor, newAccountName, nginxSites, phpPool, unitLimits, welcomePage } from "../src/lib/hosting-config.js";
+import { NGINX_LIMITS, isDomain, limitsFor, newAccountName, nginxSites, phpPool, unitLimits, welcomePage } from "../src/lib/hosting-config.js";
 
 // Records commands and keeps files in memory instead of touching the system.
 function fakeSystem() {
@@ -203,4 +203,38 @@ test("WordPress: own database user, wp-cli as the customer, passwords on stdin; 
   folder = "";
   for (const bad of [{ title: "--exec=evil" }, { adminEmail: "not-an-email" }, { adminUser: "Admin;" }, { domain: "someone-else.com" }, { dbName: "x`y" }])
     assert.equal(runJob(sys, { ...job, ...bad }).ok, false, JSON.stringify(bad));
+});
+
+test("WordPress logins are rate-limited per visitor; older accounts get new site settings at the daily check", () => {
+  const ng = nginxSites("habc234", [{ domain: "a.com.ng" }]);
+  assert.match(ng, /location ~ \^\/\(wp-login\|xmlrpc\)\\\.php\$ \{\n    limit_req zone=royalman_login burst=5 nodelay;/);
+  assert.ok(ng.indexOf("wp-login") < ng.indexOf("location ~ \\.php$"), "the limited location comes before the general PHP one");
+  const sys = fakeSystem();
+  runJob(sys, { action: "create_account", user: "habc234", sftpPassword: PW, dbPassword: PW, domain: "h-habc234.royalmancloud.com", plan });
+  assert.equal(sys.files.get(NGINX_LIMITS.file), NGINX_LIMITS.text);
+  assert.match(NGINX_LIMITS.text, /limit_req_zone \$binary_remote_addr zone=royalman_login:10m rate=10r\/m;/);
+  sys.files.set("/etc/nginx/hosting.d/habc234.conf", "# old config without limits");
+  runJob(sys, { action: "usage", user: "habc234" });
+  assert.match(sys.files.get("/etc/nginx/hosting.d/habc234.conf"), /royalman_login/, "rewritten by the daily check");
+  const reloads = sys.cmds.filter((x) => x.c === "systemctl" && x.a.join(" ") === "reload nginx").length;
+  runJob(sys, { action: "usage", user: "habc234" });
+  assert.equal(sys.cmds.filter((x) => x.c === "systemctl" && x.a.join(" ") === "reload nginx").length, reloads, "no reload when nothing changed");
+});
+
+test("logs: the end of a site's log or the PHP errors, after locking the folder down; only the account's own sites", () => {
+  const sys = fakeSystem();
+  runJob(sys, { action: "create_account", user: "habc234", sftpPassword: PW, dbPassword: PW, domain: "h-habc234.royalmancloud.com", plan });
+  const log = "/srv/hosting/habc234/logs/h-habc234.royalmancloud.com.error.log";
+  sys.files.set(log, "x");
+  const run = sys.run;
+  sys.run = (c, a, i) => { if (c !== "tail") return run(c, a, i); sys.cmds.push({ c, a, input: i }); return "line 1\nline 2\n"; };
+  sys.cmds.length = 0;
+  const r = runJob(sys, { action: "tail_log", user: "habc234", log: "error", domain: "h-habc234.royalmancloud.com" });
+  assert.deepEqual(r.result, { lines: ["line 1", "line 2"] });
+  const firstTail = sys.cmds.findIndex((x) => x.c === "tail");
+  assert.ok(sys.cmds.findIndex((x) => x.c === "chown" && x.a.join(" ") === "root:root /srv/hosting/habc234/logs") < firstTail, "locked down before root reads");
+  assert.deepEqual(sys.cmds[firstTail].a, ["-n", "200", "--", log]);
+  assert.equal(runJob(sys, { action: "tail_log", user: "habc234", log: "php" }).ok, true);
+  for (const bad of [{ log: "error", domain: "someone-else.com" }, { log: "../../etc/shadow" }, { log: "access", domain: "../x" }])
+    assert.equal(runJob(sys, { action: "tail_log", user: "habc234", ...bad }).ok, false, JSON.stringify(bad));
 });

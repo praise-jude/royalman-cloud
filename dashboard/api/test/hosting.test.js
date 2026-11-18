@@ -292,3 +292,40 @@ test("H3: backups (one task at a time, download, restore), one-click WordPress, 
     assert.deepEqual(cleared, { job: null, job_error: "interrupted — please try again" });
   } finally { await portal3.close(); }
 });
+
+test("disk guard: no new backups while the server disk is nearly full; logs: own sites only", async () => {
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "guard@example.com", password: "correct-horse-battery", name: "Guard", acceptTerms: true } });
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  await db.query("UPDATE customers SET email_verified_at = now() WHERE email = 'guard@example.com'");
+  const { rows: [svc] } = await db.query(`INSERT INTO hosting_services (customer_id, plan_id, status, billing_cycle, account, paid_until, last_backup_at)
+    SELECT id, 'starter', 'active', 'annual', 'hguard1', now() + interval '200 days', now() - interval '30 days' FROM customers WHERE email = 'guard@example.com' RETURNING *`);
+  const { rows: [site] } = await db.query("INSERT INTO hosting_sites (service_id, domain, temporary, status) VALUES ($1, 'h-hguard1.example.com', true, 'active') RETURNING id", [svc.id]);
+  const jobs = [];
+  const fake = { enabled: true, async run(job) { jobs.push(job); return job.action === "tail_log" ? { lines: ["GET / 200"] } : {}; } };
+  let used = 95;
+  const acfg = { ...admin.ctx.cfg, service: "portal", portalUrl: "http://portal.test", appsBaseDomain: "example.com" };
+  const pctx = await createContext(acfg, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
+  pctx.ownsDb = false; pctx.hostQueue = fake; pctx.diskUsedPct = () => used;
+  const p = await buildPortalApp(acfg, { ctx: pctx });
+  const call = (method, url, payload) => p.inject({ method, url, payload, headers: { cookie } });
+  try {
+    const b = await call("POST", `/api/account/hosting/${svc.id}/backups`);
+    assert.equal(b.statusCode, 507);
+    assert.match(b.json().error, /short on disk space/);
+    assert.equal((await db.query("SELECT job FROM hosting_services WHERE id = $1", [svc.id])).rows[0].job, null, "nothing claimed");
+
+    const night = createHosting({ db, cfg: {}, queue: fake, now: () => Date.parse("2026-11-18T02:00:00Z"), diskUsedPct: () => 86 });
+    await db.query("UPDATE hosting_services SET last_backup_at = now() WHERE id <> $1", [svc.id]);
+    await night.lifecycle();
+    assert.equal(night.scheduledBackup(), null, "nightly backups pause over 85%");
+    assert.ok(!jobs.some((j) => j.action === "backup"));
+
+    const l = await call("GET", `/api/account/hosting/${svc.id}/logs?log=access&site=${site.id}`);
+    assert.equal(l.statusCode, 200, l.body);
+    assert.deepEqual(l.json(), { lines: ["GET / 200"] });
+    assert.deepEqual(jobs.at(-1), { action: "tail_log", user: "hguard1", log: "access", domain: "h-hguard1.example.com", lines: 200 });
+    assert.equal((await call("GET", `/api/account/hosting/${svc.id}/logs?log=php`)).statusCode, 200);
+    assert.equal((await call("GET", `/api/account/hosting/${svc.id}/logs?log=error&site=00000000-0000-4000-8000-000000000000`)).statusCode, 404);
+    assert.equal((await call("GET", `/api/account/hosting/${svc.id}/logs?log=shadow`)).statusCode, 400);
+  } finally { await p.close(); }
+});

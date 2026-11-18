@@ -30,6 +30,15 @@ visitor ─▶ Cloudflare (HTTPS; customer domains via Cloudflare for SaaS) ─�
   3 made by the customer per day. A restore first saves a `safety` backup, so it can be undone.
 - **WordPress**: wp-cli (installed by hostctl on first use, SHA-512 checked) runs as the customer: downloads
   WordPress (checksums verified), writes wp-config.php, creates the admin. Only into an empty site folder.
+- **Login protection**: `wp-login.php` and `xmlrpc.php` are limited to 10 requests a minute per visitor (burst 5,
+  then 429), from `/etc/nginx/hosting.d/00-royalman-limits.conf`. SFTP/SSH guessing is handled by fail2ban (sshd jail).
+- **Logs in the panel**: Account → Hosting → Logs shows the last 200 lines of a site's visits or errors, or PHP errors.
+- **Disk guard**: nightly customer backups pause while the server disk is over 85% full; "Back up now" is refused
+  over 90% (the maintenance check alerts the owner from 85%).
+- **Root's code is root's**: every root service (deploy, maintenance, backups, hostctl) runs from
+  `/opt/royalman/root` (root:root), which deploy.mjs fills from each fresh GitHub clone before anything runs as
+  royalman, and swaps in with the rest of the deploy (rolled back with it). The repository and branch come from
+  root's `/etc/royalman/deploy.env`, not the app's `.env.production`.
 - **Root never works inside customer folders.** The customer can plant symlinks over SFTP, so anything in `sites/`
   or `tmp/` is done as the customer (`runuser`), and `logs/` (written by nginx and the PHP master, both root) is
   root's own, readable by the customer through an ACL. The daily usage check re-applies this to older accounts.

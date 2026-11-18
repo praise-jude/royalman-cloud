@@ -35,11 +35,13 @@ export function createHostQueue(dir, { timeoutMs = 90_000, pollMs = 500 } = {}) 
 }
 
 const LONG_MS = 35 * 60_000; // backups, restores, WordPress: the root helper allows 30 minutes per step
+// How full the server's disk is, in %. Customer backups must never fill it (the database and every site share it).
+export const rootDiskUsedPct = () => { try { const d = fs.statfsSync("/"); return Math.round((1 - d.bavail / d.blocks) * 100); } catch { return 0; } };
 export const backupStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15); // 20261118-020000
 
 // Long jobs on one account (backup, restore, WordPress). Only one at a time per account (hosting_services.job);
 // start() claims the account and returns at once, the work carries on in the background and records its outcome.
-export function createHostingJobs({ db, queue, log, now = () => Date.now() }) {
+export function createHostingJobs({ db, queue, log, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
   async function claim(svcId, job) {
     const { rows } = await db.query("UPDATE hosting_services SET job = $2, job_started_at = now(), job_error = NULL WHERE id = $1 AND job IS NULL RETURNING id", [svcId, job]);
     if (!rows.length) throw Object.assign(new Error("another task is still running on this hosting — try again when it has finished"), { statusCode: 409 });
@@ -57,6 +59,7 @@ export function createHostingJobs({ db, queue, log, now = () => Date.now() }) {
 
   return {
     async backup(svc, kind = "manual") {
+      if (diskUsedPct() >= 90) throw Object.assign(new Error("the server is short on disk space right now, so new backups are paused — your existing backups are safe; we've been alerted"), { statusCode: 507 });
       await claim(svc.id, "backup");
       const done = background(svc, async () => {
         const r = await queue.run({ action: "backup", user: svc.account, stamp: backupStamp(now()), kind, keep: (await policyOf(svc)).keep }, { timeoutMs: LONG_MS });
@@ -96,7 +99,7 @@ export function createHostingJobs({ db, queue, log, now = () => Date.now() }) {
   };
 }
 
-export function createHosting({ db, cfg, queue, mailer, log, domains = null, now = () => Date.now() }) {
+export function createHosting({ db, cfg, queue, mailer, log, domains = null, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
   const base = cfg.appsBaseDomain || "royalmancloud.com";
   const tempDomain = (account) => `h-${account}.${base}`;
 
@@ -197,7 +200,9 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
 
     // Scheduled backups at night (01:00–06:00 Lagos), one account at a time, without holding up the rest of the tick.
     const hour = new Date(now()).getUTCHours();
-    if (hour < 5 && !scheduled) {
+    const full = diskUsedPct() >= 85;
+    if (hour < 5 && full) log?.warn({ diskUsedPct: diskUsedPct() }, "scheduled hosting backups paused: server disk over 85%");
+    if (hour < 5 && !scheduled && !full) {
       const { rows: [s] } = await db.query(`SELECT s.*, p.backups FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id
         WHERE s.status = 'active' AND s.account IS NOT NULL AND s.job IS NULL
           AND (s.last_backup_at IS NULL OR s.last_backup_at < $1::timestamptz - (CASE WHEN p.backups ILIKE '%daily%' THEN interval '20 hours' ELSE interval '6 days 20 hours' END))
@@ -208,7 +213,7 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
       }
     }
   }
-  const jobs = createHostingJobs({ db, queue, log, now });
+  const jobs = createHostingJobs({ db, queue, log, now, diskUsedPct });
   let scheduled = null, busy = false;
 
   async function tick() {

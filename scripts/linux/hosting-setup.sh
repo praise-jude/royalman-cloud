@@ -103,10 +103,10 @@ systemctl reload sshd
 say "Job runner: the API (no root) asks, hostctl.mjs (root) does"
 cat > /etc/systemd/system/royalman-hostctl.service <<UNIT
 [Unit]
-Description=Royalman hosting jobs (scripts/linux/hostctl.mjs)
+Description=Royalman hosting jobs (root's copy of scripts/linux/hostctl.mjs, see deploy.mjs)
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/node ${APP}/scripts/linux/hostctl.mjs
+ExecStart=/usr/bin/node /opt/royalman/root/scripts/linux/hostctl.mjs
 UNIT
 cat > /etc/systemd/system/royalman-hostctl.path <<'UNIT'
 [Unit]

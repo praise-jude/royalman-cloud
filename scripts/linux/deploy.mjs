@@ -27,9 +27,19 @@ const PARTS = ["dashboard/api", "dashboard/web", "portal/web", "scripts"];
 const KEEP = { "dashboard/api": [".env.production", ".secrets", ".data-live", ".data", ".logs", ".db-secrets.local"] };
 const SERVICES = ["royalman-api", "royalman-storefront", "royalman-dashboard"];
 
-const env = Object.fromEntries(fs.readFileSync(`${APP}/dashboard/api/.env.production`, "utf8").split(/\r?\n/).map((l) => /^([A-Z0-9_]+)=(.*)$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]));
-const REPO = env.DEPLOY_REPO || "praise-jude/royalman-cloud";
-const BRANCH = env.DEPLOY_BRANCH || "main";
+// Root's own copy of the scripts root runs (deploy, maintenance, backups, hosting jobs). The app folder belongs to the
+// royalman user, so root must never run code from there: the copy is taken straight from the fresh GitHub clone,
+// before anything runs as royalman, and goes live with the rest of the deploy.
+const ROOT_CODE = "/opt/royalman/root", ROOT_NEXT = `${ROOT_CODE}.next`, ROOT_PREV = `${ROOT_CODE}.prev`;
+const ROOT_FILES = ["scripts/linux", "dashboard/api/src/lib/hosting-config.js"];
+
+const parseEnv = (file) => Object.fromEntries(fs.readFileSync(file, "utf8").split(/\r?\n/).map((l) => /^([A-Z0-9_]+)=(.*)$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]));
+const env = parseEnv(`${APP}/dashboard/api/.env.production`);
+// Where the code comes from is root's decision (/etc/royalman/deploy.env), not the app's: a changed .env.production
+// must not be able to point root at someone else's repository.
+const deployEnv = fs.existsSync("/etc/royalman/deploy.env") ? parseEnv("/etc/royalman/deploy.env") : env;
+const REPO = deployEnv.DEPLOY_REPO || "praise-jude/royalman-cloud";
+const BRANCH = deployEnv.DEPLOY_BRANCH || "main";
 const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -i /root/.ssh/royalman_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" };
 const URL = `git@github.com:${REPO}.git`;
 
@@ -142,6 +152,7 @@ try {
   const message = sh("git", ["-C", STAGE, "log", "-1", "--format=%s"]);
   saveEntry({ message, step: "testing" });
   log(`commit: ${message}`);
+  stageRootCode(STAGE); // before the chown below: from here on royalman can change the staging folder
   sh("chown", ["-R", "royalman:royalman", STAGE]);
   step("API: installing packages");
   await run(null, "npm ci --no-audit --no-fund", { cwd: `${STAGE}/dashboard/api`, asApp: true });
@@ -171,6 +182,7 @@ try {
     }
   };
   swap(STAGE, PREV);
+  swapRootCode(ROOT_NEXT, ROOT_PREV);
   sh("chown", ["-R", "royalman:royalman", APP]);
   sh("systemctl", ["restart", ...SERVICES]);
 
@@ -188,6 +200,7 @@ try {
     fs.mkdirSync(STAGE, { recursive: true });
     for (const part of PARTS) fs.mkdirSync(path.dirname(path.join(STAGE, part)), { recursive: true });
     swap(PREV, STAGE); // previous code back in, the failed code parked in staging
+    swapRootCode(ROOT_PREV, ROOT_NEXT);
     sh("chown", ["-R", "royalman:royalman", APP]);
     sh("systemctl", ["restart", ...SERVICES]);
     const back = await healthy();
@@ -203,6 +216,25 @@ try {
 } finally {
   if (logFd !== null) fs.closeSync(logFd);
   fs.rmSync(LOCK, { force: true });
+}
+
+// The root scripts of a clone → ROOT_NEXT (root:root, nobody else may write). Done right after cloning, as root.
+function stageRootCode(from) {
+  fs.rmSync(ROOT_NEXT, { recursive: true, force: true });
+  for (const rel of ROOT_FILES) {
+    fs.mkdirSync(path.dirname(path.join(ROOT_NEXT, rel)), { recursive: true });
+    fs.cpSync(path.join(from, rel), path.join(ROOT_NEXT, rel), { recursive: true });
+  }
+  sh("chown", ["-R", "root:root", ROOT_NEXT]);
+  sh("chmod", ["-R", "go-w", ROOT_NEXT]);
+  log(`root scripts staged in ${ROOT_NEXT}`);
+}
+// Puts `incoming` live as ROOT_CODE and parks the current one at `parked` (both directions: going live and rollback).
+function swapRootCode(incoming, parked) {
+  if (!fs.existsSync(incoming)) return;
+  fs.rmSync(parked, { recursive: true, force: true });
+  if (fs.existsSync(ROOT_CODE)) fs.renameSync(ROOT_CODE, parked);
+  fs.renameSync(incoming, ROOT_CODE);
 }
 
 async function failed(e) {

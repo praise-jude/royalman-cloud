@@ -229,6 +229,20 @@ WantedBy=multi-user.target
 EOF
 }
 NODE=$(command -v node)
+
+step "root's own copy of the scripts root runs (never run from the app folder, which royalman can change)"
+# deploy.mjs refreshes it from each fresh GitHub clone; this is the first copy, from the checkout being set up.
+ROOT_CODE=/opt/royalman/root
+install -d -m 755 -o root -g root /opt/royalman
+rm -rf "$ROOT_CODE" && install -d -m 755 "$ROOT_CODE/scripts" "$ROOT_CODE/dashboard/api/src/lib"
+cp -r "$APP/scripts/linux" "$ROOT_CODE/scripts/linux"
+cp "$APP/dashboard/api/src/lib/hosting-config.js" "$ROOT_CODE/dashboard/api/src/lib/"
+chown -R root:root "$ROOT_CODE" && chmod -R go-w "$ROOT_CODE"
+# Which repository and branch root deploys: root's file, so the app's .env.production can't redirect it.
+install -d -m 755 /etc/royalman
+[ -f /etc/royalman/deploy.env ] || grep -E '^DEPLOY_(REPO|BRANCH)=' "$API/.env.production" > /etc/royalman/deploy.env || true
+chmod 644 /etc/royalman/deploy.env
+
 unit royalman-api "Royalman API (admin :8080 + customer :8090)" "$API" "$NODE --env-file=.env.production src/index.js" "$PG_SERVICE.service"
 unit royalman-storefront "Royalman storefront (:3100)" "$APP/portal/web" "$NODE node_modules/next/dist/bin/next start -p 3100 -H 127.0.0.1" royalman-api.service
 unit royalman-dashboard "Royalman admin dashboard (:3000, reach it over an SSH tunnel)" "$APP/dashboard/web" "$NODE node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1" royalman-api.service
@@ -264,7 +278,7 @@ for db in \$(runuser -u postgres -- $PG_BIN/psql -Atc "SELECT datname FROM pg_da
 done
 find /var/backups/royalman -name '*.dump' -mtime +14 -delete
 # off-server copy (needs BACKUP_AGE_RECIPIENT + Telegram in the API's .env.production)
-$(command -v node) $APP/scripts/linux/backup-offsite.mjs || true
+$(command -v node) /opt/royalman/root/scripts/linux/backup-offsite.mjs || true
 EOF
 chmod 755 /etc/cron.daily/royalman-db-backup
 
@@ -276,7 +290,7 @@ After=royalman-api.service
 
 [Service]
 Type=oneshot
-ExecStart=$NODE $APP/scripts/linux/maintenance.mjs
+ExecStart=$NODE $ROOT_CODE/scripts/linux/maintenance.mjs
 TimeoutStartSec=300
 EOF
 cat > /etc/systemd/system/royalman-maintenance.timer <<'EOF'
@@ -302,7 +316,7 @@ After=$PG_SERVICE.service
 
 [Service]
 Type=oneshot
-ExecStart=$NODE $APP/scripts/linux/backup-verify.mjs
+ExecStart=$NODE $ROOT_CODE/scripts/linux/backup-verify.mjs
 TimeoutStartSec=3600
 EOF
 cat > /etc/systemd/system/royalman-backup-verify.timer <<'EOF'
@@ -327,7 +341,7 @@ After=royalman-api.service
 
 [Service]
 Type=oneshot
-ExecStart=$NODE $APP/scripts/linux/deploy.mjs
+ExecStart=$NODE $ROOT_CODE/scripts/linux/deploy.mjs
 TimeoutStartSec=3600
 EOF
 cat > /etc/systemd/system/royalman-deploy.timer <<'EOF'
