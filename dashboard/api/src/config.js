@@ -51,6 +51,7 @@ export function loadConfig(overrides = {}) {
     routerPort: int(env.ROUTER_PORT, 8100),
     // Web hosting (docs/HOSTING.md): job folder shared with scripts/linux/hostctl.mjs, and nginx's local port.
     hostingJobsDir: env.HOSTING_JOBS_DIR ?? "/var/lib/royalman/host-jobs",
+    hostingBackupsDir: env.HOSTING_BACKUPS_DIR ?? "/srv/hosting-backups",
     hostingPort: int(env.HOSTING_PORT, 8200),
     appPortRange: [int(env.APP_PORT_MIN, 4100), int(env.APP_PORT_MAX, 4999)],
     gitBin: env.GIT_BIN || "git",

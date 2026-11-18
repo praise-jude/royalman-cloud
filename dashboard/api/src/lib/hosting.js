@@ -4,7 +4,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { newAccountName } from "./hosting-config.js";
+import { backupPolicy, newAccountName } from "./hosting-config.js";
 
 export const newPassword = () => crypto.randomBytes(18).toString("base64").replace(/[^A-Za-z0-9]/g, "").slice(0, 20).padEnd(20, "x");
 
@@ -13,14 +13,14 @@ export function createHostQueue(dir, { timeoutMs = 90_000, pollMs = 500 } = {}) 
   const enabled = !!dir && fs.existsSync(path.join(dir, "queue"));
   return {
     enabled,
-    async run(job) {
+    async run(job, { timeoutMs: wait = timeoutMs } = {}) {
       if (!enabled) throw new Error("hosting is not set up on this server yet");
       const id = crypto.randomUUID();
       const tmp = path.join(dir, "queue", `.${id}.tmp`);
       fs.writeFileSync(tmp, JSON.stringify(job), { mode: 0o600 });
       fs.renameSync(tmp, path.join(dir, "queue", `${id}.json`)); // appears complete, never half-written
       const result = path.join(dir, "results", `${id}.json`);
-      for (let waited = 0; waited < timeoutMs; waited += pollMs) {
+      for (let waited = 0; waited < wait; waited += pollMs) {
         if (fs.existsSync(result)) {
           const out = JSON.parse(fs.readFileSync(result, "utf8"));
           fs.rmSync(result, { force: true });
@@ -30,6 +30,68 @@ export function createHostQueue(dir, { timeoutMs = 90_000, pollMs = 500 } = {}) 
         await new Promise((r) => setTimeout(r, pollMs));
       }
       throw new Error("the server didn't answer in time — it will be retried");
+    },
+  };
+}
+
+const LONG_MS = 35 * 60_000; // backups, restores, WordPress: the root helper allows 30 minutes per step
+export const backupStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15); // 20261118-020000
+
+// Long jobs on one account (backup, restore, WordPress). Only one at a time per account (hosting_services.job);
+// start() claims the account and returns at once, the work carries on in the background and records its outcome.
+export function createHostingJobs({ db, queue, log, now = () => Date.now() }) {
+  async function claim(svcId, job) {
+    const { rows } = await db.query("UPDATE hosting_services SET job = $2, job_started_at = now(), job_error = NULL WHERE id = $1 AND job IS NULL RETURNING id", [svcId, job]);
+    if (!rows.length) throw Object.assign(new Error("another task is still running on this hosting — try again when it has finished"), { statusCode: 409 });
+  }
+  const finish = (svcId, error) => db.query("UPDATE hosting_services SET job = NULL, job_started_at = NULL, job_error = $2 WHERE id = $1", [svcId, error ? String(error).slice(0, 500) : null]);
+  const policyOf = async (svc) => backupPolicy((await db.query("SELECT backups FROM hosting_plans WHERE id = $1", [svc.plan_id])).rows[0]?.backups);
+  async function record(svcId, file, kind, sizeMb, databases, removed = []) {
+    await db.query("INSERT INTO hosting_backups (service_id, file, kind, size_mb, databases) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (service_id, file) DO NOTHING", [svcId, file, kind, sizeMb ?? 0, databases ?? []]);
+    if (removed.length) await db.query("DELETE FROM hosting_backups WHERE service_id = $1 AND file = ANY($2)", [svcId, removed]);
+  }
+  // Runs `work` in the background after the claim; returns the promise (tests and the scheduler can wait on it).
+  function background(svc, work) {
+    return work().then(() => finish(svc.id, null), async (e) => { log?.warn({ err: e.message, service: svc.id }, "hosting job failed"); await finish(svc.id, e.message); });
+  }
+
+  return {
+    async backup(svc, kind = "manual") {
+      await claim(svc.id, "backup");
+      const done = background(svc, async () => {
+        const r = await queue.run({ action: "backup", user: svc.account, stamp: backupStamp(now()), kind, keep: (await policyOf(svc)).keep }, { timeoutMs: LONG_MS });
+        await record(svc.id, r.file, kind, r.sizeMb, r.databases, r.removed);
+        await db.query("UPDATE hosting_services SET last_backup_at = $2::timestamptz WHERE id = $1", [svc.id, new Date(now()).toISOString()]);
+      });
+      return { started: true, done };
+    },
+    async restore(svc, backup, what) {
+      await claim(svc.id, "restore");
+      const done = background(svc, async () => {
+        const r = await queue.run({ action: "restore", user: svc.account, file: backup.file, what, stamp: backupStamp(now()), keep: (await policyOf(svc)).keep }, { timeoutMs: LONG_MS });
+        await record(svc.id, r.safety, "safety", r.safetyMb, r.safetyDatabases, r.removed);
+      });
+      return { started: true, done };
+    },
+    // Passwords are made here and returned once: the admin password for the customer, the database one only to the server.
+    async installWordpress(svc, site, { title, adminUser, adminEmail }) {
+      const { rows: dbs } = await db.query("SELECT name FROM hosting_databases WHERE service_id = $1", [svc.id]);
+      let n = 1; while (dbs.some((d) => d.name === `${svc.account}_wp${n === 1 ? "" : n}`)) n++;
+      const dbName = `wp${n === 1 ? "" : n}`;
+      await claim(svc.id, "wordpress");
+      await db.query("UPDATE hosting_sites SET app = 'wordpress', app_status = 'installing', app_error = NULL WHERE id = $1", [site.id]);
+      const adminPassword = newPassword();
+      const done = background(svc, async () => {
+        try {
+          const r = await queue.run({ action: "install_wordpress", user: svc.account, domain: site.domain, dbName, dbPassword: newPassword(), adminPassword, adminUser, adminEmail, title }, { timeoutMs: LONG_MS });
+          await db.query("INSERT INTO hosting_databases (service_id, name) VALUES ($1,$2) ON CONFLICT (name) DO NOTHING", [svc.id, r.database]);
+          await db.query("UPDATE hosting_sites SET app_status = 'installed' WHERE id = $1", [site.id]);
+        } catch (e) {
+          await db.query("UPDATE hosting_sites SET app_status = 'failed', app_error = $2 WHERE id = $1", [site.id, String(e.message).slice(0, 300)]);
+          throw e;
+        }
+      });
+      return { adminUser, adminPassword, adminUrl: `https://${site.domain}/wp-admin/`, done };
     },
   };
 }
@@ -115,18 +177,46 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
       }
     }
 
-    const { rows: measure } = await db.query("SELECT s.*, p.storage_gb FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id WHERE s.status = 'active' AND s.account IS NOT NULL AND (s.disk_checked_at IS NULL OR s.disk_checked_at < $1::timestamptz - interval '1 day') LIMIT 20", [at]);
+    // Daily: disk and traffic. Traffic adds up per calendar month (the server counts what was served since yesterday).
+    const month = at.slice(0, 7);
+    const { rows: measure } = await db.query("SELECT s.*, p.storage_gb, p.bandwidth_gb FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id WHERE s.status = 'active' AND s.account IS NOT NULL AND (s.disk_checked_at IS NULL OR s.disk_checked_at < $1::timestamptz - interval '1 day') LIMIT 20", [at]);
     for (const s of measure) {
       const u = await queue.run({ action: "usage", user: s.account }).catch(() => null);
       if (!u) continue;
-      await db.query("UPDATE hosting_services SET disk_mb = $2, disk_checked_at = $3::timestamptz WHERE id = $1", [s.id, u.diskMb, at]);
+      const traffic = (s.traffic_month === month ? Number(s.traffic_mb) : 0) + (Number(u.trafficMb) || 0);
+      await db.query("UPDATE hosting_services SET disk_mb = $2, disk_checked_at = $3::timestamptz, traffic_month = $4, traffic_mb = $5 WHERE id = $1", [s.id, u.diskMb, at, month, traffic]);
       if (u.diskMb > s.storage_gb * 1024) await notify(s.customer_id, "hosting_disk", "Your hosting is over its storage limit",
-        `Your hosting (${s.account}) uses ${(u.diskMb / 1024).toFixed(1)} GB of the ${s.storage_gb} GB in your plan. Please delete old files or backups, or upgrade your plan: ${page}`, `hosting_disk:${s.id}:${at.slice(0, 7)}`);
+        `Your hosting (${s.account}) uses ${(u.diskMb / 1024).toFixed(1)} GB of the ${s.storage_gb} GB in your plan. Please delete old files or backups, or upgrade your plan: ${page}`, `hosting_disk:${s.id}:${month}`);
+      if (traffic > s.bandwidth_gb * 1024) await notify(s.customer_id, "hosting_traffic", "Your websites passed this month's traffic allowance",
+        `Your hosting (${s.account}) has served ${(traffic / 1024).toFixed(1)} GB this month; your plan includes ${s.bandwidth_gb} GB. Your websites stay online — if this keeps happening, please upgrade your plan: ${page}`, `hosting_traffic:${s.id}:${month}`);
+    }
+
+    // A job whose process restarted never finishes by itself.
+    await db.query("UPDATE hosting_sites SET app_status = 'failed', app_error = 'interrupted — please try again' WHERE app_status = 'installing' AND service_id IN (SELECT id FROM hosting_services WHERE job IS NOT NULL AND job_started_at < $1::timestamptz - interval '2 hours')", [at]);
+    await db.query("UPDATE hosting_services SET job = NULL, job_started_at = NULL, job_error = 'interrupted — please try again' WHERE job IS NOT NULL AND job_started_at < $1::timestamptz - interval '2 hours'", [at]);
+
+    // Scheduled backups at night (01:00–06:00 Lagos), one account at a time, without holding up the rest of the tick.
+    const hour = new Date(now()).getUTCHours();
+    if (hour < 5 && !scheduled) {
+      const { rows: [s] } = await db.query(`SELECT s.*, p.backups FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id
+        WHERE s.status = 'active' AND s.account IS NOT NULL AND s.job IS NULL
+          AND (s.last_backup_at IS NULL OR s.last_backup_at < $1::timestamptz - (CASE WHEN p.backups ILIKE '%daily%' THEN interval '20 hours' ELSE interval '6 days 20 hours' END))
+        ORDER BY s.last_backup_at NULLS FIRST LIMIT 1`, [at]);
+      if (s) {
+        const kind = backupPolicy(s.backups).everyDays === 7 || new Date(now()).getUTCDay() === 0 ? "weekly" : "daily";
+        scheduled = jobs.backup(s, kind).then((r) => r.done).catch((e) => log?.warn({ err: e.message, service: s.id }, "scheduled backup failed")).finally(() => { scheduled = null; });
+      }
     }
   }
+  const jobs = createHostingJobs({ db, queue, log, now });
+  let scheduled = null, busy = false;
 
   async function tick() {
-    if (!queue.enabled) return 0;
+    if (!queue.enabled || busy) return 0;
+    busy = true;
+    try { return await tickOnce(); } finally { busy = false; }
+  }
+  async function tickOnce() {
     await lifecycle().catch((e) => log?.warn({ err: e.message }, "hosting lifecycle failed"));
     const { rows } = await db.query("SELECT * FROM hosting_services WHERE status = 'pending_provisioning' ORDER BY created_at LIMIT 5");
     let done = 0;
@@ -136,7 +226,8 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
 
   let timer = null;
   return {
-    tempDomain, provisionOne, tick, lifecycle,
+    tempDomain, provisionOne, tick, lifecycle, jobs,
+    scheduledBackup: () => scheduled, // the backup the night schedule started, if one is running (tests wait on it)
     run: (job) => queue.run(job),
     enabled: queue.enabled,
     start(ms = 30_000) { if (!queue.enabled) return; tick().catch(() => {}); timer = setInterval(() => tick().catch(() => {}), ms); timer.unref?.(); },

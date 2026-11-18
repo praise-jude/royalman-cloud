@@ -1,18 +1,24 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, useApi } from "@/lib/api";
 import { cart } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
-type Site = { id: string; domain: string; temporary: boolean; live: boolean; status: string; cfStatus: string | null; cfError: string | null };
+type Site = { id: string; domain: string; temporary: boolean; live: boolean; status: string; cfStatus: string | null; cfError: string | null;
+  app: string | null; appStatus: "installing" | "installed" | "failed" | null; appError: string | null };
+type Backup = { id: string; kind: "daily" | "weekly" | "manual" | "safety"; sizeMb: number; databases: string[]; createdAt: string };
 type Hosting = { id: string; plan: string; planId: string; status: string; cycle: "monthly" | "annual"; paidUntil: string | null; suspendReason: string | null;
-  limits: { sites: number; storageGb: number; ramMb: number; cpu: number }; diskMb: number | null;
+  limits: { sites: number; storageGb: number; ramMb: number; cpu: number; bandwidthGb: number; backups: string }; diskMb: number | null; trafficMb: number;
+  job: "backup" | "restore" | "wordpress" | null; jobError: string | null; lastBackupAt: string | null; backups: Backup[];
   sftp: { host: string; port: number; user: string; folder: string } | null; database: { host: string; user: string; prefix: string } | null;
   cnameTarget: string; sites: Site[]; databases: string[] };
 
 const day = (d: string | null) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "—");
+const when = (d: string) => new Date(d).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const KIND = { daily: "Daily", weekly: "Weekly", manual: "Made by you", safety: "Before a restore" } as const;
+const JOB = { backup: "Making a backup", restore: "Restoring your backup", wordpress: "Installing WordPress" } as const;
 const Row = ({ k, v }: { k: string; v: React.ReactNode }) => <><span className="muted">{k}</span><b style={{ overflowWrap: "anywhere" }}>{v}</b></>;
 
 // A password is shown once, right after it's made; we don't keep it.
@@ -30,6 +36,85 @@ function Secret({ label, make }: { label: string; make: () => Promise<{ password
   return <button className="btn sm" disabled={busy} onClick={async () => { if (!confirm(`${label}? The old password stops working.`)) return; setBusy(true); try { setPw((await make()).password); } catch (x: any) { toast(x.message); } finally { setBusy(false); } }}>{busy ? "…" : label}</button>;
 }
 
+// One-click WordPress: a name and an admin username; the admin password is shown once when it starts.
+function WordPress({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [user, setUser] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [made, setMade] = useState<{ adminUser: string; adminPassword: string; adminUrl: string } | null>(null);
+  if (made) return (
+    <div className="card small stack" style={{ gap: 6, padding: 12 }}>
+      <span>WordPress is being installed (about a minute). Your login — copy the password now, we don't show it again:</span>
+      <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 12px" }}>
+        <Row k="Login page" v={<a href={made.adminUrl} target="_blank" rel="noopener noreferrer">{made.adminUrl}</a>} /><Row k="Username" v={made.adminUser} />
+        <Row k="Password" v={<code style={{ fontSize: 15, userSelect: "all" }}>{made.adminPassword}</code>} />
+      </div>
+      <div><button className="btn sm" onClick={() => { navigator.clipboard?.writeText(made.adminPassword).then(() => toast("Copied")).catch(() => {}); }}>Copy password</button></div>
+    </div>
+  );
+  if (s.appStatus === "installed") return <span className="small">WordPress · <a href={`https://${s.domain}/wp-admin/`} target="_blank" rel="noopener noreferrer">Open WordPress admin</a></span>;
+  if (s.appStatus === "installing") return <span className="small soft">Installing WordPress…</span>;
+  if (!open) return (
+    <div className="stack" style={{ gap: 4 }}>
+      {s.appStatus === "failed" && <span className="xs" style={{ color: "var(--warn)" }}>WordPress didn't install: {s.appError}</span>}
+      <div><button className="btn sm" disabled={!!h.job} onClick={() => setOpen(true)}>Install WordPress</button></div>
+    </div>
+  );
+  return (
+    <form className="stack small" style={{ gap: 8 }} onSubmit={async (e) => {
+      e.preventDefault(); setBusy(true);
+      try { setMade(await api("POST", `/api/account/hosting/${h.id}/sites/${s.id}/wordpress`, { title: title.trim(), adminUser: user.trim() })); reload(); }
+      catch (x: any) { toast(x.message); } finally { setBusy(false); }
+    }}>
+      <span className="soft">Installs WordPress on {s.domain}. The website folder must be empty (a new site is).</span>
+      <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Website name, e.g. Ada's Kitchen" maxLength={80} aria-label="Website name" />
+      <input className="input" value={user} onChange={(e) => setUser(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))} placeholder="Admin username, e.g. ada" maxLength={30} aria-label="Admin username" />
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn sm primary" disabled={busy || !title.trim() || user.length < 3}>{busy ? "Starting…" : "Install"}</button>
+        <button type="button" className="btn sm ghost" onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+// Backups: the plan's automatic ones plus "Back up now"; download any; restore files, databases or both.
+function Backups({ h, reload }: { h: Hosting; reload: () => void }) {
+  const toast = useToast();
+  const [what, setWhat] = useState<Record<string, string>>({});
+  const active = h.status === "active";
+  const start = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); toast(ok); reload(); } catch (x: any) { toast(x.message); } };
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <h3 style={{ margin: 0 }}>Backups</h3>
+        {active && <button className="btn sm" disabled={!!h.job} onClick={() => start(() => api("POST", `/api/account/hosting/${h.id}/backups`), "Backup started")}>Back up now</button>}
+      </div>
+      <span className="small soft">Automatic: {h.limits.backups}, at night. Each backup has every website's files and every database.</span>
+      {h.backups.length === 0 && <span className="small muted">No backups yet — the first one is made tonight.</span>}
+      {h.backups.map((b) => (
+        <div key={b.id} className="row between" style={{ gap: 8, flexWrap: "wrap", paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+          <span className="small"><b>{when(b.createdAt)}</b> · {KIND[b.kind]} · {b.sizeMb < 1 ? "<1" : b.sizeMb.toFixed(0)} MB</span>
+          <span className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            <a className="btn sm ghost" href={`/api/account/hosting/${h.id}/backups/${b.id}/download`}>Download</a>
+            {active && <>
+              <select className="input" style={{ width: "auto", padding: "4px 8px" }} value={what[b.id] ?? "all"} onChange={(e) => setWhat({ ...what, [b.id]: e.target.value })} aria-label="What to restore">
+                <option value="all">Files + databases</option><option value="files">Files only</option><option value="databases">Databases only</option>
+              </select>
+              <button className="btn sm" disabled={!!h.job} onClick={() => {
+                const w = what[b.id] ?? "all";
+                if (confirm(`Restore the backup from ${when(b.createdAt)}? ${w === "databases" ? "Your databases" : w === "files" ? "All your website files" : "All your website files and databases"} will be replaced with that copy. We save a copy of how things are now first, so you can undo this.`))
+                  start(() => api("POST", `/api/account/hosting/${h.id}/backups/${b.id}/restore`, { what: w }), "Restore started");
+              }}>Restore</button>
+            </>}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Account({ h, reload }: { h: Hosting; reload: () => void }) {
   const toast = useToast();
   const router = useRouter();
@@ -40,6 +125,7 @@ function Account({ h, reload }: { h: Hosting; reload: () => void }) {
   const own = h.sites.filter((s) => !s.temporary);
   const active = h.status === "active";
   const daysLeft = h.paidUntil ? Math.ceil((new Date(h.paidUntil).getTime() - Date.now()) / 86400000) : null;
+  useEffect(() => { if (!h.job) return; const t = setInterval(reload, 4000); return () => clearInterval(t); }, [h.job, reload]);
   const renew = () => { cart.add({ kind: "hosting", renewOf: h.id, planId: h.planId, cycle: h.cycle, label: `Renew ${h.plan} hosting · ${h.cycle === "annual" ? "1 year" : "1 month"}` }); router.push("/cart"); };
 
   return (
@@ -50,11 +136,14 @@ function Account({ h, reload }: { h: Hosting; reload: () => void }) {
           <span className={`tag ${active ? "ok" : h.status === "suspended" ? "bad" : "gold"}`}>{active ? "Live" : h.status === "suspended" ? "Paused" : "Setting up…"}</span>
         </div>
         {h.status === "suspended" && <div className="banner warn">{h.suspendReason === "unpaid" ? "Your hosting wasn't renewed, so your websites are paused. Your files and databases are safe — renew to bring everything back at once." : "This hosting is paused. Please contact support."}</div>}
+        {h.job && <div className="banner">{JOB[h.job]}… This page updates by itself.</div>}
+        {!h.job && h.jobError && <div className="banner warn">The last task didn't finish: {h.jobError}</div>}
         {(h.status === "pending_provisioning" || h.status === "provisioning") && <div className="banner">We're setting up your hosting. This usually takes a minute — we'll email you when it's ready.</div>}
         <div className="row small soft" style={{ gap: 16, flexWrap: "wrap" }}>
           <span>Paid until <b>{day(h.paidUntil)}</b>{daysLeft !== null && daysLeft <= 14 && daysLeft >= 0 ? ` (${daysLeft} days left)` : ""}</span>
           <span>{h.limits.sites} website{h.limits.sites > 1 ? "s" : ""} · {h.limits.storageGb} GB · {h.limits.ramMb >= 1024 ? `${h.limits.ramMb / 1024} GB` : `${h.limits.ramMb} MB`} RAM</span>
           {h.diskMb !== null && <span>Disk used: {(h.diskMb / 1024).toFixed(2)} of {h.limits.storageGb} GB</span>}
+          <span>Traffic this month: {(h.trafficMb / 1024).toFixed(2)} of {h.limits.bandwidthGb} GB</span>
         </div>
         <div><button className="btn sm primary" onClick={renew}>Renew ({h.cycle === "annual" ? "1 year" : "1 month"})</button></div>
       </div>
@@ -77,6 +166,7 @@ function Account({ h, reload }: { h: Hosting; reload: () => void }) {
                 <div className="row" style={{ gap: 8 }}><button className="btn sm" disabled={!!busy} onClick={() => act(`chk${s.id}`, () => api("POST", `/api/account/hosting/${h.id}/sites/${s.id}/check`), "Checked")}>Check now</button></div>
               </div>
             )}
+            {active && <WordPress h={h} s={s} reload={reload} />}
             {!s.temporary && active && <div><button className="btn sm ghost" disabled={!!busy} onClick={() => { if (confirm(`Remove ${s.domain}? Its files stay in your account.`)) act(`rm${s.id}`, () => api("DELETE", `/api/account/hosting/${h.id}/sites/${s.id}`), "Removed"); }}>Remove</button></div>}
           </div>
         ))}
@@ -99,6 +189,8 @@ function Account({ h, reload }: { h: Hosting; reload: () => void }) {
           {active && <div><Secret label="Set SFTP password" make={() => api("POST", `/api/account/hosting/${h.id}/sftp-password`)} /></div>}
         </div>
       )}
+
+      {h.sftp && <Backups h={h} reload={reload} />}
 
       {h.database && (
         <div className="card stack" style={{ gap: 10 }}>

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ACTIONS, runJob } from "../../../scripts/linux/hostctl.mjs";
-import { isDomain, limitsFor, newAccountName, nginxSites, phpPool, unitLimits } from "../src/lib/hosting-config.js";
+import { ACTIONS, countTraffic, runJob } from "../../../scripts/linux/hostctl.mjs";
+import { isDomain, limitsFor, newAccountName, nginxSites, phpPool, unitLimits, welcomePage } from "../src/lib/hosting-config.js";
 
 // Records commands and keeps files in memory instead of touching the system.
 function fakeSystem() {
@@ -48,7 +48,9 @@ test("create an account: user, folders, PHP with limits, database user, first si
   assert.ok(sys.files.get("/etc/php-fpm.d/accounts/habc234.conf").includes("pm.max_children = 5"));
   assert.ok(sys.files.get("/etc/systemd/system/php-fpm@habc234.service.d/limits.conf").includes("MemoryMax=512M"));
   assert.ok(sys.files.get("/etc/nginx/hosting.d/habc234.conf").includes("server_name h-habc234.royalmancloud.com;"));
-  assert.match(sys.files.get("/srv/hosting/habc234/sites/h-habc234.royalmancloud.com/public_html/index.html"), /being set up/);
+  const tee = sys.cmds.find((x) => x.c === "runuser" && x.a.includes("tee"));
+  assert.deepEqual(tee.a, ["-u", "habc234", "--", "tee", "/srv/hosting/habc234/sites/h-habc234.royalmancloud.com/public_html/index.html"], "the welcome page is written by the customer's own user");
+  assert.match(tee.input, /being set up/);
   assert.ok(line("nginx").length && line("systemctl").some((x) => x.a.join(" ") === "reload nginx"), "config checked, then nginx reloaded");
 });
 
@@ -102,4 +104,103 @@ test("a site config nginx rejects is taken back out, so it can't block later cha
   fresh.run = (c) => { if (c === "nginx") throw new Error("bad"); return ""; };
   runJob(fresh, { action: "add_site", user: "hnew123", domain: "x.com.ng" });
   assert.equal(fresh.files.has("/etc/nginx/hosting.d/hnew123.conf"), false, "a first config that fails is removed");
+});
+
+test("security: root never creates or chowns inside the customer's folders; logs/ is root's with read access for the customer", () => {
+  const sys = fakeSystem();
+  runJob(sys, { action: "create_account", user: "habc234", sftpPassword: PW, dbPassword: PW, domain: "h-habc234.royalmancloud.com", plan });
+  runJob(sys, { action: "add_site", user: "habc234", domain: "adasfabrics.com.ng" });
+  const asRoot = sys.cmds.filter((x) => x.c !== "runuser");
+  // A customer could plant sites/<domain> as a symlink to /etc before adding that domain: root must not touch it.
+  assert.ok(!asRoot.some((x) => x.a.some((a) => a.includes("/sites/adasfabrics.com.ng"))), "the new site's folder is made by the customer");
+  assert.ok(sys.cmds.some((x) => x.c === "runuser" && x.a.join(" ") === "-u habc234 -- mkdir -p /srv/hosting/habc234/sites/adasfabrics.com.ng/public_html"));
+  assert.ok(!asRoot.some((x) => x.c === "chown" && x.a.includes("-R")), "no recursive chown as root");
+  const logs = "/srv/hosting/habc234/logs";
+  assert.ok(sys.cmds.some((x) => x.c === "install" && x.a.join(" ") === `-d -m 750 -o root -g root ${logs}`));
+  assert.ok(!sys.cmds.some((x) => x.c === "chown" && x.a[0] === "habc234:hostsftp" && x.a[1] === logs), "the customer doesn't own logs/");
+  assert.ok(sys.cmds.some((x) => x.c === "find" && x.a.join(" ").startsWith(`${logs} -mindepth 1 -maxdepth 1 ! -type f -exec rm -rf`)), "planted symlinks are removed");
+  assert.ok(sys.cmds.some((x) => x.c === "setfacl" && x.a.join(" ") === `-d -m u:habc234:r ${logs}`));
+});
+
+test("traffic: counted from the access logs, which are kept as .1 for the customer", () => {
+  assert.deepEqual(countTraffic('1.2.3.4 - - [18/Nov/2026:10:00:00 +0100] "GET / HTTP/1.1" 200 5120 "-" "Mozilla"\n1.2.3.4 - - [x] "GET /a HTTP/1.1" 304 - "-" "x"\n'), { bytes: 5120, requests: 2 });
+  const sys = fakeSystem();
+  runJob(sys, { action: "create_account", user: "habc234", sftpPassword: PW, dbPassword: PW, domain: "h-habc234.royalmancloud.com", plan });
+  const log = "/srv/hosting/habc234/logs/h-habc234.royalmancloud.com.access.log";
+  sys.files.set(log, `x "GET / HTTP/1.1" 200 ${3 * 1048576} "-" "y"\n`);
+  const r = runJob(sys, { action: "usage", user: "habc234" });
+  assert.deepEqual(r.result, { diskMb: 123, trafficMb: 3, requests: 1 });
+  assert.ok(sys.cmds.some((x) => x.c === "mv" && x.a.join(" ") === `-f ${log} ${log}.1`));
+  assert.ok(sys.cmds.some((x) => x.c === "nginx" && x.a.join(" ") === "-s reopen"));
+});
+
+test("backups: files + every database in one archive outside the account, old ones pruned; restore takes a safety copy first", () => {
+  const sys = fakeSystem();
+  const dir = "/srv/hosting-backups/habc234";
+  ["20261101-020000-daily.tar.gz", "20261102-020000-daily.tar.gz", "20261103-020000-daily.tar.gz", "20261025-020000-weekly.tar.gz"].forEach((f) => sys.files.set(`${dir}/${f}`, "x"));
+  const run = sys.run;
+  sys.run = (c, a, i) => {
+    if (c === "mysql" && a.includes("-e")) return a.at(-1).startsWith("SHOW DATABASES") ? "habc234_shop\nhabc234_wp\nother_db\n" : "";
+    if (c === "find" && a[0] === dir) return [...sys.files.keys()].filter((k) => k.startsWith(dir + "/")).map((k) => k.slice(dir.length + 1)).join("\n");
+    if (c === "install" && a[0] === "-m" && a[1] === "640") sys.files.set(a.at(-1), "archive");
+    if (c === "stat") return `${5 * 1048576}\n`;
+    if (c === "find" && a[0].endsWith("/db/databases")) return "habc234_shop.sql\nother_db.sql\n../evil.sql\n";
+    return run(c, a, i);
+  };
+  const b = runJob(sys, { action: "backup", user: "habc234", stamp: "20261118-020000", kind: "daily", keep: { daily: 2, weekly: 4 } });
+  assert.equal(b.ok, true, b.error);
+  assert.equal(b.result.file, "20261118-020000-daily.tar.gz");
+  assert.deepEqual(b.result.databases, ["habc234_shop", "habc234_wp"], "only the account's own databases");
+  assert.equal(b.result.sizeMb, 5);
+  assert.deepEqual(b.result.removed.sort(), ["20261101-020000-daily.tar.gz", "20261102-020000-daily.tar.gz"], "keeps the newest 2 daily");
+  assert.ok(sys.files.has(`${dir}/20261025-020000-weekly.tar.gz`), "weekly kept");
+  const tar = sys.cmds.find((x) => x.c === "tar");
+  assert.deepEqual(tar.a.slice(-5), ["/srv/hosting/habc234", "sites", "-C", "/srv/hosting-backups/.work-habc234-20261118-020000-daily", "databases"]);
+  assert.ok(sys.cmds.some((x) => x.c === "install" && x.a.join(" ") === `-d -m 750 -o root -g royalman ${dir}`), "the API can read backups for downloads; customers can't touch them");
+
+  sys.files.set("/srv/hosting-backups/.restore-habc234-20261118-030000/db/databases/habc234_shop.sql", "INSERT ...;");
+  const realRemove = sys.remove;
+  sys.remove = (f) => { if (!f.includes(".restore-")) realRemove(f); }; // keep the unpacked dump visible to the fake mysql
+  const r = runJob(sys, { action: "restore", user: "habc234", file: "20261118-020000-daily.tar.gz", what: "all", stamp: "20261118-030000", keep: { daily: 2 } });
+  sys.remove = realRemove;
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.result.safety, "20261118-030000-safety.tar.gz");
+  assert.deepEqual(r.result.databases, ["habc234_shop"], "a dump for another account's database is ignored");
+  const asCustomer = sys.cmds.filter((x) => x.c === "runuser").map((x) => x.a.join(" "));
+  assert.ok(asCustomer.includes("-u habc234 -- find /srv/hosting/habc234/sites -mindepth 1 -delete"));
+  assert.ok(asCustomer.some((a) => a.startsWith("-u habc234 -- tar -xzf /srv/hosting-backups/.restore-habc234-20261118-030000/backup.tar.gz -C /srv/hosting/habc234")), "files are unpacked by the customer's own user");
+  assert.ok(sys.cmds.some((x) => x.c === "mysql" && x.a.join(" ") === "--batch habc234_shop" && x.input === "INSERT ...;"));
+
+  for (const bad of [{ file: "../../etc/shadow", what: "all" }, { file: "20261118-020000-daily.tar.gz", what: "everything" }, { file: "20261117-020000-daily.tar.gz", what: "files" }])
+    assert.equal(runJob(sys, { action: "restore", user: "habc234", stamp: "20261118-040000", ...bad }).ok, false, JSON.stringify(bad));
+});
+
+test("WordPress: own database user, wp-cli as the customer, passwords on stdin; refuses a folder with files", () => {
+  const sys = fakeSystem();
+  runJob(sys, { action: "create_account", user: "habc234", sftpPassword: PW, dbPassword: PW, domain: "h-habc234.royalmancloud.com", plan });
+  sys.files.set("/usr/local/bin/wp", "phar");
+  const run = sys.run;
+  let folder = "index.html\n";
+  sys.run = (c, a, i) => {
+    if (c === "runuser" && a.includes("find")) return folder;
+    if (c === "runuser" && a.includes("cat")) return welcomePage("h-habc234.royalmancloud.com");
+    return run(c, a, i);
+  };
+  const job = { action: "install_wordpress", user: "habc234", domain: "h-habc234.royalmancloud.com", dbName: "wp", dbPassword: PW, adminPassword: PW + "z", adminUser: "ada", adminEmail: "ada@example.com", title: "Ada's Kitchen" };
+  const r = runJob(sys, job);
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(r.result, { url: "https://h-habc234.royalmancloud.com", adminUrl: "https://h-habc234.royalmancloud.com/wp-admin/", database: "habc234_wp" });
+  const wpCalls = sys.cmds.filter((x) => x.c === "runuser" && x.a.includes("/usr/local/bin/wp"));
+  assert.equal(wpCalls.length, 3);
+  assert.ok(wpCalls.every((x) => x.a.slice(0, 3).join(" ") === "-u habc234 --"), "wp-cli runs as the customer");
+  assert.equal(wpCalls[1].input, `${PW}\n`); assert.equal(wpCalls[2].input, `${PW}z\n`);
+  assert.ok(!sys.cmds.some((x) => x.a.join(" ").includes(PW)), "no password on a command line");
+  assert.ok(wpCalls[2].a.includes("--title=Ada's Kitchen"));
+  assert.ok(sys.cmds.some((x) => x.c === "mysql" && x.input?.includes("GRANT ALL PRIVILEGES ON `habc234_wp`.* TO 'habc234_wp'@'localhost'")));
+
+  folder = "index.html\nmy-shop.php\n";
+  assert.match(runJob(sys, job).error, /isn't empty/);
+  folder = "";
+  for (const bad of [{ title: "--exec=evil" }, { adminEmail: "not-an-email" }, { adminUser: "Admin;" }, { domain: "someone-else.com" }, { dbName: "x`y" }])
+    assert.equal(runJob(sys, { ...job, ...bad }).ok, false, JSON.stringify(bad));
 });

@@ -8,6 +8,13 @@ export const NGINX_PORT = 8200;
 export const isAccount = (u) => typeof u === "string" && /^h[a-z0-9]{6}$/.test(u);
 export const isDomain = (d) => typeof d === "string" && d.length <= 200 && /^(?=.{4,200}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d);
 export const isDbName = (n) => typeof n === "string" && /^[a-z][a-z0-9_]{0,15}$/.test(n);
+export const isStamp = (s) => typeof s === "string" && /^\d{8}-\d{6}$/.test(s);
+export const BACKUP_KINDS = ["daily", "weekly", "manual", "safety"];
+export const isBackupFile = (f) => typeof f === "string" && /^\d{8}-\d{6}-(daily|weekly|manual|safety)\.tar\.gz$/.test(f);
+// WordPress install inputs (they go to wp-cli as single arguments, never through a shell — still kept plain).
+export const isWpTitle = (t) => typeof t === "string" && /^[^\x00-\x1f\x7f]{1,80}$/.test(t) && !t.startsWith("-");
+export const isWpUser = (u) => typeof u === "string" && /^[a-z][a-z0-9_]{2,29}$/.test(u);
+export const isEmail = (e) => typeof e === "string" && e.length <= 200 && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}$/.test(e);
 export const newAccountName = (rand = Math.random) => "h" + Array.from({ length: 6 }, () => "abcdefghjkmnpqrstuvwxyz23456789"[Math.floor(rand() * 31)]).join("");
 
 function must(ok, what) { if (!ok) throw new Error(`invalid ${what}`); }
@@ -25,6 +32,16 @@ export const paths = (user) => {
   return { home, sites: `${home}/sites`, logs: `${home}/logs`, tmp: `${home}/tmp`, backups: `${home}/backups`, sock: `/run/php-fpm/${user}.sock`,
     pool: `/etc/php-fpm.d/accounts/${user}.conf`, unitDrop: `/etc/systemd/system/php-fpm@${user}.service.d/limits.conf`, nginx: `/etc/nginx/hosting.d/${user}.conf` };
 };
+// Server backups live outside the account (root-owned, readable by the API for downloads), so nothing a customer
+// uploads can tamper with them. <stamp>-<kind>.tar.gz holds sites/ and databases/<db>.sql.
+export const BACKUP_ROOT = "/srv/hosting-backups";
+export const backupDir = (user) => { must(isAccount(user), "account"); return `${BACKUP_ROOT}/${user}`; };
+// Plan text → how many backups to keep: "Weekly" keeps 4 weekly; "Daily · 7 days kept" keeps 7 daily (and 4 weekly).
+export function backupPolicy(planBackups = "") {
+  const daily = /daily/i.test(planBackups);
+  const days = Number(/(\d+)\s*days?/i.exec(planBackups)?.[1]) || 7;
+  return { everyDays: daily ? 1 : 7, keep: { daily: daily ? Math.min(30, days) : 0, weekly: 4, manual: 3, safety: 1 } };
+}
 export const docroot = (user, domain) => { must(isDomain(domain), "domain"); return `${paths(user).sites}/${domain}/public_html`; };
 
 // One PHP-FPM master per account (php-fpm@<user>.service), running as the account, locked to its home.

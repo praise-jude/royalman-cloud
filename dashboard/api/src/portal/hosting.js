@@ -1,13 +1,17 @@
 // Web hosting — customer API (docs/HOSTING.md, stage H2). Every query is scoped to req.customer.id; every change on
 // the server is a job for scripts/linux/hostctl.mjs (root) through the queue in lib/hosting.js.
+import fs from "node:fs";
 import { z } from "zod";
-import { createHostQueue, newPassword } from "../lib/hosting.js";
+import { createHostQueue, createHostingJobs, newPassword } from "../lib/hosting.js";
+import { BACKUP_ROOT, isBackupFile, isEmail, isWpTitle, isWpUser } from "../lib/hosting-config.js";
 import { createCustomDomains, hostnameProblem } from "../lib/custom-domains.js";
 
 export default async function hostingRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
   const queue = ctx.hostQueue ?? createHostQueue(cfg.hostingJobsDir);
   const domains = ctx.customDomains ?? createCustomDomains(cfg);
+  const jobs = createHostingJobs({ db, queue, log: app.log });
+  const backupsDir = cfg.hostingBackupsDir || BACKUP_ROOT;
   const base = cfg.appsBaseDomain || "royalmancloud.com";
   const sftpHost = cfg.hostingSftpHost || `ssh.${base}`;
   const limit = async (req, reply, key, perMin) => {
@@ -20,7 +24,7 @@ export default async function hostingRoutes(app, { ctx }) {
   // The customer's own, set-up (active) account, or a reply explaining why not.
   async function own(req, reply, { active = true } = {}) {
     const { rows: [s] } = await db.query(
-      "SELECT s.*, p.name AS plan_name, p.sites AS max_sites, p.storage_gb, p.ram_mb, p.cpu FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id WHERE s.id = $1 AND s.customer_id = $2",
+      "SELECT s.*, p.name AS plan_name, p.sites AS max_sites, p.storage_gb, p.ram_mb, p.cpu, p.bandwidth_gb, p.backups AS plan_backups FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id WHERE s.id = $1 AND s.customer_id = $2",
       [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
     if (!s) return bad(reply, 404, "hosting not found");
     if (active && s.status !== "active") return bad(reply, 409, s.status === "suspended" ? "this hosting is paused — renew it or contact support" : "your hosting is still being set up — try again in a minute");
@@ -28,22 +32,26 @@ export default async function hostingRoutes(app, { ctx }) {
     return s;
   }
   const view = async (s) => {
-    const { rows: sites } = await db.query("SELECT id, domain, temporary, status, cf_status, cf_error FROM hosting_sites WHERE service_id = $1 ORDER BY temporary DESC, created_at", [s.id]);
+    const { rows: sites } = await db.query("SELECT id, domain, temporary, status, cf_status, cf_error, app, app_status, app_error FROM hosting_sites WHERE service_id = $1 ORDER BY temporary DESC, created_at", [s.id]);
     const { rows: dbs } = await db.query("SELECT name, created_at FROM hosting_databases WHERE service_id = $1 ORDER BY created_at", [s.id]);
+    const { rows: backups } = await db.query("SELECT id, kind, size_mb, databases, created_at FROM hosting_backups WHERE service_id = $1 ORDER BY created_at DESC LIMIT 50", [s.id]);
     return {
       id: s.id, plan: s.plan_name, planId: s.plan_id, status: s.status, cycle: s.billing_cycle, paidUntil: s.paid_until, suspendReason: s.suspend_reason, createdAt: s.created_at,
-      limits: { sites: s.max_sites, storageGb: s.storage_gb, ramMb: s.ram_mb, cpu: Number(s.cpu) }, diskMb: s.disk_mb,
+      limits: { sites: s.max_sites, storageGb: s.storage_gb, ramMb: s.ram_mb, cpu: Number(s.cpu), bandwidthGb: s.bandwidth_gb, backups: s.plan_backups }, diskMb: s.disk_mb,
+      trafficMb: s.traffic_month === new Date().toISOString().slice(0, 7) ? Number(s.traffic_mb) : 0,
+      job: s.job, jobError: s.job_error, lastBackupAt: s.last_backup_at,
+      backups: backups.map((b) => ({ id: b.id, kind: b.kind, sizeMb: Number(b.size_mb), databases: b.databases, createdAt: b.created_at })),
       sftp: s.account ? { host: sftpHost, port: 22, user: s.account, folder: "sites/<your domain>/public_html" } : null,
       database: s.account ? { host: "localhost", user: s.account, prefix: `${s.account}_` } : null,
       cnameTarget: domains.target,
-      sites: sites.map((x) => ({ id: x.id, domain: x.domain, temporary: x.temporary, live: x.status === "active" && (x.temporary || x.cf_status === "active"), status: x.status, cfStatus: x.cf_status, cfError: x.cf_error })),
+      sites: sites.map((x) => ({ id: x.id, domain: x.domain, temporary: x.temporary, live: x.status === "active" && (x.temporary || x.cf_status === "active"), status: x.status, cfStatus: x.cf_status, cfError: x.cf_error, app: x.app, appStatus: x.app_status, appError: x.app_error })),
       databases: dbs.map((d) => d.name),
     };
   };
 
   app.get("/api/account/hosting", { config: { customer: true } }, async (req) => {
     const { rows } = await db.query(
-      "SELECT s.*, p.name AS plan_name, p.sites AS max_sites, p.storage_gb, p.ram_mb, p.cpu FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id WHERE s.customer_id = $1 AND s.status <> 'terminated' ORDER BY s.created_at", [req.customer.id]);
+      "SELECT s.*, p.name AS plan_name, p.sites AS max_sites, p.storage_gb, p.ram_mb, p.cpu, p.bandwidth_gb, p.backups AS plan_backups FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id WHERE s.customer_id = $1 AND s.status <> 'terminated' ORDER BY s.created_at", [req.customer.id]);
     return Promise.all(rows.map(view));
   });
 
@@ -113,5 +121,51 @@ export default async function hostingRoutes(app, { ctx }) {
     if (site.cf_id) await domains.remove(site.cf_id).catch(() => {});
     await db.query("DELETE FROM hosting_sites WHERE id = $1", [site.id]);
     return view(s);
+  });
+
+  // Backups (stage H3). Long jobs start here and finish in the background; the panel shows progress through `job`.
+  const ownBackup = async (s, reply, id) => {
+    const { rows: [b] } = await db.query("SELECT * FROM hosting_backups WHERE id = $1 AND service_id = $2", [id, s.id]).catch(() => ({ rows: [] }));
+    return b && isBackupFile(b.file) ? b : bad(reply, 404, "backup not found");
+  };
+  app.post("/api/account/hosting/:id/backups", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-backup", 3))) return;
+    const s = await own(req, reply); if (!s) return;
+    const { rows: [n] } = await db.query("SELECT count(*)::int AS n FROM hosting_backups WHERE service_id = $1 AND kind = 'manual' AND created_at > now() - interval '1 day'", [s.id]);
+    if (n.n >= 3) return bad(reply, 429, "you can make 3 backups a day — the nightly backups carry on as usual");
+    await jobs.backup(s, "manual");
+    return reply.code(202).send(await view({ ...s, job: "backup", job_error: null }));
+  });
+  // Paused accounts can still download their backups.
+  app.get("/api/account/hosting/:id/backups/:backupId/download", { config: { customer: true } }, async (req, reply) => {
+    const s = await own(req, reply, { active: false }); if (!s) return;
+    const b = await ownBackup(s, reply, req.params.backupId); if (!b) return;
+    const file = `${backupsDir}/${s.account}/${b.file}`;
+    if (!fs.existsSync(file)) return bad(reply, 404, "this backup is no longer on the server");
+    return reply.header("content-type", "application/gzip").header("content-disposition", `attachment; filename="${s.account}-${b.file}"`).send(fs.createReadStream(file));
+  });
+  app.post("/api/account/hosting/:id/backups/:backupId/restore", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-restore", 3))) return;
+    const s = await own(req, reply); if (!s) return;
+    const b = await ownBackup(s, reply, req.params.backupId); if (!b) return;
+    const { what } = z.object({ what: z.enum(["files", "databases", "all"]) }).parse(req.body);
+    await jobs.restore(s, b, what);
+    return reply.code(202).send(await view({ ...s, job: "restore", job_error: null }));
+  });
+
+  // One-click WordPress on a site whose folder is still empty. The admin password is shown once, here.
+  app.post("/api/account/hosting/:id/sites/:siteId/wordpress", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-wp", 3))) return;
+    const s = await own(req, reply); if (!s) return;
+    const { rows: [site] } = await db.query("SELECT * FROM hosting_sites WHERE id = $1 AND service_id = $2", [req.params.siteId, s.id]).catch(() => ({ rows: [] }));
+    if (!site) return bad(reply, 404, "site not found");
+    if (site.app_status === "installed" || site.app_status === "installing") return bad(reply, 409, "WordPress is already on this website");
+    const body = z.object({
+      title: z.string().trim().min(1, "give your website a name").refine(isWpTitle, "use plain text, up to 80 characters, for the name"),
+      adminUser: z.string().trim().toLowerCase().refine(isWpUser, "3–30 letters, numbers or _ (start with a letter)"),
+      adminEmail: z.string().trim().default(req.customer.email).refine(isEmail, "enter a valid email address"),
+    }).parse(req.body);
+    const r = await jobs.installWordpress(s, site, body);
+    return reply.code(202).send({ adminUser: r.adminUser, adminPassword: r.adminPassword, adminUrl: r.adminUrl });
   });
 }

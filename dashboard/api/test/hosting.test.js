@@ -190,3 +190,105 @@ test("H2: customer panel — passwords shown once, databases, own domain with HT
     assert.equal((await staff("POST", "/api/hosting/sales", { open: false })).json().salesOpen, false);
   } finally { await portal2.close(); }
 });
+
+test("H3: backups (one task at a time, download, restore), one-click WordPress, night schedule, traffic, stuck tasks", async () => {
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "h3@example.com", password: "correct-horse-battery", name: "Three", acceptTerms: true } });
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  await db.query("UPDATE customers SET email_verified_at = now() WHERE email = 'h3@example.com'");
+  const { rows: [svc] } = await db.query(`INSERT INTO hosting_services (customer_id, plan_id, status, billing_cycle, account, paid_until)
+    SELECT id, 'business', 'active', 'annual', 'hthree1', now() + interval '200 days' FROM customers WHERE email = 'h3@example.com' RETURNING *`);
+  const { rows: [tmpSite] } = await db.query("INSERT INTO hosting_sites (service_id, domain, temporary, status) VALUES ($1, 'h-hthree1.example.com', true, 'active') RETURNING id", [svc.id]);
+
+  // Stand-in server: answers like hostctl; a backup can be held open to test "one task at a time".
+  const jobs = [];
+  let gate = null;
+  const fake = { enabled: true, async run(job) {
+    jobs.push(job);
+    if (job.action === "backup") { if (gate) await gate; return { file: `${job.stamp}-${job.kind}.tar.gz`, sizeMb: 2.5, databases: ["hthree1_shop"], removed: [] }; }
+    if (job.action === "restore") return { restored: job.what, safety: `${job.stamp}-safety.tar.gz`, safetyMb: 2.5, safetyDatabases: [], removed: [], databases: ["hthree1_shop"] };
+    if (job.action === "install_wordpress") return { url: `https://${job.domain}`, adminUrl: `https://${job.domain}/wp-admin/`, database: `${job.user}_${job.dbName}` };
+    if (job.action === "usage") return { diskMb: 100, trafficMb: 310 * 1024, requests: 9 };
+    return {};
+  } };
+  const backupsDir = fs.mkdtempSync(path.join(os.tmpdir(), "hbk-"));
+  const acfg = { ...admin.ctx.cfg, service: "portal", portalUrl: "http://portal.test", appsBaseDomain: "example.com", hostingBackupsDir: backupsDir };
+  const p3ctx = await createContext(acfg, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
+  p3ctx.ownsDb = false; p3ctx.hostQueue = fake;
+  const portal3 = await buildPortalApp(acfg, { ctx: p3ctx });
+  const c3 = (method, url, payload) => portal3.inject({ method, url, payload, headers: { cookie } });
+  const idle = async () => { for (let i = 0; i < 200; i++) { if (!(await db.query("SELECT job FROM hosting_services WHERE id = $1", [svc.id])).rows[0].job) return; await new Promise((res) => setTimeout(res, 10)); } throw new Error("task never finished"); };
+  const panel = async () => (await c3("GET", "/api/account/hosting")).json().find((h) => h.id === svc.id);
+  try {
+    let release; gate = new Promise((res) => (release = res));
+    const b = await c3("POST", `/api/account/hosting/${svc.id}/backups`);
+    assert.equal(b.statusCode, 202, b.body);
+    assert.equal(b.json().job, "backup");
+    const busy = await c3("POST", `/api/account/hosting/${svc.id}/sites/${tmpSite.id}/wordpress`, { title: "Shop", adminUser: "owner" });
+    assert.equal(busy.statusCode, 409, "a second task waits for the first");
+    release(); gate = null; await idle();
+    let p = await panel();
+    assert.equal(p.backups.length, 1);
+    assert.equal(p.backups[0].kind, "manual");
+    assert.equal(p.limits.backups, "Daily · 7 days kept");
+    assert.ok(p.lastBackupAt);
+    assert.match(jobs.find((j) => j.action === "backup").stamp, /^\d{8}-\d{6}$/);
+    assert.deepEqual(jobs.find((j) => j.action === "backup").keep, { daily: 7, weekly: 4, manual: 3, safety: 1 }, "kept as the plan says");
+
+    // Download streams the archive; nobody else can.
+    const file = `${jobs.find((j) => j.action === "backup").stamp}-manual.tar.gz`;
+    fs.mkdirSync(path.join(backupsDir, "hthree1")); fs.writeFileSync(path.join(backupsDir, "hthree1", file), "ARCHIVE");
+    const dl = await c3("GET", `/api/account/hosting/${svc.id}/backups/${p.backups[0].id}/download`);
+    assert.equal(dl.statusCode, 200); assert.equal(dl.body, "ARCHIVE");
+    assert.match(dl.headers["content-disposition"], /filename="hthree1-\d{8}-\d{6}-manual\.tar\.gz"/);
+    const o = await portal3.inject({ method: "POST", url: "/api/account/register", payload: { email: "h3-nosy@example.com", password: "correct-horse-battery", name: "Nosy", acceptTerms: true } });
+    const nosy = `rc_customer=${o.cookies.find((c) => c.name === "rc_customer").value}`;
+    assert.equal((await portal3.inject({ method: "GET", url: `/api/account/hosting/${svc.id}/backups/${p.backups[0].id}/download`, headers: { cookie: nosy } })).statusCode, 404);
+
+    // Restore: everything, with a safety copy recorded.
+    assert.equal((await c3("POST", `/api/account/hosting/${svc.id}/backups/${p.backups[0].id}/restore`, { what: "everything" })).statusCode, 400);
+    assert.equal((await c3("POST", `/api/account/hosting/${svc.id}/backups/${p.backups[0].id}/restore`, { what: "all" })).statusCode, 202);
+    await idle();
+    assert.deepEqual({ ...jobs.at(-1), stamp: "x", keep: "x" }, { action: "restore", user: "hthree1", file, what: "all", stamp: "x", keep: "x" });
+    p = await panel();
+    assert.deepEqual(p.backups.map((x) => x.kind).sort(), ["manual", "safety"]);
+
+    // WordPress: bad input refused; the admin password is returned once; the database is recorded.
+    assert.equal((await c3("POST", `/api/account/hosting/${svc.id}/sites/${tmpSite.id}/wordpress`, { title: "Shop", adminUser: "x;" })).statusCode, 400);
+    const wpr = await c3("POST", `/api/account/hosting/${svc.id}/sites/${tmpSite.id}/wordpress`, { title: "Ada's Kitchen", adminUser: "Owner" });
+    assert.equal(wpr.statusCode, 202, wpr.body);
+    assert.match(wpr.json().adminPassword, /^[A-Za-z0-9]{20}$/);
+    assert.equal(wpr.json().adminUrl, "https://h-hthree1.example.com/wp-admin/");
+    await idle();
+    const wj = jobs.find((j) => j.action === "install_wordpress");
+    assert.equal(wj.adminUser, "owner"); assert.equal(wj.adminEmail, "h3@example.com"); assert.equal(wj.dbName, "wp");
+    assert.notEqual(wj.dbPassword, wj.adminPassword);
+    p = await panel();
+    assert.equal(p.sites[0].appStatus, "installed");
+    assert.ok(p.databases.includes("hthree1_wp"));
+    assert.ok(!JSON.stringify(p).includes(wpr.json().adminPassword), "never shown again");
+    assert.equal((await c3("POST", `/api/account/hosting/${svc.id}/sites/${tmpSite.id}/wordpress`, { title: "Again", adminUser: "owner" })).statusCode, 409);
+
+    // Night schedule (Wed 18 Nov 2026, 02:00 UTC): a daily backup; traffic added up and the customer warned past the plan.
+    await db.query("UPDATE hosting_services SET last_backup_at = now() - interval '2 days', disk_checked_at = NULL WHERE id = $1", [svc.id]);
+    await db.query("UPDATE hosting_services SET last_backup_at = now() WHERE id <> $1", [svc.id]); // other tests' accounts aren't due
+    const t = Date.parse("2026-11-18T02:00:00Z");
+    const hosting = createHosting({ db, cfg: { appsBaseDomain: "example.com", portalUrl: "http://portal.test" }, queue: fake, mailer: () => ({ deliver: async () => {} }), now: () => t });
+    await hosting.lifecycle();
+    await hosting.scheduledBackup();
+    await idle();
+    assert.equal(jobs.filter((j) => j.action === "backup").at(-1).kind, "daily");
+    const { rows: [after] } = await db.query("SELECT traffic_mb, traffic_month FROM hosting_services WHERE id = $1", [svc.id]);
+    assert.deepEqual({ mb: Number(after.traffic_mb), month: after.traffic_month }, { mb: 310 * 1024, month: "2026-11" });
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM notifications WHERE customer_id = $1 AND kind = 'hosting_traffic'", [svc.customer_id])).rows[0].n, 1);
+    const daytime = createHosting({ db, cfg: {}, queue: fake, now: () => Date.parse("2026-11-18T13:00:00Z") });
+    await db.query("UPDATE hosting_services SET last_backup_at = now() - interval '2 days' WHERE id = $1", [svc.id]);
+    await daytime.lifecycle();
+    assert.equal(daytime.scheduledBackup(), null, "no scheduled backups in the daytime");
+
+    // A task left over from a restart is cleared.
+    await db.query("UPDATE hosting_services SET job = 'restore', job_started_at = now() - interval '3 hours', last_backup_at = now() WHERE id = $1", [svc.id]);
+    await createHosting({ db, cfg: {}, queue: fake, now: () => Date.now() }).lifecycle();
+    const { rows: [cleared] } = await db.query("SELECT job, job_error FROM hosting_services WHERE id = $1", [svc.id]);
+    assert.deepEqual(cleared, { job: null, job_error: "interrupted — please try again" });
+  } finally { await portal3.close(); }
+});

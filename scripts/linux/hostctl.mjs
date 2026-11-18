@@ -9,16 +9,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { docroot, isAccount, isDbName, isDomain, limitsFor, nginxSites, paths, phpPool, unitLimits, welcomePage } from "../../dashboard/api/src/lib/hosting-config.js";
+import { BACKUP_KINDS, BACKUP_ROOT, backupDir, docroot, isAccount, isBackupFile, isDbName, isDomain, isEmail, isStamp, isWpTitle, isWpUser, limitsFor, nginxSites, paths, phpPool, unitLimits, welcomePage } from "../../dashboard/api/src/lib/hosting-config.js";
 
 export const JOBS_DIR = process.env.HOSTCTL_JOBS_DIR || "/var/lib/royalman/host-jobs";
 const isPassword = (p) => typeof p === "string" && /^[A-Za-z0-9]{20,64}$/.test(p);
 const must = (ok, what) => { if (!ok) throw new Error(`invalid ${what}`); };
+const LONG = 30 * 60_000; // backups, restores and WordPress downloads
+const WP_CLI = "/usr/local/bin/wp";
+const WP_CLI_URL = "https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar";
 
 // The system, behind one small interface so tests can record instead of run.
 export function realSystem() {
   return {
-    run: (cmd, args, input) => execFileSync(cmd, args, { input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], timeout: 120000 }).toString(),
+    run: (cmd, args, input, { timeout = 120000 } = {}) => execFileSync(cmd, args, { input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], timeout, maxBuffer: 64 * 1048576 }).toString(),
     write: (file, text, mode = 0o644) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text, { mode }); },
     exists: (file) => fs.existsSync(file),
     read: (file) => fs.readFileSync(file, "utf8"),
@@ -29,6 +32,61 @@ export function realSystem() {
 
 const sitesFile = (user) => `${paths(user).home}/.sites.json`; // root-owned record of the account's sites
 const readSites = (sys, user) => (sys.exists(sitesFile(user)) ? JSON.parse(sys.read(sitesFile(user))) : []);
+
+// Anything inside the customer's own folders (sites/, tmp/) is done AS the customer: root must never create, chown
+// or write there, because the customer can plant symlinks (SFTP) that would point root at system files.
+const asUser = (sys, user, args, input, opts) => sys.run("runuser", ["-u", user, "--", ...args], input, opts);
+const wp = (sys, user, args, input) => asUser(sys, user, ["env", `HOME=${paths(user).tmp}`, `WP_CLI_CACHE_DIR=${paths(user).tmp}/.wp-cli`, "php", "-d", "memory_limit=512M", WP_CLI, ...args], input, { timeout: LONG });
+
+// logs/ is written by nginx and the PHP master, both root, so the customer must not be able to swap a log file for a
+// symlink: the folder is root's, the customer reads it through an ACL, and only php-error.log (written by the
+// customer's own PHP) is theirs. Run on every account at set-up and daily, so older accounts are fixed too.
+function secureLogs(sys, user) {
+  const { logs } = paths(user);
+  sys.run("install", ["-d", "-m", "750", "-o", "root", "-g", "root", logs]);
+  sys.run("chown", ["root:root", logs]); sys.run("chmod", ["750", logs]);
+  sys.run("find", [logs, "-mindepth", "1", "-maxdepth", "1", "!", "-type", "f", "-exec", "rm", "-rf", "--", "{}", "+"]);
+  sys.run("find", [logs, "-mindepth", "1", "-maxdepth", "1", "-type", "f", "!", "-name", "php-error.log", "-exec", "chown", "root:root", "{}", "+"]);
+  sys.run("touch", [`${logs}/php-error.log`]);
+  sys.run("chown", [`${user}:hostsftp`, `${logs}/php-error.log`]); sys.run("chmod", ["640", `${logs}/php-error.log`]);
+  sys.run("setfacl", ["-R", "-m", `u:${user}:r`, logs]); // existing files (and the folder, fixed next)
+  sys.run("setfacl", ["-m", `u:${user}:rx`, logs]);
+  sys.run("setfacl", ["-d", "-m", `u:${user}:r`, logs]); // new log files nginx creates
+}
+
+// Databases of the account (<user>_...), straight from MariaDB.
+const accountDbs = (sys, user) => sys.run("mysql", ["--batch", "--skip-column-names", "-e", `SHOW DATABASES LIKE '${user}\\_%'`]).split("\n").map((s) => s.trim()).filter((s) => s && s.startsWith(`${user}_`) && /^[a-z0-9_]+$/.test(s));
+
+// wp-cli, installed on first use and checked against its published SHA-512.
+function ensureWpCli(sys) {
+  if (sys.exists(WP_CLI)) return;
+  const tmp = `${WP_CLI}.download`;
+  sys.run("curl", ["-fsSL", "--max-time", "120", "-o", tmp, WP_CLI_URL], undefined, { timeout: 180000 });
+  const want = sys.run("curl", ["-fsSL", "--max-time", "30", `${WP_CLI_URL}.sha512`]).trim().split(/\s+/)[0];
+  const got = sys.run("sha512sum", [tmp]).trim().split(/\s+/)[0];
+  if (!/^[0-9a-f]{128}$/.test(want) || want !== got) { sys.remove(tmp); throw new Error("wp-cli download failed its checksum"); }
+  sys.run("install", ["-m", "755", "-o", "root", "-g", "root", tmp, WP_CLI]);
+  sys.remove(tmp);
+}
+
+// Sum of bytes sent and requests in an nginx access log ("... "GET / HTTP/1.1" 200 5120 ...").
+export function countTraffic(text) {
+  let bytes = 0, requests = 0;
+  for (const m of String(text).matchAll(/" \d{3} (\d+|-) /g)) { requests++; if (m[1] !== "-") bytes += Number(m[1]); }
+  return { bytes, requests };
+}
+
+// Keeps the newest N backups of each kind.
+function prune(sys, user, keep) {
+  const dir = backupDir(user);
+  const files = sys.run("find", [dir, "-maxdepth", "1", "-type", "f", "-name", "*.tar.gz", "-printf", "%f\n"]).split("\n").filter(isBackupFile).sort().reverse();
+  const removed = [];
+  for (const kind of BACKUP_KINDS) {
+    const n = Math.max(0, Math.min(60, Number.isInteger(keep?.[kind]) ? keep[kind] : 3));
+    for (const f of files.filter((x) => x.endsWith(`-${kind}.tar.gz`)).slice(n)) { sys.remove(`${dir}/${f}`); removed.push(f); }
+  }
+  return removed;
+}
 
 function writeWeb(sys, user, sites, suspended) {
   // A config nginx rejects must never stay on disk (it would block every later reload): put the old one back.
@@ -47,7 +105,8 @@ export const ACTIONS = {
     const p = paths(j.user), L = limitsFor(j.plan ?? {});
     if (!sys.exists(p.home)) sys.run("useradd", ["--no-create-home", "--home-dir", p.home, "--shell", "/sbin/nologin", "--gid", "hostsftp", "--comment", "Royalman hosting", j.user]);
     sys.mkdir(p.home, 0o755); sys.run("chown", ["root:root", p.home]); sys.run("chmod", ["755", p.home]); // chroot needs root-owned
-    for (const d of [p.sites, p.logs, p.tmp, p.backups]) { sys.mkdir(d, 0o750); sys.run("chown", [`${j.user}:hostsftp`, d]); sys.run("chmod", ["750", d]); }
+    for (const d of [p.sites, p.tmp, p.backups]) { sys.mkdir(d, 0o750); sys.run("chown", [`${j.user}:hostsftp`, d]); sys.run("chmod", ["750", d]); }
+    secureLogs(sys, j.user);
     // nginx may read the sites (and only the sites); new files inherit that.
     sys.run("setfacl", ["-R", "-m", "u:nginx:rX", p.sites]); sys.run("setfacl", ["-R", "-d", "-m", "u:nginx:rX", p.sites]);
     sys.run("setfacl", ["-m", "u:nginx:x", p.home]);
@@ -66,10 +125,9 @@ export const ACTIONS = {
     aliases.forEach((a) => must(isDomain(a), "domain"));
     const root = docroot(j.user, j.domain);
     if (!sys.exists(root)) {
-      sys.mkdir(root, 0o750);
-      sys.write(`${root}/index.html`, welcomePage(j.domain));
-      sys.run("chown", ["-R", `${j.user}:hostsftp`, path.dirname(root)]);
-      sys.run("setfacl", ["-R", "-m", "u:nginx:rX", path.dirname(root)]); sys.run("setfacl", ["-R", "-d", "-m", "u:nginx:rX", path.dirname(root)]);
+      // As the customer (see asUser); nginx can read it through the default ACL on sites/.
+      asUser(sys, j.user, ["mkdir", "-p", root]);
+      asUser(sys, j.user, ["tee", `${root}/index.html`], welcomePage(j.domain));
     }
     const sites = readSites(sys, j.user).filter((s) => s.domain !== j.domain).concat([{ domain: j.domain, aliases }]);
     sys.write(sitesFile(j.user), JSON.stringify(sites), 0o600);
@@ -134,11 +192,102 @@ FLUSH PRIVILEGES;
     return { limits: L };
   },
 
-  // Disk used by the account, in MB (measured daily; ext4 here has no quotas).
+  // Daily: disk used in MB (ext4 here has no quotas) and traffic since the last check (each site's access log is
+  // counted, kept as <log>.1 for the customer, and nginx starts a fresh one). Also re-applies the logs/ lock-down.
   usage(sys, j) {
     must(isAccount(j.user), "account");
-    const out = sys.run("du", ["-sm", paths(j.user).home]);
-    return { diskMb: Number(String(out).split(/\s/)[0]) || 0 };
+    const p = paths(j.user);
+    secureLogs(sys, j.user);
+    const out = sys.run("du", ["-sm", p.home]);
+    let bytes = 0, requests = 0, rotated = false;
+    for (const s of readSites(sys, j.user)) {
+      const log = `${p.logs}/${s.domain}.access.log`;
+      if (!sys.exists(log)) continue;
+      const t = countTraffic(sys.read(log));
+      bytes += t.bytes; requests += t.requests;
+      sys.run("mv", ["-f", log, `${log}.1`]); rotated = true;
+    }
+    if (rotated) sys.run("nginx", ["-s", "reopen"]);
+    return { diskMb: Number(String(out).split(/\s/)[0]) || 0, trafficMb: Math.round((bytes / 1048576) * 10) / 10, requests };
+  },
+
+  // Full backup: every site's files + a dump of every database, as one archive outside the account. Old ones pruned.
+  backup(sys, j) {
+    must(isAccount(j.user), "account"); must(isStamp(j.stamp), "time"); must(BACKUP_KINDS.includes(j.kind), "backup kind");
+    const p = paths(j.user), dir = backupDir(j.user), file = `${j.stamp}-${j.kind}.tar.gz`;
+    const work = `${BACKUP_ROOT}/.work-${j.user}-${j.stamp}-${j.kind}`;
+    sys.run("install", ["-d", "-m", "711", "-o", "root", "-g", "root", BACKUP_ROOT]);
+    sys.run("install", ["-d", "-m", "750", "-o", "root", "-g", "royalman", dir]); // the API (group royalman) serves downloads
+    sys.remove(work); sys.mkdir(`${work}/databases`, 0o700);
+    try {
+      const dbs = accountDbs(sys, j.user);
+      for (const db of dbs) sys.run("mysqldump", ["--single-transaction", "--quick", "--skip-lock-tables", "--no-tablespaces", `--result-file=${work}/databases/${db}.sql`, db], undefined, { timeout: LONG });
+      // tar stores symlinks as symlinks (never follows them). Exit 1 = a file changed while being read: still a backup.
+      try { sys.run("tar", ["-czf", `${work}/out.tar.gz`, "--one-file-system", "-C", p.home, "sites", "-C", work, "databases"], undefined, { timeout: LONG }); }
+      catch (e) { if (e.status !== 1 || !sys.exists(`${work}/out.tar.gz`)) throw e; }
+      sys.run("install", ["-m", "640", "-o", "root", "-g", "royalman", `${work}/out.tar.gz`, `${dir}/${file}`]);
+      const size = Number(sys.run("stat", ["-c", "%s", `${dir}/${file}`]).trim()) || 0;
+      return { file, sizeMb: Math.round((size / 1048576) * 10) / 10, databases: dbs, removed: prune(sys, j.user, j.keep) };
+    } finally { sys.remove(work); }
+  },
+
+  // Put a backup back: the files (the sites/ folder is replaced, as the customer), the databases, or both.
+  // A "safety" backup of how things are now is taken first, so a restore can itself be undone.
+  restore(sys, j) {
+    must(isAccount(j.user), "account"); must(isBackupFile(j.file), "backup"); must(isStamp(j.stamp), "time");
+    must(["files", "databases", "all"].includes(j.what), "what to restore");
+    const p = paths(j.user), src = `${backupDir(j.user)}/${j.file}`;
+    if (!sys.exists(src)) throw new Error("backup not found");
+    const safety = ACTIONS.backup(sys, { user: j.user, stamp: j.stamp, kind: "safety", keep: { ...j.keep, safety: 2 } });
+    const work = `${BACKUP_ROOT}/.restore-${j.user}-${j.stamp}`;
+    sys.remove(work); sys.run("install", ["-d", "-m", "711", "-o", "root", "-g", "root", work]);
+    let databases = [];
+    try {
+      if (j.what !== "databases") {
+        // The customer's own copy (only they can read it), unpacked by the customer into their own folder.
+        sys.run("install", ["-m", "400", "-o", j.user, "-g", "root", src, `${work}/backup.tar.gz`]);
+        asUser(sys, j.user, ["find", p.sites, "-mindepth", "1", "-delete"], undefined, { timeout: LONG });
+        asUser(sys, j.user, ["tar", "-xzf", `${work}/backup.tar.gz`, "-C", p.home, "--no-same-owner", "--no-same-permissions", "sites"], undefined, { timeout: LONG });
+      }
+      if (j.what !== "files") {
+        sys.mkdir(`${work}/db`, 0o700);
+        sys.run("tar", ["-xzf", src, "-C", `${work}/db`, "databases"], undefined, { timeout: LONG });
+        databases = sys.run("find", [`${work}/db/databases`, "-maxdepth", "1", "-type", "f", "-name", "*.sql", "-printf", "%f\n"]).split("\n")
+          .map((f) => f.replace(/\.sql$/, "")).filter((d) => d.startsWith(`${j.user}_`) && /^[a-z0-9_]+$/.test(d));
+        for (const db of databases) {
+          sys.run("mysql", ["--batch"], `CREATE DATABASE IF NOT EXISTS \`${db}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n`);
+          sys.run("mysql", ["--batch", db], sys.read(`${work}/db/databases/${db}.sql`), { timeout: LONG });
+        }
+      }
+    } finally { sys.remove(work); }
+    return { restored: j.what, safety: safety.file, safetyMb: safety.sizeMb, safetyDatabases: safety.databases, removed: safety.removed, databases };
+  },
+
+  // One-click WordPress into an empty site: its own database and database user, then wp-cli (as the customer)
+  // downloads WordPress (checksums verified), writes wp-config.php and creates the admin. Passwords go in on stdin.
+  install_wordpress(sys, j) {
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(isDbName(j.dbName), "database name");
+    must(isPassword(j.dbPassword), "password"); must(isPassword(j.adminPassword), "password");
+    must(isWpUser(j.adminUser), "admin user name"); must(isEmail(j.adminEmail), "email"); must(isWpTitle(j.title), "site title");
+    if (!readSites(sys, j.user).some((s) => s.domain === j.domain)) throw new Error("that website isn't on this account");
+    const root = docroot(j.user, j.domain);
+    const present = asUser(sys, j.user, ["find", root, "-mindepth", "1", "-maxdepth", "1", "-printf", "%f\n"]).split("\n").filter(Boolean);
+    const onlyWelcome = present.every((f) => f === "index.html") && (!present.length || asUser(sys, j.user, ["cat", `${root}/index.html`]) === welcomePage(j.domain));
+    if (!onlyWelcome) throw new Error("the website folder isn't empty — delete its files first (or use another website)");
+    ensureWpCli(sys);
+    const db = `${j.user}_${j.dbName}`;
+    sys.run("mysql", ["--batch"], `CREATE DATABASE IF NOT EXISTS \`${db}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS '${db}'@'localhost' IDENTIFIED BY '${j.dbPassword}';
+ALTER USER '${db}'@'localhost' IDENTIFIED BY '${j.dbPassword}';
+GRANT ALL PRIVILEGES ON \`${db}\`.* TO '${db}'@'localhost';
+FLUSH PRIVILEGES;
+`);
+    asUser(sys, j.user, ["rm", "-f", `${root}/index.html`]);
+    wp(sys, j.user, ["core", "download", `--path=${root}`, "--locale=en_US", "--quiet"]);
+    wp(sys, j.user, ["config", "create", `--path=${root}`, `--dbname=${db}`, `--dbuser=${db}`, "--dbhost=localhost", "--prompt=dbpass", "--quiet"], `${j.dbPassword}\n`);
+    wp(sys, j.user, ["core", "install", `--path=${root}`, `--url=https://${j.domain}`, `--title=${j.title}`, `--admin_user=${j.adminUser}`, `--admin_email=${j.adminEmail}`, "--skip-email", "--prompt=admin_password", "--quiet"], `${j.adminPassword}\n`);
+    asUser(sys, j.user, ["chmod", "640", `${root}/wp-config.php`]);
+    return { url: `https://${j.domain}`, adminUrl: `https://${j.domain}/wp-admin/`, database: db };
   },
 
   // Final: everything goes (the API only asks for this after the grace period, with a backup kept elsewhere).
@@ -150,7 +299,10 @@ FLUSH PRIVILEGES;
     sys.run("nginx", ["-t", "-q"]); sys.run("systemctl", ["reload", "nginx"]);
     sys.run("systemctl", ["daemon-reload"]);
     sys.run("mysql", ["--batch"], `DROP USER IF EXISTS '${j.user}'@'localhost';\n`);
-    const dbs = sys.run("mysql", ["--batch", "--skip-column-names", "-e", `SHOW DATABASES LIKE '${j.user}\\_%'`]).split("\n").map((s) => s.trim()).filter((s) => s && s.startsWith(`${j.user}_`) && /^[a-z0-9_]+$/.test(s));
+    // WordPress installs have their own database user, named after their database.
+    const dbUsers = sys.run("mysql", ["--batch", "--skip-column-names", "-e", `SELECT User FROM mysql.user WHERE User LIKE '${j.user}\\_%'`]).split("\n").map((s) => s.trim()).filter((s) => s.startsWith(`${j.user}_`) && /^[a-z0-9_]+$/.test(s));
+    for (const u of dbUsers) sys.run("mysql", ["--batch"], `DROP USER IF EXISTS '${u}'@'localhost';\n`);
+    const dbs = accountDbs(sys, j.user);
     for (const db of dbs) sys.run("mysql", ["--batch"], `DROP DATABASE IF EXISTS \`${db}\`;\n`);
     sys.run("userdel", [j.user]);
     sys.remove(p.home);

@@ -6,7 +6,7 @@ import { useCan } from "@/components/shell";
 // Web hosting (docs/HOSTING.md): server readiness, the switch that opens hosting sales, and every customer account.
 type Check = { key: string; label: string; ok: boolean; help?: string };
 type Account = { id: string; account: string | null; status: string; suspend_reason: string | null; billing_cycle: string; paid_until: string | null; created_at: string; last_error: string | null;
-  disk_mb: number | null; plan: string; storage_gb: number; customer_name: string; customer_email: string; sites: string | null };
+  disk_mb: number | null; plan: string; storage_gb: number; bandwidth_gb: number; traffic_mb: number; last_backup_at: string | null; job: string | null; job_error: string | null; customer_name: string; customer_email: string; sites: string | null };
 type Data = { salesOpen: boolean; ready: boolean; checks: Check[]; cpus: number; memMb: number; accounts: Account[] };
 const LOOK: Record<string, [string, string]> = { active: ["Live", C.ok], suspended: ["Paused", C.bad], pending_provisioning: ["Setting up…", C.warn], provisioning: ["Setting up…", C.warn], failed: ["Failed", C.bad] };
 const date = (d: string | null) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
@@ -63,8 +63,9 @@ export default function Hosting() {
                   <span style={{ color, fontSize: 12 }}>{label}{a.suspend_reason ? ` (${a.suspend_reason === "unpaid" ? "not renewed" : "by admin"})` : ""}</span>
                 </div>
                 <div className="small">{a.sites ?? "—"}</div>
-                <div className="small" style={{ color: C.dim }}>{a.account ?? "no account yet"} · {a.customer_email} · {a.billing_cycle} · paid until {date(a.paid_until)} · disk {a.disk_mb != null ? `${(a.disk_mb / 1024).toFixed(1)} of ${a.storage_gb} GB` : "not measured yet"} · since {ago(a.created_at)}</div>
+                <div className="small" style={{ color: C.dim }}>{a.account ?? "no account yet"} · {a.customer_email} · {a.billing_cycle} · paid until {date(a.paid_until)} · disk {a.disk_mb != null ? `${(a.disk_mb / 1024).toFixed(1)} of ${a.storage_gb} GB` : "not measured yet"} · traffic {(Number(a.traffic_mb) / 1024).toFixed(1)} of {a.bandwidth_gb} GB this month · last backup {a.last_backup_at ? ago(a.last_backup_at) : "none yet"}{a.job ? ` · busy: ${a.job}` : ""} · since {ago(a.created_at)}</div>
                 {a.last_error && <div className="small" style={{ color: C.bad }}>Last problem: {a.last_error}</div>}
+                {a.job_error && <div className="small" style={{ color: C.bad }}>Last task failed: {a.job_error}</div>}
                 {mayEdit && (
                   <div style={{ display: "flex", gap: 8 }}>
                     {a.status === "active" && <button className="btn sm" style={{ color: C.bad }} onClick={() => suspend(a, true)}>Pause</button>}

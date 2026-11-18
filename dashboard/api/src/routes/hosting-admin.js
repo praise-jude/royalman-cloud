@@ -30,6 +30,7 @@ export default async function hostingAdminRoutes(app, { ctx }) {
   app.get("/api/hosting", { config: { perm: "read" } }, async () => {
     const { rows } = await db.query(
       `SELECT s.id, s.account, s.status, s.suspend_reason, s.billing_cycle, s.paid_until, s.created_at, s.last_error, s.disk_mb, p.name AS plan, p.storage_gb,
+              s.last_backup_at, s.job, s.job_error, p.bandwidth_gb, CASE WHEN s.traffic_month = to_char(now(), 'YYYY-MM') THEN s.traffic_mb ELSE 0 END AS traffic_mb,
               c.name AS customer_name, c.email AS customer_email,
               (SELECT string_agg(h.domain, ', ' ORDER BY h.temporary DESC, h.created_at) FROM hosting_sites h WHERE h.service_id = s.id) AS sites
        FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id JOIN customers c ON c.id = s.customer_id
