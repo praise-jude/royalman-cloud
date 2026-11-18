@@ -19,7 +19,7 @@ export default function Invoices() {
             {data?.length === 0 && <tr><td colSpan={5} className="muted">No invoices yet.</td></tr>}
             {data?.map((i) => (
               <tr key={i.id}>
-                <td className="mono">{i.number}</td><td className="small">{date(i.created_at)}</td><td className="price">{ngn(i.amount_kobo)}</td><td><Status s={i.status} /></td>
+                <td className="mono"><Link href={`/account/invoices/${i.id}`}>{i.number}</Link></td><td className="small">{date(i.created_at)}</td><td className="price">{ngn(i.amount_kobo)}</td><td><Status s={i.status} /></td>
                 <td className="row" style={{ justifyContent: "flex-end" }}>
                   {i.status === "pending" && <button className="btn sm primary" onClick={() => pay(i.id)}>Pay</button>}
                   <a className="btn sm" href={`/api/account/invoices/${i.id}/pdf`}>PDF</a>

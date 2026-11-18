@@ -4,6 +4,7 @@
 import crypto from "node:crypto";
 import { RegistrarError, UncertainError, registrarName } from "./registrar.js";
 import { sitePrices } from "./sites.js";
+import { receiptData, receiptEmail, receiptPdf } from "./receipts.js";
 
 // Wholesale costs are stored in kobo. Convert to the registrar balance's currency for float checks.
 export function koboToBalanceCurrency(kobo, currency, fx) {
@@ -253,15 +254,17 @@ export function createBilling(ctx) {
     }
     if (out.ok && out.invoice.vps_id) await ctx.hooks?.onVpsPaid?.(out.invoice);
     if (out.ok && out.invoice.order_id) {
-      await notify(out.invoice.customer_id, "payment_receipt", `Payment received · ${out.invoice.number ?? out.invoice.reference}`,
-        `We received ${naira(out.invoice.amount_kobo)}. Your order is being processed; you'll get another email when each item is active.`, `receipt:${out.invoice.id}`);
+      // Itemised receipt by email with the PDF attached (and under the bell in their account).
+      const d = await receiptData(db, out.invoice.id);
+      await notify(out.invoice.customer_id, "payment_receipt", `Receipt ${out.invoice.number ?? out.invoice.reference} · payment received`,
+        receiptEmail(d, ctx.cfg.portalUrl), `receipt:${out.invoice.id}`, [{ filename: `Receipt-${d.invoice.number}.pdf`, content: receiptPdf(d, ctx.cfg.mail?.contactAddress) }]);
     }
     return out;
   }
 
-  async function notify(customerId, kind, subject, body, dedupeKey) {
+  async function notify(customerId, kind, subject, body, dedupeKey, attachments) {
     const { rows } = await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id", [customerId, kind, subject, body, dedupeKey ?? null]);
-    if (rows.length) await ctx.mailer?.deliver(rows[0].id).catch(() => {});
+    if (rows.length) await ctx.mailer?.deliver(rows[0].id, { attachments }).catch(() => {});
   }
 
   async function refreshOrderStatus(orderId) {

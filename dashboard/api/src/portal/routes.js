@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { burnPasswordCheck, hashPassword, newTotpSecret, otpauthUrl, randomToken, sha256, verifyPassword, verifyTotp } from "../lib/crypto.js";
 import { isDomainItem, parseDomain, promoActive } from "../lib/billing.js";
-import { invoicePdf } from "../lib/pdf.js";
+import { receiptData, receiptPdf } from "../lib/receipts.js";
 import { MAX_MONITORS, assertPublic, normalizeUrl } from "../lib/uptime.js";
 
 const email = z.string().email().max(200).transform((s) => s.toLowerCase());
@@ -389,18 +389,16 @@ export default async function portalRoutes(app, { ctx }) {
     return inv;
   };
 
+  // Receipt (once paid) or invoice: as data for the printable page, and as a PDF (?inline=1 opens it in the browser).
+  app.get("/api/account/invoices/:id", { config: { customer: true } }, async (req, reply) => {
+    const d = await receiptData(db, req.params.id, req.customer.id);
+    return d ?? reply.code(404).send({ error: "invoice not found" });
+  });
   app.get("/api/account/invoices/:id/pdf", { config: { customer: true } }, async (req, reply) => {
-    const inv = await ownInvoice(req.customer.id, req.params.id);
-    const { rows: items } = await db.query("SELECT description, amount FROM order_items WHERE order_id = $1 ORDER BY description", [inv.order_id]);
-    const n = (k) => (Number(k) / 100).toLocaleString("en-NG", { minimumFractionDigits: 2 });
-    const pdf = invoicePdf({
-      number: inv.number, issued: new Date(inv.created_at).toDateString(), due: inv.due_at ? new Date(inv.due_at).toDateString() : "-", status: inv.status,
-      seller: { line1: "Royalman Digital Concepts", line2: "Nigeria", email: cfg.mail.contactAddress || "info@royalmancloud.com" },
-      buyer: { name: req.customer.name, email: req.customer.email, company: req.customer.company },
-      lines: items.map((i) => ({ description: i.description, amount: n(i.amount) })), subtotal: n(Number(inv.amount_kobo) - Number(inv.tax_kobo)), tax: n(inv.tax_kobo), total: `NGN ${n(inv.amount_kobo)}`,
-      reference: inv.reference, footer: inv.status === "paid" ? `Paid ${new Date(inv.paid_at).toDateString()} via Korapay.` : "Pay online from your Royalman Cloud account.",
-    });
-    return reply.header("content-type", "application/pdf").header("content-disposition", `attachment; filename="${inv.number}.pdf"`).send(pdf);
+    const d = await receiptData(db, req.params.id, req.customer.id);
+    if (!d) return reply.code(404).send({ error: "invoice not found" });
+    const name = `${d.invoice.status === "paid" ? "Receipt" : "Invoice"}-${d.invoice.number}.pdf`;
+    return reply.header("content-type", "application/pdf").header("content-disposition", `${req.query.inline ? "inline" : "attachment"}; filename="${name}"`).send(receiptPdf(d, cfg.mail.contactAddress));
   });
 
   // Starts checkout. The amount comes from the invoice in our database, never from the browser.
@@ -417,12 +415,12 @@ export default async function portalRoutes(app, { ctx }) {
     const { reference } = z.object({ reference: z.string().regex(/^[\w-]{6,100}$/) }).parse(req.body);
     const { rows: [inv] } = await db.query("SELECT * FROM invoices WHERE reference = $1 AND customer_id = $2", [reference, req.customer.id]);
     if (!inv) return reply.code(404).send({ error: "payment not found" });
-    if (inv.status === "paid") return { status: "paid", orderId: inv.order_id };
+    if (inv.status === "paid") return { status: "paid", orderId: inv.order_id, invoiceId: inv.id };
     const v = await ctx.payments.verify(reference);
     if (!v.paid) return { status: "not_paid", orderId: inv.order_id, note: "We haven't received this payment yet. If you were charged, it will update automatically within a few minutes." };
     const r = await billing.confirmPayment({ reference, amount: v.amount, currency: v.currency, providerTxnId: v.providerTxnId, source: "verify", raw: v.raw });
     if (r.error) return reply.code(409).send({ error: "payment amount didn't match the invoice — our team will review it", orderId: inv.order_id });
-    return { status: "paid", orderId: inv.order_id };
+    return { status: "paid", orderId: inv.order_id, invoiceId: inv.id };
   });
 
   // Local development only: completes a simulated checkout (no money). Refused unless the simulator is active.

@@ -168,3 +168,35 @@ test("email customers: everyone or news-only, inbox at once, emails paced, one-c
     assert.equal((await portal.inject({ method: "POST", url: "/api/public/unsubscribe", payload: { token: "00000000-0000-4000-8000-000000000000" } })).statusCode, 404);
   } finally { admin.ctx.mailer = realMailer; }
 });
+
+test("receipts: paying emails an itemised receipt with the PDF attached; the receipt page and PDF say PAID", async () => {
+  const me = await customer("receipt1@example.com");
+  const other = await customer("receipt2@example.com");
+  const care = (await staff("GET", "/api/client-services")).json().packages.find((p) => p.id === "care-plan");
+  await staff("PUT", "/api/client-services/packages/care-plan", { ...care, active: true });
+  const realMailers = [admin.ctx.mailer, portal.ctx.mailer];
+  const sent = [];
+  // The customer site confirms the payment, so its mailer sends the receipt.
+  admin.ctx.mailer = portal.ctx.mailer = { configured: true, async deliver(id, opts) { sent.push({ id, opts }); } };
+  try {
+    const o = (await order(me, [{ kind: "service", packageId: "care-plan", domain: "receipt.com", details }])).json();
+    await pay(me, o);
+    const { rows: [n] } = await admin.ctx.db.query("SELECT id, subject, body FROM notifications WHERE kind = 'payment_receipt' AND dedupe_key = $1", [`receipt:${o.invoice.id}`]);
+    assert.match(n.subject, /^Receipt INV-/);
+    assert.match(n.body, /Yearly care plan/);
+    assert.match(n.body, /Total paid: ₦/);
+    assert.match(n.body, new RegExp(`/account/invoices/${o.invoice.id}`));
+    const att = sent.find((s) => s.id === n.id).opts.attachments[0];
+    assert.match(att.filename, /^Receipt-INV-\d+\.pdf$/);
+    const pdf = Buffer.from(att.content).toString("latin1");
+    assert.ok(pdf.startsWith("%PDF") && pdf.includes("(RECEIPT)") && pdf.includes("BN 8040965"));
+
+    const page = (await me("GET", `/api/account/invoices/${o.invoice.id}`)).json();
+    assert.equal(page.invoice.status, "paid");
+    assert.equal(page.items[0].description.startsWith("Yearly care plan"), true);
+    assert.equal((await other("GET", `/api/account/invoices/${o.invoice.id}`)).statusCode, 404, "customers can't open each other's receipts");
+    const r = await me("GET", `/api/account/invoices/${o.invoice.id}/pdf?inline=1`);
+    assert.equal(r.headers["content-type"], "application/pdf");
+    assert.match(r.headers["content-disposition"], /^inline; filename="Receipt-/);
+  } finally { [admin.ctx.mailer, portal.ctx.mailer] = realMailers; }
+});

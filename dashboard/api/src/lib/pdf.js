@@ -2,16 +2,16 @@
 // Text is limited to WinAnsi; "₦" isn't in Helvetica's base encoding, so amounts are written as "NGN".
 const esc = (s) => String(s).replace(/[^\x20-\x7e]/g, "?").replace(/([\\()])/g, "\\$1");
 
-export function invoicePdf({ number, issued, due, status, seller, buyer, lines, subtotal, tax, total, reference, footer }) {
+export function invoicePdf({ title = "INVOICE", number, issued, due, status, seller, buyer, lines, subtotal, tax, total, reference, footer }) {
   const ops = [];
   const text = (x, y, size, s, bold = false) => ops.push(`BT /${bold ? "F2" : "F1"} ${size} Tf ${x} ${y} Td (${esc(s)}) Tj ET`);
   const right = (xRight, y, size, s, bold = false) => text(xRight - String(s).length * size * 0.5, y, size, s, bold);
   const line = (x1, y1, x2, y2) => ops.push(`${x1} ${y1} m ${x2} ${y2} l S`);
   let y = 790;
-  text(50, y, 20, "Royalman Cloud", true); right(545, y, 20, "INVOICE", true);
+  text(50, y, 20, "Royalman Cloud", true); right(545, y, 20, title, true);
   y -= 18; text(50, y, 9, seller.line1); right(545, y, 10, number, true);
   y -= 13; text(50, y, 9, seller.line2); right(545, y, 9, `Issued ${issued}`);
-  y -= 13; text(50, y, 9, seller.email); right(545, y, 9, `Due ${due}`);
+  y -= 13; text(50, y, 9, seller.email); right(545, y, 9, due);
   y -= 13; right(545, y, 10, `Status: ${status.toUpperCase()}`, true);
   y -= 30; text(50, y, 9, "BILL TO", true);
   y -= 14; text(50, y, 10, buyer.name);

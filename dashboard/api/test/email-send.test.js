@@ -59,3 +59,19 @@ test("failures are reported, never thrown: not set up, no recipient, refused by 
   globalThis.fetch = async () => { throw new Error("getaddrinfo ENOTFOUND"); };
   assert.match((await emailProvider({ mailgun, from }).send({ to: "a@x.ng", subject: "s", text: "t" })).error, /ENOTFOUND/);
 });
+
+test("attachments (the PDF receipt): Mailgun gets a multipart upload, Resend gets base64", async () => {
+  const pdf = Buffer.from("%PDF-1.4 receipt");
+  const attachments = [{ filename: "Receipt-INV-1.pdf", content: pdf }];
+  respond();
+  assert.deepEqual(await emailProvider({ mailgun, from }).send({ to: "a@x.ng", subject: "s", text: "t", attachments }), { ok: true });
+  const form = calls[0].init.body;
+  assert.ok(form instanceof FormData);
+  assert.equal(form.get("to"), "a@x.ng");
+  const file = form.get("attachment");
+  assert.equal(file.name, "Receipt-INV-1.pdf");
+  assert.equal(Buffer.from(await file.arrayBuffer()).toString(), "%PDF-1.4 receipt");
+  calls = [];
+  await emailProvider({ resendApiKey: "re_x", from }).send({ to: "a@x.ng", subject: "s", text: "t", attachments });
+  assert.deepEqual(JSON.parse(calls[0].init.body).attachments, [{ filename: "Receipt-INV-1.pdf", content: pdf.toString("base64") }]);
+});
