@@ -60,15 +60,19 @@ export default async function clientServiceRoutes(app, { ctx }) {
     return { ok: true };
   });
 
-  app.put("/api/client-services/packages/:id", { config: { perm: "billing.manage" } }, async (req) => {
+  app.put("/api/client-services/packages/:id", { config: { perm: "billing.manage" } }, async (req, reply) => {
     const b = z.object({ name: z.string().trim().min(2).max(60), tagline: z.string().max(140), description: z.string().max(600), features: z.array(z.string().trim().min(1).max(120)).max(12),
-      price: z.number().int().min(0).max(1e11), billing: z.enum(["once", "yearly"]), needs_domain: z.boolean(), delivery_days: z.number().int().min(1).max(90), active: z.boolean(), sort: z.number().int().default(100) }).parse(req.body);
+      price: z.number().int().min(0).max(1e11), billing: z.enum(["once", "yearly"]), needs_domain: z.boolean(), delivery_days: z.number().int().min(1).max(90), active: z.boolean(), sort: z.number().int().default(100),
+      hosting_plan: z.string().max(40).nullable().optional() }).parse(req.body);
     const id = z.string().regex(/^[a-z0-9-]{2,40}$/).parse(req.params.id);
-    await db.query(`INSERT INTO service_packages (id, name, tagline, description, features, price, billing, needs_domain, delivery_days, active, sort) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+    // hosting_plan: left out = keep what the package has; null = no hosting; a plan id = paying also opens that hosting.
+    if (b.hosting_plan && !(await db.query("SELECT 1 FROM hosting_plans WHERE id = $1", [b.hosting_plan])).rowCount) return reply.code(400).send({ error: "unknown hosting plan" });
+    await db.query(`INSERT INTO service_packages (id, name, tagline, description, features, price, billing, needs_domain, delivery_days, active, sort, hosting_plan) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
       ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, tagline=EXCLUDED.tagline, description=EXCLUDED.description, features=EXCLUDED.features, price=EXCLUDED.price,
-      billing=EXCLUDED.billing, needs_domain=EXCLUDED.needs_domain, delivery_days=EXCLUDED.delivery_days, active=EXCLUDED.active, sort=EXCLUDED.sort`,
-    [id, b.name, b.tagline, b.description, b.features, b.price, b.billing, b.needs_domain, b.delivery_days, b.active, b.sort]);
-    await audit(db, req, "services.package", id, { price: b.price, active: b.active });
+      billing=EXCLUDED.billing, needs_domain=EXCLUDED.needs_domain, delivery_days=EXCLUDED.delivery_days, active=EXCLUDED.active, sort=EXCLUDED.sort,
+      hosting_plan=${b.hosting_plan === undefined ? "service_packages.hosting_plan" : "EXCLUDED.hosting_plan"}`,
+    [id, b.name, b.tagline, b.description, b.features, b.price, b.billing, b.needs_domain, b.delivery_days, b.active, b.sort, b.hosting_plan ?? null]);
+    await audit(db, req, "services.package", id, { price: b.price, active: b.active, ...(b.hosting_plan !== undefined ? { hosting_plan: b.hosting_plan } : {}) });
     return { ok: true };
   });
 

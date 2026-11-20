@@ -200,3 +200,33 @@ test("receipts: paying emails an itemised receipt with the PDF attached; the rec
     assert.match(r.headers["content-disposition"], /^inline; filename="Receipt-/);
   } finally { [admin.ctx.mailer, portal.ctx.mailer] = realMailers; }
 });
+
+test("services: a website package with hosting also opens a monthly hosting account, once", async () => {
+  const pkgs = (await staff("GET", "/api/client-services")).json().packages;
+  const site = pkgs.find((p) => p.id === "website-starter");
+  assert.equal((await staff("PUT", "/api/client-services/packages/website-starter", { ...site, active: true, hosting_plan: "no-such-plan" })).statusCode, 400);
+  assert.equal((await staff("PUT", "/api/client-services/packages/website-starter", { ...site, active: true, hosting_plan: "starter" })).statusCode, 200);
+  const { hosting_plan, ...withoutPlan } = { ...site, active: true };
+  assert.equal((await staff("PUT", "/api/client-services/packages/website-starter", withoutPlan)).statusCode, 200, "saving without the field keeps the plan");
+  assert.equal((await admin.ctx.db.query("SELECT hosting_plan FROM service_packages WHERE id = 'website-starter'")).rows[0].hosting_plan, "starter");
+
+  const me = await customer("svc-hosting@example.com");
+  const { rows: [c] } = await admin.ctx.db.query("SELECT id FROM customers WHERE email = 'svc-hosting@example.com'");
+  const o = (await order(me, [{ kind: "service", packageId: "website-starter", domain: "adaskitchen.ng", details }])).json();
+  assert.equal(o.total, Number(site.price), "hosting's first month is included, not added to the bill");
+  await pay(me, o);
+  await me("POST", "/api/account/payments/verify", { reference: o.invoice.reference }); // a second confirmation changes nothing
+
+  const { rows: svcs } = await admin.ctx.db.query("SELECT plan_id, status, billing_cycle, domain_name FROM hosting_services WHERE customer_id = $1", [c.id]);
+  assert.deepEqual(svcs, [{ plan_id: "starter", status: "pending_provisioning", billing_cycle: "monthly", domain_name: "adaskitchen.ng" }]);
+  const { rows: [item] } = await admin.ctx.db.query("SELECT i.ref FROM order_items i WHERE i.order_id = $1", [o.id]);
+  assert.ok(item.ref.hostingServiceId, "the order line points at the hosting it opened");
+  assert.equal((await admin.ctx.db.query("SELECT count(*)::int AS n FROM service_requests WHERE customer_id = $1", [c.id])).rows[0].n, 1, "the team still gets the website job");
+
+  // A package without hosting opens none.
+  const other = await customer("svc-nohosting@example.com");
+  const email = pkgs.find((p) => p.id === "business-email");
+  await staff("PUT", "/api/client-services/packages/business-email", { ...email, active: true });
+  await pay(other, (await order(other, [{ kind: "service", packageId: "business-email", domain: "nohost.com", details }])).json());
+  assert.equal((await admin.ctx.db.query("SELECT count(*)::int AS n FROM hosting_services s JOIN customers c ON c.id = s.customer_id WHERE c.email = 'svc-nohosting@example.com'")).rows[0].n, 0);
+});

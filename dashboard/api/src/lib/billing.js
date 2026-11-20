@@ -236,9 +236,16 @@ export function createBilling(ctx) {
               await t.query("UPDATE service_requests SET renews_at = GREATEST(COALESCE(renews_at, now()), now()) + interval '1 year', updated_at = now() WHERE id = $1 AND customer_id = $2", [it.ref.renewOf, it.customer_id]);
               await t.query("UPDATE order_items SET status = 'done' WHERE id = $1", [it.id]);
             } else {
-              const { rows: [pkg] } = await t.query("SELECT billing FROM service_packages WHERE id = $1", [it.ref.packageId]);
-              await t.query(`INSERT INTO service_requests (customer_id, package_id, order_item_id, domain_name, details, renews_at) VALUES ($1,$2,$3,$4,$5, ${pkg?.billing === "yearly" ? "now() + interval '1 year'" : "NULL"}) ON CONFLICT (order_item_id) DO NOTHING`,
+              const { rows: [pkg] } = await t.query("SELECT billing, hosting_plan FROM service_packages WHERE id = $1", [it.ref.packageId]);
+              const { rows: [req] } = await t.query(`INSERT INTO service_requests (customer_id, package_id, order_item_id, domain_name, details, renews_at) VALUES ($1,$2,$3,$4,$5, ${pkg?.billing === "yearly" ? "now() + interval '1 year'" : "NULL"}) ON CONFLICT (order_item_id) DO NOTHING RETURNING id`,
                 [it.customer_id, it.ref.packageId, it.id, it.ref.domain, JSON.stringify(it.ref.details ?? {})]);
+              // A package with hosting also opens a monthly hosting account (first month included); the hosting worker
+              // sets it up like any paid hosting, and from then on it renews, reminds and pauses like any other.
+              if (req && pkg?.hosting_plan) {
+                const { rows: [svc] } = await t.query("INSERT INTO hosting_services (customer_id, plan_id, domain_name, status, billing_cycle) VALUES ($1,$2,$3,'pending_provisioning','monthly') RETURNING id",
+                  [it.customer_id, pkg.hosting_plan, it.ref.domain]);
+                await t.query("UPDATE order_items SET ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ hostingServiceId: svc.id })]);
+              }
             }
             continue;
           }
