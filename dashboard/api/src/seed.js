@@ -281,9 +281,9 @@ export async function seedCatalog(db, provider = "simulator") {
   }
   s = 0;
   for (const [id, name, desc, sites, gb, ram, cpu, bw, backups, features, m, a] of [
-    ["starter", "Starter", "One website with SSL, for personal and small business sites.", 1, 10, 512, 0.5, 100, "Weekly", ["Free SSL", "1 website", "Git deploy or upload"], 250000, 2500000],
+    ["starter", "Starter", "One website with SSL, for personal and small business sites.", 1, 10, 512, 0.5, 100, "Weekly", ["Free SSL", "1 website", "File upload (SFTP)", "One-click WordPress"], 250000, 2500000],
     ["business", "Business", "Several sites with daily backups.", 5, 30, 1024, 1, 300, "Daily · 7 days kept", ["Free SSL", "Up to 5 websites", "Daily backups", "Priority support"], 600000, 6000000],
-    ["professional", "Professional", "Higher limits, staging and monitoring.", 15, 80, 2048, 2, 1000, "Daily · 14 days kept", ["Free SSL", "Up to 15 websites", "Staging environment", "Uptime monitoring"], 1200000, 12000000],
+    ["professional", "Professional", "Higher limits for busy sites, with monitoring.", 15, 80, 2048, 2, 1000, "Daily · 14 days kept", ["Free SSL", "Up to 15 websites", "Daily backups, 14 days kept", "Uptime monitoring"], 1200000, 12000000],
   ]) await db.query("INSERT INTO hosting_plans (id, name, description, sites, storage_gb, ram_mb, cpu, bandwidth_gb, backups, features, price_monthly, price_annual, sort) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING",
     [id, name, desc, sites, gb, ram, cpu, bw, backups, features, m, a, s++]);
 }
