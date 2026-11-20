@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { COMPANY } from "@/lib/company";
-import { TemplatePreview } from "@/components/template-preview";
 import { HeroShapes } from "@/components/backdrop";
 
 export const metadata = { title: "Website templates", description: "Ready-made business websites for Nigerian businesses, set up for you with your name, photos and prices. From ₦35,000." };
 
-// The ready-made designs live on our own demo hosting account; the next.config CSP allows framing this host only.
+// The ready-made designs live on our own demo hosting account. Cards show small saved pictures
+// (public/templates-preview, 640×400 WebP) so the page stays light; "Live preview" opens the real site.
 const TEMPLATE_HOST = "https://h-hbh86cv.royalmancloud.com";
 const HOSTING_MONTHLY = 2500;
 
@@ -61,7 +61,7 @@ export default function TemplatesPage() {
             const url = `${TEMPLATE_HOST}/templates/${t.slug}/`;
             return (
               <div key={t.slug} className="card stack" style={{ gap: 10, padding: 14 }}>
-                <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open the ${t.name} preview`}><TemplatePreview src={url} title={t.name} /></a>
+                <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open the ${t.name} preview`}><img src={`/templates-preview/${t.slug}.webp`} alt={`${t.name} website design`} width={640} height={400} loading="lazy" decoding="async" style={{ display: "block", width: "100%", height: "auto", aspectRatio: "16 / 10", borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface-2)" }} /></a>
                 <span className="small" style={{ fontWeight: 700, letterSpacing: ".06em", textTransform: "uppercase", color: "var(--gold)" }}>{t.cat}</span>
                 <h3 style={{ margin: 0 }}>{t.name}</h3>
                 <p className="muted small" style={{ margin: 0, flex: 1 }}>{t.does}</p>
