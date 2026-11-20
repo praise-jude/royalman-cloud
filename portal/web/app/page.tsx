@@ -15,7 +15,7 @@ export default function Home() {
         <HeroShapes />
         <span className="tag gold">Royalman Digital Concepts</span>
         <h1 style={{ marginTop: 16 }}>Your Domains. Your Hosting.<br /><span className="grad">Your Cloud.</span></h1>
-        <p className="lead">Register .com, .net and .org names, point them anywhere, and renew on time — with clear prices in naira and the renewal price shown up front.</p>
+        <p className="lead">Register .com, .com.ng, .ng, .net and .org names, point them anywhere, and renew on time — with clear prices in naira and the renewal price shown up front.</p>
         <SearchBox autoFocus />
         <div className="tldstrip">
           {cat?.tlds.slice(0, 6).map((t) => <span key={t.tld}><b>.{t.tld}</b> {ngn(t.promo ?? t.register)}{t.promo ? "*" : ""}</span>)}
