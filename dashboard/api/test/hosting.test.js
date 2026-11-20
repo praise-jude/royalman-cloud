@@ -268,19 +268,21 @@ test("H3: backups (one task at a time, download, restore), one-click WordPress, 
     assert.ok(!JSON.stringify(p).includes(wpr.json().adminPassword), "never shown again");
     assert.equal((await c3("POST", `/api/account/hosting/${svc.id}/sites/${tmpSite.id}/wordpress`, { title: "Again", adminUser: "owner" })).statusCode, 409);
 
-    // Night schedule (Wed 18 Nov 2026, 02:00 UTC): a daily backup; traffic added up and the customer warned past the plan.
-    await db.query("UPDATE hosting_services SET last_backup_at = now() - interval '2 days', disk_checked_at = NULL WHERE id = $1", [svc.id]);
+    // Night schedule (02:00 UTC today — the database clock is the real one): a daily backup; traffic added up and the
+    // customer warned past the plan.
+    const today = new Date().toISOString().slice(0, 10);
+    await db.query("UPDATE hosting_services SET last_backup_at = $2::timestamptz - interval '2 days', disk_checked_at = NULL WHERE id = $1", [svc.id, `${today}T02:00:00Z`]);
     await db.query("UPDATE hosting_services SET last_backup_at = now() WHERE id <> $1", [svc.id]); // other tests' accounts aren't due
-    const t = Date.parse("2026-11-18T02:00:00Z");
+    const t = Date.parse(`${today}T02:00:00Z`);
     const hosting = createHosting({ db, cfg: { appsBaseDomain: "example.com", portalUrl: "http://portal.test" }, queue: fake, mailer: () => ({ deliver: async () => {} }), now: () => t });
     await hosting.lifecycle();
     await hosting.scheduledBackup();
     await idle();
     assert.equal(jobs.filter((j) => j.action === "backup").at(-1).kind, "daily");
     const { rows: [after] } = await db.query("SELECT traffic_mb, traffic_month FROM hosting_services WHERE id = $1", [svc.id]);
-    assert.deepEqual({ mb: Number(after.traffic_mb), month: after.traffic_month }, { mb: 310 * 1024, month: "2026-11" });
+    assert.deepEqual({ mb: Number(after.traffic_mb), month: after.traffic_month }, { mb: 310 * 1024, month: today.slice(0, 7) });
     assert.equal((await db.query("SELECT count(*)::int AS n FROM notifications WHERE customer_id = $1 AND kind = 'hosting_traffic'", [svc.customer_id])).rows[0].n, 1);
-    const daytime = createHosting({ db, cfg: {}, queue: fake, now: () => Date.parse("2026-11-18T13:00:00Z") });
+    const daytime = createHosting({ db, cfg: {}, queue: fake, now: () => Date.parse(`${today}T13:00:00Z`) });
     await db.query("UPDATE hosting_services SET last_backup_at = now() - interval '2 days' WHERE id = $1", [svc.id]);
     await daytime.lifecycle();
     assert.equal(daytime.scheduledBackup(), null, "no scheduled backups in the daytime");
@@ -314,7 +316,7 @@ test("disk guard: no new backups while the server disk is nearly full; logs: own
     assert.match(b.json().error, /short on disk space/);
     assert.equal((await db.query("SELECT job FROM hosting_services WHERE id = $1", [svc.id])).rows[0].job, null, "nothing claimed");
 
-    const night = createHosting({ db, cfg: {}, queue: fake, now: () => Date.parse("2026-11-18T02:00:00Z"), diskUsedPct: () => 86 });
+    const night = createHosting({ db, cfg: {}, queue: fake, now: () => Date.parse(`${new Date().toISOString().slice(0, 10)}T02:00:00Z`), diskUsedPct: () => 86 });
     await db.query("UPDATE hosting_services SET last_backup_at = now() WHERE id <> $1", [svc.id]);
     await night.lifecycle();
     assert.equal(night.scheduledBackup(), null, "nightly backups pause over 85%");

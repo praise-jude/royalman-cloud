@@ -89,12 +89,15 @@ function run(cmd, args, { cwd, env: e = process.env, asApp = false, timeoutMs = 
   if (asApp) { args = ["-u", "royalman", "--", "env", "HOME=/srv/royalman", "bash", "-c", args]; cmd = "runuser"; }
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd, env: e });
-    const tail = [];
+    const tail = [], failedTests = [];
     const feed = (buf) => {
       for (const l of buf.toString().split(/\r?\n/)) {
         if (!l.trim()) continue;
         log(l);
         tail.push(l); if (tail.length > 12) tail.shift();
+        // a failing test (node --test, TAP), named in the error instead of only the pass/fail counts
+        const m = /^not ok \d+ - (.+)$/.exec(l);
+        if (m && !failedTests.includes(m[1]) && failedTests.length < 3) failedTests.push(m[1]);
       }
     };
     child.stdout.on("data", feed);
@@ -104,7 +107,7 @@ function run(cmd, args, { cwd, env: e = process.env, asApp = false, timeoutMs = 
     child.on("close", (code) => {
       clearTimeout(timer);
       if (code === 0) resolve();
-      else reject(Object.assign(new Error(`exit code ${code}`), { tail: tail.filter((l) => !/^\s*at |npm (notice|warn)/.test(l)).slice(-6) }));
+      else reject(Object.assign(new Error(`exit code ${code}`), { tail: failedTests.length ? failedTests.map((t) => `test failed: ${t}`) : tail.filter((l) => !/^\s*at |npm (notice|warn)/.test(l)).slice(-6) }));
     });
   });
 }
