@@ -88,10 +88,17 @@ export function dynadot({ apiKey, env = "sandbox", allowPurchases = false, timeo
       const out = [];
       for (const t of tlds) {
         const domain = `${label}.${t}`;
-        const r = await call("search", { domain0: domain, show_price: 1, currency: "USD" });
-        const hit = (r.SearchResults ?? []).find((s) => String(s.DomainName).toLowerCase() === domain) ?? r.SearchResults?.[0];
+        // Seen 2026-11-20 on .com.ng: a result can carry Error/Status "system_busy" and no Available field.
+        // That is not an answer, so ask once more and otherwise report "unknown", never "taken".
+        let hit;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const r = await call("search", { domain0: domain, show_price: 1, currency: "USD" });
+          hit = (r.SearchResults ?? []).find((s) => String(s.DomainName).toLowerCase() === domain) ?? r.SearchResults?.[0];
+          if (hit && !hit.Error && /^(yes|no)$/i.test(String(hit.Available ?? ""))) break;
+          hit = null;
+        }
         const available = String(hit?.Available ?? "").toLowerCase() === "yes";
-        out.push({ domain, available, status: available ? "available" : hit ? "regthroughothers" : "unknown", priceUsd: money(String(hit?.Price ?? "").split(" ")[0]) });
+        out.push({ domain, available, status: available ? "available" : hit ? "regthroughothers" : "unknown", priceUsd: money(String(hit?.Price ?? "").match(/\d+(?:\.\d+)?/)?.[0]) });
       }
       return out;
     },

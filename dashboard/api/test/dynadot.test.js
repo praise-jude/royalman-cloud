@@ -32,6 +32,18 @@ test("search: one domain per request, availability and USD price parsed, sandbox
   assert.ok(calls.every((c) => c.host === "api-sandbox.dynadot.com" && c.command === "search" && c.show_price === "1" && c.currency === "USD"));
 });
 
+test("search: a 'system_busy' result is asked again, and never shown as taken", async () => {
+  let n = 0;
+  serve((cmd, p) => [200, { SearchResponse: { ResponseCode: "0", SearchResults: [p.domain0.startsWith("busy") || n++ === 0
+    ? { DomainName: p.domain0, Status: "system_busy", Error: "system_busy" }
+    : { DomainName: p.domain0, Status: "success", Available: "yes", Price: "Registration Price: 10.56 in USD" }] } }]);
+  assert.deepEqual(await make().check("shop", ["com.ng"]), [{ domain: "shop.com.ng", available: true, status: "available", priceUsd: 10.56 }]);
+  assert.equal(calls.length, 2, "asked once more after the busy answer");
+  const [r] = await make().check("busyshop", ["com.ng"]);
+  assert.equal(r.status, "unknown");
+  assert.equal(r.available, false);
+});
+
 test("production host only with DYNADOT_ENV=production, and purchases there need the owner's explicit switch", async () => {
   serve(() => [200, { RegisterResponse: { ResponseCode: 0, Status: "success" } }]);
   await assert.rejects(make({ env: "production" }).register({ domain: "x.com", years: 1, providerContactId: "1" }), /DYNADOT_ALLOW_PURCHASES/);
