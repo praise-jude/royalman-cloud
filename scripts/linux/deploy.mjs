@@ -130,6 +130,16 @@ const holderAlive = (() => { if (!lockHolder) return false; try { process.kill(l
 if (holderAlive) process.exit(0);
 fs.writeFileSync(LOCK, String(process.pid));
 const UP_TO_DATE = Symbol("up to date"); // thrown to leave early through `finally`, which removes the lock
+// We hold the lock, so no other deploy is running: an entry still marked "running" was cut off (killed, server
+// restarted) before it could finish. Close it so the Deploys page doesn't show it as running for ever.
+{
+  const list = history();
+  if (list.some((e) => e.status === "running")) {
+    const fixed = list.map((e) => (e.status === "running" ? { ...e, status: "failed", step: null, finishedAt: e.finishedAt ?? new Date().toISOString(), error: e.error ?? (e.step === "going live" ? "interrupted while going live — check that the site works" : `interrupted while ${e.step || "starting"} — the site was not touched`) } : e));
+    fs.writeFileSync(path.join(DIR, "history.json.tmp"), JSON.stringify(fixed, null, 1));
+    fs.renameSync(path.join(DIR, "history.json.tmp"), path.join(DIR, "history.json"));
+  }
+}
 try {
   // A request from the dashboard's "Deploy now" button redeploys even an unchanged commit.
   const reqFile = path.join(DIR, "request");
