@@ -131,3 +131,22 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
 .wa-fab:hover { transform: translateY(-2px); }
 @media (max-width: 560px) { .wa-fab { right: 16px; bottom: 16px; width: 52px; padding: 0; justify-content: center; } .wa-fab .wa-label { display: none; } }
 @media print { .wa-fab { display: none; } }
+
+/* Header: Sign up must never be pushed off the screen. The row may run wider than the page,
+   mid-size screens show the logo without its name, and narrower ones switch to the ☰ menu. */
+.hdr .wrap.in { max-width: 1480px; }
+.hdr .brand, .hdr .right { flex-shrink: 0; }
+.hdr .nav { min-width: 0; }
+@media (max-width: 1440px) {
+  .hdr .brand-name { display: none; }
+  .hdr .nav { margin-left: 4px; gap: 4px; }
+  .hdr .nav a { padding: 7px 10px; }
+}
+@media (max-width: 1240px) {
+  .hdr .nav { display: none; }
+  .hdr .nav.open { display: flex; flex-direction: column; position: absolute; top: 64px; left: 0; right: 0; background: var(--bg); border-bottom: 1px solid var(--border); padding: 10px 20px; margin: 0; max-height: calc(100vh - 64px); overflow-y: auto; gap: 6px; }
+  .hdr .nav.open a { padding: 12px 10px; font-size: 15px; }
+  .hdr .nav.open .nav-only { display: block; }
+  .hdr .menu { display: inline-flex; }
+}
+@media (min-width: 521px) and (max-width: 1240px) { .hdr .brand-name { display: inline; } }
