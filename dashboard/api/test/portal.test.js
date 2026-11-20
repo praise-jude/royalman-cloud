@@ -240,6 +240,10 @@ test("sales alerts: a paid order and its finished registration are sent to the o
     const call = await customer("alerts@example.ng");
     await buyAndPay(call, [{ kind: "domain_register", domain: "alertshop.com.ng", years: 1 }]);
     await admin.ctx.billing.runJobs();
+    // Real payments carry microseconds (now() in Postgres); the cursor only keeps milliseconds. Give these rows a
+    // microsecond part so a cursor comparison at the wrong precision repeats the alert on every check, as it did live.
+    await admin.ctx.db.query("UPDATE invoices SET paid_at = date_trunc('milliseconds', paid_at) + interval '437 microseconds' WHERE paid_at IS NOT NULL");
+    await admin.ctx.db.query("UPDATE provisioning_jobs SET updated_at = date_trunc('milliseconds', updated_at) + interval '437 microseconds'");
     await admin.ctx.automation.tick();
     assert.ok(sent.some((t) => /🛒 New paid order RC-\d+ · ₦[\d,]+\nRegister alertshop\.com\.ng/.test(t) && /alerts@example\.ng/.test(t)), sent.join("\n---\n"));
     assert.ok(sent.some((t) => /✅ Done: Register alertshop\.com\.ng/.test(t)), sent.join("\n---\n"));

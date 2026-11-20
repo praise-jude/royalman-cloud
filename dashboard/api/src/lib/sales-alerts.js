@@ -2,6 +2,8 @@
 //   🛒 every newly paid invoice (whichever service confirmed it), ✅/❌ when its domain is registered or fails,
 //   📊 a daily summary at SALES_SUMMARY_HOUR (Lagos time, default 21:00).
 // Cursors live in settings so a restart neither repeats nor skips messages; the first run starts from "now".
+// Times are compared at millisecond precision: the cursor goes through a JS Date (ms), Postgres keeps microseconds, so
+// comparing the raw column would see the last alerted row as newer than the cursor and announce it on every check.
 import { naira } from "./billing.js";
 import { getSetting, setSetting } from "../routes/overview.js";
 
@@ -16,10 +18,10 @@ export function startSalesAlerts(ctx) {
 
   async function paidOrders(cur) {
     const { rows } = await db.query(
-      `SELECT i.id, i.number AS invoice, i.amount_kobo, i.paid_at, o.number AS order_no, c.email, c.name,
+      `SELECT i.id, i.number AS invoice, i.amount_kobo, date_trunc('milliseconds', i.paid_at) AS paid_at, o.number AS order_no, c.email, c.name,
               (SELECT string_agg(oi.description, ', ' ORDER BY oi.description) FROM order_items oi WHERE oi.order_id = o.id) AS items
        FROM invoices i JOIN customers c ON c.id = i.customer_id LEFT JOIN orders o ON o.id = i.order_id
-       WHERE i.status = 'paid' AND i.paid_at > $1 ORDER BY i.paid_at LIMIT 20`, [cur]);
+       WHERE i.status = 'paid' AND date_trunc('milliseconds', i.paid_at) > $1 ORDER BY i.paid_at LIMIT 20`, [cur]);
     for (const r of rows) {
       await automation.notify(`🛒 New paid order ${r.order_no ?? r.invoice} · ${naira(r.amount_kobo)}\n${r.items ?? "payment"}\nCustomer: ${r.name} <${r.email}>`);
     }
@@ -29,9 +31,9 @@ export function startSalesAlerts(ctx) {
   async function finishedItems(cur) {
     const { rows } = await db.query(
       `SELECT oi.id, oi.description, oi.status, oi.result, o.number, oi.ref->>'domain' AS domain,
-              GREATEST(COALESCE(j.updated_at, o.paid_at), o.paid_at) AS at
+              date_trunc('milliseconds', GREATEST(COALESCE(j.updated_at, o.paid_at), o.paid_at)) AS at
        FROM order_items oi JOIN orders o ON o.id = oi.order_id LEFT JOIN provisioning_jobs j ON j.order_item_id = oi.id
-       WHERE oi.status IN ('done','failed') AND COALESCE(j.updated_at, o.paid_at) > $1
+       WHERE oi.status IN ('done','failed') AND date_trunc('milliseconds', COALESCE(j.updated_at, o.paid_at)) > $1
        ORDER BY COALESCE(j.updated_at, o.paid_at) LIMIT 20`, [cur]);
     for (const r of rows) {
       await automation.notify(r.status === "done"
