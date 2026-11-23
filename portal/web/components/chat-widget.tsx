@@ -73,12 +73,12 @@ export function ChatWidget() {
       {open && (
         <div className="chat-panel" role="dialog" aria-label="Chat with Royalman Cloud">
           <div className="chat-head">
-            <div><b>Royalman Cloud</b><div className="xs">{status === "human" ? "You’re chatting with our team" : status === "waiting" ? "A person will reply here soon" : "Our assistant replies instantly"}</div></div>
+            <div><b>Royalman Cloud</b><div className="xs">{status === "human" ? "You’re chatting with our team" : status === "waiting" ? "A person from our team will reply here soon" : "Ada, our virtual assistant, replies instantly"}</div></div>
             <button className="chat-x" onClick={() => setOpen(false)} aria-label="Close chat">×</button>
           </div>
           <div className="chat-body" aria-live="polite">
-            {!msgs.length && <div className="chat-msg ai">Hello! 👋 Ask me anything — domains, hosting, websites, prices. I reply in seconds.</div>}
-            {msgs.map((m) => <div key={m.id} className={`chat-msg ${m.role}`}>{m.role === "staff" && <b className="xs">{m.author || "Royalman team"}</b>}{m.body}</div>)}
+            {!msgs.length && <div className="chat-msg ai"><b className="xs">Ada from Royalman</b>Hi, I’m Ada from Royalman 👋 Ask me anything — domains, hosting, websites, prices. I reply in seconds.</div>}
+            {msgs.map((m) => <div key={m.id} className={`chat-msg ${m.role}`}>{(m.role === "staff" || m.role === "ai") && <b className="xs">{m.author || (m.role === "ai" ? "Ada from Royalman" : "Royalman team")}</b>}{m.body}</div>)}
             {busy && status !== "human" && status !== "waiting" && <div className="chat-msg ai typing">Typing…</div>}
             <div ref={end} />
           </div>

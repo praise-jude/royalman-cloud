@@ -115,7 +115,7 @@ export function loadConfig(overrides = {}) {
     telegram: { token: env.TELEGRAM_BOT_TOKEN || "", chatId: env.TELEGRAM_CHAT_ID || "" },
     // Customer support chat assistant. Without a key the chat goes straight to the team.
     // Claude when ANTHROPIC_API_KEY is set, otherwise Groq's free plan with GROQ_API_KEY.
-    supportAi: { apiKey: env.ANTHROPIC_API_KEY || "", model: env.SUPPORT_AI_MODEL || "claude-opus-5-5", groqKey: env.GROQ_API_KEY || "", groqModel: env.GROQ_MODEL || "openai/gpt-oss-120b", perHour: int(env.SUPPORT_AI_PER_HOUR, 30) },
+    supportAi: { apiKey: env.ANTHROPIC_API_KEY || "", model: env.SUPPORT_AI_MODEL || "claude-opus-5-5", groqKey: env.GROQ_API_KEY || "", groqModel: env.GROQ_MODEL || "openai/gpt-oss-120b", perHour: int(env.SUPPORT_AI_PER_HOUR, 30), name: env.SUPPORT_AI_NAME || "Ada from Royalman" },
     dashboardUrl: env.DASHBOARD_URL || "",
     automationIntervalMs: int(env.AUTOMATION_INTERVAL_MS, 60_000),
 

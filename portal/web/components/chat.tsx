@@ -8,7 +8,7 @@ import { COMPANY } from "@/lib/company";
 type Msg = { id: number; role: "customer" | "ai" | "staff" | "system"; body: string; author: string | null; created_at: string };
 type Chat = { assistant: boolean; conversation: { id: string; status: "ai" | "waiting" | "human" } | null; messages: Msg[] };
 
-const WHO: Record<string, string> = { ai: "Assistant", staff: "Royalman team" };
+const WHO: Record<string, string> = { ai: "Ada from Royalman", staff: "Royalman team" };
 
 export function HelpChat() {
   const [open, setOpen] = useState(false);

@@ -85,7 +85,7 @@ export function createSupportChat({ db, cfg, supportAi, log }) {
       // A team member may have taken over while the assistant was thinking; then the assistant stays quiet.
       const { rows: [now] } = await db.query("SELECT status FROM chat_conversations WHERE id = $1", [conv.id]);
       if (now?.status !== "ai") return { ...conv, status: now?.status ?? conv.status };
-      if (r.text) await addMessage(conv.id, "ai", r.text, "Assistant");
+      if (r.text) await addMessage(conv.id, "ai", r.text, cfg.supportAi?.name || "Ada from Royalman");
       if (r.handover) await handOver(conv, who, r.handover);
     } finally {
       busy.delete(conv.id);
