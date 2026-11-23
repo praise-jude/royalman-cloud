@@ -51,6 +51,13 @@ systemctl enable --now nginx
 systemctl reload nginx
 
 say "PHP-FPM: one master per account (php-fpm@<account>), the shared default master is off"
+# The unused shared master must never empty /run/php-fpm (every account's socket lives there) when a PHP package
+# update restarts or stops it — that took every hosting site down on 2026-11-23. Set this before stopping it.
+mkdir -p /etc/systemd/system/php-fpm.service.d
+printf '[Service]
+RuntimeDirectoryPreserve=yes
+' > /etc/systemd/system/php-fpm.service.d/keep-run-dir.conf
+systemctl daemon-reload
 systemctl disable --now php-fpm 2>/dev/null || true
 cat > /etc/systemd/system/php-fpm@.service <<'UNIT'
 [Unit]

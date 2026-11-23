@@ -59,6 +59,19 @@ for (const f of frozen) {
   const r = sh("systemctl", ["restart", f.unit]);
   quickFixes.push({ at: now(), what: `Restarted ${f.unit} — the ${f.label} had stopped answering`, ok: r.ok, detail: r.ok ? undefined : r.out.slice(-300), by: "maintenance" });
 }
+// Hosting PHP (every run): each account's PHP must have its socket in /run/php-fpm, or every PHP page on that
+// account answers 502. Seen 2026-11-23: a PHP package update restarted the unused shared php-fpm, whose stop
+// emptied /run/php-fpm while the accounts' PHP kept running without a socket. Restarting recreates it.
+const ACCOUNTS_DIR = "/etc/php-fpm.d/accounts";
+const phpNoSocket = fs.existsSync(ACCOUNTS_DIR)
+  ? fs.readdirSync(ACCOUNTS_DIR).filter((f) => /^[a-z0-9]{3,16}\.conf$/.test(f)).map((f) => f.slice(0, -5))
+      .filter((a) => unitEnabled(`php-fpm@${a}`) && !fs.existsSync(`/run/php-fpm/${a}.sock`))
+  : [];
+for (const a of phpNoSocket) {
+  if (!auto("hostingphp")) continue;
+  const r = sh("systemctl", ["restart", `php-fpm@${a}`]);
+  quickFixes.push({ at: now(), what: `Restarted PHP for hosting account ${a} — its websites were answering 502`, ok: r.ok && fs.existsSync(`/run/php-fpm/${a}.sock`), detail: r.ok ? undefined : r.out.slice(-300), by: "maintenance" });
+}
 if (quickFixes.length) await telegram(`🛠 Royalman auto-repair\n${quickFixes.map((x) => `• ${x.ok ? "" : "FAILED: "}${x.what}`).join("\n")}`);
 
 const requested = settings.runRequestedAt && (!state.lastFull || settings.runRequestedAt > state.lastFull);
@@ -89,6 +102,13 @@ const repair = (key, what, fn) => {
   add("frozen", "Services answering", still.length ? "bad" : "ok",
     still.length ? `Running but not answering: ${still.join(", ")}` : "Admin API, customer API, shop and admin control center all answer",
     still.length && !auto("frozen") ? "On the server: systemctl restart royalman-api royalman-storefront royalman-dashboard" : null);
+}
+
+{
+  const still = phpNoSocket.filter((a) => !fs.existsSync(`/run/php-fpm/${a}.sock`));
+  add("hostingphp", "Hosting websites (PHP)", still.length ? "bad" : "ok",
+    still.length ? `PHP not reachable for: ${still.join(", ")}` : "Every hosting account's PHP is reachable",
+    still.length ? `On the server: systemctl restart ${still.map((a) => `php-fpm@${a}`).join(" ")}` : null);
 }
 
 // Start at power-on
