@@ -28,6 +28,7 @@ const FEATURES: [string, string, string][] = [
 ];
 
 const FAQ: [string, string][] = [
+  ["How long does it take?", "Your website is ready within 3 days of receiving your school’s details and photos. Connecting your domain can add up to a day while it registers."],
   ["Can we update the website ourselves?", "Yes. From the admin dashboard you change text, photos, news, gallery, facilities, school hours and contact details — no technical knowledge needed."],
   ["What do you need from us?", "Your school name, motto, colours or logo, address, phone and WhatsApp number, and some photos of the school. We do the rest."],
   ["Who owns the domain?", "The domain (e.g. yourschool.com.ng) is registered in the school’s name. You can move it any time."],
@@ -43,7 +44,7 @@ export default function SchoolWebsites() {
         <div className="stack" style={{ gap: 14, maxWidth: 780, margin: "0 auto", position: "relative" }}>
           <span className="tag gold" style={{ alignSelf: "center" }}>For nursery, primary &amp; secondary schools</span>
           <h1 style={{ fontSize: "clamp(32px, 6vw, 52px)" }}>A professional website <span className="grad">for your school</span></h1>
-          <p className="soft" style={{ fontSize: 18 }}>Take admissions online, keep parents informed and look trusted on Google — with a website your staff can update themselves.</p>
+          <p className="soft" style={{ fontSize: 18 }}>Take admissions online, keep parents informed and look trusted on Google — with a website your staff can update themselves. <b>Ready in 3 days.</b></p>
           <div className="row" style={{ justifyContent: "center", flexWrap: "wrap", gap: 10 }}>
             <a className="btn primary" href={DEMO} target="_blank" rel="noopener noreferrer">See the live demo school</a>
             <a className="btn" href={wa("Hello Royalman Cloud, I want a website for my school.")} target="_blank" rel="noopener noreferrer">Request on WhatsApp</a>
@@ -56,7 +57,7 @@ export default function SchoolWebsites() {
           <div className="card hl">
             <h3 style={{ fontSize: 16 }}>School website</h3>
             <div style={{ fontSize: 34, fontWeight: 800, margin: "4px 0" }}>{naira(SETUP)}</div>
-            <p className="muted small">One-time. Set up with your name, crest, colours, content and photos, plus a short training for your staff.</p>
+            <p className="muted small">One-time. Set up with your name, crest, colours, content and photos, plus a short training for your staff. Ready within 3 days of receiving your details and photos.</p>
           </div>
           <div className="card">
             <h3 style={{ fontSize: 16 }}>Hosting</h3>
@@ -100,7 +101,7 @@ export default function SchoolWebsites() {
         <h2 style={{ fontSize: 28 }}>How it works</h2>
         <div className="grid g3">
           {[["1", "Tell us about your school", "Send your name, colours or logo, address, phone and some photos on WhatsApp."],
-            ["2", "We build and you review", "We set up your website and contact card on a preview address for you to check."],
+            ["2", "We build and you review", "Within 3 days, your website and contact card are ready on a preview address for you to check."],
             ["3", "Go live", "We connect your domain, train your staff, and parents can start applying online."]].map(([n, t, d]) => (
             <div key={n} className="card"><div className="tag gold" style={{ marginBottom: 10 }}>Step {n}</div><h3 style={{ fontSize: 16 }}>{t}</h3><p className="muted small" style={{ marginTop: 6 }}>{d}</p></div>
           ))}
