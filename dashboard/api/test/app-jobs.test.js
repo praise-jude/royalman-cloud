@@ -42,7 +42,9 @@ test("runner: due jobs run once in the app's release with its environment; outpu
   const runner = createJobRunner({ db, runtime: rt, envFor: async () => ({ DATABASE_URL: "postgres://x" }) });
   await runner.tick(at("2026-11-10T02:00:10"));
   await runner.tick(at("2026-11-10T02:00:40")); // same minute: not again
-  await new Promise((r) => setTimeout(r, 50));
+  // The job runs in the background: wait until its log is complete (deploys run tests while builds load the CPU).
+  const logFile = path.join(dir, "app.log");
+  for (let i = 0; i < 100 && !(fs.existsSync(logFile) && /\[job Cleanup\] done/.test(fs.readFileSync(logFile, "utf8")) && db.saved.length); i++) await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(rt.ran.map((r) => r.cmd), ["node cleanup.js"]);
   assert.equal(rt.ran[0].cwd, dir);
   assert.equal(rt.ran[0].env.DATABASE_URL, "postgres://x");
