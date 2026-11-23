@@ -2,6 +2,7 @@
 // worker that turns paid order items into real registrar actions. A payment never means "registered": a domain
 // becomes active only after the registrar confirms it, and uncertain outcomes are reconciled before any retry.
 import crypto from "node:crypto";
+import { VPS_OSES, VPS_LOCATIONS, SSH_KEY_RE, vpsName } from "./vps-sale.js";
 import { RegistrarError, UncertainError, registrarName } from "./registrar.js";
 import { sitePrices } from "./sites.js";
 import { receiptData, receiptEmail, receiptPdf } from "./receipts.js";
@@ -167,6 +168,29 @@ export function createBilling(ctx) {
         const cycle = it.cycle === "annual" ? "annual" : "monthly";
         lines.push({ kind: "dev_plan", description: `${had ? "Renew " : ""}${p.name} · ${cycle === "annual" ? "1 year" : "1 month"}`, ref: { productId: p.id, cycle },
           amount: Number(cycle === "annual" ? p.price_annual : p.price_monthly), wholesale: null, tax: 0 });
+      } else if (it.kind === "vps") {
+        // Cloud VPS, monthly. New servers only from plans switched on; the owner of a server can always renew it.
+        let renew = null;
+        if (it.renewOf) {
+          const { rows: [v] } = await db.query("SELECT * FROM vps WHERE id = $1 AND customer_id = $2 AND owner = 'customer' AND deleted_at IS NULL AND status NOT IN ('failed', 'deleted')", [String(it.renewOf), customer.id]).catch(() => ({ rows: [] }));
+          if (!v) throw bad("you can only renew your own server");
+          renew = v;
+        }
+        const { rows: [plan] } = await db.query("SELECT * FROM vps_plans WHERE id = $1", [renew ? renew.plan_id : String(it.planId || "")]);
+        if (!plan || (!renew && !(plan.active && plan.on_sale))) throw bad("that server plan isn't on sale yet");
+        const months = Number(it.months || 1);
+        if (![1, 3, 6, 12].includes(months)) throw bad("pay for 1, 3, 6 or 12 months");
+        const per = months > 1 ? "s" : "";
+        if (renew) {
+          lines.push({ kind: "vps", description: `Renew ${plan.name} · ${renew.name} · ${months} month${per}`, ref: { planId: plan.id, renewOf: renew.id, months }, amount: plan.price_ngn * 100 * months, wholesale: null, tax: 0 });
+        } else {
+          if (!VPS_OSES.includes(it.os)) throw bad("choose Ubuntu 24.04, Debian 12 or Rocky 9");
+          if (!VPS_LOCATIONS[it.location]) throw bad("choose a server location");
+          const sshKey = it.sshKey ? String(it.sshKey).trim() : null;
+          if (sshKey && !SSH_KEY_RE.test(sshKey)) throw bad("that doesn't look like an SSH public key (it starts with ssh-ed25519 or ssh-rsa)");
+          lines.push({ kind: "vps", description: `${plan.name} · ${it.os} · ${VPS_LOCATIONS[it.location].label} · ${months} month${per}`,
+            ref: { planId: plan.id, os: it.os, location: it.location, sshKey, months }, amount: plan.price_ngn * 100 * months, wholesale: null, tax: 0 });
+        }
       } else if (it.kind === "wallet_topup") {
         // Developer wallet (Domain API): open once the owner puts the API on sale; an existing wallet can always top up.
         const amount = Number(it.amount);
@@ -247,6 +271,24 @@ export function createBilling(ctx) {
             const { rows: [svc] } = await t.query("INSERT INTO hosting_services (customer_id, plan_id, domain_name, status, billing_cycle) VALUES ($1,$2,$3,'pending_provisioning',$4) RETURNING id",
               [it.customer_id, it.ref.planId, it.ref.domain, it.ref.cycle]);
             await t.query("UPDATE order_items SET ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ serviceId: svc.id })]);
+          }
+          // Cloud VPS: a renewal adds paid time (a server switched off for non-payment is turned back on by the
+          // admin service); a new one is queued and created at Hetzner by lib/vps-sale.js.
+          if (it.kind === "vps") {
+            services = true;
+            const iv = `${Number(it.ref.months || 1)} months`;
+            if (it.ref.renewOf) {
+              const { rows: [v] } = await t.query(`UPDATE vps SET paid_until = GREATEST(COALESCE(paid_until, now()), now()) + $3::interval WHERE id = $1 AND customer_id = $2 RETURNING paid_until`, [it.ref.renewOf, it.customer_id, iv]);
+              await t.query("UPDATE order_items SET status = $2, result = $3 WHERE id = $1", [it.id, v ? "done" : "failed", JSON.stringify(v ? { paidUntil: v.paid_until } : { error: "server was deleted" })]);
+            } else {
+              const loc = VPS_LOCATIONS[it.ref.location];
+              const { rows: [v] } = await t.query(
+                `INSERT INTO vps (name, provider, pool, plan_id, customer_id, owner, os, status, location, order_item_id, ssh_key, paid_until)
+                 VALUES ($1, 'hetzner', $2, $3, $4, 'customer', $5, 'queued', $6, $7, $8, now() + $9::interval) ON CONFLICT (order_item_id) DO NOTHING RETURNING id`,
+                [vpsName(), loc.pool, it.ref.planId, it.customer_id, it.ref.os, it.ref.location, it.id, it.ref.sshKey ?? null, iv]);
+              if (v) await t.query("UPDATE order_items SET status = 'provisioning', ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ vpsId: v.id })]);
+            }
+            continue;
           }
           // Wallet top-up: credited at once (once per order line, even if the payment is confirmed twice).
           if (it.kind === "wallet_topup") {

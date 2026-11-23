@@ -27,7 +27,7 @@ export function hetzner({ token }) {
     async create({ name, plan, os, location, userData }) {
       const image = OS_IMAGES.hetzner[os] || unsupported(`${os}`);
       const r = await api("/servers", { method: "POST", body: { name, server_type: plan.provider_types.hetzner, image, location: location || "fsn1", user_data: userData, labels: { managed_by: "royalman" } } });
-      return { providerId: String(r.server.id), ipv4: r.server.public_net?.ipv4?.ip ?? null };
+      return { providerId: String(r.server.id), ipv4: r.server.public_net?.ipv4?.ip ?? null, rootPassword: r.root_password ?? null };
     },
     resize: (id, plan) => act(id, "change_type", { server_type: plan.provider_types.hetzner, upgrade_disk: true }),
     reboot: (id) => act(id, "reboot"),
@@ -104,7 +104,7 @@ export function proxmox({ url, tokenId, tokenSecret, node, pool, caFile, templat
 export function mockProvider(name) {
   return {
     name,
-    async create() { return { providerId: crypto.randomUUID().slice(0, 8), ipv4: `203.0.113.${10 + Math.floor(Math.random() * 200)}` }; },
+    async create() { return { providerId: crypto.randomUUID().slice(0, 8), ipv4: `203.0.113.${10 + Math.floor(Math.random() * 200)}`, rootPassword: "mock-root-password" }; },
     async resize() {}, async reboot() {}, async reinstall() {}, async powerOff() {}, async powerOn() {},
     async snapshot(_id, n) { return n; }, async remove() {},
     async console() { return { kind: "mock" }; },
@@ -125,5 +125,7 @@ export const POOLS = {
   "Proxmox · Lagos": { provider: "proxmox", location: null },
   "Hetzner · Frankfurt": { provider: "hetzner", location: "fsn1" },
   "Hetzner · Helsinki": { provider: "hetzner", location: "hel1" },
+  "Hetzner · Nuremberg": { provider: "hetzner", location: "nbg1" },
+  "Hetzner · Falkenstein": { provider: "hetzner", location: "fsn1" },
   "DigitalOcean · London": { provider: "digitalocean", location: "lon1" },
 };

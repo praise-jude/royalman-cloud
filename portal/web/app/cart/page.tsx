@@ -24,7 +24,7 @@ export default function Cart() {
     const pkg = i.kind === "service" ? svc?.packages.find((x) => x.id === i.packageId) : null;
     const p = i.planId ? cat?.plans.find((x) => x.id === i.planId) : null;
     const years = i.years ?? 1;
-    const amount = i.kind === "domain_register" && t ? (t.promo ?? t.register) + t.renew * (years - 1) : i.kind === "domain_transfer" && t ? t.transfer : (i.kind === "site_pro" || i.kind === "dev_plan" || i.kind === "wallet_topup") ? i.price ?? null : pkg ? pkg.price : p ? (i.cycle === "annual" ? p.price_annual : p.price_monthly) : null;
+    const amount = i.kind === "domain_register" && t ? (t.promo ?? t.register) + t.renew * (years - 1) : i.kind === "domain_transfer" && t ? t.transfer : (i.kind === "site_pro" || i.kind === "dev_plan" || i.kind === "wallet_topup" || i.kind === "vps") ? i.price ?? null : pkg ? pkg.price : p ? (i.cycle === "annual" ? p.price_annual : p.price_monthly) : null;
     return { ...i, t, pkg, amount };
   }), [items, cat, svc]);
   const total = priced.reduce((s, i) => s + (i.amount ?? 0), 0);
@@ -57,7 +57,7 @@ export default function Cart() {
           <div className="card flush">
             {priced.map((i, idx) => (
               <div key={idx} className="result">
-                <span className="name">{i.label}<span className="muted xs" style={{ display: "block", fontWeight: 400 }}>{i.kind === "domain_register" ? "Domain registration" : i.kind === "domain_transfer" ? "Domain transfer (+1 year)" : i.kind === "hosting" ? `Hosting · ${i.cycle}` : i.kind === "site_pro" ? `Website Pro · ${i.cycle === "annual" ? "yearly" : "monthly"}` : i.kind === "wallet_topup" ? "Developer wallet" : i.kind === "dev_plan" ? `Developer plan · ${i.cycle === "annual" ? "yearly" : "monthly"}` : i.kind === "service" ? (i.renewOf ? "Service renewal · 1 year" : i.pkg?.billing === "yearly" ? "Done-for-you service · yearly" : "Done-for-you service") : "Renewal"}</span></span>
+                <span className="name">{i.label}<span className="muted xs" style={{ display: "block", fontWeight: 400 }}>{i.kind === "domain_register" ? "Domain registration" : i.kind === "domain_transfer" ? "Domain transfer (+1 year)" : i.kind === "hosting" ? `Hosting · ${i.cycle}` : i.kind === "site_pro" ? `Website Pro · ${i.cycle === "annual" ? "yearly" : "monthly"}` : i.kind === "vps" ? (i.renewOf ? "Server renewal" : "Cloud VPS · Linux") : i.kind === "wallet_topup" ? "Developer wallet" : i.kind === "dev_plan" ? `Developer plan · ${i.cycle === "annual" ? "yearly" : "monthly"}` : i.kind === "service" ? (i.renewOf ? "Service renewal · 1 year" : i.pkg?.billing === "yearly" ? "Done-for-you service · yearly" : "Done-for-you service") : "Renewal"}</span></span>
                 {i.kind === "domain_register" && i.t && (
                   <select className="input" style={{ width: 120, height: 36 }} value={i.years ?? 1} onChange={(e) => cart.update(idx, { years: Number(e.target.value) })} aria-label={`Years for ${i.domain}`}>
                     {Array.from({ length: i.t.years[1] - i.t.years[0] + 1 }, (_, k) => k + i.t!.years[0]).map((y) => <option key={y} value={y}>{y} year{y > 1 ? "s" : ""}</option>)}

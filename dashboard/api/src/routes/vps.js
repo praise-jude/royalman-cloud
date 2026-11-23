@@ -5,6 +5,7 @@ import { audit } from "../lib/audit.js";
 import { randomToken } from "../lib/crypto.js";
 import { POOLS } from "../adapters/vps.js";
 import { getSetting } from "./overview.js";
+import { createVpsSales } from "../lib/vps-sale.js";
 
 const OSES = ["Ubuntu 24.04", "Debian 12", "Rocky 9", "Windows Server 2022"];
 const naira = (n) => "₦" + Number(n).toLocaleString("en-NG");
@@ -93,13 +94,18 @@ export default async function vpsRoutes(app, { ctx }) {
     const v = await getVps(vpsId);
     if (v.provider_id) await providerFor(v.provider).powerOff(v.provider_id);
     await db.query("UPDATE vps SET status = 'suspended', suspended_at = now() WHERE id = $1", [v.id]);
+    if (v.customer_id) {
+      const { rows } = await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1,'vps_suspended',$2,$3,$4) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id",
+        [v.customer_id, `Your server ${v.name} has been switched off`, `${v.name} was not renewed, so it has been switched off. Your files are still there. Renew at ${cfg.portalUrl}/account/vps within 14 days and it comes straight back on; after that the server is deleted.`, `vps_suspended:${v.id}:${new Date(v.paid_until).toISOString()}`]);
+      if (rows.length) await ctx.mailer?.deliver(rows[0].id).catch(() => {});
+    }
     return { ok: true, auditDetail: { vps: v.name } };
   });
 
   // Billing lifecycle: 3-day grace → suspend (power off) → delete after 14 days. Each step emails/Telegrams.
   ctx.automation.addCheck(async () => {
     const out = [];
-    const { rows: overdue } = await db.query("SELECT * FROM vps WHERE owner = 'customer' AND deleted_at IS NULL AND status = 'running' AND paid_until < now() - interval '3 days'");
+    const { rows: overdue } = await db.query("SELECT * FROM vps WHERE owner = 'customer' AND deleted_at IS NULL AND status IN ('running', 'stopped') AND paid_until < now() - interval '3 days'");
     for (const v of overdue) out.push({ kind: "vps.suspend_unpaid", dedupeKey: `vps.suspend:${v.id}`, title: `Suspend unpaid VPS ${v.name}`, summary: `Payment overdue since ${new Date(v.paid_until).toDateString()} (3-day grace over). The server is powered off, not deleted.`, payload: { vpsId: v.id } });
     const { rows: stale } = await db.query("SELECT * FROM vps WHERE owner = 'customer' AND deleted_at IS NULL AND status = 'suspended' AND paid_until < now() - interval '14 days'");
     for (const v of stale) out.push({ kind: "vps.delete_unpaid", dedupeKey: `vps.delete_unpaid:${v.id}`, title: `Delete unpaid VPS ${v.name}`, summary: `Unpaid for 14+ days and suspended since ${new Date(v.suspended_at).toDateString()}. A final snapshot is kept 7 days.`, payload: { vpsId: v.id } });
@@ -155,6 +161,25 @@ export default async function vpsRoutes(app, { ctx }) {
     }
     return result;
   }
+
+  // Customer VPSs bought in the portal cart: create queued servers, power renewed ones back on, send reminders.
+  ctx.vpsSales = createVpsSales(ctx);
+  ctx.automation.addCheck(() => ctx.vpsSales.tick());
+
+  // Portal → power buttons on the customer's own server (private network, service token).
+  app.post("/api/service/vps", { config: { service: true } }, async (req, reply) => {
+    const b = z.object({ op: z.enum(["reboot", "poweroff", "poweron"]), vpsId: z.string().uuid(), customerId: z.string().uuid() }).parse(req.body);
+    const { rows: [v] } = await db.query("SELECT * FROM vps WHERE id = $1 AND customer_id = $2 AND owner = 'customer' AND deleted_at IS NULL", [b.vpsId, b.customerId]);
+    if (!v) return reply.code(404).send({ error: "server not found" });
+    if (v.status === "suspended") return reply.code(409).send({ error: "this server is switched off for non-payment — renew it and it comes back on within a minute" });
+    if (!v.provider_id || !["running", "stopped"].includes(v.status)) return reply.code(409).send({ error: `the server is ${v.status}` });
+    const p = providerFor(v.provider);
+    if (b.op === "reboot") await p.reboot(v.provider_id);
+    if (b.op === "poweroff") { await p.powerOff(v.provider_id); await db.query("UPDATE vps SET status = 'stopped' WHERE id = $1", [v.id]); }
+    if (b.op === "poweron") { await p.powerOn(v.provider_id); await db.query("UPDATE vps SET status = 'running' WHERE id = $1", [v.id]); }
+    await audit(db, { user: null }, `vps.customer_${b.op}`, v.name);
+    return { result: { ok: true, status: b.op === "poweroff" ? "stopped" : "running" } };
+  });
 
   // Paid VPS invoices (the shared Korapay webhook confirms them). Provisioning happens only here,
   // after the payment was verified; the portal service records payment and the check below picks it up.
