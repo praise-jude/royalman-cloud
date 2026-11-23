@@ -20,6 +20,7 @@ const ENDPOINTS: [string, string, string][] = [
   ["POST", "/domains/{name}/renew", "Renew from your wallet. Body: { \"years\" }. Needs an Idempotency-Key header."],
   ["PUT", "/domains/{name}/nameservers", "Set 2–4 nameservers. Body: { \"nameservers\": [ … ] }."],
   ["GET", "/wallet", "Balance and the last 50 movements."],
+  ["POST", "/sandbox/reset", "Test keys only: clear test domains and restore the ₦1,000,000 test balance."],
 ];
 
 export default function ApiDocs() {
@@ -58,6 +59,16 @@ const res = await fetch("${BASE}/domains/mybusiness.com.ng", {
   headers: { Authorization: \`Bearer \${process.env.ROYALMAN_KEY}\` },
 });
 const domain = await res.json(); // { name, status: "active", expiresAt, nameservers }`}</Code>
+
+      <h2 style={{ fontSize: 22 }}>Sandbox (test mode)</h2>
+      <p>Create a <b>test key</b> (<code>rc_test_…</code>) in Account → Developer and use it exactly like a live key — same URLs, same answers. Nothing is real: no domain is registered, no money moves, and you start with a <b>₦1,000,000 test balance</b>.</p>
+      <ul>
+        <li>Any name containing <code>taken</code> (e.g. <code>mytakenshop.com</code>) is unavailable; everything else is free — so you can test both paths.</li>
+        <li>Test domains are active immediately and appear in <code>GET /domains</code> for your test keys only; live keys never see them.</li>
+        <li><code>POST /sandbox/reset</code> (test keys only) or the Reset button in your account clears test domains and restores the balance.</li>
+        <li>Responses carry <code>"sandbox": true</code> and the header <code>x-royalman-mode: test</code>, so your code can tell.</li>
+      </ul>
+      <p className="small muted">When it works, switch the key in your server’s settings from <code>rc_test_…</code> to <code>rc_live_…</code>. Nothing else changes.</p>
 
       <h2 style={{ fontSize: 22 }}>Endpoints</h2>
       <table className="t">

@@ -129,6 +129,22 @@ const repair = (key, what, fn) => {
   add("database", "Database", ready ? "ok" : "bad", ready ? "PostgreSQL 16 is answering" : "PostgreSQL is not answering", ready ? null : `On the server: systemctl status ${PG_SERVICE}`);
 }
 
+// Customer databases (Managed PostgreSQL, scripts/linux/pg-customers-setup.sh): the separate instance on 5433 and
+// its nightly dumps. Only checked once that instance exists on this server.
+if (exists("postgresql-customers")) {
+  let up = sh(`${PG_BIN}/pg_isready`, ["-h", "127.0.0.1", "-p", "5433", "-q"]).ok;
+  if (!up && repair("customerdb", "Restarted the customer database server (postgresql-customers)", () => sh("systemctl", ["restart", "postgresql-customers"]))) up = sh(`${PG_BIN}/pg_isready`, ["-h", "127.0.0.1", "-p", "5433", "-q"]).ok;
+  const cdir = "/var/backups/royalman-customers";
+  const dumps = fs.existsSync(cdir) ? fs.readdirSync(cdir).filter((f) => f.endsWith(".dump")).map((f) => fs.statSync(`${cdir}/${f}`).mtimeMs) : [];
+  const { out: dbCount } = sh("runuser", ["-u", "postgres", "--", `${PG_BIN}/psql`, "-p", "5433", "-h", "/run/postgresql", "-Atc", "SELECT count(*) FROM pg_database WHERE datname LIKE 'c\\_%'"]);
+  const n = Number(dbCount) || 0;
+  const age = dumps.length ? (Date.now() - Math.max(...dumps)) / 3600000 : null;
+  const backupLate = n > 0 && (age === null || age > 30);
+  add("customerdb", "Customer databases", !up ? "bad" : backupLate ? "warn" : "ok",
+    !up ? "The customer database server (port 5433) is not answering" : `${n} customer database${n === 1 ? "" : "s"} running on port 5433${n ? ` · last nightly backup ${age === null ? "not yet" : `${Math.round(age)} h ago`}` : ""}`,
+    !up ? "On the server: systemctl status postgresql-customers" : backupLate ? "On the server: /etc/cron.daily/royalman-customer-db-backup" : null);
+}
+
 // Website and admin control center, as people see them (through Cloudflare). If they fail from the internet while the
 // same services answer on the server, the Cloudflare tunnel is the broken link: restart it and look again.
 {

@@ -77,6 +77,23 @@ if (fs.existsSync(HOSTING_DIR)) {
     } catch (err) { errors.push(err.message); }
   }
 }
+// 3. Customer databases (Managed PostgreSQL, port 5433): the newest nightly dump of each, sent once.
+//    One bigger than Telegram allows is listed as "too big" (it stays in the server's 7 nightly copies) — not a failure.
+const CUSTOMER_DIR = "/var/backups/royalman-customers";
+const sentCustomerDb = { ...(prev.sentCustomerDb ?? {}) };
+const tooBig = [];
+if (fs.existsSync(CUSTOMER_DIR)) {
+  const newestDb = new Map();
+  for (const f of fs.readdirSync(CUSTOMER_DIR).filter((f) => /^c_[a-z0-9_]+-\d{4}-\d{2}-\d{2}\.dump$/.test(f)).sort()) newestDb.set(f.replace(/-\d{4}-\d{2}-\d{2}\.dump$/, ""), f);
+  for (const [db, file] of newestDb) {
+    if (sentCustomerDb[db] === file) continue;
+    if (fs.statSync(path.join(CUSTOMER_DIR, file)).size > LIMIT) { tooBig.push(db); continue; }
+    try { await send(path.join(CUSTOMER_DIR, file), `customerdb-${file}`, `🗃 Customer database ${db}`); sentCustomerDb[db] = file; }
+    catch (err) { if (/50 MB/.test(err.message)) tooBig.push(db); else errors.push(err.message); }
+  }
+}
+out.sentCustomerDb = sentCustomerDb;
+out.customerDbTooBig = tooBig;
 out.sentHosting = sentHosting;
 out.hostingSent = hostingSent;
 // A hosting-only run doesn't make the nightly database copy look newer than it is.

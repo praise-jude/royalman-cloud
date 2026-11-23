@@ -99,3 +99,43 @@ test("domain API: keys shown once; wallet top-up; register from the wallet once 
   assert.equal((await me("DELETE", `/api/account/api-keys/${k.id}`)).statusCode, 200);
   assert.equal((await apiCall(k.key, "GET", "/api/v1/me")).statusCode, 401);
 });
+
+test("sandbox: test keys use the same endpoints against pretend data — no registrar, no real wallet, separate from live", async () => {
+  const { db } = admin.ctx;
+  await staff("PUT", "/api/billing/dev-products/domain_api", { price_monthly: 0, price_annual: 0, on_sale: true });
+  const me = await customer("sandbox1@example.com");
+  const t = (await me("POST", "/api/account/api-keys", { name: "Dev", mode: "test" })).json();
+  assert.match(t.key, /^rc_test_[A-Za-z0-9]{40}$/);
+  const me1r = await apiCall(t.key, "GET", "/api/v1/me");
+  const me1 = me1r.json();
+  assert.equal(me1.mode, "test");
+  assert.equal(me1.wallet.balance, 100_000_000);
+  assert.equal((await apiCall(t.key, "GET", "/api/v1/domains/check?domain=mytakenname.com")).json().available, false);
+  const free = (await apiCall(t.key, "GET", "/api/v1/domains/check?domain=freename.com.ng")).json();
+  assert.equal(free.available, true);
+  assert.equal(free.sandbox, true);
+
+  const jobsBefore = (await db.query("SELECT count(*)::int AS n FROM provisioning_jobs")).rows[0].n;
+  const r1 = await apiCall(t.key, "POST", "/api/v1/domains", { domain: "freename.com.ng", years: 2 }, { "idempotency-key": "sbx-0001" });
+  assert.equal(r1.statusCode, 201, r1.body);
+  assert.match(r1.json().order, /^TEST-/);
+  const cost = free.price.register + free.price.renew;
+  assert.equal(r1.json().wallet.balance, 100_000_000 - cost);
+  assert.equal((await apiCall(t.key, "POST", "/api/v1/domains", { domain: "freename.com.ng", years: 2 }, { "idempotency-key": "sbx-0001" })).json().wallet.balance, 100_000_000 - cost, "a retry isn't charged twice");
+  assert.equal((await apiCall(t.key, "POST", "/api/v1/domains", { domain: "freename.com.ng" }, { "idempotency-key": "sbx-0002" })).statusCode, 400, "already in the sandbox");
+  assert.equal((await apiCall(t.key, "GET", "/api/v1/domains/freename.com.ng")).json().status, "active");
+  assert.ok((await apiCall(t.key, "PUT", "/api/v1/domains/freename.com.ng/nameservers", { nameservers: ["a.ns.dev", "b.ns.dev"] })).json().ok);
+  assert.equal((await apiCall(t.key, "POST", "/api/v1/domains/freename.com.ng/renew", { years: 1 }, { "idempotency-key": "sbx-0003" })).statusCode, 201);
+
+  // Nothing real happened.
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM provisioning_jobs")).rows[0].n, jobsBefore);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM customer_domains WHERE name = 'freename.com.ng'")).rows[0].n, 0);
+  const { rows: [c] } = await db.query("SELECT id FROM customers WHERE email = 'sandbox1@example.com'");
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM wallet_tx WHERE customer_id = $1", [c.id])).rows[0].n, 0);
+  // A live key on the same account sees none of it, and a live key can't reset the sandbox.
+  const live = (await me("POST", "/api/account/api-keys", { name: "Live" })).json();
+  assert.deepEqual((await apiCall(live.key, "GET", "/api/v1/domains")).json().domains, []);
+  assert.equal((await apiCall(live.key, "POST", "/api/v1/sandbox/reset")).statusCode, 400);
+  assert.equal((await apiCall(t.key, "POST", "/api/v1/sandbox/reset")).json().wallet.balance, 100_000_000);
+  assert.deepEqual((await apiCall(t.key, "GET", "/api/v1/domains")).json().domains, []);
+});
