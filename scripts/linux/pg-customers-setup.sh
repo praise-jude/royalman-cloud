@@ -117,9 +117,9 @@ say "Fail2ban: block addresses that keep guessing database passwords (10 failure
 if command -v fail2ban-client >/dev/null; then
   cat > /etc/fail2ban/filter.d/royalman-postgres.conf <<'F2B'
 [Definition]
-failregex = ^\S+ \S+ \S+ \[\d+\] <HOST> \S*@\S* FATAL:  password authentication failed
-            ^\S+ \S+ \S+ \[\d+\] <HOST> \S*@\S* FATAL:  no pg_hba.conf entry
-            ^\S+ \S+ \S+ \[\d+\] <HOST> \S*@\S* FATAL:  pg_hba.conf rejects connection
+failregex = \[\d+\] <HOST> \S*@\S* FATAL:  password authentication failed
+            \[\d+\] <HOST> \S*@\S* FATAL:  no pg_hba.conf entry
+            \[\d+\] <HOST> \S*@\S* FATAL:  pg_hba.conf rejects connection
 ignoreregex =
 F2B
   cat > /etc/fail2ban/jail.d/royalman-postgres.local <<F2B
