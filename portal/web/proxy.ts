@@ -6,7 +6,7 @@ import { NextResponse, type NextRequest } from "next/server";
 //    without the query string, so ?ref= or tracking links don't count as separate pages.
 const HOME = "royalmancloud.com";
 
-export function middleware(req: NextRequest) {
+export function proxy(req: NextRequest) {
   const host = (req.headers.get("x-forwarded-host") || req.headers.get("host") || "").split(",")[0].trim().toLowerCase().replace(/:\d+$/, "");
   const path = req.nextUrl.pathname;
   if (host === `www.${HOME}`) {

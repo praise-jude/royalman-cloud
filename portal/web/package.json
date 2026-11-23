@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "next": "^15.5.28",
+    "next": "^16.4.6",
     "qrcode": "^1.5.4",
     "react": "^19.1.10",
     "react-dom": "^19.1.10",
