@@ -12,6 +12,7 @@ import korapayWebhook from "../routes/korapay-webhook.js";
 import chatRoutes from "./chat.js";
 import siteRoutes from "./sites.js";
 import hostingRoutes from "./hosting.js";
+import monitoringRoutes from "./monitoring.js";
 
 export async function buildPortalApp(cfg, deps = {}) {
   cfg = { ...cfg, service: "portal" };
@@ -53,6 +54,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(chatRoutes, { ctx });
   await app.register(siteRoutes, { ctx });
   await app.register(hostingRoutes, { ctx });
+  await app.register(monitoringRoutes, { ctx });
   await app.register(korapayWebhook, { ctx });
   app.addHook("onClose", async () => { if (!deps.ctx) await ctx.close(); });
   return app;

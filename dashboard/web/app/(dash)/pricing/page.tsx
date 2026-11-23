@@ -6,6 +6,44 @@ import { useCan } from "@/components/shell";
 
 const ngn = (k?: number | null) => (k === null || k === undefined ? "—" : "₦" + (Number(k) / 100).toLocaleString("en-NG", { maximumFractionDigits: 0 }));
 
+// Developer products (Monitoring Pro, …): price and the on-sale switch. Off sale = not offered to new customers;
+// anyone who already has the plan can still renew.
+function DevProducts({ manage }: { manage: boolean }) {
+  const { data, reload } = useApi<any[]>("/api/billing/dev-products");
+  const { run, setModal, modalEl } = useActions();
+  if (!data) return null;
+  const save = (p: any, patch: any) => run(async () => { await api("PUT", `/api/billing/dev-products/${p.id}`, { price_monthly: p.price_monthly, price_annual: p.price_annual, on_sale: p.on_sale, ...patch }); reload(); }, "Saved");
+  const edit = (p: any) => setModal({
+    title: `Prices for ${p.name}`, cta: "Save prices",
+    body: <>Prices in naira. Customers who already paid keep their current period; the new price applies to new orders and renewals.</>,
+    fields: [
+      { key: "m", label: `Monthly (now ${ngn(p.price_monthly)})`, placeholder: String(p.price_monthly / 100) },
+      { key: "a", label: `Yearly (now ${ngn(p.price_annual)})`, placeholder: String(p.price_annual / 100) },
+    ],
+    run: async (v) => {
+      const k = (s: string, cur: number) => (s ? Math.round(Number(s) * 100) : cur);
+      await api("PUT", `/api/billing/dev-products/${p.id}`, { price_monthly: k(v.m, p.price_monthly), price_annual: k(v.a, p.price_annual), on_sale: p.on_sale });
+      reload();
+    },
+  });
+  return (
+    <Card flush title="Developer products" note="Subscriptions for developers (royalmancloud.com/developers). Switch a product on when you're ready to sell it.">
+      <div className="thead" style={{ display: "grid", gridTemplateColumns: "minmax(160px,2fr) repeat(2, minmax(100px,1fr)) 90px 110px 80px", gap: 12 }}><span>Product</span><span>Monthly</span><span>Yearly</span><span>Customers</span><span>On sale</span><span></span></div>
+      {data.map((p) => (
+        <div key={p.id} className="trow collapse" style={{ gridTemplateColumns: "minmax(160px,2fr) repeat(2, minmax(100px,1fr)) 90px 110px 80px" }}>
+          <span><b>{p.name}</b><span className="note" style={{ display: "block" }}>{p.description}</span></span>
+          <span className="mono" style={{ fontWeight: 700 }}>{ngn(p.price_monthly)}</span>
+          <span className="mono" style={{ fontWeight: 700 }}>{ngn(p.price_annual)}</span>
+          <span className="mono">{p.active_customers}</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><Toggle on={p.on_sale} label={`${p.name} on sale`} disabled={!manage} onClick={() => save(p, { on_sale: !p.on_sale })} /><span className="note" style={{ marginTop: 0 }}>{p.on_sale ? "Yes" : "No"}</span></span>
+          <span style={{ display: "flex", justifyContent: "flex-end" }}>{manage && <button className="btn sm" onClick={() => edit(p)}>Edit</button>}</span>
+        </div>
+      ))}
+      {modalEl}
+    </Card>
+  );
+}
+
 export default function Pricing() {
   const { data, error, reload } = useApi<any[]>("/api/billing/pricing");
   const { data: policy, reload: reloadPolicy } = useApi<any>("/api/billing/pricing/policy");
@@ -82,6 +120,7 @@ export default function Pricing() {
           </div>
         ))}
       </Card>
+      <DevProducts manage={manage} />
       <div className="footnote">Margin shown is on the first-year price: (retail − cost) ÷ retail. Estimated profit is shown on the Business screen; realised profit needs your registrar invoices reconciled.</div>
       {modalEl}
     </div>

@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 
 export type ServiceDetails = { business: string; whatsapp: string; notes?: string };
-export type CartItem = { kind: "domain_register" | "domain_transfer" | "domain_renew" | "hosting" | "service" | "site_pro"; domain?: string; years?: number; planId?: string; cycle?: "monthly" | "annual"; authCode?: string;
+export type CartItem = { kind: "domain_register" | "domain_transfer" | "domain_renew" | "hosting" | "service" | "site_pro" | "dev_plan"; productId?: string; domain?: string; years?: number; planId?: string; cycle?: "monthly" | "annual"; authCode?: string;
   packageId?: string; renewOf?: string; details?: ServiceDetails; label: string;
-  siteId?: string; price?: number /* display only for site_pro; the server prices every item */ };
+  siteId?: string; price?: number /* display only for site_pro / dev_plan; the server prices every item */ };
 const KEY = "rc_cart_v1";
 const EVT = "rc-cart";
 
@@ -14,7 +14,7 @@ const write = (items: CartItem[]) => { try { localStorage.setItem(KEY, JSON.stri
 
 export const cart = {
   add(item: CartItem) {
-    const same = (i: CartItem) => i.kind === item.kind && (item.kind === "site_pro" ? i.siteId === item.siteId : item.kind === "service" ? i.packageId === item.packageId && i.domain === item.domain && i.renewOf === item.renewOf : !!i.domain && i.domain === item.domain);
+    const same = (i: CartItem) => i.kind === item.kind && (item.kind === "site_pro" ? i.siteId === item.siteId : item.kind === "dev_plan" ? i.productId === item.productId : item.kind === "service" ? i.packageId === item.packageId && i.domain === item.domain && i.renewOf === item.renewOf : !!i.domain && i.domain === item.domain);
     const items = read().filter((i) => !same(i));
     write([...items, item]);
   },

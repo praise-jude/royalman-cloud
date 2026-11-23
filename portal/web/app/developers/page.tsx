@@ -1,0 +1,53 @@
+import Link from "next/link";
+import { HeroShapes } from "@/components/backdrop";
+import { DevPrice } from "@/components/dev-products";
+
+export const metadata = {
+  title: "Developer tools",
+  description: "Tools for Nigerian developers, paid in naira: website & API monitoring with status pages, a domain & DNS API, cron jobs & webhooks, and managed PostgreSQL databases.",
+};
+
+// Each tool shows its live price once the owner puts it on sale (GET /api/public/dev-products); until then "Coming soon".
+const TOOLS: { id: string; icon: string; name: string; text: string; points: string[]; href: string; account: string }[] = [
+  { id: "monitoring_pro", icon: "📈", name: "Monitoring Pro", href: "/monitoring", account: "/account/monitoring",
+    text: "Know your site or API is down before your users do.",
+    points: ["50 monitors, checked every minute", "Keyword checks and response times", "Alerts to email, Slack, Discord or your webhook", "Public status pages"] },
+  { id: "domain_api", icon: "🌐", name: "Domain & DNS API", href: "/developers#domain-api", account: "/account",
+    text: "Check, register and manage .com, .com.ng and .ng domains from your own app.",
+    points: ["REST API with keys", "Pay from a naira wallet", "Register, renew, nameservers", "Reseller pricing for agencies"] },
+  { id: "cron", icon: "⏱️", name: "Cron jobs & webhooks", href: "/developers#cron", account: "/account",
+    text: "Call your URLs on a schedule and catch webhooks reliably.",
+    points: ["Run a URL every minute, hour or day", "Retries and run history", "Receive and forward webhooks", "Alerts when a job fails"] },
+  { id: "postgres", icon: "🗄️", name: "Managed PostgreSQL", href: "/developers#postgres", account: "/account",
+    text: "A ready database for your app, backed up for you.",
+    points: ["PostgreSQL 16", "Daily backups", "Connection string in seconds", "Hosted in our data centre"] },
+];
+
+export default function Developers() {
+  return (
+    <>
+      <section className="hero wrap" style={{ position: "relative" }}>
+        <HeroShapes />
+        <div className="stack" style={{ gap: 14, maxWidth: 760, margin: "0 auto", position: "relative" }}>
+          <span className="tag gold" style={{ alignSelf: "center" }}>For developers</span>
+          <h1 style={{ fontSize: "clamp(32px, 6vw, 52px)" }}>Developer tools, <span className="grad">paid in naira</span></h1>
+          <p className="soft" style={{ fontSize: 18 }}>The tools you’d buy from abroad — without a dollar card, with support on WhatsApp.</p>
+        </div>
+      </section>
+      <section className="section wrap">
+        <div className="grid g2" style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(min(320px, 100%), 1fr))" }}>
+          {TOOLS.map((t) => (
+            <div key={t.id} id={t.id.replace("_", "-")} className="card stack" style={{ gap: 10 }}>
+              <div style={{ fontSize: 28 }} aria-hidden="true">{t.icon}</div>
+              <h2 style={{ fontSize: 22, margin: 0 }}>{t.name}</h2>
+              <p className="soft" style={{ margin: 0 }}>{t.text}</p>
+              <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>{t.points.map((p) => <li key={p}>{p}</li>)}</ul>
+              <div style={{ marginTop: "auto" }}><DevPrice id={t.id} account={t.account} /></div>
+              {t.id === "monitoring_pro" && <Link href={t.href} className="small">Learn more →</Link>}
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}

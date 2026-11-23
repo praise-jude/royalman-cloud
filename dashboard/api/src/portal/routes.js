@@ -4,7 +4,6 @@ import { z } from "zod";
 import { burnPasswordCheck, hashPassword, newTotpSecret, otpauthUrl, randomToken, sha256, verifyPassword, verifyTotp } from "../lib/crypto.js";
 import { isDomainItem, parseDomain, promoActive } from "../lib/billing.js";
 import { receiptData, receiptPdf } from "../lib/receipts.js";
-import { MAX_MONITORS, assertPublic, normalizeUrl } from "../lib/uptime.js";
 
 const email = z.string().email().max(200).transform((s) => s.toLowerCase());
 const password = z.string().min(10, "at least 10 characters").max(200);
@@ -362,7 +361,7 @@ export default async function portalRoutes(app, { ctx }) {
   // ---------------- orders, invoices, payments ----------------
   app.post("/api/account/orders", { config: { customer: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "order", 10))) return;
-    const b = z.object({ idempotencyKey: z.string().regex(/^[\w-]{8,80}$/), items: z.array(z.object({ kind: z.enum(["domain_register", "domain_renew", "domain_transfer", "hosting", "service", "site_pro"]), siteId: z.string().uuid().optional(), domain: z.string().max(253).optional(), years: z.number().int().optional(), planId: z.string().optional(), cycle: z.enum(["monthly", "annual"]).optional(), authCode: z.string().max(64).optional(),
+    const b = z.object({ idempotencyKey: z.string().regex(/^[\w-]{8,80}$/), items: z.array(z.object({ kind: z.enum(["domain_register", "domain_renew", "domain_transfer", "hosting", "service", "site_pro", "dev_plan"]), productId: z.string().max(40).optional(), siteId: z.string().uuid().optional(), domain: z.string().max(253).optional(), years: z.number().int().optional(), planId: z.string().optional(), cycle: z.enum(["monthly", "annual"]).optional(), authCode: z.string().max(64).optional(),
       packageId: z.string().max(60).optional(), renewOf: z.string().uuid().optional(), details: z.object({ business: z.string().max(200).optional(), whatsapp: z.string().max(40).optional(), notes: z.string().max(2000).optional() }).optional() })).min(1).max(20) }).parse(req.body);
     if (!req.customer.email_verified_at) return reply.code(403).send({ error: "confirm your email address before ordering" });
     if (b.items.some((i) => i.kind === "hosting" && !i.renewOf) && (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value !== true) {
@@ -490,33 +489,5 @@ export default async function portalRoutes(app, { ctx }) {
     return { ok: true, status: "pending" };
   });
 
-  // Uptime monitoring (lib/uptime.js): free for every account, up to 5 websites, checked every 5 minutes.
-  const monitorRow = (m) => ({
-    id: m.id, url: m.url, status: m.status, lastCheckedAt: m.last_checked_at, lastCode: m.last_code, lastMs: m.last_ms,
-    lastError: m.last_error, downSince: m.down_since, createdAt: m.created_at,
-    uptimePct: m.checks ? Math.round((m.checks_up / m.checks) * 10000) / 100 : null,
-  });
-  app.get("/api/account/monitors", { config: { customer: true } }, async (req) => ({
-    max: MAX_MONITORS,
-    monitors: (await db.query("SELECT * FROM uptime_monitors WHERE customer_id = $1 ORDER BY created_at", [req.customer.id])).rows.map(monitorRow),
-  }));
-  app.post("/api/account/monitors", { config: { customer: true } }, async (req, reply) => {
-    if (!(await limit(req, reply, "monitor-add", 10))) return;
-    const { url: raw } = z.object({ url: z.string().min(3).max(500) }).parse(req.body);
-    let url;
-    try {
-      url = normalizeUrl(raw);
-      await assertPublic(url, ctx.resolveHost);
-    } catch (e) { return reply.code(400).send({ error: e.message }); }
-    const { rows: [n] } = await db.query("SELECT count(*)::int AS n FROM uptime_monitors WHERE customer_id = $1", [req.customer.id]);
-    if (n.n >= MAX_MONITORS) return reply.code(400).send({ error: `you can monitor up to ${MAX_MONITORS} websites — remove one first` });
-    const { rows: [m] } = await db.query("INSERT INTO uptime_monitors (customer_id, url) VALUES ($1, $2) ON CONFLICT (customer_id, url) DO NOTHING RETURNING *", [req.customer.id, url]);
-    if (!m) return reply.code(400).send({ error: "you're already monitoring this website" });
-    return reply.code(201).send(monitorRow(m));
-  });
-  app.delete("/api/account/monitors/:id", { config: { customer: true } }, async (req, reply) => {
-    const { rowCount } = await db.query("DELETE FROM uptime_monitors WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rowCount: 0 }));
-    if (!rowCount) return reply.code(404).send({ error: "not found" });
-    return { ok: true };
-  });
+  // Website monitoring lives in portal/monitoring.js.
 }

@@ -159,6 +159,22 @@ export default async function billingAdminRoutes(app, { ctx }) {
   });
   app.get("/api/billing/pricing/policy", { config: { perm: "read" } }, async () => (await db.query("SELECT value FROM settings WHERE key = 'pricing_policy'")).rows[0]?.value ?? null);
 
+  // ---------- developer products (Monitoring Pro, …): prices and the on-sale switch ----------
+  app.get("/api/billing/dev-products", { config: { perm: "read" } }, async () => {
+    const { rows } = await db.query(
+      `SELECT p.*, (SELECT count(*)::int FROM dev_subscriptions s WHERE s.product_id = p.id AND s.paid_until > now()) AS active_customers
+       FROM dev_products p ORDER BY sort, id`);
+    return rows.map((p) => ({ ...p, price_monthly: Number(p.price_monthly), price_annual: Number(p.price_annual) }));
+  });
+  app.put("/api/billing/dev-products/:id", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const b = z.object({ price_monthly: kobo, price_annual: kobo, on_sale: z.boolean() }).parse(req.body);
+    if (b.price_monthly <= 0 || b.price_annual <= 0) return reply.code(400).send({ error: "prices must be above zero" });
+    const { rowCount } = await db.query("UPDATE dev_products SET price_monthly = $2, price_annual = $3, on_sale = $4 WHERE id = $1", [req.params.id, b.price_monthly, b.price_annual, b.on_sale]);
+    if (!rowCount) return reply.code(404).send({ error: "unknown product" });
+    await audit(db, req, b.on_sale ? "billing.dev_product_on" : "billing.dev_product", req.params.id, { monthly: naira(b.price_monthly), annual: naira(b.price_annual), on_sale: b.on_sale });
+    return { ok: true };
+  });
+
   // ---------- hosting plans ----------
   app.get("/api/billing/plans", { config: { perm: "read" } }, async () => (await db.query("SELECT * FROM hosting_plans ORDER BY sort")).rows);
   app.put("/api/billing/plans/:id", { config: { perm: "billing.manage" } }, async (req) => {

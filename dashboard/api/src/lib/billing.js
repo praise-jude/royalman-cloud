@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { RegistrarError, UncertainError, registrarName } from "./registrar.js";
 import { sitePrices } from "./sites.js";
 import { receiptData, receiptEmail, receiptPdf } from "./receipts.js";
+import { enforceMonitoringLimits } from "./dev-plans.js";
 
 // Wholesale costs are stored in kobo. Convert to the registrar balance's currency for float checks.
 export function koboToBalanceCurrency(kobo, currency, fx) {
@@ -146,6 +147,15 @@ export function createBilling(ctx) {
         const cycle = it.cycle === "annual" ? "annual" : "monthly";
         const host = `${site.slug}.${ctx.cfg.appsBaseDomain || "royalmancloud.com"}`;
         lines.push({ kind: "site_pro", description: `Website Pro · ${host} · ${cycle === "annual" ? "1 year" : "1 month"}`, ref: { siteId: site.id, cycle, host }, amount: sitePrices()[cycle], wholesale: null, tax: 0 });
+      } else if (it.kind === "dev_plan") {
+        // Developer products (Monitoring Pro, …): on sale only once the owner switches them on; someone who already
+        // has the plan can always renew it.
+        const { rows: [p] } = await db.query("SELECT * FROM dev_products WHERE id = $1", [String(it.productId || "")]);
+        const { rows: [had] } = p ? await db.query("SELECT 1 FROM dev_subscriptions WHERE customer_id = $1 AND product_id = $2", [customer.id, p.id]) : { rows: [] };
+        if (!p || (!p.on_sale && !had)) throw bad("that plan isn't on sale yet");
+        const cycle = it.cycle === "annual" ? "annual" : "monthly";
+        lines.push({ kind: "dev_plan", description: `${had ? "Renew " : ""}${p.name} · ${cycle === "annual" ? "1 year" : "1 month"}`, ref: { productId: p.id, cycle },
+          amount: Number(cycle === "annual" ? p.price_annual : p.price_monthly), wholesale: null, tax: 0 });
       } else throw bad(`unknown item kind ${it.kind}`);
     }
     // Live: refuse before payment if the registrar balance (last checked by the admin service) can't cover this
@@ -186,6 +196,7 @@ export function createBilling(ctx) {
   async function confirmPayment({ reference, amount, currency, providerTxnId, source, raw }) {
     let services = false;
     const proActivated = [];
+    const devActivated = [];
     const out = await db.tx(async (t) => {
       const { rows: [inv] } = await t.query("SELECT * FROM invoices WHERE reference = $1 FOR UPDATE", [reference]);
       if (!inv) return { ignored: "unknown reference" };
@@ -217,6 +228,18 @@ export function createBilling(ctx) {
             const { rows: [svc] } = await t.query("INSERT INTO hosting_services (customer_id, plan_id, domain_name, status, billing_cycle) VALUES ($1,$2,$3,'pending_provisioning',$4) RETURNING id",
               [it.customer_id, it.ref.planId, it.ref.domain, it.ref.cycle]);
             await t.query("UPDATE order_items SET ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ serviceId: svc.id })]);
+          }
+          // Developer plans start (or extend) at once: from now, or from the current end if still running.
+          if (it.kind === "dev_plan") {
+            services = true;
+            const iv = it.ref.cycle === "annual" ? "1 year" : "1 month";
+            const { rows: [s] } = await t.query(
+              `INSERT INTO dev_subscriptions (customer_id, product_id, paid_until) VALUES ($1, $2, now() + interval '${iv}')
+               ON CONFLICT (customer_id, product_id) DO UPDATE SET paid_until = GREATEST(dev_subscriptions.paid_until, now()) + interval '${iv}'
+               RETURNING paid_until`, [it.customer_id, it.ref.productId]);
+            await t.query("UPDATE order_items SET status = 'done', result = $2 WHERE id = $1", [it.id, JSON.stringify({ paidUntil: s.paid_until })]);
+            devActivated.push({ customerId: it.customer_id, productId: it.ref.productId, until: s.paid_until, itemId: it.id });
+            continue;
           }
           // Website Pro starts (or extends) at once: from now, or from the current end if it's still running.
           if (it.kind === "site_pro") {
@@ -255,6 +278,12 @@ export function createBilling(ctx) {
       return { ok: true, invoice: inv };
     });
     if (out.ok && services) await refreshOrderStatus(out.invoice.order_id);
+    for (const d of devActivated) {
+      if (d.productId === "monitoring_pro") await enforceMonitoringLimits(db, d.customerId).catch(() => {}); // un-pauses monitors
+      const { rows: [p] } = await db.query("SELECT name FROM dev_products WHERE id = $1", [d.productId]);
+      await notify(d.customerId, "dev_plan", `${p?.name ?? "Your plan"} is on`,
+        `Thank you! ${p?.name ?? "Your plan"} is active until ${new Date(d.until).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}. Open your account to use it: ${ctx.cfg.portalUrl}/account/monitoring`, `dev_plan:${d.itemId}`);
+    }
     for (const p of proActivated) {
       await notify(p.customerId, "site_pro", `Website Pro is on for ${p.host}`,
         `Thank you! ${p.host} is now on Website Pro until ${new Date(p.until).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}: no badge, extra pages, a bigger gallery and photos on your items. Open the editor to add them, then press Publish.`, `site_pro:${p.itemId}`);
