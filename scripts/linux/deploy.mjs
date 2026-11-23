@@ -178,19 +178,34 @@ try {
   sh("chown", ["-R", "royalman:royalman", STAGE]);
   step("API: installing packages");
   await run(null, "npm ci --no-audit --no-fund", { cwd: `${STAGE}/dashboard/api`, asApp: true });
-  step("API: running the test suite");
-  await run(null, "NODE_ENV=test npm test", { cwd: `${STAGE}/dashboard/api`, asApp: true });
-  await run(null, "npm prune --omit=dev --no-audit --no-fund", { cwd: `${STAGE}/dashboard/api`, asApp: true });
-  saveEntry({ step: "building" });
-  for (const [web, name] of WEBS) {
-    if (!rebuild && await reuseBuild(web, name, buildId[web])) continue;
-    step(`${name}: installing packages`);
-    await run(null, "npm ci --no-audit --no-fund", { cwd: `${STAGE}/${web}`, asApp: true });
-    step(`${name}: building`);
-    await run(null, "NODE_ENV=production npm run build", { cwd: `${STAGE}/${web}`, asApp: true });
-    // written as royalman: root never writes inside a folder royalman controls (a planted symlink would aim it elsewhere)
-    await run(null, `printf '%s' '${buildId[web]}' > ${BUILD_ID}`, { cwd: `${STAGE}/${web}`, asApp: true });
-  }
+  // The test suite (mostly one CPU, waiting on its database) runs while the websites build on the other CPU:
+  // the deploy takes about as long as the slower of the two instead of both added together. Nothing goes live
+  // unless the tests pass; the websites are built one after the other to keep memory use down.
+  saveEntry({ step: "testing and building" });
+  step("API: running the test suite (the websites build at the same time)");
+  const tests = run(null, "NODE_ENV=test npm test", { cwd: `${STAGE}/dashboard/api`, asApp: true })
+    .then(() => run(null, "npm prune --omit=dev --no-audit --no-fund", { cwd: `${STAGE}/dashboard/api`, asApp: true }));
+  const builds = (async () => {
+    for (const [web, name] of WEBS) {
+      if (!rebuild && await reuseBuild(web, name, buildId[web])) continue;
+      step(`${name}: installing packages`);
+      await run(null, "npm ci --no-audit --no-fund", { cwd: `${STAGE}/${web}`, asApp: true });
+      // Next.js keeps a compile cache in .next/cache: starting from the live one, only what changed is compiled again.
+      if (!rebuild && fs.existsSync(`${APP}/${web}/.next/cache`)) {
+        await run(null, `mkdir -p .next && cp -a "${APP}/${web}/.next/cache" .next/`, { cwd: `${STAGE}/${web}`, asApp: true, timeoutMs: 300000 })
+          .catch((e) => log(`no build cache for ${name} (${e.message}) — full build`));
+      }
+      step(`${name}: building`);
+      await run(null, "NODE_ENV=production npm run build", { cwd: `${STAGE}/${web}`, asApp: true });
+      // written as royalman: root never writes inside a folder royalman controls (a planted symlink would aim it elsewhere)
+      await run(null, `printf '%s' '${buildId[web]}' > ${BUILD_ID}`, { cwd: `${STAGE}/${web}`, asApp: true });
+    }
+  })();
+  // Wait for both, then report the first failure (a failed test stops the deploy even if the builds succeeded).
+  const [t, b] = await Promise.allSettled([tests, builds]);
+  if (t.status === "rejected") throw t.reason;
+  if (b.status === "rejected") throw b.reason;
+  step("Tests passed and websites built");
 
   // 2. swap, carrying the server-only files over
   saveEntry({ step: "going live" });
