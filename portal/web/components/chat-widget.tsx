@@ -78,7 +78,7 @@ export function ChatWidget() {
           </div>
           <div className="chat-body" aria-live="polite">
             {!msgs.length && <div className="chat-msg ai"><b className="xs">Ada from Royalman</b>Hi, I’m Ada from Royalman 👋 Ask me anything — domains, hosting, websites, prices. I reply in seconds.</div>}
-            {msgs.map((m) => <div key={m.id} className={`chat-msg ${m.role}`}>{(m.role === "staff" || m.role === "ai") && <b className="xs">{m.author || (m.role === "ai" ? "Ada from Royalman" : "Royalman team")}</b>}{m.body}</div>)}
+            {msgs.map((m) => <div key={m.id} className={`chat-msg ${m.role}`}>{(m.role === "staff" || m.role === "ai") && <b className="xs">{m.author || (m.role === "ai" ? "Ada from Royalman" : "Royalman team")}</b>}{m.body.replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#+\s*/gm, "")}</div>)}
             {busy && status !== "human" && status !== "waiting" && <div className="chat-msg ai typing">Typing…</div>}
             <div ref={end} />
           </div>

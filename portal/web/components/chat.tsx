@@ -92,7 +92,7 @@ export function HelpChat() {
               : (
                 <div key={m.id} className={`bubble ${m.role === "customer" ? "me" : m.role}`}>
                   {m.role !== "customer" && <span className="who">{m.role === "staff" && m.author ? `${m.author} · Royalman team` : WHO[m.role]}</span>}
-                  {m.body}
+                  {m.body.replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#+\s*/gm, "")}
                 </div>
               ))}
             {sending && withAi && chat?.assistant && <div className="bubble ai typing" aria-label="Assistant is typing"><span /><span /><span /></div>}
