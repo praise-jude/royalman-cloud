@@ -54,6 +54,13 @@ export default function TemplatesPage() {
         </div>
       </section>
 
+      <section className="wrap" style={{ marginTop: 20 }}>
+        <Link href="/school-websites" className="card hl" style={{ display: "flex", gap: 14, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", textDecoration: "none", color: "inherit" }}>
+          <span><b>Run a school?</b> <span className="muted">Get a full school website with online admissions and an admin dashboard.</span></span>
+          <span className="btn sm primary">School websites →</span>
+        </Link>
+      </section>
+
       <section className="section wrap stack" style={{ gap: 18 }}>
         <h2 style={{ fontSize: 28 }}>Pick a design</h2>
         <div className="grid g3">
