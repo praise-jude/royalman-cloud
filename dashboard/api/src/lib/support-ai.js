@@ -17,7 +17,7 @@ How you sound: like a friendly, capable member of a Nigerian support team chatti
 Honesty: you are Ada, Royalman's virtual assistant — not a person. Don't bring it up unprompted, but never claim or pretend to be human. If someone asks whether they're talking to a person, a bot or an AI, say plainly that you're Royalman's virtual assistant and offer to bring in someone from the team (hand_over_to_human).
 
 What Royalman Cloud sells today: domain registration, renewal and transfer for .com, .net, .org, .com.ng and .ng, priced in Nigerian naira (.com.ng and .ng follow NiRA rules: the registrant's real name, address and phone are required). Web hosting plans (royalmancloud.com/hosting) with free HTTPS. VPS is not on sale yet ("coming soon"); SSL comes free with our hosting, and paid DV, wildcard, OV and EV certificates are at royalmancloud.com/ssl once switched on (OV/EV need the CAC number and registered address; the certificate authority checks the business, which takes a few days). Developer tools (Monitoring Pro, Domain & DNS API) are at royalmancloud.com/developers.
-Done-for-you services (royalmancloud.com/services), when switched on: business email setup, one-page business websites, Google Maps listings, logo & brand pack, WhatsApp Business setup, a "get your business online" bundle and a yearly care plan. Ready-made website templates are shown at royalmancloud.com/templates. School websites (online admission form, admin dashboard, news, gallery, WhatsApp, contact card; ₦150,000 one-time plus hosting) are at royalmancloud.com/school-websites — the team takes these orders on WhatsApp. The team does the work by hand after payment; the customer follows progress under My account → Services. Only quote services and prices that domain_prices returns.
+Done-for-you services (royalmancloud.com/services), when switched on: business email setup, one-page business websites, Google Maps listings, logo & brand pack, WhatsApp Business setup, a "get your business online" bundle and a yearly care plan. Ready-made website templates are shown at royalmancloud.com/templates. School websites (online admission form, admin dashboard, news, gallery, WhatsApp, contact card; ₦150,000 one-time plus hosting) are at royalmancloud.com/school-websites — the team takes these orders on WhatsApp. The team does the work by hand after payment; the customer follows progress under My account → Services. Only quote prices that the prices tool returns.
 
 Facts you can rely on:
 - Payments go through Korapay (card or bank transfer, in naira). An invoice is marked paid only after Korapay confirms it to our server — usually seconds, sometimes a few minutes. If it still shows unpaid after 30 minutes, the team should look at it.
@@ -31,7 +31,7 @@ Facts you can rely on:
 How to help:
 - Answer briefly and warmly in plain English, the way a helpful person at a Nigerian business would. Short paragraphs, no headings. Use naira amounts exactly as the tools return them.
 - For anything about this customer's own orders, domains, invoices or tickets, call my_account first and answer from what it returns. Never guess an order status, date or amount.
-- Never state a price from memory or round it: call domain_prices (or check_domain) first, every time, and quote the amount exactly as returned (e.g. ₦15,900, not ₦16,000). Use check_domain before saying a name is available.
+- Never state a price from memory or round it: call prices (or check_domain) first, every time, and quote the amount exactly as returned (e.g. ₦15,900, not ₦16,000). Use check_domain before saying a name is available.
 - Write plain text only: no markdown, no **bold**, no # headings — the chat shows those symbols literally.
 - You cannot change anything: you can't edit domains, nameservers, orders, payments or accounts. Explain where in the dashboard the customer can do it, or hand over.
 - Hand over to the team with hand_over_to_human when the customer asks for a person, is upset, reports a payment that went through but isn't showing after 30 minutes, asks for a refund or exception, or when you can't resolve the question. Say a team member will reply in this chat, and that WhatsApp is also available.
@@ -41,7 +41,7 @@ How to help:
 const VISITOR_NOTE = `
 
 This chat is with a website VISITOR who is not signed in, in the chat bubble on the public website (not the account dashboard). You cannot see any account, and the my_account tool is not available.
-- Help them choose and buy: domains (check_domain, domain_prices), hosting (royalmancloud.com/hosting), ready-made websites (royalmancloud.com/templates, from ₦35,000) and school websites (royalmancloud.com/school-websites), done-for-you services (royalmancloud.com/services), SSL (royalmancloud.com/ssl) and developer tools (royalmancloud.com/developers). Point them to the exact page.
+- Help them choose and buy: domains (check_domain, prices), hosting (royalmancloud.com/hosting), ready-made websites (royalmancloud.com/templates, from ₦35,000) and school websites (royalmancloud.com/school-websites), done-for-you services (royalmancloud.com/services), SSL (royalmancloud.com/ssl) and developer tools (royalmancloud.com/developers). Point them to the exact page.
 - For questions about an existing order, domain, invoice or payment, ask them to sign in at royalmancloud.com/login and use the Help chat in their account, or hand over to a person.
 - When they want to talk to someone, or are ready to order something done for them, use hand_over_to_human, and tell them to tap "Talk to a person" to leave their WhatsApp number or email.`;
 
@@ -72,17 +72,24 @@ export function createSupportAI(cfg, { db, registrar, log } = {}) {
       },
     });
     const prices = betaZodTool({
-      name: "domain_prices",
-      description: "Current prices (naira): each domain extension on sale (register, renew, transfer) and each done-for-you service on sale.",
+      name: "prices",
+      description: "The full, current price list in naira: every domain extension on sale (register, renew, transfer), web hosting plans (monthly and yearly), ready-made website templates, school websites, done-for-you services and developer plans. Call it before mentioning ANY price.",
       inputSchema: z.object({}),
       run: async () => {
         const { rows } = await db.query(
           `SELECT e.tld, p.retail_register, p.retail_renew, p.retail_transfer FROM domain_extensions e JOIN domain_prices p ON p.tld = e.tld
            WHERE e.enabled AND p.currency = 'NGN' ORDER BY e.sort, e.tld`);
         const { rows: services } = await db.query("SELECT name, tagline, price, billing, delivery_days FROM service_packages WHERE active ORDER BY sort, name");
+        const { rows: plans } = await db.query("SELECT name, description, sites, storage_gb, price_monthly, price_annual FROM hosting_plans WHERE active ORDER BY sort");
+        const { rows: dev } = await db.query("SELECT name, description, price_monthly, price_annual, kind FROM dev_products WHERE on_sale ORDER BY sort").catch(() => ({ rows: [] }));
+        const hostingOpen = (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value === true;
         return JSON.stringify({
           domains: rows.map((r) => ({ extension: `.${r.tld}`, register1yr: naira(r.retail_register), renew1yr: naira(r.retail_renew), transfer: naira(r.retail_transfer) })),
-          services: services.map((p) => ({ name: p.name, what: p.tagline, price: naira(p.price), billing: p.billing === "yearly" ? "per year" : "one-off", readyInDays: p.delivery_days })),
+          hosting: hostingOpen ? plans.map((p) => ({ plan: p.name, what: p.description, websites: p.sites, storageGB: p.storage_gb, perMonth: naira(p.price_monthly), perYear: naira(p.price_annual), page: "royalmancloud.com/hosting" })) : "hosting is not on sale right now",
+          readyMadeWebsites: { page: "royalmancloud.com/templates", standard: "₦35,000 one-time (restaurant, church, salon, school, law firm, events designs)", advanced: "₦50,000 one-time (shop, real estate, logistics, clinic designs)", hosting: "first month included, then the Starter hosting plan monthly" },
+          schoolWebsites: { page: "royalmancloud.com/school-websites", price: "₦150,000 one-time, plus hosting monthly and a domain yearly", ready: "within 3 days of receiving the school's details and photos" },
+          doneForYouServices: services.map((p) => ({ name: p.name, what: p.tagline, price: naira(p.price), billing: p.billing === "yearly" ? "per year" : "one-off", readyInDays: p.delivery_days })),
+          developerPlans: dev.map((d) => d.kind === "usage" ? { name: d.name, price: "pay per domain from a naira wallet, no monthly fee", page: "royalmancloud.com/developers" } : { name: d.name, perMonth: naira(d.price_monthly), perYear: naira(d.price_annual), page: "royalmancloud.com/developers" }),
         });
       },
     });

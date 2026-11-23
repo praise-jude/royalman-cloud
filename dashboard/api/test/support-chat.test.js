@@ -107,7 +107,7 @@ test("support assistant: real SDK tool loop; tools only see the signed-in custom
       bodies.push(body);
       const msg = (content, stop) => ({ id: `msg_${bodies.length}`, type: "message", role: "assistant", model: body.model, content, stop_reason: stop, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } });
       const out = bodies.length === 1
-        ? msg([{ type: "tool_use", id: "toolu_1", name: "my_account", input: {} }, { type: "tool_use", id: "toolu_2", name: "domain_prices", input: {} }], "tool_use")
+        ? msg([{ type: "tool_use", id: "toolu_1", name: "my_account", input: {} }, { type: "tool_use", id: "toolu_2", name: "prices", input: {} }], "tool_use")
         : msg([{ type: "text", text: "You have no orders yet." }], "end_turn");
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
     });
@@ -119,7 +119,7 @@ test("support assistant: real SDK tool loop; tools only see the signed-in custom
     assert.deepEqual(r, { text: "You have no orders yet.", handover: null });
     const [req1, req2] = bodies;
     assert.equal(req1.messages.length, 1, "history starts with the customer");
-    assert.deepEqual(req1.tools.map((t) => t.name), ["my_account", "domain_prices", "check_domain", "hand_over_to_human"]);
+    assert.deepEqual(req1.tools.map((t) => t.name), ["my_account", "prices", "check_domain", "hand_over_to_human"]);
     assert.equal(req1.fallbacks, "default");
     assert.deepEqual(req1.output_config, { effort: "low" });
     const results = req2.messages.at(-1).content;
