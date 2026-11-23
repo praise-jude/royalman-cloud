@@ -230,3 +230,26 @@ test("services: a website package with hosting also opens a monthly hosting acco
   await pay(other, (await order(other, [{ kind: "service", packageId: "business-email", domain: "nohost.com", details }])).json());
   assert.equal((await admin.ctx.db.query("SELECT count(*)::int AS n FROM hosting_services s JOIN customers c ON c.id = s.customer_id WHERE c.email = 'svc-nohosting@example.com'")).rows[0].n, 0);
 });
+
+test("SSL certificates: off sale until switched on; OV needs CAC number and address; a pasted CSR is checked; details reach the team", async () => {
+  assert.ok(!(await portal.inject({ method: "GET", url: "/api/public/services" })).json().packages.some((p) => p.category === "ssl"), "certificates stay hidden until switched on");
+  const pkgs = (await staff("GET", "/api/client-services")).json().packages;
+  const ov = pkgs.find((p) => p.id === "ssl-ov");
+  assert.equal(ov.category, "ssl");
+  assert.equal((await staff("PUT", "/api/client-services/packages/ssl-ov", { ...ov, active: true })).statusCode, 200);
+  const pub = (await portal.inject({ method: "GET", url: "/api/public/services" })).json().packages.find((p) => p.id === "ssl-ov");
+  assert.equal(pub.category, "ssl");
+
+  const me = await customer("ssl1@example.com");
+  const base = { business: "Acme Nigeria Ltd", whatsapp: "+234 803 000 0000" };
+  assert.match((await order(me, [{ kind: "service", packageId: "ssl-ov", domain: "acme.ng", details: base }])).json().error, /CAC/);
+  assert.match((await order(me, [{ kind: "service", packageId: "ssl-ov", domain: "acme.ng", details: { ...base, cac: "RC 123456", address: "1 Marina, Lagos", csr: "hello" } }])).json().error, /CSR/);
+  const csr = "-----BEGIN CERTIFICATE REQUEST-----\nMIIBszCCARwCAQAwczELMAkGA1UEBhMCTkcx\n-----END CERTIFICATE REQUEST-----";
+  const o = (await order(me, [{ kind: "service", packageId: "ssl-ov", domain: "acme.ng", details: { ...base, cac: "RC 123456", address: "1 Marina, Lagos", csr } }])).json();
+  assert.equal(o.total, Number(ov.price));
+  await pay(me, o);
+  const req = (await staff("GET", "/api/client-services")).json().requests.find((r) => r.package_id === "ssl-ov");
+  assert.equal(req.details.cac, "RC 123456");
+  assert.equal(req.details.csr, csr);
+  assert.ok(req.renews_at, "yearly: a renewal date is set");
+});

@@ -282,7 +282,7 @@ export default async function portalRoutes(app, { ctx }) {
 
   // Done-for-you services (email setup, websites, Google listing, care plan). The team does the work after payment.
   app.get("/api/public/services", { config: { public: true } }, async () => {
-    const { rows } = await db.query("SELECT id, name, tagline, description, features, price, billing, needs_domain, delivery_days FROM service_packages WHERE active ORDER BY sort, name");
+    const { rows } = await db.query("SELECT id, name, tagline, description, features, price, billing, needs_domain, delivery_days, category FROM service_packages WHERE active ORDER BY sort, name");
     const links = (await db.query("SELECT value FROM settings WHERE key = 'partner_links'")).rows[0]?.value ?? [];
     return { packages: rows.map((p) => ({ ...p, price: Number(p.price) })), partners: Array.isArray(links) ? links : [] };
   });
@@ -362,7 +362,7 @@ export default async function portalRoutes(app, { ctx }) {
   app.post("/api/account/orders", { config: { customer: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "order", 10))) return;
     const b = z.object({ idempotencyKey: z.string().regex(/^[\w-]{8,80}$/), items: z.array(z.object({ kind: z.enum(["domain_register", "domain_renew", "domain_transfer", "hosting", "service", "site_pro", "dev_plan", "wallet_topup"]), productId: z.string().max(40).optional(), amount: z.number().int().optional(), siteId: z.string().uuid().optional(), domain: z.string().max(253).optional(), years: z.number().int().optional(), planId: z.string().optional(), cycle: z.enum(["monthly", "annual"]).optional(), authCode: z.string().max(64).optional(),
-      packageId: z.string().max(60).optional(), renewOf: z.string().uuid().optional(), details: z.object({ business: z.string().max(200).optional(), whatsapp: z.string().max(40).optional(), notes: z.string().max(2000).optional() }).optional() })).min(1).max(20) }).parse(req.body);
+      packageId: z.string().max(60).optional(), renewOf: z.string().uuid().optional(), details: z.object({ business: z.string().max(200).optional(), whatsapp: z.string().max(40).optional(), notes: z.string().max(2000).optional(), cac: z.string().max(60).optional(), address: z.string().max(400).optional(), csr: z.string().max(8000).optional() }).optional() })).min(1).max(20) }).parse(req.body);
     if (!req.customer.email_verified_at) return reply.code(403).send({ error: "confirm your email address before ordering" });
     if (b.items.some((i) => i.kind === "hosting" && !i.renewOf) && (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value !== true) {
       return reply.code(400).send({ error: "hosting isn't on sale yet — join the waitlist from the hosting page" });

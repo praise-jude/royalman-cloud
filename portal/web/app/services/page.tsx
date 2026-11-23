@@ -1,59 +1,17 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { api, ngn } from "@/lib/api";
-import { cart, useCart } from "@/lib/cart";
-import { useToast } from "@/components/site";
-import { type ServicePackage, useServices } from "@/lib/services";
+import { ngn } from "@/lib/api";
+import { useServices } from "@/lib/services";
+import { ServiceOrderForm } from "@/components/service-order";
 
 // Done-for-you services: the customer picks a package, tells us about the business, pays with the rest of the cart,
-// and our team does the work. Progress shows under My account → Services.
-function OrderForm({ pkg, onDone }: { pkg: ServicePackage; onDone: () => void }) {
-  const items = useCart();
-  const toast = useToast();
-  const [owned, setOwned] = useState<string[]>([]);
-  const inCart = items.filter((i) => i.kind === "domain_register" || i.kind === "domain_transfer").map((i) => i.domain!);
-  const [f, setF] = useState({ domain: inCart[0] ?? "", business: "", whatsapp: "", notes: "" });
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { api<any[]>("GET", "/api/account/domains").then((d) => setOwned(d.map((x) => x.name))).catch(() => {}); }, []);
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
-  const choices = Array.from(new Set([...inCart, ...owned]));
-
-  const add = (e: React.FormEvent) => {
-    e.preventDefault();
-    const domain = f.domain.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
-    if (pkg.needs_domain && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) { setErr("Enter the domain this is for, e.g. mybusiness.com — or search for one first."); return; }
-    if (f.business.trim().length < 2) { setErr("Tell us your business name."); return; }
-    if (!/^\+?[\d\s()-]{7,20}$/.test(f.whatsapp.trim())) { setErr("Enter a WhatsApp or phone number we can reach you on."); return; }
-    cart.add({ kind: "service", packageId: pkg.id, domain: domain || undefined, details: { business: f.business.trim(), whatsapp: f.whatsapp.trim(), notes: f.notes.trim() || undefined }, label: `${pkg.name}${domain ? ` · ${domain}` : ""}` });
-    toast("Added to cart");
-    onDone();
-  };
-
-  return (
-    <form className="stack" style={{ gap: 12, borderTop: "1px solid var(--border)", paddingTop: 14 }} onSubmit={add}>
-      {pkg.needs_domain && (
-        <label className="field">Domain this is for
-          <input className="input" list={`domains-${pkg.id}`} value={f.domain} onChange={set("domain")} placeholder="mybusiness.com" autoComplete="off" />
-          <datalist id={`domains-${pkg.id}`}>{choices.map((d) => <option key={d} value={d} />)}</datalist>
-          <span className="hint">A domain in your cart, one you have with us, or one you own elsewhere. No domain yet? <Link href="/domains">Find one first</Link>.</span>
-        </label>
-      )}
-      <label className="field">Business name<input className="input" value={f.business} onChange={set("business")} maxLength={120} /></label>
-      <label className="field">WhatsApp number<input className="input" type="tel" value={f.whatsapp} onChange={set("whatsapp")} placeholder="+234 803 000 0000" /></label>
-      <label className="field">What do you want? <span className="hint">optional — services, colours, mailboxes you need, anything we should know</span>
-        <textarea className="input" style={{ minHeight: 90 }} value={f.notes} onChange={set("notes")} maxLength={2000} />
-      </label>
-      {err && <div className="err" role="alert">{err}</div>}
-      <div className="row"><button className="btn primary">Add to cart</button><button type="button" className="btn ghost" onClick={onDone}>Cancel</button></div>
-    </form>
-  );
-}
+// and our team does the work. Progress shows under My account → Services. SSL certificates have their own page.
 
 export default function Services() {
   const { data, error } = useServices();
   const [open, setOpen] = useState<string | null>(null);
-  const packages = data?.packages ?? [];
+  const packages = (data?.packages ?? []).filter((p) => p.category !== "ssl");
   return (
     <div className="wrap section stack" style={{ gap: 24 }}>
       <div className="stack" style={{ gap: 8, maxWidth: 760 }}>
@@ -73,7 +31,7 @@ export default function Services() {
             <p className="small" style={{ margin: 0 }}>{p.description}</p>
             <ul className="small soft" style={{ margin: 0, paddingLeft: 18 }}>{p.features.map((f) => <li key={f}>{f}</li>)}</ul>
             <p className="muted xs" style={{ margin: 0 }}>Usually ready in {p.delivery_days} working day{p.delivery_days > 1 ? "s" : ""} after we have your details.{p.needs_domain ? " Needs a domain." : ""}</p>
-            {open === p.id ? <OrderForm pkg={p} onDone={() => setOpen(null)} /> : <button className="btn primary" onClick={() => setOpen(p.id)}>Choose</button>}
+            {open === p.id ? <ServiceOrderForm pkg={p} onDone={() => setOpen(null)} /> : <button className="btn primary" onClick={() => setOpen(p.id)}>Choose</button>}
           </div>
         ))}
       </div>

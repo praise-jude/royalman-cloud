@@ -7,7 +7,7 @@ import { MessageCustomer } from "@/components/message-customer";
 
 // Done-for-you services sold on the shop's /services page. A paid order lands here as "New"; the team does the work
 // by hand and moves it along. Changing the status emails the customer with the note written for them.
-type Req = { id: string; customer_id: string; package_id: string; package: string; billing: string; status: string; domain_name: string | null; details: { business?: string; whatsapp?: string; notes?: string }; customer_note: string | null; internal_note: string | null;
+type Req = { id: string; customer_id: string; package_id: string; package: string; billing: string; status: string; domain_name: string | null; details: { business?: string; whatsapp?: string; notes?: string; cac?: string; address?: string; csr?: string }; customer_note: string | null; internal_note: string | null;
   customer_name: string; customer_email: string; customer_phone: string | null; order_number: string | null; amount: number | null; renews_at: string | null; created_at: string; updated_at: string };
 type Pkg = { id: string; name: string; tagline: string; description: string; features: string[]; price: number; billing: "once" | "yearly"; needs_domain: boolean; delivery_days: number; active: boolean; sort: number };
 type Partner = { name: string; url: string; note: string };
@@ -41,7 +41,17 @@ const GOOGLE_STEPS = [
   "Verification: Google picks the method (video of the shop, phone/SMS, or postcard). Guide the customer through it and set the job to Waiting for customer while it's pending.",
   "Once it shows on Google Maps, mark Done. In the message give them their review link (profile → Ask for reviews) to share with happy customers.",
 ];
+// Paid SSL: bought from the certificate supplier (reseller account) and delivered to the customer.
+const SSL_STEPS = [
+  "In your certificate supplier account (e.g. GoGetSSL), order the matching product for the domain: DV = PositiveSSL, Wildcard = PositiveSSL Wildcard, OV = Sectigo OV, EV = Sectigo EV.",
+  "CSR: if the customer pasted one, use it. If not, create the key and CSR for them (the supplier's CSR generator, or `openssl req -new -newkey rsa:2048 -nodes -keyout domain.key -out domain.csr`) and keep the private key safe until you deliver it.",
+  "Domain validation: choose DNS (a CNAME/TXT record) or email (admin@ / webmaster@ the domain). If the domain uses our DNS, add the record yourself; otherwise send the record to the customer. Set the job to Waiting for customer while it's pending.",
+  "OV / EV: the certificate authority checks the company. Send them the registered name, CAC number and address shown above; ask the customer for the CAC certificate if requested, and help them through the verification call (EV).",
+  "When the certificate is issued, send the certificate files (and the private key if you generated it) to the customer securely — by email to the account owner, never in a public chat — and offer to install it.",
+  "Mark Done. The renewal date is set one year ahead; renew at the supplier when the customer pays the renewal.",
+];
 const GUIDES: Record<string, string[]> = {
+  "ssl-dv": SSL_STEPS, "ssl-wildcard": SSL_STEPS, "ssl-ov": SSL_STEPS, "ssl-ev": SSL_STEPS,
   "business-email": EMAIL_STEPS,
   "website-starter": SITE_STEPS,
   "google-business": GOOGLE_STEPS,
@@ -97,6 +107,9 @@ function Request({ r, mayEdit, onSaved }: { r: Req; mayEdit: boolean; onSaved: (
       <div className="small" style={{ lineHeight: 1.6 }}>
         <div><b>Business:</b> {r.details.business ?? "—"}</div>
         <div><b>WhatsApp:</b> {r.details.whatsapp ?? "—"} {wa && <a href={wa} target="_blank" rel="noopener noreferrer" style={{ color: C.gold }}>Open chat ↗</a>}</div>
+        {r.details.cac && <div><b>CAC number:</b> {r.details.cac}</div>}
+        {r.details.address && <div style={{ whiteSpace: "pre-wrap" }}><b>Registered address:</b> {r.details.address}</div>}
+        {r.details.csr && <details><summary style={{ cursor: "pointer" }}><b>CSR provided</b> (show)</summary><pre style={{ whiteSpace: "pre-wrap", fontSize: 11, margin: "6px 0" }}>{r.details.csr}</pre></details>}
         {r.details.notes && <div style={{ whiteSpace: "pre-wrap" }}><b>They want:</b> {r.details.notes}</div>}
         {r.renews_at && <div><b>Renews:</b> {new Date(r.renews_at).toDateString()}</div>}
       </div>
