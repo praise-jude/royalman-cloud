@@ -1,0 +1,101 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { makeApp, login } from "./helpers.js";
+import { buildPortalApp } from "../src/portal/app.js";
+import { createContext } from "../src/context.js";
+import { seedCatalog } from "../src/seed.js";
+
+let admin, portal, cfg, staff;
+
+// The portal talks to the admin service's registrar bridge, as in production (here via inject).
+function bridge(app, token) {
+  const call = async (op, args, customerId) => {
+    const r = await app.inject({ method: "POST", url: "/api/service/registrar", headers: { "x-service-token": token }, payload: { op, args, customerId } });
+    if (r.statusCode >= 400) throw Object.assign(new Error(r.json().error), { statusCode: r.statusCode });
+    return r.json().result;
+  };
+  return { kind: "remote", check: (label, tlds) => call("check", { label, tlds }), forCustomer: (id) => ({ setNameservers: (domain, ns) => call("setNameservers", { domain, ns }, id), lock: (d, on) => call("lock", { domain: d, on }, id), authCode: (d) => call("authCode", { domain: d }, id), status: (d) => call("status", { domain: d }, id) }) };
+}
+
+before(async () => {
+  ({ app: admin, cfg } = await makeApp({ serviceToken: "svc-test-token", portalUrl: "http://portal.test", korapaySecret: "" }));
+  await seedCatalog(admin.ctx.db);
+  const pctx = await createContext({ ...cfg, service: "portal", portalUrl: "http://portal.test" },
+    { db: admin.ctx.db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: bridge(admin, "svc-test-token"), skipMigrate: true });
+  pctx.ownsDb = false;
+  portal = await buildPortalApp({ ...cfg, portalUrl: "http://portal.test" }, { ctx: pctx });
+  staff = await login(admin, "praise@royalman.ng");
+});
+after(async () => { await portal.close(); await admin.close(); });
+
+async function customer(email) {
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email, password: "correct-horse-battery", name: "API Customer", acceptTerms: true } });
+  assert.equal(r.statusCode, 201, r.body);
+  await admin.ctx.db.query("UPDATE customers SET email_verified_at = now() WHERE email = $1", [email]);
+  const cookie = r.cookies.find((c) => c.name === "rc_customer").value;
+  return (method, url, payload) => portal.inject({ method, url, payload, headers: { cookie: `rc_customer=${cookie}` } });
+}
+const apiCall = (key, method, url, payload, headers = {}) => portal.inject({ method, url, payload, headers: { authorization: `Bearer ${key}`, ...headers } });
+async function pay(call, o) {
+  await call("POST", `/api/account/invoices/${o.invoice.id}/pay`, {});
+  await portal.inject({ method: "POST", url: "/api/dev/simulate-payment", payload: { reference: o.invoice.reference } });
+  assert.equal((await call("POST", "/api/account/payments/verify", { reference: o.invoice.reference })).json().status, "paid");
+}
+
+test("domain API: keys shown once; wallet top-up; register from the wallet once per Idempotency-Key; scoped to the key's account", async () => {
+  const me = await customer("api1@example.com");
+  assert.match((await me("POST", "/api/account/api-keys", { name: "My app" })).json().error, /isn't open/);
+  assert.match((await me("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), items: [{ kind: "wallet_topup", amount: 1_000_000 }] })).json().error, /isn't open/);
+  assert.equal((await staff("PUT", "/api/billing/dev-products/domain_api", { price_monthly: 0, price_annual: 0, on_sale: true })).statusCode, 200);
+
+  const k = (await me("POST", "/api/account/api-keys", { name: "My app" })).json();
+  assert.match(k.key, /^rc_live_[A-Za-z0-9]{40}$/);
+  const dev = (await me("GET", "/api/account/developer")).json();
+  assert.equal(dev.keys.length, 1);
+  assert.ok(!JSON.stringify(dev).includes(k.key), "the key is never shown again");
+
+  assert.equal((await portal.inject({ method: "GET", url: "/api/v1/me" })).statusCode, 401);
+  assert.equal((await apiCall("rc_live_" + "x".repeat(40), "GET", "/api/v1/me")).statusCode, 401);
+  assert.equal((await apiCall(k.key, "GET", "/api/v1/me")).json().wallet.balance, 0);
+  const prices = (await apiCall(k.key, "GET", "/api/v1/prices")).json().prices;
+  const com = prices.find((p) => p.tld === "com");
+  assert.ok(com.register > 0);
+
+  // Top up ₦50,000 by card, then register.
+  assert.match((await me("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), items: [{ kind: "wallet_topup", amount: 100 }] })).json().error, /between/);
+  const top = (await me("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), items: [{ kind: "wallet_topup", amount: 5_000_000 }] })).json();
+  await pay(me, top);
+  await me("POST", "/api/account/payments/verify", { reference: top.invoice.reference }); // a second confirmation credits nothing
+  assert.equal((await apiCall(k.key, "GET", "/api/v1/wallet")).json().balance, 5_000_000);
+
+  const domain = `apitest${Date.now()}.com`;
+  assert.match((await apiCall(k.key, "POST", "/api/v1/domains", { domain }, { "idempotency-key": "order-0001" })).json().error, /registrant contact/);
+  assert.equal((await me("POST", "/api/account/contacts", { name: "API Customer", email: "api1@example.com", phone: "+234 803 000 0000", address: { line1: "1 Marina", city: "Lagos", state: "Lagos" } })).statusCode, 201);
+  assert.match((await apiCall(k.key, "POST", "/api/v1/domains", { domain })).json().error, /Idempotency-Key/);
+  const r1 = await apiCall(k.key, "POST", "/api/v1/domains", { domain }, { "idempotency-key": "order-0001" });
+  assert.equal(r1.statusCode, 201, r1.body);
+  assert.equal(r1.json().wallet.balance, 5_000_000 - com.register);
+  const r2 = await apiCall(k.key, "POST", "/api/v1/domains", { domain }, { "idempotency-key": "order-0001" });
+  assert.equal(r2.json().wallet.balance, 5_000_000 - com.register, "a retried request is not charged again");
+  assert.equal((await apiCall(k.key, "GET", `/api/v1/domains/${domain}`)).json().status, "registration_pending");
+  await admin.ctx.billing.runJobs();
+  assert.equal((await apiCall(k.key, "GET", `/api/v1/domains/${domain}`)).json().status, "active");
+  assert.ok((await apiCall(k.key, "PUT", `/api/v1/domains/${domain}/nameservers`, { nameservers: ["ns1.example.net", "ns2.example.net"] })).statusCode < 300);
+
+  // Not enough money: refused before anything is ordered.
+  const big = await apiCall(k.key, "POST", "/api/v1/domains/" + domain + "/renew", { years: 10 }, { "idempotency-key": "renew-0001" });
+  assert.equal(big.statusCode, 402);
+  assert.equal((await apiCall(k.key, "GET", "/api/v1/wallet")).json().balance, 5_000_000 - com.register);
+
+  // Another customer's key sees nothing of this account.
+  const other = await customer("api2@example.com");
+  const k2 = (await other("POST", "/api/account/api-keys", { name: "Other" })).json();
+  assert.equal((await apiCall(k2.key, "GET", `/api/v1/domains/${domain}`)).statusCode, 404);
+  assert.equal((await apiCall(k2.key, "PUT", `/api/v1/domains/${domain}/nameservers`, { nameservers: ["a.b.c", "d.e.f"] })).statusCode, 404);
+  assert.deepEqual((await apiCall(k2.key, "GET", "/api/v1/domains")).json().domains, []);
+
+  // Revoked keys stop working at once.
+  assert.equal((await me("DELETE", `/api/account/api-keys/${k.id}`)).statusCode, 200);
+  assert.equal((await apiCall(k.key, "GET", "/api/v1/me")).statusCode, 401);
+});

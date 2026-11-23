@@ -6,6 +6,7 @@ import { RegistrarError, UncertainError, registrarName } from "./registrar.js";
 import { sitePrices } from "./sites.js";
 import { receiptData, receiptEmail, receiptPdf } from "./receipts.js";
 import { enforceMonitoringLimits } from "./dev-plans.js";
+import { MAX_TOPUP, MIN_TOPUP, creditTopup } from "./wallet.js";
 
 // Wholesale costs are stored in kobo. Convert to the registrar balance's currency for float checks.
 export function koboToBalanceCurrency(kobo, currency, fx) {
@@ -156,6 +157,14 @@ export function createBilling(ctx) {
         const cycle = it.cycle === "annual" ? "annual" : "monthly";
         lines.push({ kind: "dev_plan", description: `${had ? "Renew " : ""}${p.name} · ${cycle === "annual" ? "1 year" : "1 month"}`, ref: { productId: p.id, cycle },
           amount: Number(cycle === "annual" ? p.price_annual : p.price_monthly), wholesale: null, tax: 0 });
+      } else if (it.kind === "wallet_topup") {
+        // Developer wallet (Domain API): open once the owner puts the API on sale; an existing wallet can always top up.
+        const amount = Number(it.amount);
+        if (!Number.isInteger(amount) || amount < MIN_TOPUP || amount > MAX_TOPUP) throw bad("top up between ₦5,000 and ₦1,000,000");
+        const { rows: [p] } = await db.query("SELECT on_sale FROM dev_products WHERE id = 'domain_api'");
+        const { rows: [w] } = await db.query("SELECT 1 FROM wallets WHERE customer_id = $1", [customer.id]);
+        if (!p?.on_sale && !w) throw bad("the developer wallet isn't open yet");
+        lines.push({ kind: "wallet_topup", description: `Wallet top-up · ₦${(amount / 100).toLocaleString("en-NG")}`, ref: { amount }, amount, wholesale: null, tax: 0 });
       } else throw bad(`unknown item kind ${it.kind}`);
     }
     // Live: refuse before payment if the registrar balance (last checked by the admin service) can't cover this
@@ -228,6 +237,13 @@ export function createBilling(ctx) {
             const { rows: [svc] } = await t.query("INSERT INTO hosting_services (customer_id, plan_id, domain_name, status, billing_cycle) VALUES ($1,$2,$3,'pending_provisioning',$4) RETURNING id",
               [it.customer_id, it.ref.planId, it.ref.domain, it.ref.cycle]);
             await t.query("UPDATE order_items SET ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ serviceId: svc.id })]);
+          }
+          // Wallet top-up: credited at once (once per order line, even if the payment is confirmed twice).
+          if (it.kind === "wallet_topup") {
+            services = true;
+            const after = await creditTopup(t, it.customer_id, Number(it.ref.amount), it.id, `Top-up (order item ${String(it.id).slice(0, 8)})`);
+            await t.query("UPDATE order_items SET status = 'done', result = $2 WHERE id = $1", [it.id, JSON.stringify({ balance: after })]);
+            continue;
           }
           // Developer plans start (or extend) at once: from now, or from the current end if still running.
           if (it.kind === "dev_plan") {

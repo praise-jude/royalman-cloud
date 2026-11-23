@@ -168,7 +168,9 @@ export default async function billingAdminRoutes(app, { ctx }) {
   });
   app.put("/api/billing/dev-products/:id", { config: { perm: "billing.manage" } }, async (req, reply) => {
     const b = z.object({ price_monthly: kobo, price_annual: kobo, on_sale: z.boolean() }).parse(req.body);
-    if (b.price_monthly <= 0 || b.price_annual <= 0) return reply.code(400).send({ error: "prices must be above zero" });
+    const { rows: [cur] } = await db.query("SELECT kind FROM dev_products WHERE id = $1", [req.params.id]);
+    if (!cur) return reply.code(404).send({ error: "unknown product" });
+    if (cur.kind === "subscription" && (b.price_monthly <= 0 || b.price_annual <= 0)) return reply.code(400).send({ error: "prices must be above zero" });
     const { rowCount } = await db.query("UPDATE dev_products SET price_monthly = $2, price_annual = $3, on_sale = $4 WHERE id = $1", [req.params.id, b.price_monthly, b.price_annual, b.on_sale]);
     if (!rowCount) return reply.code(404).send({ error: "unknown product" });
     await audit(db, req, b.on_sale ? "billing.dev_product_on" : "billing.dev_product", req.params.id, { monthly: naira(b.price_monthly), annual: naira(b.price_annual), on_sale: b.on_sale });

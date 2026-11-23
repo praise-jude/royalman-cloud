@@ -32,11 +32,12 @@ function DevProducts({ manage }: { manage: boolean }) {
       {data.map((p) => (
         <div key={p.id} className="trow collapse" style={{ gridTemplateColumns: "minmax(160px,2fr) repeat(2, minmax(100px,1fr)) 90px 110px 80px" }}>
           <span><b>{p.name}</b><span className="note" style={{ display: "block" }}>{p.description}</span></span>
+          {p.kind === "usage" ? <span className="note" style={{ gridColumn: "span 2", marginTop: 0 }}>Pay per use from the customer's wallet (domain prices above)</span> : <>
           <span className="mono" style={{ fontWeight: 700 }}>{ngn(p.price_monthly)}</span>
-          <span className="mono" style={{ fontWeight: 700 }}>{ngn(p.price_annual)}</span>
+          <span className="mono" style={{ fontWeight: 700 }}>{ngn(p.price_annual)}</span></>}
           <span className="mono">{p.active_customers}</span>
           <span style={{ display: "flex", alignItems: "center", gap: 8 }}><Toggle on={p.on_sale} label={`${p.name} on sale`} disabled={!manage} onClick={() => save(p, { on_sale: !p.on_sale })} /><span className="note" style={{ marginTop: 0 }}>{p.on_sale ? "Yes" : "No"}</span></span>
-          <span style={{ display: "flex", justifyContent: "flex-end" }}>{manage && <button className="btn sm" onClick={() => edit(p)}>Edit</button>}</span>
+          <span style={{ display: "flex", justifyContent: "flex-end" }}>{manage && p.kind !== "usage" && <button className="btn sm" onClick={() => edit(p)}>Edit</button>}</span>
         </div>
       ))}
       {modalEl}

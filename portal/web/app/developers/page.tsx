@@ -12,9 +12,9 @@ const TOOLS: { id: string; icon: string; name: string; text: string; points: str
   { id: "monitoring_pro", icon: "📈", name: "Monitoring Pro", href: "/monitoring", account: "/account/monitoring",
     text: "Know your site or API is down before your users do.",
     points: ["50 monitors, checked every minute", "Keyword checks and response times", "Alerts to email, Slack, Discord or your webhook", "Public status pages"] },
-  { id: "domain_api", icon: "🌐", name: "Domain & DNS API", href: "/developers#domain-api", account: "/account",
+  { id: "domain_api", icon: "🌐", name: "Domain & DNS API", href: "/developers/api", account: "/account/developer",
     text: "Check, register and manage .com, .com.ng and .ng domains from your own app.",
-    points: ["REST API with keys", "Pay from a naira wallet", "Register, renew, nameservers", "Reseller pricing for agencies"] },
+    points: ["REST API with keys", "Pay from a naira wallet", "Register, renew, nameservers", "Safe retries with idempotency keys"] },
   { id: "cron", icon: "⏱️", name: "Cron jobs & webhooks", href: "/developers#cron", account: "/account",
     text: "Call your URLs on a schedule and catch webhooks reliably.",
     points: ["Run a URL every minute, hour or day", "Retries and run history", "Receive and forward webhooks", "Alerts when a job fails"] },
@@ -43,7 +43,7 @@ export default function Developers() {
               <p className="soft" style={{ margin: 0 }}>{t.text}</p>
               <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>{t.points.map((p) => <li key={p}>{p}</li>)}</ul>
               <div style={{ marginTop: "auto" }}><DevPrice id={t.id} account={t.account} /></div>
-              {t.id === "monitoring_pro" && <Link href={t.href} className="small">Learn more →</Link>}
+              {(t.id === "monitoring_pro" || t.id === "domain_api") && <Link href={t.href} className="small">{t.id === "domain_api" ? "API docs →" : "Learn more →"}</Link>}
             </div>
           ))}
         </div>

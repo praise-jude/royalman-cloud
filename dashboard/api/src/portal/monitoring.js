@@ -179,8 +179,8 @@ export default async function monitoringRoutes(app, { ctx }) {
 
   // Public price list of developer products that are on sale (the Developers and Monitoring pages read it).
   app.get("/api/public/dev-products", { config: { public: true } }, async () =>
-    (await db.query("SELECT id, name, description, price_monthly, price_annual, limits FROM dev_products WHERE on_sale ORDER BY sort, id")).rows
-      .map((p) => ({ id: p.id, name: p.name, description: p.description, monthly: Number(p.price_monthly), annual: Number(p.price_annual), limits: p.limits })));
+    (await db.query("SELECT id, name, description, price_monthly, price_annual, limits, kind FROM dev_products WHERE on_sale ORDER BY sort, id")).rows
+      .map((p) => ({ id: p.id, name: p.name, description: p.description, kind: p.kind, monthly: Number(p.price_monthly), annual: Number(p.price_annual), limits: p.limits })));
 
   // Public: what a status page shows. Only while the owner's Pro plan is active; never the monitored URLs' errors.
   app.get("/api/public/status-pages/:slug", { config: { public: true } }, async (req, reply) => {
