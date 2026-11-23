@@ -16,6 +16,27 @@ export async function monitoringLimits(db, customerId) {
   return pro ? { pro: true, paidUntil: pro.paidUntil, ...FREE_MONITORING, ...pro.limits } : { pro: false, paidUntil: null, ...FREE_MONITORING };
 }
 
+export const FREE_CRON = { jobs: 2, minGapMinutes: 60, inboxes: 1, historyDays: 3, retries: 0 };
+export async function cronLimits(db, customerId) {
+  const pro = await activePlan(db, customerId, "cron_pro");
+  return pro ? { pro: true, paidUntil: pro.paidUntil, ...FREE_CRON, ...pro.limits } : { pro: false, paidUntil: null, ...FREE_CRON };
+}
+// Over the free limits after a plan ends: extra jobs and inboxes are paused/kept (never deleted); too-frequent jobs pause.
+export async function enforceCronLimits(db, customerId) {
+  const l = await cronLimits(db, customerId);
+  const { shortestGapMinutes } = await import("./cron-expr.js");
+  const { rows } = await db.query("SELECT id, schedule FROM cron_jobs WHERE customer_id = $1 ORDER BY created_at", [customerId]);
+  let n = 0;
+  for (const j of rows) {
+    let ok = true;
+    try { ok = shortestGapMinutes(j.schedule) >= l.minGapMinutes; } catch { ok = false; }
+    const keep = ok && n < l.jobs;
+    if (keep) n++;
+    await db.query("UPDATE cron_jobs SET paused = $2 WHERE id = $1 AND paused <> $2", [j.id, !keep]);
+  }
+  return l;
+}
+
 // Bring a customer's monitors within their limits: slower checks back to the allowed interval, Pro-only keyword
 // checks dropped, and anything over the monitor limit paused (the oldest ones keep running). Nothing is deleted.
 export async function enforceMonitoringLimits(db, customerId) {
@@ -47,6 +68,10 @@ export function createDevPlans({ db, notify, portalUrl = "", log, now = () => Da
       `SELECT DISTINCT customer_id FROM dev_subscriptions WHERE product_id = 'monitoring_pro'
        AND paid_until <= to_timestamp($1 / 1000.0) AND paid_until > to_timestamp($1 / 1000.0) - interval '2 days'`, [now()]);
     for (const { customer_id } of ended) await enforceMonitoringLimits(db, customer_id).catch((e) => log?.warn({ err: e.message }, "monitoring downgrade failed"));
+    const { rows: cronEnded } = await db.query(
+      `SELECT DISTINCT customer_id FROM dev_subscriptions WHERE product_id = 'cron_pro'
+       AND paid_until <= to_timestamp($1 / 1000.0) AND paid_until > to_timestamp($1 / 1000.0) - interval '2 days'`, [now()]);
+    for (const { customer_id } of cronEnded) await enforceCronLimits(db, customer_id).catch((e) => log?.warn({ err: e.message }, "cron downgrade failed"));
   }
 
   let timer = null;

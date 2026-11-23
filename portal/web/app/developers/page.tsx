@@ -8,16 +8,16 @@ export const metadata = {
 };
 
 // Each tool shows its live price once the owner puts it on sale (GET /api/public/dev-products); until then "Coming soon".
-const TOOLS: { id: string; icon: string; name: string; text: string; points: string[]; href: string; account: string }[] = [
+const TOOLS: { id: string; icon: string; name: string; text: string; points: string[]; href: string; account: string; free?: string }[] = [
   { id: "monitoring_pro", icon: "📈", name: "Monitoring Pro", href: "/monitoring", account: "/account/monitoring",
     text: "Know your site or API is down before your users do.",
-    points: ["50 monitors, checked every minute", "Keyword checks and response times", "Alerts to email, Slack, Discord or your webhook", "Public status pages"] },
+    points: ["50 monitors, checked every minute", "Keyword checks and response times", "Alerts to email, Slack, Discord or your webhook", "Public status pages"], free: "Free: 5 websites checked every 5 minutes" },
   { id: "domain_api", icon: "🌐", name: "Domain & DNS API", href: "/developers/api", account: "/account/developer",
     text: "Check, register and manage .com, .com.ng and .ng domains from your own app.",
     points: ["REST API with keys", "Pay from a naira wallet", "Register, renew, nameservers", "Safe retries with idempotency keys"] },
-  { id: "cron", icon: "⏱️", name: "Cron jobs & webhooks", href: "/developers#cron", account: "/account",
+  { id: "cron_pro", icon: "⏱️", name: "Cron jobs & webhooks", href: "/account/cron", account: "/account/cron",
     text: "Call your URLs on a schedule and catch webhooks reliably.",
-    points: ["Run a URL every minute, hour or day", "Retries and run history", "Receive and forward webhooks", "Alerts when a job fails"] },
+    points: ["Run a URL every minute, hour or day", "Retries and run history", "Webhook inboxes that store and forward", "Email when a job fails"], free: "Free: 2 jobs (hourly) and 1 webhook inbox" },
   { id: "postgres", icon: "🗄️", name: "Managed PostgreSQL", href: "/developers#postgres", account: "/account",
     text: "A ready database for your app, backed up for you.",
     points: ["PostgreSQL 16", "Daily backups", "Connection string in seconds", "Hosted in our data centre"] },
@@ -42,8 +42,9 @@ export default function Developers() {
               <h2 style={{ fontSize: 22, margin: 0 }}>{t.name}</h2>
               <p className="soft" style={{ margin: 0 }}>{t.text}</p>
               <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>{t.points.map((p) => <li key={p}>{p}</li>)}</ul>
+              {t.free && <p className="small" style={{ margin: 0 }}><b>{t.free}</b> — <a href={`/register?next=${encodeURIComponent(t.account)}`}>start free</a></p>}
               <div style={{ marginTop: "auto" }}><DevPrice id={t.id} account={t.account} /></div>
-              {(t.id === "monitoring_pro" || t.id === "domain_api") && <Link href={t.href} className="small">{t.id === "domain_api" ? "API docs →" : "Learn more →"}</Link>}
+              {(t.id === "monitoring_pro" || t.id === "domain_api" || t.id === "cron_pro") && <Link href={t.href} className="small">{t.id === "domain_api" ? "API docs →" : t.id === "cron_pro" ? "Open cron & webhooks →" : "Learn more →"}</Link>}
             </div>
           ))}
         </div>

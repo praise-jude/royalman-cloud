@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import { RegistrarError, UncertainError, registrarName } from "./registrar.js";
 import { sitePrices } from "./sites.js";
 import { receiptData, receiptEmail, receiptPdf } from "./receipts.js";
-import { enforceMonitoringLimits } from "./dev-plans.js";
+import { enforceCronLimits, enforceMonitoringLimits } from "./dev-plans.js";
 import { MAX_TOPUP, MIN_TOPUP, creditTopup } from "./wallet.js";
 
 // Wholesale costs are stored in kobo. Convert to the registrar balance's currency for float checks.
@@ -306,9 +306,10 @@ export function createBilling(ctx) {
     if (out.ok && services) await refreshOrderStatus(out.invoice.order_id);
     for (const d of devActivated) {
       if (d.productId === "monitoring_pro") await enforceMonitoringLimits(db, d.customerId).catch(() => {}); // un-pauses monitors
+      if (d.productId === "cron_pro") await enforceCronLimits(db, d.customerId).catch(() => {}); // un-pauses jobs
       const { rows: [p] } = await db.query("SELECT name FROM dev_products WHERE id = $1", [d.productId]);
       await notify(d.customerId, "dev_plan", `${p?.name ?? "Your plan"} is on`,
-        `Thank you! ${p?.name ?? "Your plan"} is active until ${new Date(d.until).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}. Open your account to use it: ${ctx.cfg.portalUrl}/account/monitoring`, `dev_plan:${d.itemId}`);
+        `Thank you! ${p?.name ?? "Your plan"} is active until ${new Date(d.until).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}. Open your account to use it: ${ctx.cfg.portalUrl}/account/${d.productId === "cron_pro" ? "cron" : "monitoring"}`, `dev_plan:${d.itemId}`);
     }
     for (const p of proActivated) {
       await notify(p.customerId, "site_pro", `Website Pro is on for ${p.host}`,

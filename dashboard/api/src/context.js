@@ -12,6 +12,7 @@ import { createPayments } from "./lib/payments.js";
 import { createMailer } from "./lib/mailer.js";
 import { createUptime } from "./lib/uptime.js";
 import { createDevPlans } from "./lib/dev-plans.js";
+import { createCron } from "./lib/cron.js";
 import { createSitePro } from "./lib/site-pro.js";
 import { createHostQueue, createHosting } from "./lib/hosting.js";
 import { createCustomDomains } from "./lib/custom-domains.js";
@@ -76,6 +77,8 @@ export async function createContext(cfg, deps = {}, log) {
       const { rows } = await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id", [customerId, kind, subject, body, key]);
       if (rows.length) await ctx.mailer?.deliver(rows[0].id).catch(() => {});
     } });
+    // Customers' cron jobs and webhook forwarding (lib/cron.js); started by index.js.
+    ctx.cron = createCron({ db, sealer: ctx.sealer, mailer: () => ctx.mailer, portalUrl: cfg.portalUrl, log });
     ctx.sitePro = createSitePro({ db, mailer: () => ctx.mailer, cfg, log, domains: createCustomDomains(cfg) }); // Website Pro reminders, started by index.js
   } else {
     // The public portal holds no registrar credentials: it asks the admin service over the private network.
@@ -84,7 +87,7 @@ export async function createContext(cfg, deps = {}, log) {
   ctx.billing = createBilling(ctx);
   ctx.supportAi = deps.supportAi ?? createSupportAI(cfg, { db, registrar: ctx.registrar, log });
   ctx.supportChat = createSupportChat({ db, cfg, supportAi: ctx.supportAi, log });
-  ctx.close = async () => { ctx.automation?.stop(); ctx.uptime?.stop(); ctx.devPlans?.stop(); ctx.sitePro?.stop(); ctx.hosting?.stop(); await redis?.quit?.().catch(() => {}); if (ctx.ownsDb) await db.close(); };
+  ctx.close = async () => { ctx.automation?.stop(); ctx.uptime?.stop(); ctx.devPlans?.stop(); ctx.cron?.stop(); ctx.sitePro?.stop(); ctx.hosting?.stop(); await redis?.quit?.().catch(() => {}); if (ctx.ownsDb) await db.close(); };
   return ctx;
 }
 
