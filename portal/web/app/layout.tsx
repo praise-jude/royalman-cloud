@@ -4,6 +4,7 @@ import "./backdrop.css";
 import { Footer, Header, ToastProvider } from "@/components/site";
 import { Backdrop } from "@/components/backdrop";
 import { WhatsAppButton } from "@/components/whatsapp-button";
+import { ChatWidget } from "@/components/chat-widget";
 import { COMPANY } from "@/lib/company";
 
 export const metadata: Metadata = {
@@ -38,6 +39,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <main id="main">{children}</main>
           <Footer />
           <WhatsAppButton />
+          <ChatWidget />
         </ToastProvider>
       </body>
     </html>

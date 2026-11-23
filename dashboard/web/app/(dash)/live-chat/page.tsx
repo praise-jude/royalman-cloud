@@ -6,7 +6,7 @@ import { useCan } from "@/components/shell";
 
 // Customer chats from the portal's Help button. The AI assistant answers first; chats it (or the customer) hands over
 // show as "Needs you" at the top. Replying takes the chat over; "Hand back" lets the assistant continue.
-type Chat = { id: string; status: "ai" | "waiting" | "human" | "closed"; handover_reason: string | null; staff_name: string | null; updated_at: string; customer_name: string; customer_email: string; last_message: string | null; last_role: string | null };
+type Chat = { id: string; status: "ai" | "waiting" | "human" | "closed"; handover_reason: string | null; staff_name: string | null; updated_at: string; customer_name: string; customer_email: string; visitor?: boolean; last_message: string | null; last_role: string | null };
 type Msg = { id: number; role: "customer" | "ai" | "staff" | "system"; body: string; author: string | null; created_at: string };
 type List = { assistant: { configured: boolean; model: string | null }; waiting: number; chats: Chat[] };
 
@@ -126,7 +126,7 @@ export default function LiveChatPage() {
               <button key={c.id} className="trow" onClick={() => setPicked(c.id)}
                 style={{ gridTemplateColumns: "minmax(0,1fr) auto", width: "100%", textAlign: "left", background: shown === c.id ? "rgba(255,255,255,.04)" : "transparent", border: 0, borderBottom: "1px solid var(--line)", cursor: "pointer", color: "inherit", font: "inherit" }}>
                 <span style={{ minWidth: 0 }}>
-                  <span style={{ display: "block", fontWeight: 600 }}>{c.customer_name}</span>
+                  <span style={{ display: "block", fontWeight: 600 }}>{c.customer_name}{c.visitor && <span className="note" style={{ display: "inline", marginLeft: 6 }}>· website visitor</span>}</span>
                   <span className="note" style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {c.last_role === "customer" ? "" : c.last_role === "staff" ? "You: " : "Assistant: "}{c.last_message ?? "—"}
                   </span>

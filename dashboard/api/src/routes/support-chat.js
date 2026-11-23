@@ -8,10 +8,11 @@ export default async function supportChatRoutes(app, { ctx }) {
   app.get("/api/support/chats", { config: { perm: "read" } }, async (req) => {
     const closed = req.query.status === "closed";
     const { rows } = await db.query(
-      `SELECT c.id, c.status, c.handover_reason, c.staff_name, c.created_at, c.updated_at, cu.name AS customer_name, cu.email AS customer_email,
+      `SELECT c.id, c.status, c.handover_reason, c.staff_name, c.created_at, c.updated_at,
+         COALESCE(cu.name, c.visitor_name, 'Website visitor') AS customer_name, COALESCE(cu.email, c.visitor_contact, 'not signed in') AS customer_email, (c.customer_id IS NULL) AS visitor,
          (SELECT body FROM chat_messages m WHERE m.conversation_id = c.id AND m.role <> 'system' ORDER BY id DESC LIMIT 1) AS last_message,
          (SELECT role FROM chat_messages m WHERE m.conversation_id = c.id AND m.role <> 'system' ORDER BY id DESC LIMIT 1) AS last_role
-       FROM chat_conversations c JOIN customers cu ON cu.id = c.customer_id
+       FROM chat_conversations c LEFT JOIN customers cu ON cu.id = c.customer_id
        WHERE ${closed ? "c.status = 'closed'" : "c.status <> 'closed'"}
        ORDER BY (c.status = 'waiting') DESC, c.updated_at DESC LIMIT 100`);
     const { rows: [w] } = await db.query("SELECT count(*)::int AS n FROM chat_conversations WHERE status = 'waiting'");
@@ -20,8 +21,9 @@ export default async function supportChatRoutes(app, { ctx }) {
 
   app.get("/api/support/chats/:id", { config: { perm: "read" } }, async (req, reply) => {
     const { rows: [c] } = await db.query(
-      `SELECT c.*, cu.name AS customer_name, cu.email AS customer_email, cu.phone AS customer_phone
-       FROM chat_conversations c JOIN customers cu ON cu.id = c.customer_id WHERE c.id = $1`, [req.params.id]).catch(() => ({ rows: [] }));
+      `SELECT c.*, COALESCE(cu.name, c.visitor_name, 'Website visitor') AS customer_name, COALESCE(cu.email, c.visitor_contact) AS customer_email,
+         COALESCE(cu.phone, CASE WHEN c.visitor_contact ~ '^[+0-9 ()-]+$' THEN c.visitor_contact END) AS customer_phone, (c.customer_id IS NULL) AS visitor
+       FROM chat_conversations c LEFT JOIN customers cu ON cu.id = c.customer_id WHERE c.id = $1`, [req.params.id]).catch(() => ({ rows: [] }));
     if (!c) return notFound(reply);
     return { conversation: c, messages: await supportChat.messages(c.id, req.query.after) };
   });

@@ -158,3 +158,36 @@ test("support assistant on Groq's free plan: same tools through the OpenAI-style
     assert.deepEqual(JSON.parse(results.find((m) => m.tool_call_id === "call_1").content).orders, []);
   } finally { server.close(); }
 });
+
+test("visitor chat: the bubble works without an account; the assistant sees no account; a person can take over with the visitor's contact", async () => {
+  const tok = "v".repeat(40);
+  const tok2 = "w".repeat(40);
+  const visitor = (method, url, payload, t = tok) => portal.inject({ method, url, payload, headers: { "x-chat-token": t } });
+  assert.equal((await portal.inject({ method: "GET", url: "/api/public/chat" })).statusCode, 400, "a chat token is required");
+  assert.equal((await visitor("GET", "/api/public/chat")).json().conversation, null);
+
+  calls.length = 0;
+  const r = (await visitor("POST", "/api/public/chat/messages", { body: "How much is a .com.ng?", page: "/domains" })).json();
+  assert.equal(r.messages.at(-1).body, "answer to: How much is a .com.ng?");
+  assert.equal(calls[0].customerId, null, "a visitor's chat never gets account access");
+  assert.deepEqual((await visitor("GET", "/api/public/chat", null, tok2)).json().conversation, null, "another browser sees nothing of it");
+
+  assert.equal((await visitor("POST", "/api/public/chat/human", { name: "Bola", contact: "not a contact" })).statusCode, 400);
+  const h = (await visitor("POST", "/api/public/chat/human", { name: "Bola", contact: "+234 803 111 2222" })).json();
+  assert.equal(h.conversation.status, "waiting");
+  assert.match(h.messages.at(-1).body, /Thanks, Bola!.*\+234 803 111 2222/);
+
+  const chats = (await staff("GET", "/api/support/chats")).json().chats;
+  const c = chats.find((x) => x.customer_name === "Bola");
+  assert.equal(c.visitor, true);
+  assert.equal(c.customer_email, "+234 803 111 2222");
+  const detail = (await staff("GET", `/api/support/chats/${c.id}`)).json();
+  assert.equal(detail.conversation.customer_phone, "+234 803 111 2222");
+  assert.equal((await staff("POST", `/api/support/chats/${c.id}/reply`, { body: "Hi Bola, a .com.ng is ₦15,900" })).statusCode, 200);
+  const after = (await visitor("GET", "/api/public/chat")).json();
+  assert.equal(after.messages.at(-1).role, "staff");
+  assert.equal(after.conversation.status, "human");
+  calls.length = 0;
+  await visitor("POST", "/api/public/chat/messages", { body: "Thanks!" });
+  assert.equal(calls.length, 0, "while a person is chatting the assistant stays quiet");
+});
