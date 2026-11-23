@@ -19,6 +19,10 @@ export function loadConfig(overrides = {}) {
     databaseUrl: env.DATABASE_URL || "",
     // Creates one private database per hosted app (CREATEDB + CREATEROLE role, not the platform's own login).
     provisionerUrl: env.PROVISIONER_DATABASE_URL || "",
+    // Managed PostgreSQL for customers (scripts/linux/pg-customers-setup.sh): the separate instance on port 5433.
+    customerPgUrl: env.CUSTOMER_PG_PROVISIONER_URL || "",
+    customerPgHost: env.CUSTOMER_PG_PUBLIC_HOST || "db.royalmancloud.com",
+    customerPgPort: Number(env.CUSTOMER_PG_PUBLIC_PORT) || 5433,
     pgliteDir: env.PGLITE_DIR || "", // "" = in-memory
 
     // Demo mode fills the database with the design's sample data and uses mock Docker/providers.

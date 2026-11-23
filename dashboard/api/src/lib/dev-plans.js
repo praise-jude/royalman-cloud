@@ -50,7 +50,7 @@ export async function enforceMonitoringLimits(db, customerId) {
   return l;
 }
 
-export function createDevPlans({ db, notify, portalUrl = "", log, now = () => Date.now() }) {
+export function createDevPlans({ db, notify, portalUrl = "", log, customerPg = null, now = () => Date.now() }) {
   async function tick() {
     // Renewal reminder 5 days before the end (once per period).
     const { rows: soon } = await db.query(
@@ -72,6 +72,11 @@ export function createDevPlans({ db, notify, portalUrl = "", log, now = () => Da
       `SELECT DISTINCT customer_id FROM dev_subscriptions WHERE product_id = 'cron_pro'
        AND paid_until <= to_timestamp($1 / 1000.0) AND paid_until > to_timestamp($1 / 1000.0) - interval '2 days'`, [now()]);
     for (const { customer_id } of cronEnded) await enforceCronLimits(db, customer_id).catch((e) => log?.warn({ err: e.message }, "cron downgrade failed"));
+    // Customer databases: sizes, the plan's size and count limits, plan changes (lib/customer-pg.js).
+    if (customerPg?.configured) {
+      const { enforcePostgres } = await import("./customer-pg.js");
+      await enforcePostgres(db, customerPg, { notify, portalUrl, log }).catch((e) => log?.warn({ err: e.message }, "database limits check failed"));
+    }
   }
 
   let timer = null;

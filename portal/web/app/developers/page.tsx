@@ -18,9 +18,9 @@ const TOOLS: { id: string; icon: string; name: string; text: string; points: str
   { id: "cron_pro", icon: "⏱️", name: "Cron jobs & webhooks", href: "/account/cron", account: "/account/cron",
     text: "Call your URLs on a schedule and catch webhooks reliably.",
     points: ["Run a URL every minute, hour or day", "Retries and run history", "Webhook inboxes that store and forward", "Email when a job fails"], free: "Free: 2 jobs (hourly) and 1 webhook inbox" },
-  { id: "postgres", icon: "🗄️", name: "Managed PostgreSQL", href: "/developers#postgres", account: "/account",
+  { id: "postgres_starter", icon: "🗄️", name: "Managed PostgreSQL", href: "/account/databases", account: "/account/databases",
     text: "A ready database for your app, backed up for you.",
-    points: ["PostgreSQL 16", "Daily backups", "Connection string in seconds", "Hosted in our data centre"] },
+    points: ["PostgreSQL 16, encrypted connections", "Nightly backups", "Connection string in seconds", "Starter: 3 databases, 2 GB · Pro: 10 databases, 10 GB"], free: "Free: 1 database, 100 MB" },
 ];
 
 export default function Developers() {
@@ -44,7 +44,7 @@ export default function Developers() {
               <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>{t.points.map((p) => <li key={p}>{p}</li>)}</ul>
               {t.free && <p className="small" style={{ margin: 0 }}><b>{t.free}</b> — <a href={`/register?next=${encodeURIComponent(t.account)}`}>start free</a></p>}
               <div style={{ marginTop: "auto" }}><DevPrice id={t.id} account={t.account} /></div>
-              {(t.id === "monitoring_pro" || t.id === "domain_api" || t.id === "cron_pro") && <Link href={t.href} className="small">{t.id === "domain_api" ? "API docs →" : t.id === "cron_pro" ? "Open cron & webhooks →" : "Learn more →"}</Link>}
+              {(t.id === "monitoring_pro" || t.id === "domain_api" || t.id === "cron_pro" || t.id === "postgres_starter") && <Link href={t.href} className="small">{t.id === "domain_api" ? "API docs →" : t.id === "cron_pro" ? "Open cron & webhooks →" : t.id === "postgres_starter" ? "Open databases →" : "Learn more →"}</Link>}
             </div>
           ))}
         </div>
