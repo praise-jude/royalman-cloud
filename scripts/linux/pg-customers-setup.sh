@@ -44,7 +44,7 @@ ssl_cert_file = 'server.crt'
 ssl_key_file = 'server.key'
 ssl_min_protocol_version = 'TLSv1.2'
 log_connections = off
-log_line_prefix = '%m [%p] %u@%d '
+log_line_prefix = '%m [%p] %h %u@%d '  # %h: the client address, so fail2ban can block password guessing
 idle_in_transaction_session_timeout = '10min'
 statement_timeout = '5min'
 authentication_timeout = '20s'
@@ -111,6 +111,28 @@ runuser -u postgres -- "$PGBIN/psql" -p $PORT -h /run/postgresql -q -c "REVOKE C
 say "Firewall: port $PORT"
 if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
   firewall-cmd -q --permanent --add-port=$PORT/tcp && firewall-cmd -q --reload
+fi
+
+say "Fail2ban: block addresses that keep guessing database passwords (10 failures in 10 minutes → 1 hour)"
+if command -v fail2ban-client >/dev/null; then
+  cat > /etc/fail2ban/filter.d/royalman-postgres.conf <<'F2B'
+[Definition]
+failregex = ^\S+ \S+ \S+ \[\d+\] <HOST> \S*@\S* FATAL:  password authentication failed
+            ^\S+ \S+ \S+ \[\d+\] <HOST> \S*@\S* FATAL:  no pg_hba.conf entry
+            ^\S+ \S+ \S+ \[\d+\] <HOST> \S*@\S* FATAL:  pg_hba.conf rejects connection
+ignoreregex =
+F2B
+  cat > /etc/fail2ban/jail.d/royalman-postgres.local <<F2B
+[royalman-postgres]
+enabled  = true
+port     = $PORT
+filter   = royalman-postgres
+logpath  = $DATA/log/*.log
+maxretry = 10
+findtime = 600
+bantime  = 3600
+F2B
+  systemctl reload fail2ban || systemctl restart fail2ban
 fi
 
 say "Nightly backups of customer databases"

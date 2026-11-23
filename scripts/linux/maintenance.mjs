@@ -225,7 +225,27 @@ const repair = (key, what, fn) => {
   const updates = ["dnf-automatic.timer", "unattended-upgrades"].find((u) => exists(u) && unitActive(u));
   add("updates", "Security updates", updates ? "ok" : "warn", updates ? "Installed automatically" : "Automatic security updates are off");
   const fw = ["firewalld", "ufw"].find((u) => exists(u) && unitActive(u));
-  add("firewall", "Firewall", fw ? "ok" : "bad", fw ? "On — only SSH is open; the site is reached through the Cloudflare tunnel" : "Firewall is off");
+  add("firewall", "Firewall", fw ? "ok" : "bad", fw ? "On — only SSH and the customer database port are open; websites are reached through the Cloudflare tunnel" : "Firewall is off");
+
+  // Security posture: anything weakened (by an update, a person or an attacker) shows here and is sent to Telegram.
+  const problems = [];
+  const sshd = sh("sshd", ["-T"]).out;
+  if (!/^passwordauthentication no$/m.test(sshd)) problems.push("SSH accepts passwords (should be keys only)");
+  if (/^permitrootlogin yes$/m.test(sshd)) problems.push("root can log in with a password");
+  if (!(exists("fail2ban") && unitActive("fail2ban"))) problems.push("fail2ban (blocks password guessing) is not running");
+  if (fw === "firewalld") {
+    const open = sh("firewall-cmd", ["--list-ports"]).out.split(/\s+/).filter(Boolean);
+    const extra = open.filter((p) => !["51820/udp", "5433/tcp"].includes(p));
+    if (extra.length) problems.push(`unexpected open ports: ${extra.join(", ")}`);
+    const services = sh("firewall-cmd", ["--list-services"]).out.split(/\s+/).filter((s) => s && !["ssh", "dhcpv6-client"].includes(s));
+    if (services.length) problems.push(`unexpected open services: ${services.join(", ")}`);
+  }
+  const pending = sh("dnf", ["-q", "updateinfo", "list", "--security"]).out.split("\n").filter((l) => /Important|Critical/i.test(l)).length;
+  if (pending > 0) problems.push(`${pending} important security update${pending === 1 ? "" : "s"} waiting to install`);
+  const banned = /Total banned:\s+(\d+)/.exec(sh("fail2ban-client", ["status", "sshd"]).out)?.[1];
+  add("security", "Security checks", problems.length ? (problems.some((p) => !/update/.test(p)) ? "bad" : "warn") : "ok",
+    problems.length ? problems.join(" · ") : `SSH keys only · fail2ban on${banned ? ` (${banned} attackers blocked so far)` : ""} · only expected ports open · security updates applied`,
+    problems.length ? "Ask Claude to check the server's security settings" : null);
 }
 
 // Alerts
