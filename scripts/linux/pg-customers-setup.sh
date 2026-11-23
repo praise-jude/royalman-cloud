@@ -99,6 +99,10 @@ END \$\$;
 REVOKE ALL ON DATABASE postgres FROM PUBLIC;
 GRANT CONNECT ON DATABASE postgres TO provisioner;
 SQL
+fi
+# Read database sizes (pg_database_size needs this once customers' databases refuse CONNECT to others).
+runuser -u postgres -- "$PGBIN/psql" -p $PORT -h /run/postgresql -q -c "GRANT pg_read_all_stats TO provisioner" >/dev/null
+if ! grep -q '^CUSTOMER_PG_PUBLIC_HOST=' "$ENVFILE"; then
   printf '\n# Managed PostgreSQL for customers (scripts/linux/pg-customers-setup.sh)\nCUSTOMER_PG_PROVISIONER_URL=postgres://provisioner:%s@127.0.0.1:%s/postgres?sslmode=require\nCUSTOMER_PG_PUBLIC_HOST=%s\nCUSTOMER_PG_PUBLIC_PORT=%s\n' "$PW" "$PORT" "$HOSTNAME_DB" "$PORT" >> "$ENVFILE"
 fi
 # Nobody but the provisioner may connect to the maintenance databases.

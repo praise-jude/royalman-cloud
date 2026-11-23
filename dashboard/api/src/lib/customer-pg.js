@@ -48,6 +48,9 @@ export function createCustomerPg(cfg, { connect } = {}) {
       await withClient(async (c) => {
         await c.query(`CREATE ROLE ${ident(name)} LOGIN PASSWORD ${lit(password)} CONNECTION LIMIT ${Number(connections)} NOSUPERUSER NOCREATEDB NOCREATEROLE`);
         try {
+          // PostgreSQL 16: making a database owned by another login needs SET on that login (never INHERIT: the
+          // provisioner must not gain the customer's privileges).
+          await c.query(`GRANT ${ident(name)} TO CURRENT_USER WITH SET TRUE, INHERIT FALSE`);
           await c.query(`CREATE DATABASE ${ident(name)} OWNER ${ident(name)}`);
           await c.query(`REVOKE CONNECT, TEMPORARY ON DATABASE ${ident(name)} FROM PUBLIC`);
         } catch (e) { await c.query(`DROP ROLE IF EXISTS ${ident(name)}`).catch(() => {}); throw e; }
@@ -64,8 +67,12 @@ export function createCustomerPg(cfg, { connect } = {}) {
     async drop(name) {
       await withClient(async (c) => {
         await c.query(`ALTER ROLE ${ident(name)} CONNECTION LIMIT 0`).catch(() => {});
-        await c.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", [name]).catch(() => {});
-        await c.query(`DROP DATABASE IF EXISTS ${ident(name)}`);
+        // Only the owner may drop a database (and end its sessions): act as that login just for this, then back.
+        await c.query(`SET ROLE ${ident(name)}`);
+        try {
+          await c.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()", [name]).catch(() => {});
+          await c.query(`DROP DATABASE IF EXISTS ${ident(name)} WITH (FORCE)`);
+        } finally { await c.query("RESET ROLE"); }
         await c.query(`DROP ROLE IF EXISTS ${ident(name)}`);
       });
     },

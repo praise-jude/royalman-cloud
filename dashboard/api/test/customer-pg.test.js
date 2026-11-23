@@ -53,6 +53,7 @@ test("managed postgres: free database with its own login; password shown once; s
   assert.match(r.name, /^c_[0-9a-f]{8}_shop_db$/);
   assert.match(r.url, new RegExp(`^postgres://${r.name}:.+@db\\.royalmancloud\\.com:5433/${r.name}\\?sslmode=require$`));
   assert.ok(sql.some((s) => s.startsWith(`CREATE ROLE "${r.name}" LOGIN PASSWORD`) && s.includes("CONNECTION LIMIT 5") && s.includes("NOSUPERUSER NOCREATEDB NOCREATEROLE")));
+  assert.ok(sql.includes(`GRANT "${r.name}" TO CURRENT_USER WITH SET TRUE, INHERIT FALSE`), "PostgreSQL 16: SET (not INHERIT) on the new login");
   assert.ok(sql.includes(`CREATE DATABASE "${r.name}" OWNER "${r.name}"`));
   assert.ok(sql.includes(`REVOKE CONNECT, TEMPORARY ON DATABASE "${r.name}" FROM PUBLIC`), "no other login may connect");
   const list = (await me("GET", "/api/account/databases")).json();
@@ -90,7 +91,8 @@ test("managed postgres: free database with its own login; password shown once; s
   assert.notEqual(reset.password, r.password);
   assert.match((await me("DELETE", `/api/account/databases/${r.id}`, { confirm: "shop" })).json().error, /type the database name/);
   assert.equal((await me("DELETE", `/api/account/databases/${r.id}`, { confirm: "Shop DB" })).statusCode, 200);
-  assert.ok(sql.includes(`DROP DATABASE IF EXISTS "${r.name}"`));
+  assert.ok(sql.includes(`DROP DATABASE IF EXISTS "${r.name}" WITH (FORCE)`));
+  assert.ok(sql.includes(`SET ROLE "${r.name}"`) && sql.includes("RESET ROLE"), "drops as the owner, then back");
 
   // Plan ends: the second database over the free count is blocked (kept, not deleted).
   assert.equal((await me("POST", "/api/account/databases", { label: "Extra" })).statusCode, 201);
