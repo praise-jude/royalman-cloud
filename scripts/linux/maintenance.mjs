@@ -196,7 +196,7 @@ const repair = (key, what, fn) => {
     !ver ? "Not run yet — runs every Sunday" : ver.ok ? `Last backup restored fine ${verDays < 1 ? "today" : `${Math.round(verDays)} days ago`} (${ver.tables} tables, ${ver.counts?.orders ?? 0} orders)` : `Restore failed: ${ver.error}`,
     ver && !ver.ok ? "On the server: node /srv/royalman/app/scripts/linux/backup-verify.mjs" : null);
   add("offsite", "Off-server backup copy", !off ? "warn" : !off.ok ? "bad" : offHours > 50 ? "warn" : "ok",
-    !off ? "Not sent yet — sent after each nightly backup" : off.ok ? `Encrypted copy sent to Telegram ${offHours < 1 ? "under an hour" : `${Math.round(offHours)} h`} ago` : `Last attempt failed: ${off.error}`,
+    !off ? "Not sent yet — sent after each nightly backup" : off.ok ? `Encrypted copy sent to Telegram ${offHours < 1 ? "under an hour" : `${Math.round(offHours)} h`} ago${off.sentHosting ? ` · databases + ${Object.keys(off.sentHosting).length} hosting account${Object.keys(off.sentHosting).length === 1 ? "" : "s"}` : ""}` : `Last attempt failed: ${off.error}`,
     off && !off.ok ? "On the server: node /srv/royalman/app/scripts/linux/backup-offsite.mjs" : null);
 }
 

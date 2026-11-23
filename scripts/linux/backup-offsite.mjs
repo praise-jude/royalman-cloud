@@ -1,8 +1,12 @@
-// Off-server copy of the nightly database backup: encrypts the newest dump in /var/backups/royalman with the
-// owner's age public key (BACKUP_AGE_RECIPIENT) and sends it to the owner's Telegram chat. The server can lock
-// backups but never open them: the matching private key stays on the owner's laptop
-// (dashboard/api/.secrets/backup.key). Run as root by /etc/cron.daily/royalman-db-backup after the dump.
-//   node backup-offsite.mjs            send the newest dump
+// Off-server copy of the backups: encrypts them with the owner's age public key (BACKUP_AGE_RECIPIENT) and sends
+// them to the owner's Telegram chat. The server can lock backups but never open them: the matching private key
+// stays on the owner's laptop (dashboard/api/.secrets/backup.key). Run as root by /etc/cron.daily/royalman-db-backup
+// after the nightly dump.
+//   - the newest dump of every database in /var/backups/royalman (every night)
+//   - the newest hosting backup of every account in /srv/hosting-backups (website files + its MySQL databases),
+//     sent only when it is new, so a weekly backup goes out once, not seven times
+//   node backup-offsite.mjs                 send both
+//   node backup-offsite.mjs --hosting-only  only hosting backups that haven't been sent yet
 // Restore: decrypt the .age file on the laptop with backup.key (scripts/windows/restore.mjs or `age -d -i`).
 import fs from "node:fs";
 import path from "node:path";
@@ -10,41 +14,78 @@ import { pathToFileURL } from "node:url";
 
 const API_DIR = "/srv/royalman/app/dashboard/api";
 const DIR = "/var/backups/royalman";
+const HOSTING_DIR = "/srv/hosting-backups";
 const STATE = "/var/lib/royalman/offsite.json";
+const LIMIT = 45 * 1024 * 1024; // Telegram bots may send files up to 50 MB
 const env = Object.fromEntries(fs.readFileSync(`${API_DIR}/.env.production`, "utf8").split(/\r?\n/).map((l) => /^([A-Z0-9_]+)=(.*)$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]));
 const { BACKUP_AGE_RECIPIENT: recipient, TELEGRAM_BOT_TOKEN: token, TELEGRAM_CHAT_ID: chat } = env;
-const save = (s) => { fs.mkdirSync(path.dirname(STATE), { recursive: true }); fs.writeFileSync(STATE, JSON.stringify({ at: new Date().toISOString(), ...s })); };
+const prev = (() => { try { return JSON.parse(fs.readFileSync(STATE, "utf8")); } catch { return {}; } })();
+const save = (s) => { fs.mkdirSync(path.dirname(STATE), { recursive: true }); fs.writeFileSync(STATE, JSON.stringify({ ...prev, at: new Date().toISOString(), ...s })); };
 const tell = (text) => fetch(`https://api.telegram.org/bot${token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: chat, text }), signal: AbortSignal.timeout(20000) }).catch(() => {});
+const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 if (!recipient || !token || !chat) { save({ ok: false, error: "BACKUP_AGE_RECIPIENT, TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are needed" }); process.exit(1); }
-// newest dump of each database: royalman-2026-11-10.dump, app_shop-2026-11-10.dump, …
-const newest = new Map();
-for (const f of fs.readdirSync(DIR).filter((f) => f.endsWith(".dump")).sort()) newest.set(f.replace(/-\d{4}-\d{2}-\d{2}\.dump$/, ""), f);
-const names = [...newest.values()];
-if (!names.length) { save({ ok: false, error: "no dump to send" }); process.exit(1); }
+const hostingOnly = process.argv.includes("--hosting-only");
+const { Encrypter } = await import(pathToFileURL(`${API_DIR}/node_modules/age-encryption/dist/index.js`).href);
 
-let name = null, bytes = 0;
-try {
-  const { Encrypter } = await import(pathToFileURL(`${API_DIR}/node_modules/age-encryption/dist/index.js`).href);
-  for (name of names) {
-    const e = new Encrypter();
-    e.addRecipient(recipient);
-    const sealed = await e.encrypt(fs.readFileSync(path.join(DIR, name)));
-    if (sealed.length > 45 * 1024 * 1024) throw new Error(`encrypted backup ${name} is ${Math.round(sealed.length / 1048576)} MB, over Telegram's 50 MB bot limit`);
-    const form = new FormData();
-    form.append("chat_id", chat);
-    form.append("caption", `🗄 Database backup ${name.replace(/\.dump$/, "")} · ${Math.max(1, Math.round(sealed.length / 1024))} KB · encrypted — open with backup.key on the laptop`);
-    form.append("document", new Blob([sealed]), `${name}.age`);
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: "POST", body: form, signal: AbortSignal.timeout(120000) });
-    const j = await res.json().catch(() => ({}));
-    if (!j.ok) throw new Error(`Telegram: ${j.description || res.status} (${name})`);
-    bytes += sealed.length;
-    console.log(`sent ${name}.age (${sealed.length} bytes)`);
+async function send(file, uploadName, caption) {
+  const e = new Encrypter();
+  e.addRecipient(recipient);
+  const sealed = await e.encrypt(fs.readFileSync(file));
+  if (sealed.length > LIMIT) throw new Error(`${uploadName} is ${kb(sealed.length)} encrypted, over Telegram's 50 MB bot limit — it needs cloud storage instead`);
+  const form = new FormData();
+  form.append("chat_id", chat);
+  form.append("caption", `${caption} · ${kb(sealed.length)} · encrypted — open with backup.key on the laptop`);
+  form.append("document", new Blob([sealed]), `${uploadName}.age`);
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: "POST", body: form, signal: AbortSignal.timeout(300000) });
+  const j = await res.json().catch(() => ({}));
+  if (!j.ok) throw new Error(`Telegram: ${j.description || res.status} (${uploadName})`);
+  console.log(`sent ${uploadName}.age (${sealed.length} bytes)`);
+  return sealed.length;
+}
+
+const errors = [];
+const out = {};
+
+// 1. Databases: newest dump of each (royalman-2026-11-10.dump, app_shop-2026-11-10.dump, …).
+if (!hostingOnly) {
+  const newest = new Map();
+  for (const f of fs.readdirSync(DIR).filter((f) => f.endsWith(".dump")).sort()) newest.set(f.replace(/-\d{4}-\d{2}-\d{2}\.dump$/, ""), f);
+  const names = [...newest.values()];
+  let bytes = 0;
+  if (!names.length) errors.push("no database dump to send");
+  for (const name of names) {
+    try { bytes += await send(path.join(DIR, name), name, `🗄 Database backup ${name.replace(/\.dump$/, "")}`); }
+    catch (err) { errors.push(err.message); }
   }
-  save({ ok: true, file: names.join(", "), bytes });
-} catch (err) {
-  save({ ok: false, file: name, error: err.message });
-  await tell(`🔴 Royalman off-server backup failed: ${err.message}`);
-  console.error(err.message);
+  Object.assign(out, { file: names.join(", "), bytes });
+}
+
+// 2. Hosting accounts: newest full backup of each, only if it hasn't been sent before.
+const sentHosting = { ...(prev.sentHosting ?? {}) };
+const hostingSent = [];
+if (fs.existsSync(HOSTING_DIR)) {
+  for (const acct of fs.readdirSync(HOSTING_DIR).filter((a) => /^[a-z0-9]{3,16}$/.test(a)).sort()) {
+    const dir = path.join(HOSTING_DIR, acct);
+    const files = fs.readdirSync(dir).filter((f) => /^\d{8}-\d{6}-(daily|weekly|manual)\.tar\.gz$/.test(f)).sort();
+    const latest = files.at(-1);
+    if (!latest || sentHosting[acct] === latest) continue;
+    try {
+      await send(path.join(dir, latest), `hosting-${acct}-${latest}`, `🌐 Hosting backup ${acct} (${latest.slice(0, 8)}) — website files + databases`);
+      sentHosting[acct] = latest;
+      hostingSent.push(`${acct}/${latest}`);
+    } catch (err) { errors.push(err.message); }
+  }
+}
+out.sentHosting = sentHosting;
+out.hostingSent = hostingSent;
+// A hosting-only run doesn't make the nightly database copy look newer than it is.
+if (hostingOnly && prev.at) out.at = prev.at;
+
+if (errors.length) {
+  save({ ...out, ok: false, error: errors.join("; ") });
+  await tell(`🔴 Royalman off-server backup problem: ${errors.join("; ")}`);
+  console.error(errors.join("\n"));
   process.exit(1);
 }
+save({ ...out, ok: true, error: null });
