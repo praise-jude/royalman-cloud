@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ngn } from "@/lib/api";
 import { useServices } from "@/lib/services";
 import { ServiceOrderForm } from "@/components/service-order";
+import { COMPANY } from "@/lib/company";
 
 export default function CacRegistration() {
   const { data, error } = useServices();
@@ -28,7 +29,12 @@ export default function CacRegistration() {
             <p className="small" style={{ margin: 0 }}>{p.description}</p>
             <ul className="small soft" style={{ margin: 0, paddingLeft: 18 }}>{p.features.map((f) => <li key={f}>{f}</li>)}</ul>
             <p className="muted xs" style={{ margin: 0 }}>Usually ready in {p.delivery_days} working days after we have your details.</p>
-            {open === p.id ? <ServiceOrderForm pkg={p} onDone={() => setOpen(null)} /> : <button className="btn primary" onClick={() => setOpen(p.id)}>Register now</button>}
+            {open === p.id ? <ServiceOrderForm pkg={p} onDone={() => setOpen(null)} /> : (
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <button className="btn primary" onClick={() => setOpen(p.id)}>Register now</button>
+                <a className="btn" href={`${COMPANY.whatsappHref}?text=${encodeURIComponent(`Hello Royalman, I have a question about ${p.name}.`)}`} target="_blank" rel="noopener noreferrer">Ask on WhatsApp</a>
+              </div>
+            )}
           </div>
         ))}
       </div>
