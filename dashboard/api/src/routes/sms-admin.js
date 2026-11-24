@@ -1,0 +1,7 @@
+// Admin service: keeps sender-name approvals in step with Termii (lib/sms.js).
+import { createSenderWorker, createSmsProvider } from "../lib/sms.js";
+
+export default async function smsAdminRoutes(app, { ctx }) {
+  ctx.smsProvider = ctx.smsProvider ?? createSmsProvider(ctx.cfg);
+  ctx.automation.addCheck(createSenderWorker(ctx));
+}

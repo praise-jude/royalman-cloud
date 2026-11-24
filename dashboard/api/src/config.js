@@ -106,6 +106,8 @@ export function loadConfig(overrides = {}) {
     // Virtual phone numbers (lib/numbers.js). Off until TELNYX_API_KEY is set.
     // Airtime, data and bills (lib/vtu.js) through VTpass. Off until the keys are set; VTPASS_ENV=live for real purchases.
     vtpass: { apiKey: env.VTPASS_API_KEY || "", secretKey: env.VTPASS_SECRET_KEY || "", publicKey: env.VTPASS_PUBLIC_KEY || "", live: env.VTPASS_ENV === "live" },
+    // Bulk SMS (lib/sms.js) through Termii. TERMII_BASE_URL is shown in the Termii dashboard (it differs per account).
+    termii: { apiKey: env.TERMII_API_KEY || "", baseUrl: (env.TERMII_BASE_URL || "https://v3.api.termii.com").replace(/\/$/, ""), defaultSender: env.TERMII_SENDER_ID || "" },
     telnyx: { apiKey: env.TELNYX_API_KEY || "", publicKey: env.TELNYX_PUBLIC_KEY || "", messagingProfileId: env.TELNYX_MESSAGING_PROFILE_ID || "", connectionId: env.TELNYX_CONNECTION_ID || "" },
     korapaySecret: env.KORAPAY_SECRET_KEY || "",
 
