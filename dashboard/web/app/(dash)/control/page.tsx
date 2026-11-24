@@ -11,6 +11,7 @@ const ACTION_TEXT = (a: string) => a.replace(/^approval\./, "").replace(/[._]/g,
 
 export default function ControlCenter() {
   const { data, error, reload } = useApi<any>("/api/control", { interval: 10000 });
+  const { data: visits } = useApi<any>("/api/analytics", { interval: 30000 });
   const can = useCan();
   const { run, setModal, modalEl, toast } = useActions();
   if (!data) return <Loading error={error} />;
@@ -43,6 +44,14 @@ export default function ControlCenter() {
 
   return (
     <div className="screen">
+      {visits && (
+        <Link href="/analytics" className="card" style={{ display: "flex", gap: 22, flexWrap: "wrap", alignItems: "center", textDecoration: "none" }}>
+          <span><span className="label">Online now</span> <b className="mono" style={{ fontSize: 20, color: visits.today.online ? C.ok : C.dim, marginLeft: 6 }}>{visits.today.online}</b></span>
+          <span><span className="label">Visitors today</span> <b className="mono" style={{ fontSize: 20, color: C.gold, marginLeft: 6 }}>{visits.today.visitors}</b></span>
+          <span><span className="label">VPN connected</span> <b className="mono" style={{ fontSize: 20, color: C.ok, marginLeft: 6 }}>{visits.vpn ? visits.vpn.connected : "—"}</b></span>
+          <span className="note" style={{ marginLeft: "auto" }}>Visitors & usage →</span>
+        </Link>
+      )}
       <HostingSwitch />
       <div className="grid g200">
         {[
