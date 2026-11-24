@@ -41,9 +41,12 @@ export default async function vpsRoutes(app, { ctx }) {
       "SELECT p.*, (SELECT count(*)::int FROM vps v WHERE v.plan_id = p.id AND v.deleted_at IS NULL AND v.status <> 'pending_payment') AS active_count FROM vps_plans p WHERE p.active ORDER BY p.price_ngn");
     const { rows: list } = await db.query(
       "SELECT v.*, p.name AS plan_name FROM vps v JOIN vps_plans p ON p.id = v.plan_id WHERE v.deleted_at IS NULL ORDER BY v.owner, v.created_at");
+    // Only locations you can actually use: a provider with its API token set. "Hetzner · Frankfurt" is an old
+    // name for Falkenstein (fsn1), kept so older servers still resolve, but not offered again.
+    const usable = Object.keys(POOLS).filter((name) => providers[POOLS[name].provider] && name !== "Hetzner · Frankfurt");
     return {
-      pools: await getSetting(db, "vps_pools", Object.keys(POOLS).map((name) => ({ name, kind: POOLS[name].provider, tag: POOLS[name].provider === "proxmox" ? "OWN" : "RESELL", configured: !!providers[POOLS[name].provider] }))),
-      poolNames: Object.keys(POOLS),
+      pools: await getSetting(db, "vps_pools", usable.map((name) => ({ name, kind: `${POOLS[name].provider} · ${POOLS[name].location ?? "own hardware"}`, tag: POOLS[name].provider === "proxmox" ? "OWN" : "RESELL", configured: true }))),
+      poolNames: usable,
       oses: OSES,
       plans: plans.map((p) => ({ id: p.id, name: p.name, spec: `${p.vcpu} vCPU · ${p.ram_gb} GB${p.extra ? ` · ${p.extra}` : ` · ${p.disk_gb} GB NVMe · ${p.transfer_tb} TB`}`, price: naira(p.price_ngn), priceNgn: p.price_ngn, count: `${p.active_count} active` })),
       list: list.map((v) => ({ id: v.id, name: v.name, ip: v.ipv4 ?? "—", os: v.os, plan: v.plan_name, where: v.pool, owner: v.owner, status: v.status })),

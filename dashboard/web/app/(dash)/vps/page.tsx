@@ -10,11 +10,12 @@ export default function Vps() {
   const { data, error, reload } = useApi<any>("/api/vps", { interval: 20000 });
   const can = useCan();
   const { run, setModal, modalEl, toast } = useActions();
-  const [pool, setPool] = useState("Proxmox · Lagos");
+  const [pickedPool, setPool] = useState("");
   const [planName, setPlanName] = useState("Starter");
   const [os, setOs] = useState("Ubuntu 24.04");
   const [owner, setOwner] = useState<"Customer" | "Internal">("Customer");
   if (!data) return <Loading error={error} />;
+  const pool = pickedPool || data.poolNames[0] || "";
   const plan = data.plans.find((p: any) => p.name === planName) ?? data.plans[0];
   const manage = can("vps.manage");
 
