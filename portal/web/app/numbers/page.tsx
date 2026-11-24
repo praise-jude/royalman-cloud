@@ -1,0 +1,29 @@
+import Link from "next/link";
+import { Info } from "@/components/info";
+import NumberOrder from "@/components/number-order";
+
+export const metadata = {
+  title: "Virtual US phone number in naira",
+  description: "Rent a real +1 United States phone number that receives texts (SMS). Texts appear in your account and by email. Pay monthly in naira.",
+};
+
+export default function Page() {
+  return (
+    <Info title="Virtual phone numbers" badge="New" lead="A real +1 United States number for your business — receive texts from anywhere, read them in your account and by email. Pay monthly in naira.">
+      <NumberOrder />
+      <h2>What you get</h2>
+      <ul>
+        <li>Your own US number, kept for as long as you renew it.</li>
+        <li>Every text (SMS) sent to it shows in <b>Account → Phone numbers</b> and is emailed to you straight away.</li>
+        <li>Choose an area code (like 212 New York or 305 Miami) or take any available one.</li>
+        <li>Renewal reminders by email. If a renewal is missed, texts pause after 3 days and the number is given up 14 days later.</li>
+      </ul>
+      <h2>Good to know</h2>
+      <ul>
+        <li>Numbers <b>receive texts only</b> for now — calls and sending texts are not included.</li>
+        <li>Some apps and banks don&apos;t accept virtual numbers for sign-up codes; we can&apos;t promise every service will send to it.</li>
+        <li>Use must follow our <Link href="/legal/aup">acceptable use policy</Link>: no fraud, spam or pretending to be someone else. Numbers used for abuse are closed without refund.</li>
+      </ul>
+    </Info>
+  );
+}

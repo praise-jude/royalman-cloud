@@ -103,6 +103,8 @@ export function loadConfig(overrides = {}) {
       hetzner: { token: env.HETZNER_API_TOKEN || "" },
       digitalocean: { token: env.DIGITALOCEAN_TOKEN || "" },
     },
+    // Virtual phone numbers (lib/numbers.js). Off until TELNYX_API_KEY is set.
+    telnyx: { apiKey: env.TELNYX_API_KEY || "", publicKey: env.TELNYX_PUBLIC_KEY || "", messagingProfileId: env.TELNYX_MESSAGING_PROFILE_ID || "", connectionId: env.TELNYX_CONNECTION_ID || "" },
     korapaySecret: env.KORAPAY_SECRET_KEY || "",
 
     home: {

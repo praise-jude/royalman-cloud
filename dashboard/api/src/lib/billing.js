@@ -3,6 +3,7 @@
 // becomes active only after the registrar confirms it, and uncertain outcomes are reconciled before any retry.
 import crypto from "node:crypto";
 import { VPS_OSES, VPS_LOCATIONS, SSH_KEY_RE, vpsName } from "./vps-sale.js";
+import { AREA_CODE_RE, prettyNumber } from "./numbers.js";
 import { RegistrarError, UncertainError, registrarName } from "./registrar.js";
 import { sitePrices } from "./sites.js";
 import { receiptData, receiptEmail, receiptPdf } from "./receipts.js";
@@ -191,6 +192,23 @@ export function createBilling(ctx) {
           lines.push({ kind: "vps", description: `${plan.name} · ${it.os} · ${VPS_LOCATIONS[it.location].label} · ${months} month${per}`,
             ref: { planId: plan.id, os: it.os, location: it.location, sshKey, months }, amount: plan.price_ngn * 100 * months, wholesale: null, tax: 0 });
         }
+      } else if (it.kind === "number") {
+        // Virtual phone number, monthly. New ones only while on sale; the owner of a number can always renew it.
+        let renew = null;
+        if (it.renewOf) {
+          const { rows: [n] } = await db.query("SELECT * FROM phone_numbers WHERE id = $1 AND customer_id = $2 AND status IN ('active', 'suspended', 'queued', 'provisioning')", [String(it.renewOf), customer.id]).catch(() => ({ rows: [] }));
+          if (!n) throw bad("you can only renew your own number");
+          renew = n;
+        }
+        const { rows: [prod] } = await db.query("SELECT * FROM number_products WHERE id = $1", [renew ? renew.product_id : String(it.productId || "")]);
+        if (!prod || (!renew && !prod.on_sale)) throw bad("phone numbers aren't on sale yet");
+        const months = Number(it.months || 1);
+        if (![1, 3, 6, 12].includes(months)) throw bad("pay for 1, 3, 6 or 12 months");
+        const areaCode = it.areaCode ? String(it.areaCode).trim() : null;
+        if (!renew && areaCode && !AREA_CODE_RE.test(areaCode)) throw bad("an area code is 3 digits, e.g. 212");
+        const per = months > 1 ? "s" : "";
+        lines.push({ kind: "number", description: renew ? `Renew ${prettyNumber(renew.e164) || prod.name} · ${months} month${per}` : `${prod.name}${areaCode ? ` (area ${areaCode})` : ""} · ${months} month${per}`,
+          ref: renew ? { productId: prod.id, renewOf: renew.id, months } : { productId: prod.id, areaCode, months }, amount: prod.price_ngn * 100 * months, wholesale: null, tax: 0 });
       } else if (it.kind === "wallet_topup") {
         // Developer wallet (Domain API): open once the owner puts the API on sale; an existing wallet can always top up.
         const amount = Number(it.amount);
@@ -287,6 +305,22 @@ export function createBilling(ctx) {
                  VALUES ($1, 'hetzner', $2, $3, $4, 'customer', $5, 'queued', $6, $7, $8, now() + $9::interval) ON CONFLICT (order_item_id) DO NOTHING RETURNING id`,
                 [vpsName(), loc.pool, it.ref.planId, it.customer_id, it.ref.os, it.ref.location, it.id, it.ref.sshKey ?? null, iv]);
               if (v) await t.query("UPDATE order_items SET status = 'provisioning', ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ vpsId: v.id })]);
+            }
+            continue;
+          }
+          // Phone number: a renewal adds paid time (a paused number comes back on in the next worker pass);
+          // a new one is queued and ordered from the carrier by lib/numbers.js.
+          if (it.kind === "number") {
+            services = true;
+            const iv = `${Number(it.ref.months || 1)} months`;
+            if (it.ref.renewOf) {
+              const { rows: [n] } = await t.query("UPDATE phone_numbers SET paid_until = GREATEST(COALESCE(paid_until, now()), now()) + $3::interval WHERE id = $1 AND customer_id = $2 RETURNING paid_until", [it.ref.renewOf, it.customer_id, iv]);
+              await t.query("UPDATE order_items SET status = $2, result = $3 WHERE id = $1", [it.id, n ? "done" : "failed", JSON.stringify(n ? { paidUntil: n.paid_until } : { error: "number was released" })]);
+            } else {
+              const { rows: [n] } = await t.query(
+                "INSERT INTO phone_numbers (customer_id, product_id, order_item_id, area_code, paid_until) VALUES ($1,$2,$3,$4, now() + $5::interval) ON CONFLICT (order_item_id) DO NOTHING RETURNING id",
+                [it.customer_id, it.ref.productId, it.id, it.ref.areaCode ?? null, iv]);
+              if (n) await t.query("UPDATE order_items SET status = 'provisioning', ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ numberId: n.id })]);
             }
             continue;
           }

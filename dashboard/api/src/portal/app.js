@@ -17,6 +17,7 @@ import devApiRoutes from "./devapi.js";
 import cronRoutes from "./cron.js";
 import databaseRoutes from "./databases.js";
 import vpsPortalRoutes from "./vps.js";
+import numberPortalRoutes from "./numbers.js";
 
 export async function buildPortalApp(cfg, deps = {}) {
   cfg = { ...cfg, service: "portal" };
@@ -63,6 +64,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(cronRoutes, { ctx });
   await app.register(databaseRoutes, { ctx });
   await app.register(vpsPortalRoutes, { ctx });
+  await app.register(numberPortalRoutes, { ctx });
   await app.register(korapayWebhook, { ctx });
   app.addHook("onClose", async () => { if (!deps.ctx) await ctx.close(); });
   return app;

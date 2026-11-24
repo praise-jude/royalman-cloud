@@ -18,6 +18,7 @@ import stackRoutes from "./routes/stack.js";
 import infraRoutes from "./routes/infra.js";
 import userRoutes from "./routes/users.js";
 import vpsRoutes from "./routes/vps.js";
+import numbersAdminRoutes from "./routes/numbers-admin.js";
 import vpnRoutes from "./routes/vpn.js";
 import serviceRoutes from "./routes/services.js";
 import apiServiceRoutes from "./routes/api-services.js";
@@ -115,7 +116,7 @@ export async function buildApp(cfg, deps = {}) {
     return { ok: true };
   });
 
-  for (const r of [authRoutes, overviewRoutes, appRoutes, stackRoutes, infraRoutes, userRoutes, vpsRoutes, vpnRoutes, serviceRoutes, apiServiceRoutes, internalRoutes, controlRoutes, billingAdminRoutes, maintenanceRoutes, platformDeployRoutes, supportChatRoutes, clientServiceRoutes, reviewAdminRoutes, siteAdminRoutes, hostingAdminRoutes]) {
+  for (const r of [authRoutes, overviewRoutes, appRoutes, stackRoutes, infraRoutes, userRoutes, vpsRoutes, numbersAdminRoutes, vpnRoutes, serviceRoutes, apiServiceRoutes, internalRoutes, controlRoutes, billingAdminRoutes, maintenanceRoutes, platformDeployRoutes, supportChatRoutes, clientServiceRoutes, reviewAdminRoutes, siteAdminRoutes, hostingAdminRoutes]) {
     await app.register(r, { ctx });
   }
   await app.register(korapayWebhook, { ctx });
