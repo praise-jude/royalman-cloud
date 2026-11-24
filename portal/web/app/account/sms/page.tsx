@@ -36,7 +36,7 @@ export default function BulkSms() {
   if (!info || !data) return <p className="muted">Loading…</p>;
   if (!info.onSale) return (<><h1 style={{ fontSize: 30 }}>Bulk SMS</h1><div className="card">Bulk SMS is coming soon.</div></>);
 
-  const fromFile = async (f?: File) => { if (f) setNumbers((n) => (n ? `${n}\n` : "") + (await f.text())); };
+  const fromFile = async (f?: File) => { if (!f) return; const t = await f.text(); setNumbers((n) => (n ? `${n}\n` : "") + t); };
   const requestSender = async (e: React.FormEvent) => {
     e.preventDefault();
     try { const r = await api<{ note: string }>("POST", "/api/account/sms/senders", { senderId: newSender.trim(), usecase }); toast(r.note); setNewSender(""); setUsecase(""); await reload(); } catch (x: any) { toast(x.message); }
