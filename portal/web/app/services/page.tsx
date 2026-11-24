@@ -34,6 +34,14 @@ export default function Services() {
             {open === p.id ? <ServiceOrderForm pkg={p} onDone={() => setOpen(null)} /> : <button className="btn primary" onClick={() => setOpen(p.id)}>Choose</button>}
           </div>
         ))}
+        {data && !packages.some((p) => p.id.startsWith("cac-")) && (
+          <div className="card stack" style={{ gap: 12, opacity: 0.9 }}>
+            <div className="row between" style={{ alignItems: "flex-start" }}><h3>CAC registration</h3><span className="tag gold">Coming soon</span></div>
+            <p className="soft small" style={{ margin: 0 }}>Register your business name or limited company with the Corporate Affairs Commission — we do the filing for you, online.</p>
+            <ul className="small soft" style={{ margin: 0, paddingLeft: 18 }}><li>Name search and reservation</li><li>Business Name (BN) or Limited company (Ltd)</li><li>Certificate and status report by email</li></ul>
+            <Link className="btn" href="/contact?topic=sales">Tell me when it opens</Link>
+          </div>
+        )}
       </div>
 
       {packages.length > 0 && (

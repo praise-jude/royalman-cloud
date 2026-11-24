@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Info } from "@/components/info";
+import { LiveOrSoon } from "@/components/live-or-soon";
 
 export const metadata = {
   title: "Buy airtime, data, DStv, GOtv and electricity",
@@ -9,7 +10,9 @@ export const metadata = {
 export default function Page() {
   return (
     <Info title="Airtime, data & bills" badge="New" lead="Recharge any network, renew your TV and buy electricity tokens in seconds — from one naira wallet, any time of day.">
-      <p><Link href="/register?next=/account/vtu" className="btn primary">Start now</Link> <Link href="/account/vtu" className="btn">I have an account</Link></p>
+      <LiveOrSoon api="/api/vtu/catalog" what="Airtime, data and bill payments">
+        <p><Link href="/register?next=/account/vtu" className="btn primary">Start now</Link> <Link href="/account/vtu" className="btn">I have an account</Link></p>
+      </LiveOrSoon>
       <h2>What you can pay</h2>
       <ul>
         <li><b>Airtime</b> — MTN, Airtel, Glo and 9mobile, from ₦50.</li>

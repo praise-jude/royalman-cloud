@@ -16,5 +16,5 @@ export function Info({ title, lead, badge, draft, children }: { title: string; l
 }
 
 export function ComingSoon({ what }: { what: string }) {
-  return <div className="banner" style={{ margin: "18px 0" }}><b>{what} isn't on sale yet.</b> We only list products once the provider, capacity and setup are verified. <Link href="/contact?topic=sales">Tell us you're interested</Link> and we'll email you when it launches.</div>;
+  return <div className="banner" style={{ margin: "18px 0" }}><span className="tag gold" style={{ marginRight: 8 }}>Coming soon</span><b>{what} is launching soon.</b> We only open a service once it has been fully tested. <Link href="/contact?topic=sales">Tell us you're interested</Link> and we'll let you know first.</div>;
 }

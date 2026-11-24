@@ -84,6 +84,11 @@ export default async function resultRoutes(app, { ctx }) {
     return { school: { name: s.name, slug: s.slug, url: `${cfg.portalUrl}/results/${s.slug}`, pinUses: s.pin_uses }, pins: rows };
   });
 
+  app.get("/api/result-portal/info", { config: { public: true } }, async () => {
+    const p = await pinPrice();
+    return { onSale: !!p.on_sale, pinPrice: Number(p.kobo), minPins: Number(p.min) };
+  });
+
   // ---------- parents (public) ----------
   app.get("/api/results/:slug", { config: { public: true } }, async (req, reply) => {
     const { rows: [s] } = await db.query("SELECT name, address, motto, logo_url FROM result_schools WHERE slug = $1", [String(req.params.slug)]);

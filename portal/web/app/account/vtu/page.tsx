@@ -42,7 +42,7 @@ export default function Vtu() {
   }, [svc, tab, toast]);
 
   if (!cat || !mine) return <p className="muted">Loading…</p>;
-  if (!cat.onSale) return (<><h1 style={{ fontSize: 30 }}>Airtime & bills</h1><div className="card">Airtime, data, TV and electricity payments are coming soon.</div></>);
+  if (!cat.onSale) return (<><h1 style={{ fontSize: 30 }}>Airtime & bills</h1><div className="card"><span className="tag gold">Coming soon</span> Airtime, data, TV and electricity payments are launching soon.</div></>);
 
   const price = tab === "data" || tab === "tv" ? plans.find((p) => p.code === plan)?.amount ?? 0 : Math.round(Number(amount || 0) * 100);
   const fee = tab === "tv" || tab === "electricity" ? cat.billFee : 0;

@@ -34,7 +34,7 @@ export default function BulkSms() {
   }, [message, numbers]);
 
   if (!info || !data) return <p className="muted">Loading…</p>;
-  if (!info.onSale) return (<><h1 style={{ fontSize: 30 }}>Bulk SMS</h1><div className="card">Bulk SMS is coming soon.</div></>);
+  if (!info.onSale) return (<><h1 style={{ fontSize: 30 }}>Bulk SMS</h1><div className="card"><span className="tag gold">Coming soon</span> Bulk SMS with your own sender name is launching soon.</div></>);
 
   const fromFile = async (f?: File) => { if (!f) return; const t = await f.text(); setNumbers((n) => (n ? `${n}\n` : "") + t); };
   const requestSender = async (e: React.FormEvent) => {

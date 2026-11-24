@@ -104,6 +104,7 @@ export default function ResultPortal() {
   const [adding, setAdding] = useState(false);
   if (error && !data) return <div className="banner warn">{error}</div>;
   if (!data) return <p className="muted">Loading…</p>;
+  if (!data.onSale && !data.schools.length) return (<><h1 style={{ fontSize: 30 }}>Result portal</h1><div className="card"><span className="tag gold">Coming soon</span> Online results with scratch-card PINs for your school are launching soon. <Link href="/result-portal">See how it works</Link>.</div></>);
   return (
     <>
       <div className="stack" style={{ gap: 6 }}>
