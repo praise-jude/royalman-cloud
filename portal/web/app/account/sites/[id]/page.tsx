@@ -200,6 +200,7 @@ function Editor() {
                     {s.image && <button type="button" className="btn sm ghost" onClick={() => setService(i, { image: null })}>Remove photo</button>}
                   </div>
                   <input className="input" aria-label="Description" maxLength={200} value={s.description} onChange={(e) => setService(i, { description: e.target.value })} placeholder="Short description (optional)" />
+                  <label className="row small" style={{ gap: 6, alignItems: "center" }}><input type="checkbox" checked={!!s.soldOut} onChange={(e) => setService(i, { soldOut: e.target.checked })} /> Sold out (hides the order button)</label>
                   <div className="row" style={{ gap: 6 }}>
                     <button type="button" className="btn sm ghost" disabled={i === 0} onClick={() => { const n = [...services]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; set({ services: n }); }}>↑</button>
                     <button type="button" className="btn sm ghost" disabled={i === services.length - 1} onClick={() => { const n = [...services]; [n[i + 1], n[i]] = [n[i], n[i + 1]]; set({ services: n }); }}>↓</button>

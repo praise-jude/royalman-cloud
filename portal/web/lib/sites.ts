@@ -1,6 +1,6 @@
 "use client";
 // Site Builder helpers shared by the public page, the site list and the editor.
-export type Service = { name: string; price: string; description: string; image?: string | null };
+export type Service = { name: string; price: string; description: string; image?: string | null; soldOut?: boolean };
 export type Page = { title: string; body: string; image: string | null };
 export type Content = {
   name: string; tagline: string; about: string; color?: string; logo: string | null; hero: string | null; gallery: string[];

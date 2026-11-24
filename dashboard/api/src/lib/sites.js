@@ -54,7 +54,7 @@ export const contentSchema = z.object({
   logo: id.nullable().default(null),
   hero: id.nullable().default(null),
   gallery: z.array(id).max(PRO_LIMITS.gallery).default([]),
-  services: z.array(z.object({ name: z.string().trim().min(1).max(60), price: text(30), description: text(200), image: id.nullable().default(null) })).max(PRO_LIMITS.services).default([]),
+  services: z.array(z.object({ name: z.string().trim().min(1).max(60), price: text(30), description: text(200), image: id.nullable().default(null), soldOut: z.boolean().default(false) })).max(PRO_LIMITS.services).default([]),
   pages: z.array(z.object({ title: z.string().trim().min(2, "give each page a title").max(40), body: text(5000), image: id.nullable().default(null) })).max(PRO_LIMITS.pages).default([]),
   hours: text(400),
   address: text(200),
@@ -130,7 +130,7 @@ export function renderSite(template, raw, opts = {}) {
   if (c.about) sections.push(`<section id="about" class="wrap about"><h2>${t === "personal" ? "About me" : "About us"}</h2><p>${nl2br(c.about)}</p></section>`);
   if (c.services.length) {
     sections.push(`<section id="list" class="wrap"><h2>${TEMPLATES[t].listTitle}</h2><div class="items">${c.services.map((s) => `
-      <div class="item">${s.image ? `<img class="pic" src="${img(s.image)}" alt="" loading="lazy">` : ""}<div class="row"><h3>${esc(s.name)}</h3>${s.price ? `<span class="price">${esc(s.price)}</span>` : ""}</div>${s.description ? `<p>${esc(s.description)}</p>` : ""}</div>`).join("")}</div>
+      <div class="item">${s.image ? `<img class="pic" src="${img(s.image)}" alt="" loading="lazy">` : ""}<div class="row"><h3>${esc(s.name)}</h3>${s.price ? `<span class="price">${esc(s.price)}</span>` : ""}</div>${s.description ? `<p>${esc(s.description)}</p>` : ""}${s.soldOut ? `<p class="soldout">Sold out</p>` : wa ? `<a class="order" href="https://wa.me/${wa}?text=${encodeURIComponent(`Hello ${c.name}, I'd like to order: ${s.name}${s.price ? ` (${s.price})` : ""}`)}" rel="noopener" target="_blank">Order on WhatsApp</a>` : ""}</div>`).join("")}</div>
       ${waLink ? `<p class="center"><a class="btn" href="${waLink}" rel="noopener" target="_blank">Order on WhatsApp</a></p>` : ""}</section>`);
   }
   if (c.gallery.length) sections.push(`<section id="gallery" class="wrap"><h2>Photos</h2><div class="gallery">${c.gallery.map((g) => `<img src="${img(g)}" alt="" loading="lazy">`).join("")}</div></section>`);
@@ -178,7 +178,7 @@ nav{margin-left:auto;display:flex;gap:18px}nav a{color:${th.soft};text-decoratio
 .about p{font-size:18px;max-width:760px;color:${th.soft}}
 .items{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr))}
 .item{background:${th.card};border:1px solid ${th.line};border-radius:${th.radius};padding:20px}.item .row{display:flex;justify-content:space-between;gap:12px;align-items:baseline}.item h3{margin:0}
-.item p{margin:8px 0 0;color:${th.soft};font-size:15px}.price{font-weight:800;color:${color};white-space:nowrap}
+.item p{margin:8px 0 0;color:${th.soft};font-size:15px}.item .order{display:inline-block;margin-top:12px;padding:8px 14px;border-radius:999px;background:#25D366;color:#fff;font-weight:700;font-size:14px;text-decoration:none}.item .soldout{display:inline-block;margin-top:12px;padding:4px 10px;border-radius:999px;background:${th.line};color:${th.soft};font-weight:700;font-size:13px}.price{font-weight:800;color:${color};white-space:nowrap}
 .gallery{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr))}.gallery img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:${th.radius}}
 .visit{display:grid;gap:28px;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));align-items:start}.addr{font-size:17px}
 .map{width:100%;height:300px;border:0;border-radius:${th.radius};background:${th.line}}.map.ph{display:grid;place-items:center;color:${th.soft};text-align:center;padding:20px}
