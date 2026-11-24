@@ -46,7 +46,7 @@ export default async function numberPortalRoutes(app, { ctx }) {
     hook.removeAllContentTypeParsers();
     hook.addContentTypeParser("*", { parseAs: "buffer", bodyLimit: 256 * 1024 }, (_req, body, done) => done(null, body));
     hook.post("/api/numbers/telnyx/webhook", { config: { public: true } }, async (req, reply) => {
-      const publicKey = cfg.providers?.telnyx?.publicKey;
+      const publicKey = cfg.telnyx?.publicKey;
       if (!publicKey) return reply.code(503).send({ error: "not configured" });
       const raw = req.body ?? Buffer.alloc(0);
       if (!verifyTelnyx(raw, req.headers["telnyx-signature-ed25519"], req.headers["telnyx-timestamp"], publicKey)) return reply.code(401).send({ error: "bad signature" });

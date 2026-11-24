@@ -57,7 +57,7 @@ export function mockNumbers() {
 }
 
 export function createNumberProvider(cfg) {
-  const t = cfg.providers?.telnyx ?? {};
+  const t = cfg.telnyx ?? {};
   return t.apiKey ? telnyx(t) : cfg.demo ? mockNumbers() : null;
 }
 

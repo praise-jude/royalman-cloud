@@ -11,7 +11,7 @@ const PUB_B64 = publicKey.export({ format: "der", type: "spki" }).subarray(12).t
 
 before(async () => {
   ({ app: admin, cfg } = await makeApp({ serviceToken: "svc-test-token", portalUrl: "http://portal.test", korapaySecret: "" }));
-  const pcfg = { ...cfg, service: "portal", portalUrl: "http://portal.test", providers: { ...cfg.providers, telnyx: { ...cfg.providers.telnyx, publicKey: PUB_B64 } } };
+  const pcfg = { ...cfg, service: "portal", portalUrl: "http://portal.test", telnyx: { ...cfg.telnyx, publicKey: PUB_B64 } };
   const pctx = await createContext(pcfg, { db: admin.ctx.db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
   pctx.ownsDb = false;
   portal = await buildPortalApp(pcfg, { ctx: pctx });
