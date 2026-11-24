@@ -1,7 +1,7 @@
 // Naira wallet (migration 022): topped up through Korapay (a 'wallet_topup' order item), spent by the Domain API.
 // Every movement is a wallet_tx row with the balance after it; the balance can never go below zero (CHECK), and
 // unique indexes stop a retried request from charging the same invoice or crediting the same top-up twice.
-export const MIN_TOPUP = 500_000;        // ₦5,000 in kobo
+export const MIN_TOPUP = 100_000;        // ₦1,000 in kobo
 export const MAX_TOPUP = 100_000_000;    // ₦1,000,000
 
 const bad = (msg, code = 400) => Object.assign(new Error(msg), { statusCode: code });

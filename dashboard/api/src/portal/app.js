@@ -20,6 +20,7 @@ import vpsPortalRoutes from "./vps.js";
 import numberPortalRoutes from "./numbers.js";
 import visitRoutes from "./visits.js";
 import resultRoutes from "./results.js";
+import vtuRoutes from "./vtu.js";
 
 export async function buildPortalApp(cfg, deps = {}) {
   cfg = { ...cfg, service: "portal" };
@@ -69,6 +70,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(numberPortalRoutes, { ctx });
   await app.register(visitRoutes, { ctx });
   await app.register(resultRoutes, { ctx });
+  await app.register(vtuRoutes, { ctx });
   await app.register(korapayWebhook, { ctx });
   app.addHook("onClose", async () => { if (!deps.ctx) await ctx.close(); });
   return app;
