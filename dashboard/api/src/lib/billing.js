@@ -4,6 +4,7 @@
 import crypto from "node:crypto";
 import { VPS_OSES, VPS_LOCATIONS, SSH_KEY_RE, vpsName } from "./vps-sale.js";
 import { AREA_CODE_RE, prettyNumber } from "./numbers.js";
+import { makePins } from "./results.js";
 import { RegistrarError, UncertainError, registrarName } from "./registrar.js";
 import { sitePrices } from "./sites.js";
 import { receiptData, receiptEmail, receiptPdf } from "./receipts.js";
@@ -209,6 +210,15 @@ export function createBilling(ctx) {
         const per = months > 1 ? "s" : "";
         lines.push({ kind: "number", description: renew ? `Renew ${prettyNumber(renew.e164) || prod.name} · ${months} month${per}` : `${prod.name}${areaCode ? ` (area ${areaCode})` : ""} · ${months} month${per}`,
           ref: renew ? { productId: prod.id, renewOf: renew.id, months } : { productId: prod.id, areaCode, months }, amount: prod.price_ngn * 100 * months, wholesale: null, tax: 0 });
+      } else if (it.kind === "result_pins") {
+        // Result-checker PINs for one of the customer's schools, at the owner's per-PIN price.
+        const { rows: [school] } = await db.query("SELECT id, name FROM result_schools WHERE id = $1 AND customer_id = $2", [String(it.schoolId || ""), customer.id]).catch(() => ({ rows: [] }));
+        if (!school) throw bad("choose one of your schools");
+        const price = (await db.query("SELECT value FROM settings WHERE key = 'result_pin_price'")).rows[0]?.value ?? {};
+        if (!price.on_sale) throw bad("result PINs aren't on sale yet");
+        const qty = Number(it.quantity);
+        if (!Number.isInteger(qty) || qty < Number(price.min || 1) || qty > 5000) throw bad(`buy between ${price.min || 1} and 5,000 PINs`);
+        lines.push({ kind: "result_pins", description: `${qty} result-checker PINs · ${school.name}`, ref: { schoolId: school.id, quantity: qty }, amount: Number(price.kobo) * qty, wholesale: null, tax: 0 });
       } else if (it.kind === "wallet_topup") {
         // Developer wallet (Domain API): open once the owner puts the API on sale; an existing wallet can always top up.
         const amount = Number(it.amount);
@@ -305,6 +315,15 @@ export function createBilling(ctx) {
                  VALUES ($1, 'hetzner', $2, $3, $4, 'customer', $5, 'queued', $6, $7, $8, now() + $9::interval) ON CONFLICT (order_item_id) DO NOTHING RETURNING id`,
                 [vpsName(), loc.pool, it.ref.planId, it.customer_id, it.ref.os, it.ref.location, it.id, it.ref.sshKey ?? null, iv]);
               if (v) await t.query("UPDATE order_items SET status = 'provisioning', ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ vpsId: v.id })]);
+            }
+            continue;
+          }
+          // Result PINs: made at once (once per order line, even if the payment is confirmed twice).
+          if (it.kind === "result_pins") {
+            services = true;
+            if (it.status !== "done") {
+              const batch = await makePins(t, it.ref.schoolId, Number(it.ref.quantity));
+              await t.query("UPDATE order_items SET status = 'done', result = $2 WHERE id = $1", [it.id, JSON.stringify({ batch, count: Number(it.ref.quantity) })]);
             }
             continue;
           }
