@@ -1,11 +1,12 @@
 // Admin service: orders paid phone numbers from the carrier and runs renewals (lib/numbers.js); a staff view of numbers.
-import { createNumberProvider, createNumberSales, prettyNumber } from "../lib/numbers.js";
+import { createCallBilling, createNumberProvider, createNumberSales, prettyNumber } from "../lib/numbers.js";
 
 export default async function numbersAdminRoutes(app, { ctx }) {
   const { db, cfg } = ctx;
   ctx.numberProvider = ctx.numberProvider ?? createNumberProvider(cfg);
   ctx.numberSales = createNumberSales(ctx);
   ctx.automation.addCheck(() => ctx.numberSales.tick());
+  ctx.automation.addCheck(createCallBilling(ctx));
 
   app.get("/api/numbers", { config: { perm: "read" } }, async () => {
     const { rows } = await db.query(

@@ -14,6 +14,7 @@ before(async () => {
   const pcfg = { ...cfg, service: "portal", portalUrl: "http://portal.test", telnyx: { ...cfg.telnyx, publicKey: PUB_B64 } };
   const pctx = await createContext(pcfg, { db: admin.ctx.db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
   pctx.ownsDb = false;
+  pctx.numberProvider = admin.ctx.numberProvider; // the same pretend carrier on both sides
   portal = await buildPortalApp(pcfg, { ctx: pctx });
 });
 after(async () => { await portal.close(); await admin.close(); });
@@ -41,6 +42,7 @@ const sms = (to, text, id) => ({ data: { id, event_type: "message.received", pay
 
 test("phone numbers: sold only when on; paid → number ordered; signed texts land in the inbox and by email; renew, pause, release", async () => {
   const { db } = admin.ctx;
+  await db.query("UPDATE number_products SET on_sale = false");
   const me = await customer("num1@example.com");
   assert.deepEqual((await portal.inject({ method: "GET", url: "/api/numbers/products" })).json().products, []);
   assert.match((await order(me, [{ kind: "number", productId: "us-local" }])).json().error, /aren't on sale/);
@@ -91,4 +93,54 @@ test("phone numbers: sold only when on; paid → number ordered; signed texts la
   await admin.ctx.numberSales.tick();
   assert.deepEqual((await me("GET", "/api/account/numbers")).json().numbers, []);
   assert.equal((await db.query("SELECT status FROM phone_numbers WHERE id = $1", [n.id])).rows[0].status, "released");
+});
+
+test("more countries and call forwarding: Canada on sale, UK off; forwarding needs wallet money, minutes billed, switched off when the wallet runs out", async () => {
+  const { db } = admin.ctx;
+  await db.query("UPDATE number_products SET on_sale = (id IN ('us-local', 'ca-local'))");
+  const prods = (await portal.inject({ method: "GET", url: "/api/numbers/products" })).json();
+  assert.ok(prods.products.some((p) => p.id === "ca-local" && p.areaCodes));
+  assert.ok(!prods.products.some((p) => p.id === "gb-mobile"));
+  assert.equal(prods.calls, null, "calls off until priced");
+
+  const me = await customer("caller@example.com");
+  const o = (await order(me, [{ kind: "number", productId: "ca-local", areaCode: "416" }])).json();
+  await pay(me, o);
+  await admin.ctx.numberSales.tick();
+  const [n] = (await me("GET", "/api/account/numbers")).json().numbers;
+  assert.match(n.number, /^\+1416/);
+
+  assert.equal((await me("PUT", `/api/account/numbers/${n.id}/forwarding`, { to: "08031234567" })).statusCode, 503);
+  await db.query(`UPDATE settings SET value = '{"on_sale": true, "per_minute_kobo": 20000}' WHERE key = 'number_calls'`);
+  assert.match((await me("PUT", `/api/account/numbers/${n.id}/forwarding`, { to: "12345" })).json().error, /Nigerian mobile/);
+  assert.equal((await me("PUT", `/api/account/numbers/${n.id}/forwarding`, { to: "08031234567" })).statusCode, 402, "needs 5 minutes in the wallet");
+  await db.query("INSERT INTO wallets (customer_id, balance) SELECT id, 150000 FROM customers WHERE email = 'caller@example.com'");
+  const on = (await me("PUT", `/api/account/numbers/${n.id}/forwarding`, { to: "0803 123 4567" })).json();
+  assert.equal(on.forwardTo, "+2348031234567");
+  const pid = (await db.query("SELECT provider_id FROM phone_numbers WHERE id = $1", [n.id])).rows[0].provider_id;
+  assert.equal(admin.ctx.numberProvider.forwarding[pid], "+2348031234567");
+
+  // Two calls: 61 s → 2 min (₦400), 3 min 10 s → 4 min (₦800). Billed once each.
+  admin.ctx.numberProvider.calls.push({ id: "c1", to: n.number, from: "+14165550000", startedAt: new Date().toISOString(), seconds: 61 });
+  await admin.ctx.automation.tick();
+  await admin.ctx.automation.tick();
+  let calls = (await me("GET", `/api/account/numbers/${n.id}/calls`)).json().calls;
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].charged, 40_000);
+  assert.equal((await me("GET", "/api/account/numbers")).json().balance, 110_000);
+  // Next call leaves less than a minute's money: forwarding goes off and the customer is told.
+  admin.ctx.numberProvider.calls.push({ id: "c2", to: n.number, from: "+14165550001", startedAt: new Date().toISOString(), seconds: 190 });
+  await admin.ctx.automation.tick();
+  calls = (await me("GET", `/api/account/numbers/${n.id}/calls`)).json().calls;
+  assert.equal(calls.length, 2);
+  const mine = (await me("GET", "/api/account/numbers")).json();
+  assert.equal(mine.balance, 30_000);
+  assert.equal(mine.numbers[0].forwarding, true, "₦300 left still covers a minute");
+  admin.ctx.numberProvider.calls.push({ id: "c3", to: n.number, from: "+14165550002", startedAt: new Date().toISOString(), seconds: 100 });
+  await admin.ctx.automation.tick();
+  const after = (await me("GET", "/api/account/numbers")).json();
+  assert.equal(after.balance, 0);
+  assert.equal(after.numbers[0].forwarding, false);
+  assert.equal(admin.ctx.numberProvider.forwarding[pid], null);
+  assert.ok((await db.query("SELECT 1 FROM notifications WHERE kind = 'number_forwarding_off'")).rows.length);
 });

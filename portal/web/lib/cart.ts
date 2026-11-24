@@ -15,7 +15,7 @@ const write = (items: CartItem[]) => { try { localStorage.setItem(KEY, JSON.stri
 
 export const cart = {
   add(item: CartItem) {
-    const same = (i: CartItem) => i.kind === item.kind && (item.kind === "site_pro" ? i.siteId === item.siteId : item.kind === "dev_plan" ? i.productId === item.productId : item.kind === "wallet_topup" ? true : item.kind === "result_pins" ? i.schoolId === item.schoolId : item.kind === "vps" || item.kind === "number" ? i.renewOf === item.renewOf && i.areaCode === item.areaCode : item.kind === "service" ? i.packageId === item.packageId && i.domain === item.domain && i.renewOf === item.renewOf : !!i.domain && i.domain === item.domain);
+    const same = (i: CartItem) => i.kind === item.kind && (item.kind === "site_pro" ? i.siteId === item.siteId : item.kind === "dev_plan" ? i.productId === item.productId : item.kind === "wallet_topup" ? true : item.kind === "result_pins" ? i.schoolId === item.schoolId : item.kind === "vps" || item.kind === "number" ? i.renewOf === item.renewOf && i.areaCode === item.areaCode && i.productId === item.productId && i.planId === item.planId : item.kind === "service" ? i.packageId === item.packageId && i.domain === item.domain && i.renewOf === item.renewOf : !!i.domain && i.domain === item.domain);
     const items = read().filter((i) => !same(i));
     write([...items, item]);
   },

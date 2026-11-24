@@ -5,7 +5,8 @@ import { api, date, daysUntil, ngn, useApi } from "@/lib/api";
 import { cart } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
-type Num = { id: string; number: string | null; pretty: string; product: string; status: string; paidUntil: string | null; emailSms: boolean; texts: number; price: number; areaCode: string | null };
+type Num = { id: string; number: string | null; pretty: string; product: string; status: string; paidUntil: string | null; emailSms: boolean; texts: number; price: number; areaCode: string | null; forwardTo: string | null; forwarding: boolean };
+type Call = { from: string | null; at: string | null; minutes: number; charged: number };
 type Text = { from: string; body: string; at: string };
 
 const STATUS: Record<string, [string, string]> = {
@@ -30,8 +31,35 @@ function Inbox({ id }: { id: string }) {
   );
 }
 
+function Forwarding({ n, perMinute, balance, reload }: { n: Num; perMinute: number; balance: number; reload: () => void }) {
+  const toast = useToast();
+  const [to, setTo] = useState(n.forwardTo ? `0${n.forwardTo.slice(4)}` : "");
+  const [busy, setBusy] = useState(false);
+  const { data } = useApi<{ calls: Call[] }>(`/api/account/numbers/${n.id}/calls`, 60000);
+  const set = async (value: string | null) => {
+    setBusy(true);
+    try { await api("PUT", `/api/account/numbers/${n.id}/forwarding`, { to: value }); toast(value ? "Calls now ring your phone" : "Forwarding off"); await reload(); }
+    catch (x: any) { toast(x.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="stack" style={{ gap: 8, borderTop: "1px dashed var(--border)", paddingTop: 10 }}>
+      <b className="small">📞 Call forwarding <span className={`tag ${n.forwarding ? "ok" : ""}`}>{n.forwarding ? "On" : "Off"}</span></b>
+      <p className="muted xs" style={{ margin: 0 }}>Calls to {n.pretty} ring your Nigerian phone. {ngn(perMinute)} per minute (rounded up), paid from your wallet ({ngn(balance)} now). It switches off by itself if the wallet runs low.</p>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <input className="input" type="tel" style={{ width: 200 }} placeholder="Your phone, e.g. 0803…" value={to} onChange={(e) => setTo(e.target.value)} />
+        <button className="btn sm primary" disabled={busy || !to} onClick={() => set(to)}>{n.forwarding ? "Update" : "Switch on"}</button>
+        {n.forwarding && <button className="btn sm ghost" disabled={busy} onClick={() => set(null)}>Switch off</button>}
+        <Link className="btn sm ghost" href="/account/vtu">Fund wallet</Link>
+      </div>
+      {!!data?.calls.length && (
+        <div className="small">{data.calls.slice(0, 5).map((c, i) => <div key={i} className="muted xs">{c.at ? new Date(c.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""} · from {c.from ?? "unknown"} · {c.minutes} min · {ngn(c.charged)}</div>)}</div>
+      )}
+    </div>
+  );
+}
+
 export default function Numbers() {
-  const { data, error, reload } = useApi<{ numbers: Num[]; onSale: boolean }>("/api/account/numbers", 15000);
+  const { data, error, reload } = useApi<{ numbers: Num[]; onSale: boolean; calls: { perMinute: number } | null; balance: number }>("/api/account/numbers", 15000);
   const toast = useToast();
   const [open, setOpen] = useState<string | null>(null);
   if (error && !data) return <div className="banner warn">{error}</div>;
@@ -65,6 +93,7 @@ export default function Numbers() {
               <label className="row small" style={{ gap: 6, alignItems: "center" }}><input type="checkbox" checked={n.emailSms} onChange={() => toggleEmail(n)} /> Email me each text</label>
             </div>
             {open === n.id && <Inbox id={n.id} />}
+            {data.calls && n.status === "active" && <Forwarding n={n} perMinute={data.calls.perMinute} balance={data.balance} reload={reload} />}
             {n.status !== "failed" && (
               <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                 <button className="btn sm primary" onClick={() => renew(n)}>Renew 1 month · {ngn(n.price)}</button>

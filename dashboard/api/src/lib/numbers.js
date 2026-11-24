@@ -22,8 +22,8 @@ export function telnyx({ apiKey, messagingProfileId, connectionId }) {
   return {
     name: "telnyx",
     // Any SMS-capable local number, in the area code when one is asked for (falls back to anywhere in the country).
-    async search(country, areaCode) {
-      const q = (ndc) => `/available_phone_numbers?filter[country_code]=${country}&filter[features][]=sms&filter[phone_number_type]=local&filter[limit]=1${ndc ? `&filter[national_destination_code]=${ndc}` : ""}`;
+    async search(country, areaCode, type = "local") {
+      const q = (ndc) => `/available_phone_numbers?filter[country_code]=${country}&filter[features][]=sms&filter[phone_number_type]=${type}&filter[limit]=1${ndc ? `&filter[national_destination_code]=${ndc}` : ""}`;
       const r = (areaCode && (await api(q(areaCode))).data?.[0]) || (await api(q(null))).data?.[0];
       if (!r) throw new Error(`no ${country} numbers available right now`);
       return r.phone_number;
@@ -43,6 +43,28 @@ export function telnyx({ apiKey, messagingProfileId, connectionId }) {
       if (!id && e164) id = (await api(`/phone_numbers?filter[phone_number]=${encodeURIComponent(e164)}`)).data?.[0]?.id;
       if (id) await api(`/phone_numbers/${id}`, { method: "DELETE" });
     },
+    // Call forwarding: the number must sit on a voice connection whose outbound profile allows the destination.
+    async setForwarding(providerId, to) {
+      if (connectionId) await api(`/phone_numbers/${providerId}`, { method: "PATCH", body: { connection_id: connectionId } });
+      await api(`/phone_numbers/${providerId}/voice`, { method: "PATCH", body: { call_forwarding: to
+        ? { call_forwarding_enabled: true, forwards_to: to, forwarding_type: "always" }
+        : { call_forwarding_enabled: false } } });
+    },
+    // Finished calls since `since` (ISO), as { id, to, from, startedAt, seconds } — `to` is our number.
+    async callRecords(since) {
+      const out = [];
+      for (let page = 1; page <= 10; page++) {
+        const j = await api(`/detail_records?filter[record_type]=sip-trunking&filter[date_range][start]=${encodeURIComponent(since)}&page[number]=${page}&page[size]=100`);
+        for (const r of j.data ?? []) {
+          const to = r.cld ?? r.to ?? r.destination_number;
+          if (!to) continue;
+          out.push({ id: String(r.id ?? r.uuid), to: to.startsWith("+") ? to : `+${to}`, from: r.cli ?? r.from ?? r.originating_number ?? null,
+            startedAt: r.started_at ?? r.start_time ?? null, seconds: Number(r.billed_sec ?? r.call_sec ?? r.duration ?? 0), direction: r.direction ?? null });
+        }
+        if (!j.meta || page >= Number(j.meta.total_pages ?? 1)) break;
+      }
+      return out;
+    },
   };
 }
 
@@ -50,9 +72,12 @@ export function mockNumbers() {
   let n = 1000;
   return {
     name: "mock",
-    async search(_country, areaCode) { return `+1${areaCode || "302"}555${String(n++).slice(-4)}`; },
+    async search(country, areaCode) { return country === "GB" ? `+447700${String(900000 + n++).slice(-6)}` : `+1${areaCode || "302"}555${String(n++).slice(-4)}`; },
     async order() { return { providerId: crypto.randomUUID() }; },
     async release() {},
+    forwarding: {}, calls: [],
+    async setForwarding(id, to) { this.forwarding[id] = to; },
+    async callRecords() { return this.calls; },
   };
 }
 
@@ -72,7 +97,8 @@ export function verifyTelnyx(rawBody, signatureB64, timestamp, publicKeyB64, now
 }
 
 const fmtDate = (d) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
-export const prettyNumber = (e) => (e && /^\+1\d{10}$/.test(e) ? `+1 (${e.slice(2, 5)}) ${e.slice(5, 8)}-${e.slice(8)}` : e ?? "");
+export const prettyNumber = (e) => (!e ? "" : /^\+1\d{10}$/.test(e) ? `+1 (${e.slice(2, 5)}) ${e.slice(5, 8)}-${e.slice(8)}`
+  : /^\+44\d{10}$/.test(e) ? `+44 ${e.slice(3, 7)} ${e.slice(7)}` : e);
 
 async function notify(ctx, customerId, kind, subject, body, key) {
   const { rows } = await ctx.db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id", [customerId, kind, subject, body, key]);
@@ -113,7 +139,7 @@ export function createNumberSales(ctx) {
     const { rows: [prod] } = await db.query("SELECT * FROM number_products WHERE id = $1", [n.product_id]);
     let e164, ordered;
     try {
-      e164 = await p.search(prod.country, n.area_code);
+      e164 = await p.search(prod.country, ['US', 'CA'].includes(prod.country) ? n.area_code : null, prod.number_type || 'local');
       ordered = await p.order(e164);
     } catch (e) { return fail(e.message); }
     await db.query("UPDATE phone_numbers SET e164 = $2, provider_id = $3, provider = $4, status = 'active', error = NULL WHERE id = $1", [n.id, e164, ordered.providerId, p.name]);
@@ -158,4 +184,57 @@ export function createNumberSales(ctx) {
     return [];
   }
   return { tick, provisionOne };
+}
+
+// ---------- call forwarding (migration 035) ----------
+export const NG_MOBILE_RE = /^\+234[789][01]\d{8}$/;
+export const toNgE164 = (v) => { const d = String(v || "").replace(/\D/g, ""); const n = d.startsWith("234") ? d : d.startsWith("0") ? `234${d.slice(1)}` : d; return `+${n}`; };
+export async function callSettings(db) {
+  return (await db.query("SELECT value FROM settings WHERE key = 'number_calls'")).rows[0]?.value ?? { on_sale: false, per_minute_kobo: 50000 };
+}
+
+// Admin worker: bill finished forwarded calls from the carrier's records; switch forwarding off when the wallet
+// can't pay. Runs at most every 10 minutes; remembers where it got to.
+export function createCallBilling(ctx) {
+  let last = 0;
+  return async () => {
+    const p = ctx.numberProvider;
+    if (!p?.callRecords || Date.now() - last < (ctx.cfg.env === "test" ? 0 : 600_000)) return [];
+    last = Date.now();
+    const { db } = ctx;
+    const { rows: live } = await db.query("SELECT n.*, c.email FROM phone_numbers n JOIN customers c ON c.id = n.customer_id WHERE n.forward_to IS NOT NULL OR n.forwarding");
+    if (!live.length) return [];
+    const cursor = (await db.query("SELECT value FROM settings WHERE key = 'number_calls_cursor'")).rows[0]?.value?.since ?? new Date(Date.now() - 86400_000).toISOString();
+    let records;
+    try { records = await p.callRecords(cursor); } catch (e) { ctx.log?.warn?.({ err: e.message }, "call records"); return []; }
+    const price = Number((await callSettings(db)).per_minute_kobo);
+    const byNumber = new Map(live.map((n) => [n.e164, n]));
+    const { walletMove } = await import("./vtu.js");
+    for (const r of records) {
+      const n = byNumber.get(r.to);
+      if (!n || !r.seconds) continue;
+      const minutes = Math.ceil(r.seconds / 60);
+      const fresh = await db.query("INSERT INTO number_calls (id, number_id, from_number, started_at, seconds, minutes) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id",
+        [r.id, n.id, r.from, r.startedAt, r.seconds, minutes]);
+      if (!fresh.rows.length || n.customer_id === null) continue;
+      const cost = minutes * price;
+      const charged = await db.tx(async (t) => {
+        const { rows: [w] } = await t.query("SELECT balance FROM wallets WHERE customer_id = $1 FOR UPDATE", [n.customer_id]);
+        const amount = Math.min(cost, Number(w?.balance ?? 0));
+        if (amount > 0) await walletMove(t, n.customer_id, -amount, "charge", `Forwarded call to ${prettyNumber(n.e164)} · ${minutes} min`);
+        await t.query("UPDATE number_calls SET charged = $2 WHERE id = $1", [r.id, amount]);
+        return amount;
+      });
+      const { rows: [w] } = await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [n.customer_id]);
+      if (charged < cost || Number(w?.balance ?? 0) < price) {
+        try { await p.setForwarding(n.provider_id, null); } catch { /* retried next pass */ }
+        await db.query("UPDATE phone_numbers SET forwarding = false WHERE id = $1", [n.id]);
+        await notify(ctx, n.customer_id, "number_forwarding_off", `Call forwarding paused on ${prettyNumber(n.e164)}`,
+          `Your wallet doesn't have enough for more forwarded call minutes, so calls to ${prettyNumber(n.e164)} are no longer forwarded. Top up and switch forwarding back on at ${ctx.cfg.portalUrl}/account/numbers`, `fwd_off:${n.id}:${r.id}`);
+      }
+    }
+    const newest = records.reduce((m, r) => (r.startedAt && r.startedAt > m ? r.startedAt : m), cursor);
+    await db.query("INSERT INTO settings (key, value) VALUES ('number_calls_cursor', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ since: newest })]);
+    return [];
+  };
 }
