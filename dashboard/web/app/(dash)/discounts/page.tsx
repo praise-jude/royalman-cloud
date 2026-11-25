@@ -6,12 +6,18 @@ import { C, Card, Loading, Toggle, useToast } from "@/components/ui";
 
 type Code = { code: string; percent: number; firstOrderOnly: boolean; maxUses: number | null; uses: number; expiresAt: string | null; active: boolean; note: string | null; paidOrders: number; givenKobo: number; revenueKobo: number };
 const naira = (kobo: number) => "₦" + (kobo / 100).toLocaleString("en-NG");
+const PAGES: [string, string][] = [["numbers", "US & Canada numbers"], ["domains", "Domains"], ["hosting", "Hosting"], ["vps", "Cloud VPS"], ["templates", "Website templates"], ["cac-registration", "CAC registration"], ["", "Home page"]];
 
 export default function Discounts() {
   const toast = useToast();
   const { data, error, reload } = useApi<{ codes: Code[] }>("/api/discounts");
   const [f, setF] = useState({ code: "FIRST10", percent: "10", maxUses: "", days: "30", firstOrderOnly: true, note: "" });
   const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState("numbers");
+  const copy = async (code: string) => {
+    const url = `https://royalmancloud.com/${page}?code=${code}`;
+    try { await navigator.clipboard.writeText(url); toast(`Copied: ${url}`); } catch { prompt("Copy this link:", url); }
+  };
   if (!data) return <Loading error={error} />;
   const create = async () => {
     setBusy(true);
@@ -37,10 +43,10 @@ export default function Discounts() {
           <button className="btn sm primary" disabled={busy || !f.code} onClick={create}>Create code</button>
         </div>
       </Card>
-      <Card flush title="Your codes">
+      <Card flush title="Your codes" action={<label className="row note" style={{ gap: 6 }}>Ad link to <select className="input" style={{ height: 30 }} value={page} onChange={(e) => setPage(e.target.value)}>{PAGES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>}>
         {!data.codes.length ? <div className="empty">No codes yet.</div> : (
           <table className="table" style={{ width: "100%", fontSize: 12.5 }}>
-            <thead><tr><th style={{ textAlign: "left" }}>Code</th><th>Off</th><th>Rules</th><th>Used</th><th>Paid orders</th><th>Revenue</th><th>Given away</th><th>On</th></tr></thead>
+            <thead><tr><th style={{ textAlign: "left" }}>Code</th><th>Off</th><th>Rules</th><th>Used</th><th>Paid orders</th><th>Revenue</th><th>Given away</th><th>Ad link</th><th>On</th></tr></thead>
             <tbody>{data.codes.map((c) => {
               const expired = c.expiresAt && new Date(c.expiresAt) < new Date();
               return (
@@ -52,6 +58,7 @@ export default function Discounts() {
                   <td className="mono" style={{ textAlign: "center", color: c.paidOrders ? C.ok : undefined }}>{c.paidOrders}</td>
                   <td className="mono" style={{ textAlign: "right" }}>{naira(c.revenueKobo)}</td>
                   <td className="mono" style={{ textAlign: "right" }}>{naira(c.givenKobo)}</td>
+                  <td style={{ textAlign: "center" }}><button className="btn sm" onClick={() => copy(c.code)}>Copy link</button></td>
                   <td style={{ textAlign: "center" }}><Toggle on={c.active} onClick={() => flip(c)} label={`${c.code} on`} /></td>
                 </tr>
               );
