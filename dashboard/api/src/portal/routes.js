@@ -82,7 +82,7 @@ export default async function portalRoutes(app, { ctx }) {
 
   app.get("/api/public/status", { config: { public: true } }, async () => {
     const dbOk = await db.query("SELECT 1").then(() => true, () => false);
-    const { rows: [jobs] } = await db.query("SELECT count(*) FILTER (WHERE status = 'uncertain')::int AS uncertain, count(*) FILTER (WHERE status = 'queued' AND next_run_at < now() - interval '15 minutes')::int AS stuck FROM provisioning_jobs");
+    const { rows: [jobs] } = await db.query("SELECT count(*) FILTER (WHERE status = 'uncertain')::int AS uncertain, count(*) FILTER (WHERE status = 'queued' AND next_run_at < now() - interval '15 minutes')::int AS stuck FROM provisioning_jobs WHERE kind <> 'hosting'");
     const notice = (await db.query("SELECT value FROM settings WHERE key = 'status_notice'")).rows[0]?.value ?? null;
     return {
       updatedAt: new Date().toISOString(), notice,

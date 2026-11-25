@@ -395,6 +395,8 @@ export function createBilling(ctx) {
             }
             continue;
           }
+          // Hosting is set up by the hosting worker from hosting_services, not the job queue (which skips it).
+          if (it.kind === "hosting") continue;
           await t.query("INSERT INTO provisioning_jobs (order_item_id, kind) VALUES ($1, $2) ON CONFLICT (order_item_id) DO NOTHING", [it.id, it.kind]);
         }
       }
