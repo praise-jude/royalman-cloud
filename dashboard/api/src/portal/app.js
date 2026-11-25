@@ -19,6 +19,7 @@ import databaseRoutes from "./databases.js";
 import vpsPortalRoutes from "./vps.js";
 import numberPortalRoutes from "./numbers.js";
 import visitRoutes from "./visits.js";
+import appRoutes from "./apps.js";
 import resultRoutes from "./results.js";
 import vtuRoutes from "./vtu.js";
 import smsRoutes from "./sms.js";
@@ -70,6 +71,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(vpsPortalRoutes, { ctx });
   await app.register(numberPortalRoutes, { ctx });
   await app.register(visitRoutes, { ctx });
+  await app.register(appRoutes, { ctx });
   await app.register(resultRoutes, { ctx });
   await app.register(vtuRoutes, { ctx });
   await app.register(smsRoutes, { ctx });

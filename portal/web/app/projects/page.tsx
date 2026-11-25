@@ -51,7 +51,7 @@ const PROJECTS: Project[] = [
     tech: ["React Native", "Expo"],
   },
   {
-    name: "Royal-VPN", initials: "RV", colors: ["var(--c5)", "var(--c3)"], status: "Live", started: "Aug 2026", link: ["https://vpn.royalmancloud.com", "vpn.royalmancloud.com"],
+    name: "Royal-VPN", initials: "RV", colors: ["var(--c5)", "var(--c3)"], status: "Live", started: "Aug 2026", link: ["/royal-vpn", "Download the app"],
     what: "A fast, private VPN: an Android app with its own native VPN service, and a website.",
     points: ["Android app with a native WireGuard VPN service (Kotlin)", "Kill Switch, split tunnelling and ad blocking", "Hosted on Royalman Cloud"],
     tech: ["React Native", "Expo", "Kotlin", "WireGuard"],

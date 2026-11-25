@@ -20,7 +20,59 @@ export default async function analyticsRoutes(app, { ctx }) {
   }
   const one = async (sql) => (await db.query(sql).catch(() => ({ rows: [{ n: 0 }] }))).rows[0]?.n ?? 0;
 
-  app.get("/api/analytics", { config: { perm: "read" } }, async () => {
+  // Sales funnel over the last N days: website steps come from anonymous visitor rows (each person counted once a
+  // day), sign-ups and orders from the real tables. By source shows which referrers bring people who reach the cart.
+  async function funnel(days) {
+    const since = `current_date - ${days - 1}`;
+    const { rows: [v] } = await db.query(
+      `SELECT count(*)::int AS visitors,
+         count(*) FILTER (WHERE 'product' = ANY(steps))::int AS product,
+         count(*) FILTER (WHERE 'cart' = ANY(steps))::int AS cart,
+         count(*) FILTER (WHERE 'register' = ANY(steps))::int AS register,
+         count(*) FILTER (WHERE customer_id IS NOT NULL)::int AS signed_in,
+         count(*) FILTER (WHERE 'vpn_page' = ANY(steps))::int AS vpn_page,
+         count(*) FILTER (WHERE 'vpn_download' = ANY(steps))::int AS vpn_download,
+         count(*) FILTER (WHERE 'numbers_page' = ANY(steps))::int AS numbers_page
+       FROM site_visitors WHERE day >= ${since}`);
+    const { rows: [o] } = await db.query(
+      `SELECT (SELECT count(*) FROM customers WHERE created_at >= ${since})::int AS signups,
+         (SELECT count(*) FROM orders WHERE created_at >= ${since})::int AS orders,
+         (SELECT count(*) FROM orders WHERE paid_at >= ${since})::int AS paid,
+         (SELECT coalesce(sum(total), 0) FROM orders WHERE paid_at >= ${since})::bigint AS revenue,
+         (SELECT count(DISTINCT o.id) FROM orders o JOIN order_items i ON i.order_id = o.id
+            WHERE i.kind = 'number' AND i.ref->>'renewOf' IS NULL AND o.created_at >= ${since})::int AS number_orders,
+         (SELECT count(DISTINCT o.id) FROM orders o JOIN order_items i ON i.order_id = o.id
+            WHERE i.kind = 'number' AND i.ref->>'renewOf' IS NULL AND o.paid_at >= ${since})::int AS number_paid`);
+    const { rows: sources } = await db.query(
+      `SELECT coalesce(referrer, 'direct / typed') AS source, count(*)::int AS visitors,
+         count(*) FILTER (WHERE 'product' = ANY(steps))::int AS product,
+         count(*) FILTER (WHERE 'cart' = ANY(steps))::int AS cart,
+         count(*) FILTER (WHERE customer_id IS NOT NULL)::int AS signed_in
+       FROM site_visitors WHERE day >= ${since} GROUP BY 1 ORDER BY visitors DESC LIMIT 8`);
+    return {
+      days,
+      steps: [
+        { key: "visitors", label: "Visited the website", n: v.visitors },
+        { key: "product", label: "Looked at a product page", n: v.product },
+        { key: "cart", label: "Opened the cart / checkout", n: v.cart },
+        { key: "signups", label: "Created an account", n: o.signups },
+        { key: "orders", label: "Placed an order", n: o.orders },
+        { key: "paid", label: "Paid", n: o.paid },
+      ],
+      vpn: [
+        { key: "vpn_page", label: "Opened the Royal-VPN page", n: v.vpn_page },
+        { key: "vpn_download", label: "Tapped Download", n: v.vpn_download },
+      ],
+      numbers: [
+        { key: "numbers_page", label: "Opened the numbers page", n: v.numbers_page },
+        { key: "number_orders", label: "Ordered a new number", n: o.number_orders },
+        { key: "number_paid", label: "Paid for a new number", n: o.number_paid },
+      ],
+      revenueKobo: Number(o.revenue), signedInVisitors: v.signed_in, registerPage: v.register, sources,
+    };
+  }
+
+  app.get("/api/analytics", { config: { perm: "read" } }, async (req) => {
     const today = new Date().toISOString().slice(0, 10);
     const { rows: [t] } = await db.query(
       `SELECT count(*)::int AS visitors, coalesce(sum(pages), 0)::int AS views,
@@ -50,7 +102,8 @@ export default async function analyticsRoutes(app, { ctx }) {
       devPlans: await one("SELECT count(*)::int AS n FROM dev_subscriptions WHERE paid_until > now()"),
       databases: await one("SELECT count(*)::int AS n FROM customer_databases"),
     };
-    return { today: { ...t, online: o.online, onlineCustomers: o.customers }, days, pages, countries, referrers: refs, services, vpn: await vpnNow() };
+    const range = [1, 7, 30, 90].includes(Number(req.query?.funnel)) ? Number(req.query.funnel) : 7;
+    return { today: { ...t, online: o.online, onlineCustomers: o.customers }, days, pages, countries, referrers: refs, services, vpn: await vpnNow(), funnel: await funnel(range) };
   });
 
   ctx.automation?.addCheck(async () => {

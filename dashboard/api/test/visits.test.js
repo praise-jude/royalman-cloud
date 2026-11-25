@@ -39,3 +39,32 @@ test("visitors: unique per day, page views, online now, bots ignored, nothing pe
   const { rows } = await admin.ctx.db.query("SELECT * FROM site_visitors");
   assert.ok(!JSON.stringify(rows).includes("1.1.1.1"), "no IP stored");
 });
+
+test("funnel: steps per visitor, download events, by source; app release endpoint", async () => {
+  await beat("4.4.4.4", { path: "/", ref: "https://facebook.com/" });
+  await beat("4.4.4.4", { path: "/hosting" });
+  await beat("4.4.4.4", { path: "/hosting" });
+  await beat("4.4.4.4", { path: "/cart" });
+  await beat("5.5.5.5", { path: "/royal-vpn" });
+  await beat("5.5.5.5", { path: "/royal-vpn", event: "vpn_download" });
+  await beat("5.5.5.5", { path: "/royal-vpn", event: "nonsense" });
+  const f = (await staff("GET", "/api/analytics?funnel=30")).json().funnel;
+  assert.equal(f.days, 30);
+  assert.equal(f.numbers.length, 3);
+  const n = Object.fromEntries([...f.steps, ...f.vpn].map((s) => [s.key, s.n]));
+  assert.equal(n.product, 3); // 1.1.1.1 saw /vps earlier, 4.4.4.4 /hosting, 5.5.5.5 /royal-vpn
+  assert.equal(n.cart, 1);
+  assert.equal(n.vpn_page, 1);
+  assert.equal(n.vpn_download, 1);
+  const fb = f.sources.find((s) => s.source === "facebook.com");
+  assert.equal(fb.cart, 1);
+  const { rows: [r] } = await admin.ctx.db.query("SELECT steps FROM site_visitors WHERE 'cart' = ANY(steps)");
+  assert.deepEqual([...r.steps].sort(), ["cart", "product"]);
+
+  assert.equal((await portal.inject({ method: "GET", url: "/api/apps/royal-vpn/latest" })).statusCode, 404);
+  await admin.ctx.db.query("UPDATE settings SET value = $1 WHERE key = 'royal_vpn_release'",
+    [JSON.stringify({ version: "1.2.1", versionCode: 12, url: "https://example.com/a.apk", sha256: "ab", sizeMb: 89 })]);
+  const rel = (await portal.inject({ method: "GET", url: "/api/apps/royal-vpn/latest" })).json();
+  assert.equal(rel.versionCode, 12);
+  assert.equal(rel.url, "https://example.com/a.apk");
+});
