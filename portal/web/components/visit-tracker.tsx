@@ -15,6 +15,10 @@ function send(body: Record<string, unknown>) {
 export function VisitTracker() {
   const path = usePathname();
   useEffect(() => { send({ path, ref: document.referrer }); }, [path]);
+  // An ad link like /numbers?code=FIRST10 remembers the discount code for the cart.
+  useEffect(() => {
+    try { const c = new URLSearchParams(location.search).get("code"); if (c && /^[A-Za-z0-9]{3,20}$/.test(c)) localStorage.setItem("rc_discount", c.toUpperCase()); } catch { /* none */ }
+  }, [path]);
   useEffect(() => {
     const id = setInterval(() => { if (document.visibilityState === "visible") send({ path: location.pathname, hb: true }); }, 60000);
     return () => clearInterval(id);

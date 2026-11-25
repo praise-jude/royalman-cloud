@@ -1,6 +1,7 @@
 // Public portal API: catalogue + domain search (public), customer accounts, orders, invoices, payments,
 // domains, hosting services, support tickets. Every /api/account/* query is scoped to req.customer.id.
 import { z } from "zod";
+import { findDiscount } from "../lib/discounts.js";
 import { burnPasswordCheck, hashPassword, newTotpSecret, otpauthUrl, randomToken, sha256, verifyPassword, verifyTotp } from "../lib/crypto.js";
 import { isDomainItem, parseDomain, promoActive } from "../lib/billing.js";
 import { receiptData, receiptPdf } from "../lib/receipts.js";
@@ -361,7 +362,7 @@ export default async function portalRoutes(app, { ctx }) {
   // ---------------- orders, invoices, payments ----------------
   app.post("/api/account/orders", { config: { customer: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "order", 10))) return;
-    const b = z.object({ idempotencyKey: z.string().regex(/^[\w-]{8,80}$/), items: z.array(z.object({ kind: z.enum(["domain_register", "domain_renew", "domain_transfer", "hosting", "service", "site_pro", "dev_plan", "wallet_topup", "vps", "number", "result_pins"]), productId: z.string().max(40).optional(), amount: z.number().int().optional(), siteId: z.string().uuid().optional(), domain: z.string().max(253).optional(), years: z.number().int().optional(), planId: z.string().optional(), cycle: z.enum(["monthly", "annual"]).optional(), authCode: z.string().max(64).optional(),
+    const b = z.object({ idempotencyKey: z.string().regex(/^[\w-]{8,80}$/), discountCode: z.string().max(30).optional(), items: z.array(z.object({ kind: z.enum(["domain_register", "domain_renew", "domain_transfer", "hosting", "service", "site_pro", "dev_plan", "wallet_topup", "vps", "number", "result_pins"]), productId: z.string().max(40).optional(), amount: z.number().int().optional(), siteId: z.string().uuid().optional(), domain: z.string().max(253).optional(), years: z.number().int().optional(), planId: z.string().optional(), cycle: z.enum(["monthly", "annual"]).optional(), authCode: z.string().max(64).optional(),
       os: z.string().max(40).optional(), location: z.string().max(10).optional(), sshKey: z.string().max(1000).optional(), months: z.number().int().optional(), areaCode: z.string().max(5).optional(), schoolId: z.string().uuid().optional(), quantity: z.number().int().optional(),
       packageId: z.string().max(60).optional(), renewOf: z.string().uuid().optional(), details: z.object({ business: z.string().max(200).optional(), whatsapp: z.string().max(40).optional(), notes: z.string().max(2000).optional(), cac: z.string().max(60).optional(), address: z.string().max(400).optional(), csr: z.string().max(8000).optional() }).optional() })).min(1).max(20) }).parse(req.body);
     if (!req.customer.email_verified_at) return reply.code(403).send({ error: "confirm your email address before ordering" });
@@ -372,7 +373,16 @@ export default async function portalRoutes(app, { ctx }) {
       const { rows: [c] } = await db.query("SELECT 1 FROM domain_contacts WHERE customer_id = $1", [req.customer.id]);
       if (!c) return reply.code(400).send({ error: "add a registrant contact before ordering domains", code: "contact_required" });
     }
-    return reply.code(201).send(await billing.createOrder(req.customer, b.items, `${req.customer.id.slice(0, 8)}-${b.idempotencyKey}`));
+    return reply.code(201).send(await billing.createOrder(req.customer, b.items, `${req.customer.id.slice(0, 8)}-${b.idempotencyKey}`, { discountCode: b.discountCode || undefined }));
+  });
+
+  // Cart: is this discount code usable by this customer? (The order itself re-checks everything.)
+  app.post("/api/account/discount", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "discount", 20))) return;
+    try {
+      const d = await findDiscount(db, req.customer.id, req.body?.code);
+      return { code: d.code, percent: d.percent, firstOrderOnly: d.first_order_only };
+    } catch (e) { return reply.code(e.statusCode ?? 400).send({ error: e.message }); }
   });
 
   app.get("/api/account/orders", { config: { customer: true } }, async (req) =>

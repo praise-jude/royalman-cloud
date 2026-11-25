@@ -15,6 +15,18 @@ export default function Cart() {
   const [ov, setOv] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Discount code: typed here, or carried from an ad link like royalmancloud.com/numbers?code=FIRST10.
+  const [code, setCode] = useState("");
+  const [promo, setPromo] = useState<{ code: string; percent: number } | null>(null);
+  const [codeErr, setCodeErr] = useState<string | null>(null);
+  useEffect(() => { try { const c = localStorage.getItem("rc_discount"); if (c) setCode(c); } catch { /* none */ } }, []);
+  const applyCode = async (c = code) => {
+    setCodeErr(null);
+    if (!c.trim()) { setPromo(null); try { localStorage.removeItem("rc_discount"); } catch { /* none */ } return; }
+    try { const d = await api<{ code: string; percent: number }>("POST", "/api/account/discount", { code: c }); setPromo(d); setCode(d.code); try { localStorage.setItem("rc_discount", d.code); } catch { /* none */ } }
+    catch (x: any) { setPromo(null); setCodeErr(x.message); }
+  };
+  useEffect(() => { if (me && code && !promo && !codeErr) void applyCode(code); }, [me, code]); // eslint-disable-line react-hooks/exhaustive-deps
   const loadMe = () => getMe().then((c) => { setMe(c); return c ? api("GET", "/api/account/overview").then(setOv) : null; }).catch(() => setMe(null));
   useEffect(() => { loadMe(); }, []);
 
@@ -27,7 +39,9 @@ export default function Cart() {
     const amount = i.kind === "domain_register" && t ? (t.promo ?? t.register) + t.renew * (years - 1) : i.kind === "domain_transfer" && t ? t.transfer : (i.kind === "site_pro" || i.kind === "dev_plan" || i.kind === "wallet_topup" || i.kind === "vps" || i.kind === "number" || i.kind === "result_pins") ? i.price ?? null : pkg ? pkg.price : p ? (i.cycle === "annual" ? p.price_annual : p.price_monthly) : null;
     return { ...i, t, pkg, amount };
   }), [items, cat, svc]);
-  const total = priced.reduce((s, i) => s + (i.amount ?? 0), 0);
+  const gross = priced.reduce((s, i) => s + (i.amount ?? 0), 0);
+  const off = promo ? priced.reduce((s, i) => s + (i.kind === "wallet_topup" ? 0 : Math.round((i.amount ?? 0) * promo.percent / 100)), 0) : 0;
+  const total = gross - off;
   const needsContact = items.some((i) => i.kind.startsWith("domain_")) && ov && !ov.hasContact;
 
   const checkout = async () => {
@@ -35,11 +49,11 @@ export default function Cart() {
     setBusy(true); setErr(null);
     try {
       // Same key for retries of the same cart, so a double click or refresh can't create two orders.
-      const sig = JSON.stringify(items.map(({ label, ...rest }) => rest));
+      const sig = JSON.stringify([promo?.code ?? null, items.map(({ label, ...rest }) => rest)]);
       let key = sessionStorage.getItem("rc_checkout_key");
       if (!key || sessionStorage.getItem("rc_checkout_sig") !== sig) { key = crypto.randomUUID(); sessionStorage.setItem("rc_checkout_key", key); sessionStorage.setItem("rc_checkout_sig", sig); }
-      const order = await api("POST", "/api/account/orders", { idempotencyKey: key, items: items.map(({ label, ...rest }) => rest) });
-      cart.clear(); sessionStorage.removeItem("rc_checkout_key");
+      const order = await api("POST", "/api/account/orders", { idempotencyKey: key, ...(promo ? { discountCode: promo.code } : {}), items: items.map(({ label, ...rest }) => rest) });
+      cart.clear(); sessionStorage.removeItem("rc_checkout_key"); try { localStorage.removeItem("rc_discount"); } catch { /* none */ }
       const pay = await api("POST", `/api/account/invoices/${order.invoice.id}/pay`, {});
       window.location.href = pay.authorizationUrl;
     } catch (x: any) {
@@ -57,7 +71,7 @@ export default function Cart() {
           <div className="card flush">
             {priced.map((i, idx) => (
               <div key={idx} className="result">
-                <span className="name">{i.label}<span className="muted xs" style={{ display: "block", fontWeight: 400 }}>{i.kind === "domain_register" ? "Domain registration" : i.kind === "domain_transfer" ? "Domain transfer (+1 year)" : i.kind === "hosting" ? `Hosting · ${i.cycle}` : i.kind === "site_pro" ? `Website Pro · ${i.cycle === "annual" ? "yearly" : "monthly"}` : i.kind === "result_pins" ? "Result-checker PIN cards" : i.kind === "number" ? (i.renewOf ? "Number renewal" : "Virtual phone number · receives texts") : i.kind === "vps" ? (i.renewOf ? "Server renewal" : "Cloud VPS · Linux") : i.kind === "wallet_topup" ? "Developer wallet" : i.kind === "dev_plan" ? `Developer plan · ${i.cycle === "annual" ? "yearly" : "monthly"}` : i.kind === "service" ? (i.renewOf ? "Service renewal · 1 year" : i.pkg?.billing === "yearly" ? "Done-for-you service · yearly" : "Done-for-you service") : "Renewal"}</span></span>
+                <span className="name">{i.label}<span className="muted xs" style={{ display: "block", fontWeight: 400 }}>{i.kind === "domain_register" ? "Domain registration" : i.kind === "domain_transfer" ? "Domain transfer (+1 year)" : i.kind === "hosting" ? `Hosting · ${i.cycle}` : i.kind === "site_pro" ? `Website Pro · ${i.cycle === "annual" ? "yearly" : "monthly"}` : i.kind === "result_pins" ? "Result-checker PIN cards" : i.kind === "number" ? (i.renewOf ? "Number renewal" : "Virtual phone number · receives texts") : i.kind === "vps" ? (i.renewOf ? "Server renewal" : "Cloud VPS · Linux") : i.kind === "wallet_topup" ? "Wallet top-up" : i.kind === "dev_plan" ? `Developer plan · ${i.cycle === "annual" ? "yearly" : "monthly"}` : i.kind === "service" ? (i.renewOf ? "Service renewal · 1 year" : i.pkg?.billing === "yearly" ? "Done-for-you service · yearly" : "Done-for-you service") : "Renewal"}</span></span>
                 {i.kind === "domain_register" && i.t && (
                   <select className="input" style={{ width: 120, height: 36 }} value={i.years ?? 1} onChange={(e) => cart.update(idx, { years: Number(e.target.value) })} aria-label={`Years for ${i.domain}`}>
                     {Array.from({ length: i.t.years[1] - i.t.years[0] + 1 }, (_, k) => k + i.t!.years[0]).map((y) => <option key={y} value={y}>{y} year{y > 1 ? "s" : ""}</option>)}
@@ -70,8 +84,17 @@ export default function Cart() {
                 <button className="btn sm ghost danger" onClick={() => cart.remove(idx)} aria-label={`Remove ${i.label}`}>Remove</button>
               </div>
             ))}
+            {promo && off > 0 && <div className="result"><span className="name">Discount <span className="tag ok">{promo.code} · {promo.percent}% off</span></span><span className="price" style={{ color: "var(--ok)" }}>−{ngn(off)}</span></div>}
             <div className="result" style={{ background: "var(--surface-2)" }}><span className="name">Estimated total</span><span className="price" style={{ fontSize: 20 }}>{ngn(total)}</span></div>
           </div>
+          {me && (
+            <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <input className="input" style={{ width: 200 }} placeholder="Discount code" value={code} onChange={(e) => { setCode(e.target.value.toUpperCase()); setCodeErr(null); }} aria-label="Discount code" />
+              <button className="btn sm" onClick={() => applyCode()}>{promo ? "Update" : "Apply"}</button>
+              {promo && <button className="btn sm ghost" onClick={() => { setCode(""); void applyCode(""); }}>Remove</button>}
+              {codeErr && <span className="small" style={{ color: "var(--bad)" }}>{codeErr}</span>}
+            </div>
+          )}
           <p className="muted xs">Final price and any tax are calculated on our server when you check out. Domains are checked for availability again before payment.</p>
           {!!svc?.packages.length && items.some((i) => i.kind === "domain_register") && !items.some((i) => i.kind === "service") && (
             <div className="banner">Want us to set up <b>business email</b> or a <b>website</b> on your new domain? <Link href="/services">See done-for-you services</Link> and add one to this order.</div>

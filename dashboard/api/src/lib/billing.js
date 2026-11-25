@@ -2,6 +2,7 @@
 // worker that turns paid order items into real registrar actions. A payment never means "registered": a domain
 // becomes active only after the registrar confirms it, and uncertain outcomes are reconciled before any retry.
 import crypto from "node:crypto";
+import { applyDiscount, findDiscount } from "./discounts.js";
 import { VPS_OSES, VPS_LOCATIONS, SSH_KEY_RE, vpsName } from "./vps-sale.js";
 import { AREA_CODE_RE, prettyNumber } from "./numbers.js";
 import { makePins } from "./results.js";
@@ -79,7 +80,7 @@ export function createBilling(ctx) {
     return p ?? null;
   }
 
-  async function createOrder(customer, items, idempotencyKey) {
+  async function createOrder(customer, items, idempotencyKey, { discountCode: rawCode } = {}) {
     if (!/^[\w-]{8,80}$/.test(idempotencyKey || "")) throw bad("idempotencyKey required");
     const { rows: [existing] } = await db.query("SELECT * FROM orders WHERE idempotency_key = $1", [idempotencyKey]);
     if (existing) {
@@ -239,12 +240,23 @@ export function createBilling(ctx) {
       const needed = bal && !bal.error ? koboToBalanceCurrency(wholesaleKobo, bal.currency, ctx.cfg.pricing?.fx) : null;
       if (needed !== null && bal.available < needed) throw bad("domain registration is briefly unavailable — please try again later", 503);
     }
+    let discount = 0, discountCode = null;
+    if (rawCode) {
+      const d = await findDiscount(db, customer.id, rawCode);
+      discount = applyDiscount(lines, d.percent);
+      if (!discount) throw bad(`the code ${d.code} doesn't apply to these items`);
+      discountCode = d.code;
+    }
     const subtotal = lines.reduce((s, l) => s + l.amount, 0);
     const tax = lines.reduce((s, l) => s + l.tax, 0);
     const orderId = await db.tx(async (t) => {
+      if (discountCode) {
+        const { rows: used } = await t.query("UPDATE discount_codes SET uses = uses + 1 WHERE code = $1 AND active AND (max_uses IS NULL OR uses < max_uses) RETURNING code", [discountCode]);
+        if (!used.length) throw bad(`the code ${discountCode} has just been fully used`);
+      }
       const { rows: [{ n }] } = await t.query("SELECT nextval('order_number_seq') AS n");
-      const { rows: [o] } = await t.query("INSERT INTO orders (number, customer_id, subtotal, tax, total, idempotency_key) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
-        [`RC-${n}`, customer.id, subtotal, tax, subtotal + tax, idempotencyKey]);
+      const { rows: [o] } = await t.query("INSERT INTO orders (number, customer_id, subtotal, tax, total, idempotency_key, discount, discount_code) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
+        [`RC-${n}`, customer.id, subtotal, tax, subtotal + tax, idempotencyKey, discount, discountCode]);
       for (const l of lines) {
         await t.query("INSERT INTO order_items (order_id, kind, description, ref, unit_price, amount, wholesale_cost) VALUES ($1,$2,$3,$4,$5,$5,$6)",
           [o.id, l.kind, l.description, JSON.stringify({ ...l.ref, ...(l.secret ? { authCodeEnc: await ctx.sealer.seal(l.secret) } : {}) }), l.amount, l.wholesale]);

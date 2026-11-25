@@ -27,6 +27,8 @@ async function customer(email) {
   return (method, url, payload) => portal.inject({ method, url, payload, headers: { cookie: `rc_customer=${cookie}` } });
 }
 const order = (call, items) => call("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), items });
+let staffCall = null;
+const staffLogin = async () => (staffCall ??= await (await import("./helpers.js")).login(admin, "praise@royalman.ng"));
 async function pay(call, o) {
   await call("POST", `/api/account/invoices/${o.invoice.id}/pay`, {});
   await portal.inject({ method: "POST", url: "/api/dev/simulate-payment", payload: { reference: o.invoice.reference } });
@@ -161,4 +163,90 @@ test("telnyx call records: the two legs of a forwarded call become one call; fil
     assert.equal(c.to, "+13802475850");
     assert.equal(calls.find((x) => x.id === "s2").seconds, 0);
   } finally { globalThis.fetch = real; }
+});
+
+test("carrier balance alert: once below $5, again below $2, resets after top-up", async () => {
+  const { createCarrierBalanceAlert, mockNumbers } = await import("../src/lib/numbers.js");
+  const sent = [];
+  const provider = mockNumbers();
+  const fake = { db: admin.ctx.db, cfg: { env: "test" }, numberProvider: provider, automation: { notify: async (t) => sent.push(t) } };
+  const tick = createCarrierBalanceAlert(fake);
+  provider.credit = 8; await tick();
+  assert.equal(sent.length, 0);
+  provider.credit = 4.5; await tick(); await tick();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /low: \$4\.50/);
+  provider.credit = 1.2; await tick(); await tick();
+  assert.equal(sent.length, 2);
+  assert.match(sent[1], /stop at \$0/);
+  provider.credit = 25; await tick();
+  provider.credit = 3; await tick();
+  assert.equal(sent.length, 3, "alerts again after a top-up and a new drop");
+});
+
+test("discount codes: admin creates, cart checks, order discounted once per first order, limits, never on top-ups", async () => {
+  const { login } = await import("./helpers.js");
+  const { db } = admin.ctx;
+  await db.query("UPDATE number_products SET on_sale = true WHERE id = 'us-local'");
+  const staff = await staffLogin();
+  assert.match((await staff("POST", "/api/discounts", { code: "x", percent: 10 })).json().error, /3–20/);
+  assert.match((await staff("POST", "/api/discounts", { code: "FIRST10", percent: 80 })).json().error, /1–50/);
+  assert.equal((await staff("POST", "/api/discounts", { code: "first10", percent: 10, maxUses: 2 })).json().code, "FIRST10");
+  assert.match((await staff("POST", "/api/discounts", { code: "FIRST10", percent: 10 })).json().error, /already exists/);
+
+  const me = await customer("promo1@example.com");
+  assert.equal((await me("POST", "/api/account/discount", { code: "first10" })).json().percent, 10);
+  assert.match((await me("POST", "/api/account/discount", { code: "NOPE99" })).json().error, /isn't valid/);
+
+  const num = { kind: "number", productId: "us-local", months: 1 };
+  const o = (await me("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), discountCode: "FIRST10", items: [num] })).json();
+  assert.equal(o.order?.discount ?? o.discount, 50_000, JSON.stringify(o).slice(0, 300));
+  assert.equal(Number(o.invoice.amount_kobo ?? o.invoice.amountKobo ?? o.invoice.amount), 450_000);
+  await pay(me, o);
+  assert.match((await me("POST", "/api/account/discount", { code: "FIRST10" })).json().error, /first orders only/);
+
+  const top = (await me("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), discountCode: "FIRST10", items: [{ kind: "wallet_topup", amount: 200_000 }] })).json();
+  assert.match(top.error, /first orders only|doesn't apply/);
+
+  const me2 = await customer("promo2@example.com");
+  assert.match((await me2("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), discountCode: "FIRST10", items: [{ kind: "wallet_topup", amount: 200_000 }] })).json().error, /doesn't apply/);
+  await me2("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), discountCode: "FIRST10", items: [num] });
+  const me3 = await customer("promo3@example.com");
+  assert.match((await me3("POST", "/api/account/discount", { code: "FIRST10" })).json().error, /fully used/);
+
+  const list = (await staff("GET", "/api/discounts")).json().codes;
+  const f = list.find((c) => c.code === "FIRST10");
+  assert.equal(f.uses, 2);
+  assert.equal(f.paidOrders, 1);
+  assert.equal(f.givenKobo, 50_000);
+  await staff("POST", "/api/discounts/FIRST10/active", { active: false });
+  assert.match((await me3("POST", "/api/account/discount", { code: "FIRST10" })).json().error, /isn't valid/);
+});
+
+test("follow-ups: unpaid orders and no-order sign-ups with WhatsApp links; contacted ones hidden", async () => {
+  const { login } = await import("./helpers.js");
+  const { waNumber } = await import("../src/routes/followups-admin.js");
+  assert.equal(waNumber("0803 630 5562"), "2348036305562");
+  assert.equal(waNumber("+234 803 630 5562"), "2348036305562");
+  assert.equal(waNumber("8036305562"), "2348036305562");
+  assert.equal(waNumber(""), null);
+  const { db } = admin.ctx;
+  await db.query("UPDATE number_products SET on_sale = true WHERE id = 'us-local'");
+  const staff = await staffLogin();
+  const a = await customer("unpaid1@example.com");
+  await db.query("UPDATE customers SET phone = '0803 111 2222', name = 'Ada Obi' WHERE email = 'unpaid1@example.com'");
+  await order(a, [{ kind: "number", productId: "us-local", months: 1 }]);
+  await customer("browse1@example.com");
+  const fr = await staff("GET", "/api/followups");
+  assert.equal(fr.statusCode, 200, fr.body);
+  const f = fr.json();
+  const u = f.unpaid.find((x) => x.email === "unpaid1@example.com");
+  assert.ok(u, JSON.stringify(f).slice(0, 300));
+  assert.match(u.whatsapp, /^https:\/\/wa\.me\/2348031112222\?text=Hi%20Ada/);
+  assert.match(u.message, /US phone number/);
+  const n = f.noOrder.find((x) => x.email === "browse1@example.com");
+  assert.ok(n && !n.whatsapp && n.mail.startsWith("mailto:"));
+  assert.ok(!f.noOrder.some((x) => x.email === "unpaid1@example.com"), "has an order, so not in 'no order'");
+  await staff("POST", `/api/followups/${u.id}/done`, { kind: "unpaid" });
+  assert.ok(!(await staff("GET", "/api/followups")).json().unpaid.some((x) => x.email === "unpaid1@example.com"));
 });

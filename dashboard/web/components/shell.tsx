@@ -20,6 +20,8 @@ export const useCan = () => {
 
 const TITLE: Record<string, [string, string]> = {
   "/control": ["Control Center", "Approvals, automation and what ran without you"],
+  "/follow-ups": ["Follow-ups", "Unpaid orders and new sign-ups to message on WhatsApp"],
+  "/discounts": ["Discount codes", "Codes for ads and promotions, and what each one sold"],
   "/wallets": ["Customer wallets", "Balances and history · credit a customer who paid you directly"],
   "/analytics": ["Visitors & usage", "Who is on the website today and right now, and who uses each service"],
   "/overview": ["Overview", ""],
@@ -53,6 +55,8 @@ const NAV: { href: string; label: string; badge?: string; sep?: boolean }[] = [
   { href: "/analytics", label: "Visitors & usage" },
   { href: "/overview", label: "Overview" },
   { href: "/business", label: "Business" },
+  { href: "/follow-ups", label: "Follow-ups" },
+  { href: "/discounts", label: "Discount codes" },
   { href: "/wallets", label: "Customer wallets" },
   { href: "/live-chat", label: "Live chat", badge: "chat" },
   { href: "/client-services", label: "Client services", badge: "client_services" },

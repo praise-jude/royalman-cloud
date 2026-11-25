@@ -21,6 +21,8 @@ export function telnyx({ apiKey, messagingProfileId, connectionId }) {
   const api = (p, o = {}) => jfetch(`https://api.telnyx.com/v2${p}`, { ...o, token: apiKey });
   return {
     name: "telnyx",
+    // Prepaid credit left in the Telnyx account, in US dollars.
+    async balance() { return Number((await api("/balance")).data?.balance); },
     // Any SMS-capable local number, in the area code when one is asked for (falls back to anywhere in the country).
     async search(country, areaCode, type = "local") {
       const q = (ndc) => `/available_phone_numbers?filter[country_code]=${country}&filter[features][]=sms&filter[phone_number_type]=${type}&filter[limit]=1${ndc ? `&filter[national_destination_code]=${ndc}` : ""}`;
@@ -81,7 +83,8 @@ export function mockNumbers() {
     async search(country, areaCode) { return country === "GB" ? `+447700${String(900000 + n++).slice(-6)}` : `+1${areaCode || "302"}555${String(n++).slice(-4)}`; },
     async order() { return { providerId: crypto.randomUUID() }; },
     async release() {},
-    forwarding: {}, calls: [],
+    forwarding: {}, calls: [], credit: 50,
+    async balance() { return this.credit; },
     async setForwarding(id, to) { this.forwarding[id] = to; },
     async callRecords() { return this.calls; },
   };
@@ -243,6 +246,34 @@ export function createCallBilling(ctx) {
     }
     const newest = records.reduce((m, r) => (r.startedAt && r.startedAt > m ? r.startedAt : m), cursor);
     await db.query("INSERT INTO settings (key, value) VALUES ('number_calls_cursor', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ since: newest })]);
+    return [];
+  };
+}
+
+// Telegram alert when the Telnyx credit runs low (calls and texts stop at $0). Checked every 30 minutes; alerts
+// once when it falls below the warning level and again below the critical level, and resets after a top-up.
+export function createCarrierBalanceAlert(ctx, { warnUsd = 5, criticalUsd = 2 } = {}) {
+  let last = 0;
+  return async () => {
+    const p = ctx.numberProvider;
+    if (!p?.balance || Date.now() - last < (ctx.cfg.env === "test" ? 0 : 1_800_000)) return [];
+    last = Date.now();
+    let usd;
+    try { usd = await p.balance(); } catch (e) { ctx.log?.warn?.({ err: e.message }, "carrier balance"); return []; }
+    if (!Number.isFinite(usd)) return [];
+    const { db } = ctx;
+    const prev = (await db.query("SELECT value FROM settings WHERE key = 'carrier_balance'")).rows[0]?.value ?? {};
+    const rank = { ok: 0, warn: 1, critical: 2 };
+    const level = usd < criticalUsd ? "critical" : usd < warnUsd ? "warn" : "ok";
+    const before = prev.alerted ?? "ok";
+    if (rank[level] > rank[before]) {
+      await ctx.automation?.notify?.(level === "critical"
+        ? `🔴 Telnyx credit is $${usd.toFixed(2)} — customer calls and texts stop at $0. Top up now: portal.telnyx.com → Billing.`
+        : `🟡 Telnyx credit is low: $${usd.toFixed(2)}. Auto-recharge should top it up; if not, add credit at portal.telnyx.com → Billing.`);
+    }
+    const alerted = level === "ok" ? "ok" : rank[level] > rank[before] ? level : before;
+    await db.query("INSERT INTO settings (key, value) VALUES ('carrier_balance', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+      [JSON.stringify({ usd, checkedAt: new Date().toISOString(), alerted })]);
     return [];
   };
 }
