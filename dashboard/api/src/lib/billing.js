@@ -223,9 +223,9 @@ export function createBilling(ctx) {
         // Developer wallet (Domain API): open once the owner puts the API on sale; an existing wallet can always top up.
         const amount = Number(it.amount);
         if (!Number.isInteger(amount) || amount < MIN_TOPUP || amount > MAX_TOPUP) throw bad(`top up between ₦${(MIN_TOPUP / 100).toLocaleString("en-NG")} and ₦${(MAX_TOPUP / 100).toLocaleString("en-NG")}`);
-        // Open once the Domain API or airtime & bills are on sale; an existing wallet can always top up.
+        // Open once the Domain API, airtime & bills, bulk SMS or call forwarding is on sale; an existing wallet can always top up.
         const { rows: [p] } = await db.query("SELECT on_sale FROM dev_products WHERE id = 'domain_api'");
-        const vtuOpen = (await db.query("SELECT key FROM settings WHERE key IN ('vtu', 'sms') AND (value->>'on_sale')::boolean")).rows.length > 0;
+        const vtuOpen = (await db.query("SELECT key FROM settings WHERE key IN ('vtu', 'sms', 'number_calls') AND (value->>'on_sale')::boolean")).rows.length > 0;
         const { rows: [w] } = await db.query("SELECT 1 FROM wallets WHERE customer_id = $1", [customer.id]);
         if (!p?.on_sale && !vtuOpen && !w) throw bad("the wallet isn't open yet");
         lines.push({ kind: "wallet_topup", description: `Wallet top-up · ₦${(amount / 100).toLocaleString("en-NG")}`, ref: { amount }, amount, wholesale: null, tax: 0 });

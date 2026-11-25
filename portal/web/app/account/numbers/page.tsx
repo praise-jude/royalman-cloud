@@ -35,6 +35,8 @@ function Forwarding({ n, perMinute, balance, reload }: { n: Num; perMinute: numb
   const toast = useToast();
   const [to, setTo] = useState(n.forwardTo ? `0${n.forwardTo.slice(4)}` : "");
   const [busy, setBusy] = useState(false);
+  const [topup, setTopup] = useState(2000);
+  const fund = () => { cart.add({ kind: "wallet_topup", amount: topup * 100, price: topup * 100, label: `Wallet top-up · ${ngn(topup * 100)}` }); toast("Added to cart — pay to fund your wallet"); };
   const { data } = useApi<{ calls: Call[] }>(`/api/account/numbers/${n.id}/calls`, 60000);
   const set = async (value: string | null) => {
     setBusy(true);
@@ -49,7 +51,12 @@ function Forwarding({ n, perMinute, balance, reload }: { n: Num; perMinute: numb
         <input className="input" type="tel" style={{ width: 200 }} placeholder="Your phone, e.g. 0803…" value={to} onChange={(e) => setTo(e.target.value)} />
         <button className="btn sm primary" disabled={busy || !to} onClick={() => set(to)}>{n.forwarding ? "Update" : "Switch on"}</button>
         {n.forwarding && <button className="btn sm ghost" disabled={busy} onClick={() => set(null)}>Switch off</button>}
-        <Link className="btn sm ghost" href="/account/vtu">Fund wallet</Link>
+      </div>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <span className="small">Wallet: <b>{ngn(balance)}</b></span>
+        <select className="input" style={{ width: 120 }} value={topup} onChange={(e) => setTopup(Number(e.target.value))} aria-label="Top-up amount">{[1000, 2000, 5000, 10000, 20000].map((t) => <option key={t} value={t}>{ngn(t * 100)}</option>)}</select>
+        <button className="btn sm" onClick={fund}>Fund wallet</button>
+        <Link className="btn sm ghost" href="/cart">Cart</Link>
       </div>
       {!!data?.calls.length && (
         <div className="small">{data.calls.slice(0, 5).map((c, i) => <div key={i} className="muted xs">{c.at ? new Date(c.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""} · from {c.from ?? "unknown"} · {c.minutes} min · {ngn(c.charged)}</div>)}</div>

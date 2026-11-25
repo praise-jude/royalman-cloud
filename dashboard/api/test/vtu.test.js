@@ -82,3 +82,14 @@ test("vtu: off until switched on; wallet top-up; airtime, data, electricity toke
   assert.equal(orders.find((o) => o.id === p.order.id).status, "delivered");
   assert.equal((await me("GET", "/api/account/vtu")).json().balance, afterE - 100_000);
 });
+
+test("wallet: opens for top-ups when call forwarding is on sale (even with airtime and SMS off)", async () => {
+  const { db } = admin.ctx;
+  await db.query(`UPDATE settings SET value = jsonb_set(value, '{on_sale}', 'false') WHERE key IN ('vtu', 'sms', 'number_calls')`);
+  const me = await customer("caller1@example.com");
+  const order = () => me("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), items: [{ kind: "wallet_topup", amount: 200_000 }] });
+  assert.match((await order()).json().error, /isn't open/);
+  await db.query(`UPDATE settings SET value = jsonb_set(value, '{on_sale}', 'true') WHERE key = 'number_calls'`);
+  const top = (await order()).json();
+  assert.ok(top.invoice?.id, JSON.stringify(top));
+});
