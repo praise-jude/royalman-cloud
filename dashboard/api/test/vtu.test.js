@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { makeApp } from "./helpers.js";
+import { makeApp, login } from "./helpers.js";
 import { buildPortalApp } from "../src/portal/app.js";
 import { createContext } from "../src/context.js";
 import { requestId } from "../src/lib/vtu.js";
@@ -92,4 +92,22 @@ test("wallet: opens for top-ups when call forwarding is on sale (even with airti
   await db.query(`UPDATE settings SET value = jsonb_set(value, '{on_sale}', 'true') WHERE key = 'number_calls'`);
   const top = (await order()).json();
   assert.ok(top.invoice?.id, JSON.stringify(top));
+});
+
+test("admin wallets: find, credit, deduct (not below zero), history, audited", async () => {
+  const { db } = admin.ctx;
+  const staff = await login(admin, "praise@royalman.ng");
+  const me = await customer("banktransfer@example.com");
+  await me("GET", "/api/account/vtu");
+  const { rows: [c] } = await db.query("SELECT id FROM customers WHERE email = 'banktransfer@example.com'");
+  const found = (await staff("GET", "/api/wallets?q=banktransfer")).json();
+  assert.equal(found.customers[0].id, c.id);
+  assert.match((await staff("POST", `/api/wallets/${c.id}/adjust`, { amountNaira: 5000, reason: "" })).json().error, /reason/);
+  assert.equal((await staff("POST", `/api/wallets/${c.id}/adjust`, { amountNaira: 5000, reason: "Bank transfer 25 Nov" })).json().balance, 500_000);
+  assert.match((await staff("POST", `/api/wallets/${c.id}/adjust`, { amountNaira: -6000, reason: "mistake" })).json().error, /doesn't have/);
+  assert.equal((await staff("POST", `/api/wallets/${c.id}/adjust`, { amountNaira: -1000, reason: "Correction" })).json().balance, 400_000);
+  const h = (await staff("GET", `/api/wallets/${c.id}`)).json().history;
+  assert.equal(h.length, 2);
+  assert.match(h[1].description, /Bank transfer 25 Nov/);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM audit_log WHERE action LIKE 'wallet.%'")).rows[0].n, 2);
 });
