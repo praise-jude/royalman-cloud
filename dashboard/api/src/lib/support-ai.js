@@ -84,12 +84,14 @@ export function createSupportAI(cfg, { db, registrar, log } = {}) {
         const { rows: dev } = await db.query("SELECT name, description, price_monthly, price_annual, kind FROM dev_products WHERE on_sale ORDER BY sort").catch(() => ({ rows: [] }));
         const { rows: vps } = await db.query("SELECT name, vcpu, ram_gb, disk_gb, transfer_tb, price_ngn FROM vps_plans WHERE active AND on_sale ORDER BY price_ngn").catch(() => ({ rows: [] }));
         const { rows: nums } = await db.query("SELECT name, description, price_ngn FROM number_products WHERE on_sale ORDER BY sort").catch(() => ({ rows: [] }));
+        const callCfg = (await db.query("SELECT value FROM settings WHERE key = 'number_calls'")).rows[0]?.value ?? {};
+        const callNote = callCfg.on_sale ? `receives texts; call forwarding to the customer's Nigerian phone costs ${naira(Number(callCfg.per_minute_kobo))} per minute (rounded up, unanswered calls free), paid from the wallet and switched on in Account → Phone numbers` : "receives texts only, no calls";
         const hostingOpen = (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value === true;
         return JSON.stringify({
           domains: rows.map((r) => ({ extension: `.${r.tld}`, register1yr: naira(r.retail_register), renew1yr: naira(r.retail_renew), transfer: naira(r.retail_transfer) })),
           hosting: hostingOpen ? plans.map((p) => ({ plan: p.name, what: p.description, websites: p.sites, storageGB: p.storage_gb, perMonth: naira(p.price_monthly), perYear: naira(p.price_annual), page: "royalmancloud.com/hosting" })) : "hosting is not on sale right now",
           cloudVps: vps.length ? vps.map((v) => ({ plan: v.name, spec: `${v.vcpu} vCPU, ${v.ram_gb} GB RAM, ${v.disk_gb} GB SSD, ${v.transfer_tb} TB traffic`, perMonth: naira(v.price_ngn * 100), page: "royalmancloud.com/vps" })) : "VPS is not on sale right now",
-          virtualNumbers: nums.length ? nums.map((x) => ({ product: x.name, what: x.description, perMonth: naira(x.price_ngn * 100), note: "receives texts only, no calls", page: "royalmancloud.com/numbers" })) : "virtual phone numbers are not on sale yet",
+          virtualNumbers: nums.length ? nums.map((x) => ({ product: x.name, what: x.description, perMonth: naira(x.price_ngn * 100), note: callNote, page: "royalmancloud.com/numbers" })) : "virtual phone numbers are not on sale yet",
           readyMadeWebsites: { page: "royalmancloud.com/templates", standard: "₦35,000 one-time (restaurant, church, salon, school, law firm, events designs)", advanced: "₦50,000 one-time (shop, real estate, logistics, clinic designs)", hosting: "first month included, then the Starter hosting plan monthly" },
           schoolWebsites: { page: "royalmancloud.com/school-websites", price: "₦150,000 one-time, plus hosting monthly and a domain yearly", ready: "within 3 days of receiving the school's details and photos" },
           doneForYouServices: services.map((p) => ({ name: p.name, what: p.tagline, price: naira(p.price), billing: p.billing === "yearly" ? "per year" : "one-off", readyInDays: p.delivery_days })),
