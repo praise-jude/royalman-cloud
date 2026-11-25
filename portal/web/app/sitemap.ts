@@ -4,7 +4,7 @@ import type { MetadataRoute } from "next";
 const BASE = "https://royalmancloud.com";
 const PAGES: [string, number][] = [
   ["/", 1], ["/domains", 0.9], ["/domains/pricing", 0.9], ["/services", 0.9], ["/hosting", 0.6], ["/hosting/wordpress", 0.5],
-  ["/email", 0.6], ["/vps", 0.6], ["/numbers", 0.6], ["/royal-vpn", 0.7], ["/bulk-sms", 0.6], ["/result-portal", 0.6], ["/cac-registration", 0.7], ["/legal/royal-vpn-privacy", 0.3], ["/ssl", 0.5], ["/monitoring", 0.6], ["/developers", 0.7], ["/website-builder", 0.8], ["/templates", 0.8], ["/school-websites", 0.8], ["/migration", 0.5], ["/about", 0.5], ["/projects", 0.6], ["/contact", 0.6], ["/kb", 0.5],
+  ["/email", 0.6], ["/vps", 0.6], ["/numbers", 0.6], ["/royal-vpn", 0.7], ["/promo", 0.6], ["/bulk-sms", 0.6], ["/result-portal", 0.6], ["/cac-registration", 0.7], ["/legal/royal-vpn-privacy", 0.3], ["/ssl", 0.5], ["/monitoring", 0.6], ["/developers", 0.7], ["/website-builder", 0.8], ["/templates", 0.8], ["/school-websites", 0.8], ["/migration", 0.5], ["/about", 0.5], ["/projects", 0.6], ["/contact", 0.6], ["/kb", 0.5],
   ["/status", 0.3], ["/legal/terms", 0.2], ["/legal/privacy", 0.2], ["/legal/refunds", 0.2], ["/legal/aup", 0.2],
 ];
 

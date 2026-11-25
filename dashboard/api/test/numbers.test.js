@@ -250,3 +250,15 @@ test("follow-ups: unpaid orders and no-order sign-ups with WhatsApp links; conta
   await staff("POST", `/api/followups/${u.id}/done`, { kind: "unpaid" });
   assert.ok(!(await staff("GET", "/api/followups")).json().unpaid.some((x) => x.email === "unpaid1@example.com"));
 });
+
+test("promo page: shows the newest running code, nothing when none", async () => {
+  const get = async () => (await portal.inject({ method: "GET", url: "/api/promo" })).json().promo;
+  await admin.ctx.db.query("UPDATE discount_codes SET active = false");
+  assert.equal(await get(), null);
+  const staff = await staffLogin();
+  await staff("POST", "/api/discounts", { code: "PROMO15", percent: 15, days: 10 });
+  const p = await get();
+  assert.equal(p.code, "PROMO15");
+  assert.equal(p.percent, 15);
+  assert.ok(p.endsAt);
+});

@@ -15,3 +15,15 @@ export default async function appRoutes(app, { ctx }) {
     return { version: r.version, versionCode: Number(r.versionCode), url: r.url, sha256: r.sha256 ?? null, sizeMb: r.sizeMb ?? null, notes: r.notes ?? null, publishedAt: r.publishedAt ?? null };
   });
 }
+
+// royalmancloud.com/promo: the newest discount code that's running now (the page saves it for the cart).
+export async function promoRoutes(app, { ctx }) {
+  app.get("/api/promo", { config: { public: true } }, async (_req, reply) => {
+    const { rows: [d] } = await ctx.db.query(
+      `SELECT code, percent, first_order_only, expires_at FROM discount_codes
+       WHERE active AND (expires_at IS NULL OR expires_at > now()) AND (max_uses IS NULL OR uses < max_uses)
+       ORDER BY created_at DESC LIMIT 1`).catch(() => ({ rows: [] }));
+    reply.header("cache-control", "public, max-age=60");
+    return { promo: d ? { code: d.code, percent: d.percent, firstOrderOnly: d.first_order_only, endsAt: d.expires_at } : null };
+  });
+}
