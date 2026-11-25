@@ -52,18 +52,24 @@ export function telnyx({ apiKey, messagingProfileId, connectionId }) {
     },
     // Finished calls since `since` (ISO), as { id, to, from, startedAt, seconds } — `to` is our number.
     async callRecords(since) {
-      const out = [];
-      for (let page = 1; page <= 10; page++) {
-        const j = await api(`/detail_records?filter[record_type]=sip-trunking&filter[date_range][start]=${encodeURIComponent(since)}&page[number]=${page}&page[size]=100`);
+      // A forwarded call gives two records (the leg into our number and the leg out to Nigeria) with the same
+      // session id and the same `cld` (our number), so they're merged into one call. Unanswered calls bill 0 s.
+      const calls = new Map();
+      for (let page = 1; page <= 20; page++) {
+        const j = await api(`/detail_records?filter[record_type]=sip-trunking&filter[started_at][gte]=${encodeURIComponent(since)}&page[number]=${page}&page[size]=50`);
         for (const r of j.data ?? []) {
           const to = r.cld ?? r.to ?? r.destination_number;
           if (!to) continue;
-          out.push({ id: String(r.id ?? r.uuid), to: to.startsWith("+") ? to : `+${to}`, from: r.cli ?? r.from ?? r.originating_number ?? null,
-            startedAt: r.started_at ?? r.start_time ?? null, seconds: Number(r.billed_sec ?? r.call_sec ?? r.duration ?? 0), direction: r.direction ?? null });
+          const id = String(r.telnyx_session_id || r.sip_call_id || r.id);
+          const seconds = Number(r.billed_sec ?? r.call_sec ?? r.duration ?? 0);
+          const prev = calls.get(id);
+          if (prev) { prev.seconds = Math.max(prev.seconds, seconds); prev.talkSeconds = Math.max(prev.talkSeconds, Number(r.call_sec ?? 0)); continue; }
+          calls.set(id, { id, to: to.startsWith("+") ? to : `+${to}`, from: r.cli ?? r.from ?? r.originating_number ?? null,
+            startedAt: r.started_at ?? r.start_time ?? null, seconds, talkSeconds: Number(r.call_sec ?? 0), direction: r.direction ?? null });
         }
         if (!j.meta || page >= Number(j.meta.total_pages ?? 1)) break;
       }
-      return out;
+      return [...calls.values()];
     },
   };
 }
@@ -206,7 +212,9 @@ export function createCallBilling(ctx) {
     if (!live.length) return [];
     const cursor = (await db.query("SELECT value FROM settings WHERE key = 'number_calls_cursor'")).rows[0]?.value?.since ?? new Date(Date.now() - 86400_000).toISOString();
     let records;
-    try { records = await p.callRecords(cursor); } catch (e) { ctx.log?.warn?.({ err: e.message }, "call records"); return []; }
+    // Records can arrive minutes after a call ends, so look back 2 hours past the cursor; ids stop double charges.
+    const since = new Date(new Date(cursor).getTime() - 2 * 3600_000).toISOString();
+    try { records = await p.callRecords(since); } catch (e) { ctx.log?.warn?.({ err: e.message }, "call records"); return []; }
     const price = Number((await callSettings(db)).per_minute_kobo);
     const byNumber = new Map(live.map((n) => [n.e164, n]));
     const { walletMove } = await import("./vtu.js");

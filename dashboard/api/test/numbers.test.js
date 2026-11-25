@@ -144,3 +144,21 @@ test("more countries and call forwarding: Canada on sale, UK off; forwarding nee
   assert.equal(admin.ctx.numberProvider.forwarding[pid], null);
   assert.ok((await db.query("SELECT 1 FROM notifications WHERE kind = 'number_forwarding_off'")).rows.length);
 });
+
+test("telnyx call records: the two legs of a forwarded call become one call; filter uses started_at", async () => {
+  const { telnyx } = await import("../src/lib/numbers.js");
+  const leg = (country, rate) => ({ telnyx_session_id: "s1", id: `leg-${country}`, cld: "+13802475850", cli: "+2348143718546", started_at: "2026-11-25T13:40:49Z", billed_sec: 60, call_sec: 29, country_code: country, rate });
+  const missed = { telnyx_session_id: "s2", id: "m1", cld: "+13802475850", cli: "+2348081003704", started_at: "2026-11-25T10:02:09Z", billed_sec: 0, call_sec: 0 };
+  const real = globalThis.fetch;
+  let url = "";
+  globalThis.fetch = async (u) => { url = String(u); return new Response(JSON.stringify({ data: [leg(1, "0.0032"), leg(234, "0.193"), missed], meta: { total_pages: 1 } }), { status: 200, headers: { "content-type": "application/json" } }); };
+  try {
+    const calls = await telnyx({ apiKey: "k" }).callRecords("2026-11-25T00:00:00.000Z");
+    assert.match(url, /filter\[started_at\]\[gte\]=/);
+    assert.equal(calls.length, 2);
+    const c = calls.find((x) => x.id === "s1");
+    assert.equal(c.seconds, 60);
+    assert.equal(c.to, "+13802475850");
+    assert.equal(calls.find((x) => x.id === "s2").seconds, 0);
+  } finally { globalThis.fetch = real; }
+});
