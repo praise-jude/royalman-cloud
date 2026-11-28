@@ -256,12 +256,19 @@ if (exists("postgresql-customers")) {
     const services = sh("firewall-cmd", ["--list-services"]).out.split(/\s+/).filter((s) => s && !["ssh", "dhcpv6-client"].includes(s));
     if (services.length) problems.push(`unexpected open services: ${services.join(", ")}`);
   }
-  const pending = sh("dnf", ["-q", "updateinfo", "list", "--security"]).out.split("\n").filter((l) => /Important|Critical/i.test(l)).length;
-  if (pending > 0) problems.push(`${pending} important security update${pending === 1 ? "" : "s"} waiting to install`);
+  // Only security updates not installed yet (`updateinfo list` also names advisories for older kernels that are
+  // kept installed next to the new one, so it keeps reporting an update that is already in).
+  const pending = sh("dnf", ["-q", "check-update", "--security"]).out.split("\n").filter((l) => /^\S+\.(x86_64|noarch|i686|aarch64)\s+\S+\s+\S+/.test(l)).length;
+  if (pending > 0) problems.push(`${pending} security update${pending === 1 ? "" : "s"} waiting to install`);
+  // A new kernel is installed by the automatic updates but only used after a restart.
+  const newestKernel = sh("rpm", ["-q", "--last", "kernel-core"]).out.split("\n")[0]?.split(/\s+/)[0]?.replace(/^kernel-core-/, "");
+  const runningKernel = sh("uname", ["-r"]).out.trim();
+  const rebootNeeded = !!(newestKernel && runningKernel && newestKernel !== runningKernel);
+  if (rebootNeeded) problems.push(`a security update (new Linux kernel ${newestKernel}) is installed — it takes effect when the server restarts`);
   const banned = /Total banned:\s+(\d+)/.exec(sh("fail2ban-client", ["status", "sshd"]).out)?.[1];
   add("security", "Security checks", problems.length ? (problems.some((p) => !/update/.test(p)) ? "bad" : "warn") : "ok",
     problems.length ? problems.join(" · ") : `SSH keys only · fail2ban on${banned ? ` (${banned} attackers blocked so far)` : ""} · only expected ports open · security updates applied`,
-    problems.length ? "Ask Claude to check the server's security settings" : null);
+    !problems.length ? null : problems.every((p) => /kernel/.test(p)) ? "Restart the server at a quiet time (about 2 minutes offline) — ask Claude to do it" : "Ask Claude to check the server's security settings");
 }
 
 // Alerts

@@ -16,7 +16,8 @@ const API_DIR = "/srv/royalman/app/dashboard/api";
 const DIR = "/var/backups/royalman";
 const HOSTING_DIR = "/srv/hosting-backups";
 const STATE = "/var/lib/royalman/offsite.json";
-const LIMIT = 45 * 1024 * 1024; // Telegram bots may send files up to 50 MB
+const LIMIT = 45 * 1024 * 1024; // Telegram bots may send files up to 50 MB; bigger backups go in parts of this size
+const MAX_TOTAL = 10 * LIMIT;   // past ~450 MB, parts in a chat stop being a sensible backup
 const env = Object.fromEntries(fs.readFileSync(`${API_DIR}/.env.production`, "utf8").split(/\r?\n/).map((l) => /^([A-Z0-9_]+)=(.*)$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]));
 const { BACKUP_AGE_RECIPIENT: recipient, TELEGRAM_BOT_TOKEN: token, TELEGRAM_CHAT_ID: chat } = env;
 const prev = (() => { try { return JSON.parse(fs.readFileSync(STATE, "utf8")); } catch { return {}; } })();
@@ -31,16 +32,25 @@ const { Encrypter } = await import(pathToFileURL(`${API_DIR}/node_modules/age-en
 async function send(file, uploadName, caption) {
   const e = new Encrypter();
   e.addRecipient(recipient);
-  const sealed = await e.encrypt(fs.readFileSync(file));
-  if (sealed.length > LIMIT) throw new Error(`${uploadName} is ${kb(sealed.length)} encrypted, over Telegram's 50 MB bot limit — it needs cloud storage instead`);
-  const form = new FormData();
-  form.append("chat_id", chat);
-  form.append("caption", `${caption} · ${kb(sealed.length)} · encrypted — open with backup.key on the laptop`);
-  form.append("document", new Blob([sealed]), `${uploadName}.age`);
-  const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: "POST", body: form, signal: AbortSignal.timeout(300000) });
-  const j = await res.json().catch(() => ({}));
-  if (!j.ok) throw new Error(`Telegram: ${j.description || res.status} (${uploadName})`);
-  console.log(`sent ${uploadName}.age (${sealed.length} bytes)`);
+  const sealed = Buffer.from(await e.encrypt(fs.readFileSync(file)));
+  if (sealed.length > MAX_TOTAL) throw new Error(`${uploadName} is ${kb(sealed.length)} encrypted — too big to send in parts to Telegram; it needs cloud storage instead`);
+  // Over Telegram's 50 MB: sent as numbered parts. Join them in order on the laptop, then open with backup.key:
+  //   Windows: copy /b name.age.part1+name.age.part2 name.age     Linux/Mac: cat name.age.part* > name.age
+  const parts = Math.ceil(sealed.length / LIMIT);
+  for (let i = 0; i < parts; i++) {
+    const chunk = sealed.subarray(i * LIMIT, (i + 1) * LIMIT);
+    const name = parts === 1 ? `${uploadName}.age` : `${uploadName}.age.part${i + 1}`;
+    const form = new FormData();
+    form.append("chat_id", chat);
+    form.append("caption", parts === 1
+      ? `${caption} · ${kb(sealed.length)} · encrypted — open with backup.key on the laptop`
+      : `${caption} · part ${i + 1} of ${parts} (${kb(sealed.length)} in all) · encrypted — download all ${parts} parts, join them (Windows: copy /b ${uploadName}.age.part1+${uploadName}.age.part2${parts > 2 ? "+…" : ""} ${uploadName}.age), then open with backup.key`);
+    form.append("document", new Blob([chunk]), name);
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: "POST", body: form, signal: AbortSignal.timeout(300000) });
+    const j = await res.json().catch(() => ({}));
+    if (!j.ok) throw new Error(`Telegram: ${j.description || res.status} (${name})`);
+    console.log(`sent ${name} (${chunk.length} bytes)`);
+  }
   return sealed.length;
 }
 
@@ -87,9 +97,9 @@ if (fs.existsSync(CUSTOMER_DIR)) {
   for (const f of fs.readdirSync(CUSTOMER_DIR).filter((f) => /^c_[a-z0-9_]+-\d{4}-\d{2}-\d{2}\.dump$/.test(f)).sort()) newestDb.set(f.replace(/-\d{4}-\d{2}-\d{2}\.dump$/, ""), f);
   for (const [db, file] of newestDb) {
     if (sentCustomerDb[db] === file) continue;
-    if (fs.statSync(path.join(CUSTOMER_DIR, file)).size > LIMIT) { tooBig.push(db); continue; }
+    if (fs.statSync(path.join(CUSTOMER_DIR, file)).size > MAX_TOTAL) { tooBig.push(db); continue; }
     try { await send(path.join(CUSTOMER_DIR, file), `customerdb-${file}`, `🗃 Customer database ${db}`); sentCustomerDb[db] = file; }
-    catch (err) { if (/50 MB/.test(err.message)) tooBig.push(db); else errors.push(err.message); }
+    catch (err) { if (/too big/.test(err.message)) tooBig.push(db); else errors.push(err.message); }
   }
 }
 out.sentCustomerDb = sentCustomerDb;
