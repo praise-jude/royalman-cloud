@@ -36,6 +36,7 @@ export default function Hosting() {
             </div>
           ))}
         </div>
+        <p className="small">Developers: <Link href="/hosting/github">deploy your website from GitHub</Link> — every push goes live by itself.</p>
         <p className="muted small">Fair use: limits apply per plan. If a site regularly exceeds its plan we'll contact you about upgrading before anything is throttled. See the <Link href="/legal/aup">acceptable use policy</Link>.</p>
       </div>
     </>

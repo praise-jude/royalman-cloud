@@ -123,7 +123,7 @@ function GitHub({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
       run(() => api("PUT", base, { repo: f.repo.trim(), branch: f.branch.trim(), dir: f.dir.trim(), token: f.priv ? f.token.trim() || undefined : undefined, removeToken: !f.priv, auto: f.auto }), "Connected — deploying now");
     }}>
       <b>Deploy {s.domain} from GitHub</b>
-      <span className="soft">We copy the files from your repository onto this website, and again every time you push. HTML, CSS, JavaScript and PHP work as they are. For React, Vue or other apps that need a build, commit the built folder (e.g. <code>dist</code>) and enter it below.</span>
+      <span className="soft">We copy the files from your repository onto this website, and again every time you push. HTML, CSS, JavaScript and PHP work as they are. For React, Vue or other apps that need a build, commit the built folder (e.g. <code>dist</code>) and enter it below. <a href="/hosting/github" target="_blank" rel="noopener noreferrer">Step-by-step guide</a></span>
       <input className="input" value={f.repo} onChange={(e) => setF({ ...f, repo: e.target.value })} placeholder="Repository, e.g. ada/my-website or its GitHub link" aria-label="Repository" required />
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <input className="input" style={{ flex: "1 1 140px", minWidth: 0 }} value={f.branch} onChange={(e) => setF({ ...f, branch: e.target.value })} placeholder="Branch (main)" aria-label="Branch" />
