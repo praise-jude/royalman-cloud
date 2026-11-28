@@ -7,18 +7,20 @@ import { cart } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
 type Site = { id: string; domain: string; temporary: boolean; live: boolean; status: string; cfStatus: string | null; cfError: string | null;
-  app: string | null; appStatus: "installing" | "installed" | "failed" | null; appError: string | null };
+  app: string | null; appStatus: "installing" | "installed" | "failed" | null; appError: string | null; git: Git | null };
+type Git = { repo: string; branch: string; dir: string; private: boolean; auto: boolean; sha: string | null; message: string | null;
+  status: "deploying" | "live" | "failed" | null; error: string | null; deployedAt: string | null; checkedAt: string | null; hookUrl: string | null };
 type Backup = { id: string; kind: "daily" | "weekly" | "manual" | "safety"; sizeMb: number; databases: string[]; createdAt: string };
 type Hosting = { id: string; plan: string; planId: string; status: string; cycle: "monthly" | "annual"; paidUntil: string | null; suspendReason: string | null;
   limits: { sites: number; storageGb: number; ramMb: number; cpu: number; bandwidthGb: number; backups: string }; diskMb: number | null; trafficMb: number;
-  job: "backup" | "restore" | "wordpress" | null; jobError: string | null; lastBackupAt: string | null; backups: Backup[];
+  job: "backup" | "restore" | "wordpress" | "deploy" | null; jobError: string | null; lastBackupAt: string | null; backups: Backup[];
   sftp: { host: string; port: number; user: string; folder: string } | null; database: { host: string; user: string; prefix: string } | null;
   cnameTarget: string; sites: Site[]; databases: string[] };
 
 const day = (d: string | null) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "—");
 const when = (d: string) => new Date(d).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const KIND = { daily: "Daily", weekly: "Weekly", manual: "Made by you", safety: "Before a restore" } as const;
-const JOB = { backup: "Making a backup", restore: "Restoring your backup", wordpress: "Installing WordPress" } as const;
+const JOB = { backup: "Making a backup", restore: "Restoring your backup", wordpress: "Installing WordPress", deploy: "Deploying from GitHub" } as const;
 const Row = ({ k, v }: { k: string; v: React.ReactNode }) => <><span className="muted">{k}</span><b style={{ overflowWrap: "anywhere" }}>{v}</b></>;
 
 // A password is shown once, right after it's made; we don't keep it.
@@ -73,6 +75,70 @@ function WordPress({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }
       <input className="input" value={user} onChange={(e) => setUser(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))} placeholder="Admin username, e.g. ada" maxLength={30} aria-label="Admin username" />
       <div className="row" style={{ gap: 8 }}>
         <button className="btn sm primary" disabled={busy || !title.trim() || user.length < 3}>{busy ? "Starting…" : "Install"}</button>
+        <button type="button" className="btn sm ghost" onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+// Deploy from GitHub: connect a repo (and branch, and a folder like dist/); every push goes live by itself.
+function GitHub({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
+  const toast = useToast();
+  const g = s.git;
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ repo: g?.repo ?? "", branch: g?.branch ?? "main", dir: g?.dir ?? "", token: "", priv: g?.private ?? false, auto: g?.auto ?? true });
+  const [busy, setBusy] = useState(false);
+  const base = `/api/account/hosting/${h.id}/sites/${s.id}/git`;
+  const run = async (fn: () => Promise<unknown>, ok: string) => { setBusy(true); try { await fn(); toast(ok); setOpen(false); reload(); } catch (x: any) { toast(x.message); } finally { setBusy(false); } };
+  const copy = (t: string) => navigator.clipboard?.writeText(t).then(() => toast("Copied")).catch(() => {});
+  if (!open && !g) return <div><button className="btn sm" disabled={!!h.job} onClick={() => setOpen(true)}>Deploy from GitHub</button></div>;
+  if (!open && g) return (
+    <div className="card small stack" style={{ gap: 6, padding: 12 }}>
+      <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <span style={{ overflowWrap: "anywhere" }}>GitHub: <a href={`https://github.com/${g.repo}/tree/${g.branch}`} target="_blank" rel="noopener noreferrer"><b>{g.repo}</b></a> · {g.branch}{g.dir ? ` · /${g.dir}` : ""}{g.private ? " · private" : ""}</span>
+        <span className={`tag ${g.status === "live" ? "ok" : g.status === "failed" ? "bad" : "gold"}`}>{g.status === "live" ? "Deployed" : g.status === "failed" ? "Deploy failed" : g.status === "deploying" ? "Deploying…" : "Waiting"}</span>
+      </div>
+      {g.sha && <span className="soft" style={{ overflowWrap: "anywhere" }}>Live: <code>{g.sha.slice(0, 7)}</code> {g.message}{g.deployedAt ? ` · ${when(g.deployedAt)}` : ""}</span>}
+      {g.error && <span className="xs" style={{ color: "var(--warn)" }}>{g.error}</span>}
+      <span className="xs soft">{g.auto ? "Every push to this branch goes live within about 3 minutes." : "Automatic deploys are off — press Deploy now after you push."}</span>
+      {g.auto && g.hookUrl && (
+        <details className="xs"><summary style={{ cursor: "pointer" }}>Make it instant (optional)</summary>
+          <div className="stack" style={{ gap: 4, marginTop: 6 }}>
+            <span>In GitHub open your repo → Settings → Webhooks → Add webhook, paste this as the Payload URL and save (leave everything else as it is):</span>
+            <div className="row" style={{ gap: 6 }}><code style={{ userSelect: "all", overflowWrap: "anywhere" }}>{g.hookUrl}</code><button type="button" className="btn sm ghost" onClick={() => copy(g.hookUrl!)}>Copy</button></div>
+          </div>
+        </details>
+      )}
+      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+        {h.status === "active" && <button className="btn sm primary" disabled={busy || !!h.job} onClick={() => run(() => api("POST", `${base}/deploy`), "Deploy started")}>Deploy now</button>}
+        {h.status === "active" && <button className="btn sm" disabled={busy} onClick={() => setOpen(true)}>Change</button>}
+        <button className="btn sm ghost" disabled={busy} onClick={() => { if (confirm(`Disconnect ${g.repo}? The website keeps its files as they are now.`)) run(() => api("DELETE", base), "Disconnected"); }}>Disconnect</button>
+      </div>
+    </div>
+  );
+  return (
+    <form className="card small stack" style={{ gap: 8, padding: 12 }} onSubmit={(e) => {
+      e.preventDefault();
+      if (!g && !confirm(`Deploy ${f.repo} to ${s.domain}? Everything in this website's folder is replaced by the files from GitHub (a backup first is a good idea).`)) return;
+      run(() => api("PUT", base, { repo: f.repo.trim(), branch: f.branch.trim(), dir: f.dir.trim(), token: f.priv ? f.token.trim() || undefined : undefined, removeToken: !f.priv, auto: f.auto }), "Connected — deploying now");
+    }}>
+      <b>Deploy {s.domain} from GitHub</b>
+      <span className="soft">We copy the files from your repository onto this website, and again every time you push. HTML, CSS, JavaScript and PHP work as they are. For React, Vue or other apps that need a build, commit the built folder (e.g. <code>dist</code>) and enter it below.</span>
+      <input className="input" value={f.repo} onChange={(e) => setF({ ...f, repo: e.target.value })} placeholder="Repository, e.g. ada/my-website or its GitHub link" aria-label="Repository" required />
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <input className="input" style={{ flex: "1 1 140px", minWidth: 0 }} value={f.branch} onChange={(e) => setF({ ...f, branch: e.target.value })} placeholder="Branch (main)" aria-label="Branch" />
+        <input className="input" style={{ flex: "1 1 140px", minWidth: 0 }} value={f.dir} onChange={(e) => setF({ ...f, dir: e.target.value })} placeholder="Folder (empty = whole repo)" aria-label="Folder to publish" />
+      </div>
+      <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={f.priv} onChange={(e) => setF({ ...f, priv: e.target.checked })} /> It&apos;s a private repository</label>
+      {f.priv && (
+        <div className="stack" style={{ gap: 4 }}>
+          <input className="input" type="password" autoComplete="off" value={f.token} onChange={(e) => setF({ ...f, token: e.target.value })} placeholder={g?.private ? "Token saved — paste a new one to replace it" : "github_pat_…"} aria-label="GitHub token" />
+          <span className="xs soft">Make one at <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub → Fine-grained tokens</a>: choose only this repository, and under Repository permissions set <b>Contents: Read-only</b>. We keep it encrypted and only use it to read your code.</span>
+        </div>
+      )}
+      <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={f.auto} onChange={(e) => setF({ ...f, auto: e.target.checked })} /> Deploy automatically when I push</label>
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn sm primary" disabled={busy || !!h.job || f.repo.trim().length < 3 || (f.priv && !g?.private && !f.token.trim())}>{busy ? "Checking…" : g ? "Save and deploy" : "Connect and deploy"}</button>
         <button type="button" className="btn sm ghost" onClick={() => setOpen(false)}>Cancel</button>
       </div>
     </form>
@@ -200,7 +266,8 @@ function Account({ h, reload }: { h: Hosting; reload: () => void }) {
                 <div className="row" style={{ gap: 8 }}><button className="btn sm" disabled={!!busy} onClick={() => act(`chk${s.id}`, () => api("POST", `/api/account/hosting/${h.id}/sites/${s.id}/check`), "Checked")}>Check now</button></div>
               </div>
             )}
-            {active && <WordPress h={h} s={s} reload={reload} />}
+            {active && !s.git && <WordPress h={h} s={s} reload={reload} />}
+            {(active || s.git) && s.appStatus !== "installed" && s.appStatus !== "installing" && <GitHub h={h} s={s} reload={reload} />}
             {!s.temporary && active && <div><button className="btn sm ghost" disabled={!!busy} onClick={() => { if (confirm(`Remove ${s.domain}? Its files stay in your account.`)) act(`rm${s.id}`, () => api("DELETE", `/api/account/hosting/${h.id}/sites/${s.id}`), "Removed"); }}>Remove</button></div>}
           </div>
         ))}

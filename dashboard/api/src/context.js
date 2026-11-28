@@ -74,7 +74,7 @@ export async function createContext(cfg, deps = {}, log) {
     // Customers' website uptime checks (lib/uptime.js); started by index.js, not in tests.
     ctx.uptime = createUptime({ db, mailer: () => ctx.mailer, portalUrl: cfg.portalUrl, log });
     // Web hosting accounts (lib/hosting.js); off until scripts/linux/hosting-setup.sh has run on this server.
-    ctx.hosting = createHosting({ db, cfg, queue: deps.hostQueue ?? createHostQueue(cfg.hostingJobsDir), mailer: () => ctx.mailer, log, domains: createCustomDomains(cfg) });
+    ctx.hosting = createHosting({ db, cfg, queue: deps.hostQueue ?? createHostQueue(cfg.hostingJobsDir), mailer: () => ctx.mailer, log, domains: createCustomDomains(cfg), sealer });
     // Developer plans (Monitoring Pro, …): renewal reminders and going back to free limits; started by index.js.
     ctx.devPlans = createDevPlans({ db, portalUrl: cfg.portalUrl, log, customerPg: ctx.customerPg, notify: async (customerId, kind, subject, body, key) => {
       const { rows } = await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id", [customerId, kind, subject, body, key]);

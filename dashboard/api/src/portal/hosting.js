@@ -5,12 +5,16 @@ import { z } from "zod";
 import { createHostQueue, createHostingJobs, newPassword } from "../lib/hosting.js";
 import { BACKUP_ROOT, isBackupFile, isEmail, isWpTitle, isWpUser } from "../lib/hosting-config.js";
 import { createCustomDomains, hostnameProblem } from "../lib/custom-domains.js";
+import { isGitToken } from "../lib/hosting-config.js";
+import { normaliseBranch, normaliseDir, normaliseRepo, remoteHead } from "../lib/hosting-git.js";
+import { randomToken } from "../lib/crypto.js";
 
 export default async function hostingRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
   const queue = ctx.hostQueue ?? createHostQueue(cfg.hostingJobsDir);
   const domains = ctx.customDomains ?? createCustomDomains(cfg);
   const jobs = createHostingJobs({ db, queue, log: app.log, diskUsedPct: ctx.diskUsedPct }); // ctx.diskUsedPct: tests only
+  const gitHead = ctx.gitHead ?? remoteHead; // ctx.gitHead: tests only
   const backupsDir = cfg.hostingBackupsDir || BACKUP_ROOT;
   const base = cfg.appsBaseDomain || "royalmancloud.com";
   const sftpHost = cfg.hostingSftpHost || `ssh.${base}`;
@@ -31,8 +35,13 @@ export default async function hostingRoutes(app, { ctx }) {
     if (!queue.enabled) return bad(reply, 503, "hosting is being updated — try again shortly");
     return s;
   }
+  const hookUrl = (key) => `${(cfg.portalUrl || `https://${base}`).replace(/\/$/, "")}/api/hooks/hosting-git/${key}`;
+  const gitView = (x) => (x.git_repo ? {
+    repo: x.git_repo, branch: x.git_branch, dir: x.git_dir || "", private: !!x.git_token_enc, auto: x.git_auto, sha: x.git_sha, message: x.git_message,
+    status: x.git_status, error: x.git_error, deployedAt: x.git_deployed_at, checkedAt: x.git_checked_at, hookUrl: x.git_hook_key ? hookUrl(x.git_hook_key) : null,
+  } : null);
   const view = async (s) => {
-    const { rows: sites } = await db.query("SELECT id, domain, temporary, status, cf_status, cf_error, app, app_status, app_error FROM hosting_sites WHERE service_id = $1 ORDER BY temporary DESC, created_at", [s.id]);
+    const { rows: sites } = await db.query("SELECT * FROM hosting_sites WHERE service_id = $1 ORDER BY temporary DESC, created_at", [s.id]);
     const { rows: dbs } = await db.query("SELECT name, created_at FROM hosting_databases WHERE service_id = $1 ORDER BY created_at", [s.id]);
     const { rows: backups } = await db.query("SELECT id, kind, size_mb, databases, created_at FROM hosting_backups WHERE service_id = $1 ORDER BY created_at DESC LIMIT 50", [s.id]);
     return {
@@ -44,7 +53,7 @@ export default async function hostingRoutes(app, { ctx }) {
       sftp: s.account ? { host: sftpHost, port: 22, user: s.account, folder: "sites/<your domain>/public_html" } : null,
       database: s.account ? { host: "localhost", user: s.account, prefix: `${s.account}_` } : null,
       cnameTarget: domains.target,
-      sites: sites.map((x) => ({ id: x.id, domain: x.domain, temporary: x.temporary, live: x.status === "active" && (x.temporary || x.cf_status === "active"), status: x.status, cfStatus: x.cf_status, cfError: x.cf_error, app: x.app, appStatus: x.app_status, appError: x.app_error })),
+      sites: sites.map((x) => ({ id: x.id, domain: x.domain, temporary: x.temporary, live: x.status === "active" && (x.temporary || x.cf_status === "active"), status: x.status, cfStatus: x.cf_status, cfError: x.cf_error, app: x.app, appStatus: x.app_status, appError: x.app_error, git: gitView(x) })),
       databases: dbs.map((d) => d.name),
     };
   };
@@ -165,6 +174,65 @@ export default async function hostingRoutes(app, { ctx }) {
       domain = site.domain;
     }
     return queue.run({ action: "tail_log", user: s.account, log, domain, lines: 200 });
+  });
+
+  // Deploy from GitHub (lib/hosting-git.js). Connecting checks the repo and branch can be read, then deploys at once.
+  const ownSite = async (s, reply, siteId) => {
+    const { rows: [site] } = await db.query("SELECT * FROM hosting_sites WHERE id = $1 AND service_id = $2", [siteId, s.id]).catch(() => ({ rows: [] }));
+    return site ?? bad(reply, 404, "site not found");
+  };
+  const openToken = async (site) => (site.git_token_enc ? ctx.sealer.open(site.git_token_enc) : null);
+  app.put("/api/account/hosting/:id/sites/:siteId/git", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-git", 10))) return;
+    const s = await own(req, reply); if (!s) return;
+    const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
+    if (site.app_status === "installed" || site.app_status === "installing") return bad(reply, 409, "this website runs WordPress — deploying from GitHub would replace it. Use another website, or delete WordPress first");
+    const body = z.object({ repo: z.string().max(300), branch: z.string().max(120).optional(), dir: z.string().max(330).optional(), token: z.string().max(300).optional(), removeToken: z.boolean().optional(), auto: z.boolean().optional() }).parse(req.body);
+    const repo = normaliseRepo(body.repo);
+    if (!repo) return bad(reply, 400, "enter the repository as owner/name, e.g. ada/my-website, or paste its GitHub link");
+    const branch = normaliseBranch(body.branch);
+    if (!branch) return bad(reply, 400, "that branch name doesn't look right");
+    const dir = normaliseDir(body.dir);
+    if (dir === null) return bad(reply, 400, "the folder should be a path inside the repository, like dist or public (leave it empty for the whole repository)");
+    const typed = body.token?.trim();
+    if (typed && !isGitToken(typed)) return bad(reply, 400, "that doesn't look like a GitHub token — it starts with github_pat_ or ghp_");
+    const token = typed || (body.removeToken ? null : await openToken(site));
+    await gitHead(repo, branch, token); // a clear message now, instead of a failed deploy later
+    const tokenEnc = typed ? await ctx.sealer.seal(typed) : body.removeToken ? null : site.git_token_enc;
+    const { rows: [saved] } = await db.query(
+      `UPDATE hosting_sites SET git_repo = $2, git_branch = $3, git_dir = $4, git_token_enc = $5, git_auto = $6, git_hook_key = COALESCE(git_hook_key, $7),
+         git_failed_sha = NULL, git_error = NULL, git_checked_at = now() WHERE id = $1 RETURNING *`,
+      [site.id, repo, branch, dir, tokenEnc, body.auto ?? true, randomToken(24)]);
+    await jobs.deploy(s, saved, token);
+    return reply.code(202).send(await view({ ...s, job: "deploy", job_error: null }));
+  });
+  app.post("/api/account/hosting/:id/sites/:siteId/git/deploy", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-git", 10))) return;
+    const s = await own(req, reply); if (!s) return;
+    const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
+    if (!site.git_repo) return bad(reply, 400, "connect a GitHub repository first");
+    await jobs.deploy(s, site, await openToken(site));
+    return reply.code(202).send(await view({ ...s, job: "deploy", job_error: null }));
+  });
+  app.delete("/api/account/hosting/:id/sites/:siteId/git", { config: { customer: true } }, async (req, reply) => {
+    const s = await own(req, reply, { active: false }); if (!s) return;
+    const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
+    await db.query(`UPDATE hosting_sites SET git_repo = NULL, git_branch = NULL, git_dir = NULL, git_token_enc = NULL, git_hook_key = NULL, git_sha = NULL, git_message = NULL,
+      git_status = NULL, git_error = NULL, git_failed_sha = NULL, git_deployed_at = NULL, git_checked_at = NULL WHERE id = $1`, [site.id]);
+    return view(s); // the website's files stay as they are
+  });
+  // GitHub → Settings → Webhooks → this address: a push makes the next check happen now (within about 30 seconds).
+  // The secret is in the address; nothing in the request is trusted, it only asks for a check.
+  await app.register(async (hooks) => {
+    hooks.addContentTypeParser("*", { parseAs: "buffer", bodyLimit: 1024 * 1024 }, (_req, body, done) => done(null, body));
+    hooks.post("/api/hooks/hosting-git/:key", { config: { public: true } }, async (req, reply) => {
+      if (!(await limit(req, reply, "hosting-git-hook", 60))) return;
+      const key = String(req.params.key);
+      if (!/^[A-Za-z0-9_-]{20,64}$/.test(key)) return bad(reply, 404, "unknown hook");
+      const { rowCount } = await db.query("UPDATE hosting_sites SET git_checked_at = NULL WHERE git_hook_key = $1 AND git_repo IS NOT NULL", [key]);
+      if (!rowCount) return bad(reply, 404, "unknown hook");
+      return { ok: true, note: "checking for the new commit — it goes live in about a minute" };
+    });
   });
 
   // One-click WordPress on a site whose folder is still empty. The admin password is shown once, here.

@@ -331,3 +331,95 @@ test("disk guard: no new backups while the server disk is nearly full; logs: own
     assert.equal((await call("GET", `/api/account/hosting/${svc.id}/logs?log=shadow`)).statusCode, 400);
   } finally { await p.close(); }
 });
+
+test("deploy from GitHub: connect (repo checked first), deploy, push → redeploy, failed commit not retried, hook, token sealed, disconnect", async () => {
+  const { normaliseRepo, remoteHead } = await import("../src/lib/hosting-git.js");
+  assert.equal(normaliseRepo("https://github.com/Ada/my-site.git"), "Ada/my-site");
+  assert.equal(normaliseRepo("git@github.com:ada/shop.git"), "ada/shop");
+  assert.equal(normaliseRepo("github.com/ada/shop/tree/main"), "ada/shop");
+  assert.equal(normaliseRepo("ada/../etc"), null);
+  // The refs list GitHub serves to git (pkt-lines); the token goes in a header.
+  const S1 = "1".repeat(40), S2 = "2".repeat(40), S3 = "3".repeat(40);
+  let seen;
+  const refs = (sha) => async (url, opts) => { seen = { url, opts }; return new Response(`001e# service=git-upload-pack\n0000015b${"f".repeat(40)} HEAD\0multi_ack\n003f${sha} refs/heads/main\n003f${"e".repeat(40)} refs/heads/mainline\n0000`); };
+  assert.equal(await remoteHead("ada/shop", "main", "github_pat_x", { fetchImpl: refs(S1) }), S1);
+  assert.match(seen.opts.headers.authorization, /^Basic /); assert.ok(!seen.url.includes("github_pat"));
+  await assert.rejects(remoteHead("ada/shop", "dev", null, { fetchImpl: refs(S1) }), /no branch "dev"/);
+  await assert.rejects(remoteHead("ada/nope", "main", null, { fetchImpl: async () => new Response("", { status: 404 }) }), /if it's private add a read-only token/);
+
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "git@example.com", password: "correct-horse-battery", name: "Git", acceptTerms: true } });
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  await db.query("UPDATE customers SET email_verified_at = now() WHERE email = 'git@example.com'");
+  const { rows: [svc] } = await db.query(`INSERT INTO hosting_services (customer_id, plan_id, status, billing_cycle, account, paid_until, last_backup_at, disk_checked_at)
+    SELECT id, 'starter', 'active', 'annual', 'hgitgit', now() + interval '200 days', now(), now() FROM customers WHERE email = 'git@example.com' RETURNING *`);
+  const { rows: [site] } = await db.query("INSERT INTO hosting_sites (service_id, domain, temporary, status) VALUES ($1, 'h-hgitgit.example.com', true, 'active') RETURNING id", [svc.id]);
+  let head = S1, failNext = false;
+  const jobs = [];
+  const deploys = () => jobs.filter((j) => j.action === "git_deploy").length;
+  const fake = { enabled: true, async run(job) { jobs.push(job); if (job.action !== "git_deploy") return {}; if (failNext) { failNext = false; throw new Error('no folder "dist" in the repo'); } return { sha: head, message: `commit ${head[0]}`, sizeMb: 1 }; } };
+  const acfg = { ...admin.ctx.cfg, service: "portal", portalUrl: "http://portal.test", appsBaseDomain: "example.com" };
+  const gctx = await createContext(acfg, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
+  const TOKEN = "github_pat_" + "Z".repeat(30);
+  gctx.ownsDb = false; gctx.hostQueue = fake;
+  gctx.gitHead = async (repo, branch, token) => { if (repo === "ada/secret" && token !== TOKEN) throw Object.assign(new Error("we can't see ada/secret"), { statusCode: 400 }); return head; };
+  const p = await buildPortalApp(acfg, { ctx: gctx });
+  const call = (method, url, payload) => p.inject({ method, url, payload, headers: { cookie } });
+  const idle = async () => { for (let i = 0; i < 200; i++) { if (!(await db.query("SELECT job FROM hosting_services WHERE id = $1", [svc.id])).rows[0].job) return; await new Promise((res) => setTimeout(res, 10)); } throw new Error("task never finished"); };
+  const git = async () => (await call("GET", "/api/account/hosting")).json().find((h) => h.id === svc.id).sites[0].git;
+  const url = `/api/account/hosting/${svc.id}/sites/${site.id}/git`;
+  // Other tests' accounts stay out of the worker's way.
+  await db.query("UPDATE hosting_services SET last_backup_at = now(), disk_checked_at = now() WHERE id <> $1", [svc.id]);
+  try {
+    assert.equal((await call("PUT", url, { repo: "not a repo" })).statusCode, 400);
+    const priv = await call("PUT", url, { repo: "ada/secret" });
+    assert.equal(priv.statusCode, 400); assert.match(priv.json().error, /can't see/);
+    assert.equal(deploys(), 0, "nothing deployed when the repo can't be read");
+
+    const c = await call("PUT", url, { repo: "https://github.com/ada/secret", branch: "main", dir: "/dist/", token: TOKEN });
+    assert.equal(c.statusCode, 202, c.body);
+    await idle();
+    assert.deepEqual(jobs.at(-1), { action: "git_deploy", user: "hgitgit", domain: "h-hgitgit.example.com", repo: "ada/secret", branch: "main", dir: "dist", token: TOKEN });
+    let g = await git();
+    assert.equal(g.status, "live"); assert.equal(g.sha, S1); assert.equal(g.private, true); assert.equal(g.dir, "dist");
+    assert.match(g.hookUrl, /^http:\/\/portal\.test\/api\/hooks\/hosting-git\/[A-Za-z0-9_-]{32}$/);
+    const { rows: [row] } = await db.query("SELECT git_token_enc FROM hosting_sites WHERE id = $1", [site.id]);
+    assert.ok(row.git_token_enc && !row.git_token_enc.includes(TOKEN), "token sealed at rest");
+    assert.ok(!(await call("GET", "/api/account/hosting")).body.includes(TOKEN), "never shown back");
+
+    // The worker: same commit → nothing; a push → deployed with the saved token.
+    const worker = createHosting({ db, cfg: { appsBaseDomain: "example.com", portalUrl: "http://portal.test" }, queue: fake, sealer: admin.ctx.sealer, mailer: () => ({ deliver: async () => {} }), gitHead: gctx.gitHead });
+    await db.query("UPDATE hosting_sites SET git_checked_at = NULL WHERE id = $1", [site.id]);
+    await worker.lifecycle(); await idle();
+    assert.equal(deploys(), 1, "no new commit, no deploy");
+    head = S2;
+    await worker.lifecycle(); await idle();
+    assert.equal(deploys(), 1, "checked at most every 3 minutes");
+    // The push hook asks for a check now.
+    const hook = await p.inject({ method: "POST", url: new URL(g.hookUrl).pathname, payload: { ref: "refs/heads/main" } });
+    assert.equal(hook.statusCode, 200, hook.body);
+    assert.equal((await p.inject({ method: "POST", url: "/api/hooks/hosting-git/" + "x".repeat(32), payload: {} })).statusCode, 404);
+    await worker.lifecycle(); await idle();
+    g = await git(); assert.equal(g.sha, S2); assert.equal(jobs.at(-1).token, TOKEN);
+
+    // A commit that fails: the site keeps the last good one, customer emailed once, not retried until a newer commit.
+    head = S3; failNext = true;
+    await db.query("UPDATE hosting_sites SET git_checked_at = NULL WHERE id = $1", [site.id]);
+    await worker.lifecycle(); await idle(); await new Promise((res) => setTimeout(res, 100));
+    g = await git(); assert.equal(g.status, "failed"); assert.equal(g.sha, S2); assert.match(g.error, /no folder/);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM notifications WHERE customer_id = $1 AND kind = 'hosting_git_failed'", [svc.customer_id])).rows[0].n, 1);
+    const before = deploys();
+    await db.query("UPDATE hosting_sites SET git_checked_at = NULL WHERE id = $1", [site.id]);
+    await worker.lifecycle(); await idle();
+    assert.equal(deploys(), before, "the failed commit isn't retried by itself");
+    // "Deploy now" retries it.
+    assert.equal((await call("POST", `${url}/deploy`)).statusCode, 202);
+    await idle(); g = await git(); assert.equal(g.status, "live"); assert.equal(g.sha, S3);
+
+    // Disconnect keeps the files and forgets the token; WordPress sites can't be connected.
+    assert.equal((await call("DELETE", url)).statusCode, 200);
+    assert.equal(await git(), null);
+    assert.equal((await db.query("SELECT git_token_enc FROM hosting_sites WHERE id = $1", [site.id])).rows[0].git_token_enc, null);
+    await db.query("UPDATE hosting_sites SET app = 'wordpress', app_status = 'installed' WHERE id = $1", [site.id]);
+    assert.equal((await call("PUT", url, { repo: "ada/shop" })).statusCode, 409);
+  } finally { await p.close(); }
+});

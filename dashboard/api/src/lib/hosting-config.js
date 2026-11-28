@@ -15,7 +15,14 @@ export const isBackupFile = (f) => typeof f === "string" && /^\d{8}-\d{6}-(daily
 export const isWpTitle = (t) => typeof t === "string" && /^[^\x00-\x1f\x7f]{1,80}$/.test(t) && !t.startsWith("-");
 export const isWpUser = (u) => typeof u === "string" && /^[a-z][a-z0-9_]{2,29}$/.test(u);
 export const isEmail = (e) => typeof e === "string" && e.length <= 200 && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}$/.test(e);
-export const newAccountName = (rand = Math.random) => "h" + Array.from({ length: 6 }, () => "abcdefghjkmnpqrstuvwxyz23456789"[Math.floor(rand() * 31)]).join("");
+// Deploy from GitHub: owner/name, a branch, an optional folder inside the repo, a read-only token.
+export const isGitRepo = (r) => typeof r === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/.test(r) && !r.endsWith(".git") && !r.includes("..");
+export const isGitBranch = (b) => typeof b === "string" && /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,99}$/.test(b) && !b.includes("..") && !b.endsWith("/") && !b.endsWith(".lock") && !b.includes("//");
+export const isGitDir = (d) => d === "" || (typeof d === "string" && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(\/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}){0,4}$/.test(d) && !d.split("/").some((s) => s === "." || s === ".." || s === ".git"));
+export const isGitToken = (t) => typeof t === "string" && /^[A-Za-z0-9_]{20,255}$/.test(t);
+export const isGitSha = (s) => typeof s === "string" && /^[0-9a-f]{40}$/.test(s);
+export const GIT_MAX_MB = 1024; // a deploy bigger than this is refused (the plan's disk is shared with backups)
+export const newAccountName =(rand = Math.random) => "h" + Array.from({ length: 6 }, () => "abcdefghjkmnpqrstuvwxyz23456789"[Math.floor(rand() * 31)]).join("");
 
 function must(ok, what) { if (!ok) throw new Error(`invalid ${what}`); }
 

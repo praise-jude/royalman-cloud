@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { BACKUP_KINDS, BACKUP_ROOT, NGINX_LIMITS, backupDir, docroot, isAccount, isBackupFile, isDbName, isDomain, isEmail, isStamp, isWpTitle, isWpUser, limitsFor, nginxSites, paths, phpPool, unitLimits, welcomePage } from "../../dashboard/api/src/lib/hosting-config.js";
+import { BACKUP_KINDS, BACKUP_ROOT, GIT_MAX_MB, NGINX_LIMITS, backupDir, docroot, isAccount, isGitBranch, isGitDir, isGitRepo, isGitToken, isBackupFile, isDbName, isDomain, isEmail, isStamp, isWpTitle, isWpUser, limitsFor, nginxSites, paths, phpPool, unitLimits, welcomePage } from "../../dashboard/api/src/lib/hosting-config.js";
 
 export const JOBS_DIR = process.env.HOSTCTL_JOBS_DIR || "/var/lib/royalman/host-jobs";
 const isPassword = (p) => typeof p === "string" && /^[A-Za-z0-9]{20,64}$/.test(p);
@@ -308,6 +308,53 @@ FLUSH PRIVILEGES;
     wp(sys, j.user, ["core", "install", `--path=${root}`, `--url=https://${j.domain}`, `--title=${j.title}`, `--admin_user=${j.adminUser}`, `--admin_email=${j.adminEmail}`, "--skip-email", "--prompt=admin_password", "--quiet"], `${j.adminPassword}\n`);
     asUser(sys, j.user, ["chmod", "640", `${root}/wp-config.php`]);
     return { url: `https://${j.domain}`, adminUrl: `https://${j.domain}/wp-admin/`, database: db };
+  },
+
+  // Deploy from GitHub: a shallow clone (as the customer, next to the site) replaces public_html in one move, so
+  // visitors never see a half-copied site. A private repo's token goes to git through a credentials file the
+  // customer's user writes from stdin and that is removed straight after — never on a command line.
+  git_deploy(sys, j) {
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(isGitRepo(j.repo), "repository");
+    must(isGitBranch(j.branch), "branch"); must(isGitDir(j.dir ?? ""), "folder"); if (j.token != null) must(isGitToken(j.token), "token");
+    if (!readSites(sys, j.user).some((s) => s.domain === j.domain)) throw new Error("that website isn't on this account");
+    const p = paths(j.user), root = docroot(j.user, j.domain), base = path.posix.dirname(root);
+    const work = `${base}/.deploy`, fresh = `${root}.new`, old = `${root}.old`, cred = `${p.tmp}/.git-deploy-credentials`;
+    const me = (args, input, opts) => asUser(sys, j.user, args, input, opts);
+    const git = (args, opts) => me(["env", `HOME=${p.tmp}`, "GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1", "git", ...args], undefined, opts);
+    me(["rm", "-rf", "--", work, fresh, old]);
+    try {
+      if (j.token) { me(["tee", cred], `https://x-access-token:${j.token}@github.com\n`); me(["chmod", "600", cred]); }
+      try {
+        git([...(j.token ? ["-c", `credential.helper=store --file=${cred}`] : []), "clone", "--depth", "1", "--single-branch", "--no-tags", "--branch", j.branch, "--", `https://github.com/${j.repo}.git`, work], { timeout: LONG });
+      } catch (e) {
+        const msg = String(e.stderr?.toString() || e.message);
+        if (/could not read Username|Authentication failed|not found|403/i.test(msg)) throw new Error(`GitHub refused access to ${j.repo} — check the name, or add a read-only token for a private repo`);
+        if (/Remote branch .* not found/i.test(msg)) throw new Error(`there's no branch "${j.branch}" in ${j.repo}`);
+        throw e;
+      }
+    } finally { if (j.token) me(["rm", "-f", "--", cred]); }
+    try {
+      const sha = git(["-C", work, "rev-parse", "HEAD"]).trim();
+      const message = git(["-C", work, "log", "-1", "--format=%s"]).trim().slice(0, 200);
+      const sizeMb = Number(String(me(["du", "-sm", "--exclude=.git", work])).split(/\s/)[0]) || 0;
+      if (sizeMb > GIT_MAX_MB) throw new Error(`the repository is ${sizeMb} MB — the limit for a deploy is ${GIT_MAX_MB} MB`);
+      let src = work;
+      if (j.dir) {
+        // The folder must really be inside the clone (no symlink pointing elsewhere).
+        src = `${work}/${j.dir}`;
+        let real = "";
+        try { real = me(["realpath", "-e", "--", src]).trim(); } catch { /* missing */ }
+        if (real !== src || me(["find", src, "-maxdepth", "0", "-type", "d", "-printf", "ok"]) !== "ok") throw new Error(`there's no folder "${j.dir}" in ${j.repo} (${j.branch})`);
+      } else {
+        me(["rm", "-rf", "--", `${work}/.git`]);
+      }
+      me(["mv", "-T", "--", src, fresh]);
+      let moved = false;
+      try { me(["mv", "-T", "--", root, old]); moved = true; } catch { /* no site folder yet */ }
+      try { me(["mv", "-T", "--", fresh, root]); }
+      catch (e) { if (moved) me(["mv", "-T", "--", old, root]); throw e; }
+      return { sha, message, sizeMb };
+    } finally { me(["rm", "-rf", "--", work, fresh, old]); }
   },
 
   // Final: everything goes (the API only asks for this after the grace period, with a backup kept elsewhere).

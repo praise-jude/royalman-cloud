@@ -238,3 +238,54 @@ test("logs: the end of a site's log or the PHP errors, after locking the folder 
   for (const bad of [{ log: "error", domain: "someone-else.com" }, { log: "../../etc/shadow" }, { log: "access", domain: "../x" }])
     assert.equal(runJob(sys, { action: "tail_log", user: "habc234", ...bad }).ok, false, JSON.stringify(bad));
 });
+
+test("deploy from GitHub: clone as the customer, token only via a credentials file, folder checked, one-move swap", () => {
+  const SHA = "a".repeat(40), TOKEN = "github_pat_" + "X".repeat(30);
+  const mk = (over = {}) => {
+    const files = new Map([["/srv/hosting/habc234/.sites.json", JSON.stringify([{ domain: "ada.com.ng" }])]]), cmds = [];
+    return { files, cmds,
+      run: (c, a, input) => {
+        cmds.push({ c, a, input });
+        const inner = c === "runuser" ? a.slice(3) : [c, ...a];
+        const git = inner.indexOf("git"), sub = git >= 0 ? inner.slice(git + 1) : [];
+        if (over[inner[0]]) return over[inner[0]](inner, sub);
+        if (sub.includes("rev-parse")) return SHA + "\n";
+        if (sub.includes("log")) return "Fix the menu\n";
+        if (inner[0] === "du") return "12\t/x\n";
+        if (inner[0] === "realpath") return inner.at(-1) + "\n";
+        if (inner[0] === "find") return "ok";
+        return "";
+      },
+      write: (f, t) => files.set(f, t), read: (f) => files.get(f), exists: (f) => files.has(f), remove: () => {}, mkdir: () => {} };
+  };
+  const sys = mk();
+  const out = runJob(sys, { action: "git_deploy", user: "habc234", domain: "ada.com.ng", repo: "ada/shop", branch: "main", dir: "dist", token: TOKEN });
+  assert.equal(out.ok, true, out.error);
+  assert.deepEqual(out.result, { sha: SHA, message: "Fix the menu", sizeMb: 12 });
+  assert.ok(sys.cmds.every((x) => x.c === "runuser" && x.a[1] === "habc234"), "everything runs as the customer, never root");
+  assert.ok(!sys.cmds.some((x) => x.a.join(" ").includes(TOKEN)), "the token is never on a command line");
+  assert.ok(sys.cmds.some((x) => x.a.includes("tee") && x.input.includes(TOKEN)), "it goes in on stdin");
+  const clone = sys.cmds.find((x) => x.a.includes("clone")).a;
+  assert.ok(clone.includes("https://github.com/ada/shop.git") && clone.includes("--depth") && clone.includes("GIT_TERMINAL_PROMPT=0"));
+  const mv = sys.cmds.filter((x) => x.a.includes("mv")).map((x) => x.a.slice(-2));
+  const root = "/srv/hosting/habc234/sites/ada.com.ng/public_html";
+  assert.deepEqual(mv, [[`/srv/hosting/habc234/sites/ada.com.ng/.deploy/dist`, `${root}.new`], [root, `${root}.old`], [`${root}.new`, root]]);
+  const last = sys.cmds.at(-1).a;
+  assert.ok(last.includes("rm") && last.includes(`${root}.old`), "clean up after");
+  assert.ok(sys.cmds.findIndex((x) => x.a.includes("rm") && x.a.some((s) => s.endsWith("credentials"))) < sys.cmds.findIndex((x) => x.a.includes("rev-parse")), "credentials removed straight after the clone");
+
+  // A folder that's really a symlink out of the clone is refused, and the live site is never touched.
+  const sneaky = mk({ realpath: () => "/srv/hosting/hother1/sites/x/public_html\n" });
+  const bad = runJob(sneaky, { action: "git_deploy", user: "habc234", domain: "ada.com.ng", repo: "ada/shop", branch: "main", dir: "dist" });
+  assert.equal(bad.ok, false); assert.match(bad.error, /no folder "dist"/);
+  assert.ok(!sneaky.cmds.some((x) => x.a.includes("mv")));
+  // Too big.
+  assert.match(runJob(mk({ du: () => "5000\t/x\n" }), { action: "git_deploy", user: "habc234", domain: "ada.com.ng", repo: "ada/shop", branch: "main" }).error, /limit for a deploy/);
+  // Validation: nothing runs for bad input.
+  for (const j of [{ repo: "ada/shop;rm" }, { repo: "-x/y" }, { branch: "../etc" }, { branch: "--upload-pack=x" }, { dir: "../.." }, { dir: ".git" }, { dir: "/etc" }, { token: "has space in it 12345678901" }, { domain: "other.com" }]) {
+    const s2 = mk();
+    const r = runJob(s2, { action: "git_deploy", user: "habc234", domain: "ada.com.ng", repo: "ada/shop", branch: "main", ...j });
+    assert.equal(r.ok, false, JSON.stringify(j));
+    assert.equal(s2.cmds.length, 0, JSON.stringify(j));
+  }
+});

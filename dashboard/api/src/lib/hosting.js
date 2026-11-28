@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { backupPolicy, newAccountName } from "./hosting-config.js";
+import { remoteHead } from "./hosting-git.js";
 
 export const newPassword = () => crypto.randomBytes(18).toString("base64").replace(/[^A-Za-z0-9]/g, "").slice(0, 20).padEnd(20, "x");
 
@@ -76,6 +77,21 @@ export function createHostingJobs({ db, queue, log, now = () => Date.now(), disk
       });
       return { started: true, done };
     },
+    // Deploy from GitHub (lib/hosting-git.js): the token, if any, is already opened by the caller.
+    async deploy(svc, site, token = null) {
+      await claim(svc.id, "deploy");
+      await db.query("UPDATE hosting_sites SET git_status = 'deploying', git_error = NULL WHERE id = $1", [site.id]);
+      const done = background(svc, async () => {
+        try {
+          const r = await queue.run({ action: "git_deploy", user: svc.account, domain: site.domain, repo: site.git_repo, branch: site.git_branch, dir: site.git_dir || "", token }, { timeoutMs: LONG_MS });
+          await db.query("UPDATE hosting_sites SET git_status = 'live', git_sha = $2, git_message = $3, git_error = NULL, git_failed_sha = NULL, git_deployed_at = now() WHERE id = $1", [site.id, r.sha, r.message ?? null]);
+        } catch (e) {
+          await db.query("UPDATE hosting_sites SET git_status = 'failed', git_error = $2 WHERE id = $1", [site.id, String(e.message).slice(0, 300)]);
+          throw e;
+        }
+      });
+      return { started: true, done };
+    },
     // Passwords are made here and returned once: the admin password for the customer, the database one only to the server.
     async installWordpress(svc, site, { title, adminUser, adminEmail }) {
       const { rows: dbs } = await db.query("SELECT name FROM hosting_databases WHERE service_id = $1", [svc.id]);
@@ -99,7 +115,7 @@ export function createHostingJobs({ db, queue, log, now = () => Date.now(), disk
   };
 }
 
-export function createHosting({ db, cfg, queue, mailer, log, domains = null, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
+export function createHosting({ db, cfg, queue, mailer, log, domains = null, sealer = null, gitHead = remoteHead, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
   const base = cfg.appsBaseDomain || "royalmancloud.com";
   const tempDomain = (account) => `h-${account}.${base}`;
 
@@ -194,7 +210,10 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
         `Your hosting (${s.account}) has served ${(traffic / 1024).toFixed(1)} GB this month; your plan includes ${s.bandwidth_gb} GB. Your websites stay online — if this keeps happening, please upgrade your plan: ${page}`, `hosting_traffic:${s.id}:${month}`);
     }
 
+    await gitCheck(at, page);
+
     // A job whose process restarted never finishes by itself.
+    await db.query("UPDATE hosting_sites SET git_status = 'failed', git_error = 'interrupted — please try again' WHERE git_status = 'deploying' AND service_id IN (SELECT id FROM hosting_services WHERE job IS NOT NULL AND job_started_at < $1::timestamptz - interval '2 hours')", [at]);
     await db.query("UPDATE hosting_sites SET app_status = 'failed', app_error = 'interrupted — please try again' WHERE app_status = 'installing' AND service_id IN (SELECT id FROM hosting_services WHERE job IS NOT NULL AND job_started_at < $1::timestamptz - interval '2 hours')", [at]);
     await db.query("UPDATE hosting_services SET job = NULL, job_started_at = NULL, job_error = 'interrupted — please try again' WHERE job IS NOT NULL AND job_started_at < $1::timestamptz - interval '2 hours'", [at]);
 
@@ -213,6 +232,36 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
       }
     }
   }
+  // Deploy from GitHub: every 3 minutes (or at once after a push hook cleared git_checked_at) each connected site's
+  // branch is checked; a new commit is deployed. A commit that failed waits for a newer one (or "Deploy now").
+  const GIT_EVERY_MIN = 3;
+  async function gitCheck(at, page) {
+    const { rows } = await db.query(`SELECT h.*, s.customer_id, s.account, s.status AS svc_status, s.job FROM hosting_sites h JOIN hosting_services s ON s.id = h.service_id
+      WHERE h.git_repo IS NOT NULL AND h.git_auto AND s.status = 'active' AND s.account IS NOT NULL AND s.job IS NULL
+        AND (h.git_checked_at IS NULL OR h.git_checked_at < $1::timestamptz - interval '${GIT_EVERY_MIN} minutes')
+      ORDER BY h.git_checked_at NULLS FIRST LIMIT 10`, [at]);
+    for (const site of rows) {
+      await db.query("UPDATE hosting_sites SET git_checked_at = $2::timestamptz WHERE id = $1", [site.id, at]);
+      try {
+        const token = site.git_token_enc && sealer ? await sealer.open(site.git_token_enc) : null;
+        const head = await gitHead(site.git_repo, site.git_branch, token);
+        if (head === site.git_sha || head === site.git_failed_sha) continue;
+        const svc = { id: site.service_id, account: site.account, plan_id: null };
+        const r = await jobs.deploy(svc, site, token).catch(() => null); // another task started meanwhile: next round
+        r?.done.then(async () => {
+          const { rows: [after] } = await db.query("SELECT git_status, git_error FROM hosting_sites WHERE id = $1", [site.id]);
+          if (after?.git_status !== "failed") return;
+          await db.query("UPDATE hosting_sites SET git_failed_sha = $2 WHERE id = $1", [site.id, head]);
+          await notify(site.customer_id, "hosting_git_failed", `Deploying ${site.domain} from GitHub didn't work`,
+            `We tried to put the newest commit (${head.slice(0, 7)}) of ${site.git_repo} (${site.git_branch}) on ${site.domain}, but it failed:\n\n${after.git_error}\n\nYour website still shows the last version that worked. Fix it and push again, or press "Deploy now": ${page}`,
+            `hosting_git_failed:${site.id}:${head}`);
+        });
+      } catch (e) {
+        await db.query("UPDATE hosting_sites SET git_error = $2 WHERE id = $1", [site.id, String(e.message).slice(0, 300)]);
+      }
+    }
+  }
+
   const jobs = createHostingJobs({ db, queue, log, now, diskUsedPct });
   let scheduled = null, busy = false;
 
