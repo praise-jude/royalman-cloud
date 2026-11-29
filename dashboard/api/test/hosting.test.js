@@ -584,7 +584,15 @@ test("global CDN: one Cloudflare rule lists exactly the sites with it on (the ow
   const base = `/api/account/hosting/${svc.id}/sites/${site.id}`;
   const siteView = async () => (await call("GET", "/api/account/hosting")).json().find((h) => h.id === svc.id).sites[0];
   try {
-    assert.deepEqual((await siteView()).cdn, { available: true, on: false, ttl: 3600, ttls: [60, 600, 3600, 86400], purgedAt: null, kind: "files" });
+    assert.deepEqual((await siteView()).cdn, { available: true, on: true, ttl: 600, ttls: [60, 600, 3600, 86400], purgedAt: null, kind: "files" }, "on by default for every customer");
+    // The worker puts the default on the server by itself.
+    const worker = createHosting({ db, cfg: { appsBaseDomain: "example.com", portalUrl: "http://portal.test" }, queue: fake, cdn, mailer: () => ({ deliver: async () => {} }) });
+    await db.query("UPDATE hosting_services SET last_backup_at = now(), disk_checked_at = now()");
+    await worker.lifecycle();
+    assert.ok(jobs.some((j) => j.action === "set_site_cdn" && j.domain === "h-hcdncdn.example.com" && j.ttl === 600));
+    assert.equal((await db.query("SELECT cdn_applied FROM hosting_sites WHERE id = $1", [site.id])).rows[0].cdn_applied, 600);
+    await worker.lifecycle();
+    assert.equal(jobs.filter((j) => j.action === "set_site_cdn" && j.domain === "h-hcdncdn.example.com").length, 1, "applied once");
     assert.equal((await call("PUT", `${base}/cdn`, { on: true, ttl: 77 })).statusCode, 400);
     const on = await call("PUT", `${base}/cdn`, { on: true, ttl: 600 });
     assert.equal(on.statusCode, 200, on.body);
@@ -606,11 +614,12 @@ test("global CDN: one Cloudflare rule lists exactly the sites with it on (the ow
     assert.ok((await siteView()).cdn.purgedAt);
     // A paused account drops out of the rule at the next sync; nothing left → the rule goes.
     await db.query("UPDATE hosting_services SET status = 'suspended' WHERE id = $1", [svc.id]);
+    const listed = () => (zone.rules.find((x) => x.ref === CDN_REF)?.expression ?? "").includes('"h-hcdncdn.example.com"');
     await cdn.sync();
-    assert.equal(zone.rules.some((x) => x.ref === CDN_REF), false);
+    assert.equal(listed(), false);
     await db.query("UPDATE hosting_services SET status = 'active' WHERE id = $1", [svc.id]);
     await cdn.sync();
-    assert.equal(zone.rules.some((x) => x.ref === CDN_REF), true);
+    assert.equal(listed(), true);
     // Admin: off for everyone.
     admin.ctx.cdn = cdn;
     await db.query("INSERT INTO settings (key, value) VALUES ('hosting_cdn_enabled', 'false') ON CONFLICT (key) DO UPDATE SET value = 'false'");

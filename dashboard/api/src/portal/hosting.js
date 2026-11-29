@@ -322,7 +322,7 @@ export default async function hostingRoutes(app, { ctx }) {
     const body = z.object({ on: z.boolean(), ttl: z.number().int().refine((t) => CDN_TTLS.includes(t), "choose one of the cache times").optional() }).parse(req.body);
     const ttl = body.ttl ?? site.cdn_ttl;
     await queue.run({ action: "set_site_cdn", user: s.account, domain: site.domain, ttl: body.on ? ttl : null });
-    await db.query("UPDATE hosting_sites SET cdn = $2, cdn_ttl = $3 WHERE id = $1", [site.id, body.on, ttl]);
+    await db.query("UPDATE hosting_sites SET cdn = $2, cdn_ttl = $3, cdn_applied = $4 WHERE id = $1", [site.id, body.on, ttl, body.on ? ttl : null]);
     const synced = await cdn.sync();
     await cdn.purge([site.domain]).catch(() => {}); // the new setting applies to every page at once
     await db.query("UPDATE hosting_sites SET cdn_purged_at = now() WHERE id = $1", [site.id]);

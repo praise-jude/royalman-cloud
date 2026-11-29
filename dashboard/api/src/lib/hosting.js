@@ -330,7 +330,18 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
     }
 
     await gitCheck(at, page);
-    // The CDN rule follows the sites (paused, renewed, domain gone live) — checked hourly.
+    // Global CDN: each active site's nginx gets its cache time (on by default for every site), then the rule follows.
+    if (cdn?.configured && (await cdn.globalOn())) {
+      const { rows: todo } = await db.query(`SELECT h.id, h.domain, h.cdn, h.cdn_ttl, s.account FROM hosting_sites h JOIN hosting_services s ON s.id = h.service_id
+        WHERE s.status = 'active' AND s.account IS NOT NULL AND s.job IS NULL AND h.status = 'active'
+          AND (CASE WHEN h.cdn THEN h.cdn_ttl END) IS DISTINCT FROM h.cdn_applied LIMIT 20`);
+      for (const x of todo) {
+        const ttl = x.cdn ? x.cdn_ttl : null;
+        try { await queue.run({ action: "set_site_cdn", user: x.account, domain: x.domain, ttl }); await db.query("UPDATE hosting_sites SET cdn_applied = $2 WHERE id = $1", [x.id, ttl]); lastCdnSync = 0; }
+        catch (e) { log?.warn({ err: e.message, site: x.id }, "CDN setting not applied"); }
+      }
+    }
+    // The CDN rule follows the sites (paused, renewed, domain gone live) — checked hourly, or at once after a change.
     if (cdn?.configured && (!lastCdnSync || now() - lastCdnSync > 3600_000)) { lastCdnSync = now(); await cdn.sync(); }
 
     // A job whose process restarted never finishes by itself.
