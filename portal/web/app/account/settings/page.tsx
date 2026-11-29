@@ -24,6 +24,7 @@ export default function Settings() {
     <>
       <h1 style={{ fontSize: 30 }}>Settings</h1>
       {err && <div className="err" role="alert">{err}</div>}
+      <WhatsAppLink />
       <form className="card stack" onSubmit={(e) => { e.preventDefault(); act(() => api("PATCH", "/api/account/profile", profile), "Profile saved"); }}>
         <h3>Profile</h3>
         <div className="grid g3" style={{ gap: 12 }}>
@@ -76,5 +77,37 @@ export default function Settings() {
         {c.totpEnabled && <div className="row"><input className="input mono" style={{ maxWidth: 160 }} inputMode="numeric" maxLength={6} placeholder="Current code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} /><button className="btn sm danger" onClick={() => act(async () => { await api("POST", "/api/account/totp/disable", { code }); setCode(""); }, "Two-step sign-in turned off")}>Turn off</button></div>}
       </div>
     </>
+  );
+}
+
+// Manage everything from WhatsApp: link it by sending a one-time code from the customer's own WhatsApp.
+type Wa = { available: boolean; linked: boolean; number: string | null; alerts: boolean; business: string | null; chatUrl: string | null; code?: string; url?: string };
+function WhatsAppLink() {
+  const toast = useToast();
+  const { data, reload } = useApi<Wa>("/api/account/whatsapp");
+  const [link, setLink] = useState<{ code: string; url: string } | null>(null);
+  if (!data?.available) return null;
+  const go = async (fn: () => Promise<any>) => { try { return await fn(); } catch (x: any) { toast(x.message); } };
+  return (
+    <div className="card stack" style={{ gap: 8 }}>
+      <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <h3 style={{ margin: 0 }}>WhatsApp</h3>
+        {data.linked ? <span className="tag ok">Linked · {data.number}</span> : <span className="tag">Not linked</span>}
+      </div>
+      <span className="small soft">Get alerts on WhatsApp (website down, deploy failed, renewals, money received) and manage your account by replying <b>STATUS</b>, <b>RENEW</b>, <b>RESTART</b> or <b>CLEAR CACHE</b>.</span>
+      {data.linked ? (
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={data.alerts} onChange={async (e) => { await go(() => api("PUT", "/api/account/whatsapp", { alerts: e.target.checked })); reload(); }} /> Send me alerts on WhatsApp</label>
+          {data.chatUrl && <a className="btn sm" href={data.chatUrl} target="_blank" rel="noopener noreferrer">Open the chat</a>}
+          <button className="btn sm ghost" onClick={async () => { if (confirm("Unlink WhatsApp? You'll get alerts by email only.")) { await go(() => api("DELETE", "/api/account/whatsapp")); reload(); } }}>Unlink</button>
+        </div>
+      ) : link ? (
+        <div className="stack" style={{ gap: 6 }}>
+          <span className="small">On the phone with your WhatsApp, press the button and send the message as it is (code <b>{link.code}</b>, valid 30 minutes):</span>
+          <div className="row" style={{ gap: 8 }}><a className="btn primary" href={link.url} target="_blank" rel="noopener noreferrer" onClick={() => setTimeout(reload, 15000)}>Open WhatsApp and send</a><button className="btn sm ghost" onClick={reload}>I sent it</button></div>
+          <span className="xs muted">Or send <b>LINK {link.code}</b> to {data.business} on WhatsApp.</span>
+        </div>
+      ) : <div><button className="btn" onClick={async () => { const r = await go(() => api("POST", "/api/account/whatsapp/link")); if (r?.code) setLink({ code: r.code, url: r.url }); }}>Link WhatsApp</button></div>}
+    </div>
   );
 }

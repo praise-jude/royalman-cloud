@@ -24,6 +24,10 @@ export function createHostingUptime({ db, cfg, log, notify, fetchImpl = fetch, n
   let last = 0;
   const setting = async (key) => (await db.query("SELECT value FROM settings WHERE key = $1", [key])).rows[0]?.value ?? null;
   const save = (key, value) => db.query("INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [key, JSON.stringify(value)]);
+  const tell = async (s, kind, subject, body, key) => {
+    const { rows: [c] } = await db.query("SELECT customer_id FROM hosting_services WHERE id = $1", [s.service_id]);
+    if (c) await notify?.(c.customer_id, kind, subject, body, key).catch(() => {});
+  };
   const live = () => db.query(`SELECT h.id, h.domain, h.service_id, h.up_fails, h.up_fail_since FROM hosting_sites h JOIN hosting_services s ON s.id = h.service_id
     WHERE s.status = 'active' AND h.status = 'active' AND (h.temporary OR h.cf_status = 'active')`);
 
@@ -51,13 +55,18 @@ export function createHostingUptime({ db, cfg, log, notify, fetchImpl = fetch, n
       await Promise.all(sites.slice(i, i + 5).map(async (s) => {
         if (await up(s.domain)) {
           await db.query("UPDATE hosting_sites SET up_fails = 0, up_fail_since = NULL, up_checked_at = $2 WHERE id = $1", [s.id, at]);
+          const { rows: closed } = await db.query("UPDATE hosting_outages SET ended_at = $2 WHERE site_id = $1 AND ended_at IS NULL AND cause = 'check' RETURNING id, started_at", [s.id, at]);
           await db.query("UPDATE hosting_outages SET ended_at = $2 WHERE site_id = $1 AND ended_at IS NULL", [s.id, at]);
+          for (const o of closed) await tell(s, "hosting_up", `${s.domain} is back online`, `${s.domain} is answering again (down about ${Math.max(1, Math.round((t - Date.parse(o.started_at)) / 60000))} minutes). If this month's uptime ends under ${PROMISE}%, we credit your wallet by itself.`, `hosting_up:${o.id}`);
           return;
         }
         down++;
         const since = s.up_fail_since ? new Date(s.up_fail_since).toISOString() : at;
         await db.query("UPDATE hosting_sites SET up_fails = up_fails + 1, up_fail_since = $3, up_checked_at = $2 WHERE id = $1", [s.id, at, since]);
-        if (s.up_fails + 1 >= DOWN_AFTER) await db.query("INSERT INTO hosting_outages (site_id, service_id, cause, started_at) VALUES ($1,$2,'check',$3) ON CONFLICT DO NOTHING", [s.id, s.service_id, since]);
+        if (s.up_fails + 1 >= DOWN_AFTER) {
+          const { rows: [o] } = await db.query("INSERT INTO hosting_outages (site_id, service_id, cause, started_at) VALUES ($1,$2,'check',$3) ON CONFLICT DO NOTHING RETURNING id", [s.id, s.service_id, since]);
+          if (o) await tell(s, "hosting_down", `${s.domain} is down — we're on it`, `${s.domain} stopped answering at ${new Date(since).toLocaleTimeString("en-GB", { timeZone: "Africa/Lagos", hour: "2-digit", minute: "2-digit" })} (Lagos time). Our team has been alerted and we'll tell you when it's back. Nothing for you to do.`, `hosting_down:${o.id}`);
+        }
       }));
     }
     await save("hosting_uptime_round", at);

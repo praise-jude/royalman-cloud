@@ -670,7 +670,9 @@ test("uptime promise: outages counted from real checks (and while the checker wa
   assert.equal(Number(credits[0].credit_kobo), Math.round(Number(plan.price_monthly) / 10 / 100) * 100);
   const { rows: [w] } = await db.query("SELECT w.balance, (SELECT count(*)::int FROM wallet_tx x WHERE x.customer_id = w.customer_id AND x.kind = 'credit') AS n FROM wallets w WHERE w.customer_id = $1", [svc.customer_id]);
   assert.equal(Number(w.balance), Number(credits[0].credit_kobo)); assert.equal(w.n, 1);
-  assert.equal(notes.length, 1); assert.match(notes[0][2], /credited ₦/);
+  const credit = notes.filter((n) => n[1] === "hosting_sla_credit");
+  assert.equal(credit.length, 1); assert.match(credit[0][2], /credited ₦/);
+  assert.deepEqual(notes.filter((n) => n[1] !== "hosting_sla_credit").map((n) => n[1]), ["hosting_down", "hosting_up"], "the customer is told when it goes down and when it is back");
   assert.deepEqual(await u.monthly(), [], "never twice");
   // The panel shows this month and the refund.
   const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
@@ -749,4 +751,68 @@ test("bank transfer to your own account number: off until switched on; BVN never
   const wv = (await portal.inject({ method: "GET", url: "/api/account/wallet", headers: { cookie } })).json();
   assert.equal(wv.balance, 2_500_000); assert.equal(wv.bank.account.number, "9900112233"); assert.equal(wv.tx[0].kind, "topup");
   await db.query("DELETE FROM settings WHERE key = 'virtual_accounts'");
+});
+
+test("WhatsApp: link by sending LINK <code>; commands answer at once; alerts go out once (free inside 24 h, template outside, nothing without one); Meta's signature is checked", async () => {
+  const crypto = await import("node:crypto");
+  const { createWhatsApp, whatsappActions } = await import("../src/lib/whatsapp.js");
+  const sent = [];
+  const fetchImpl = async (url, opts) => { sent.push(JSON.parse(opts.body)); return Response.json({ messages: [{ id: "wamid" }] }); };
+  const wcfg = { portalUrl: "http://portal.test", whatsapp: { token: "t", phoneNumberId: "pn1", appSecret: "app-secret", verifyToken: "vt", displayNumber: "2348000000001", template: "" } };
+  let t = Date.now();
+  const wa = createWhatsApp(wcfg, { db, fetchImpl, now: () => t });
+  const purged = [];
+  const actions = whatsappActions({ db, cfg: wcfg, hostQueue: { enabled: true, run: async (j) => ({ restarted: ["PHP", "ada.com.ng"] }) }, cdn: { configured: true, purge: async (h) => purged.push(...h) } });
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "wa@example.com", password: "correct-horse-battery", name: "Ada Obi", acceptTerms: true } });
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  await db.query("UPDATE customers SET email_verified_at = now() WHERE email = 'wa@example.com'");
+  const { rows: [cust] } = await db.query("SELECT id FROM customers WHERE email = 'wa@example.com'");
+  // The portal with WhatsApp set up.
+  const acfg = { ...admin.ctx.cfg, service: "portal", portalUrl: "http://portal.test", ...wcfg };
+  const gctx = await createContext(acfg, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
+  gctx.ownsDb = false; gctx.whatsapp = wa; gctx.whatsappActions = actions;
+  const p = await buildPortalApp(acfg, { ctx: gctx });
+  try {
+    const link = (await p.inject({ method: "POST", url: "/api/account/whatsapp/link", headers: { cookie } })).json();
+    assert.match(link.code, /^\d{6}$/); assert.equal(link.url, `https://wa.me/2348000000001?text=LINK%20${link.code}`);
+    // Meta delivers the customer's message (signed).
+    const deliver = async (from, text, id) => {
+      const raw = JSON.stringify({ entry: [{ changes: [{ value: { messages: [{ id, from, type: "text", text: { body: text } }] } }] }] });
+      const sig = "sha256=" + crypto.createHmac("sha256", "app-secret").update(raw).digest("hex");
+      return p.inject({ method: "POST", url: "/api/hooks/whatsapp", payload: raw, headers: { "content-type": "application/json", "x-hub-signature-256": sig } });
+    };
+    assert.equal((await p.inject({ method: "POST", url: "/api/hooks/whatsapp", payload: "{}", headers: { "content-type": "application/json", "x-hub-signature-256": "sha256=bad" } })).statusCode, 401);
+    assert.equal((await deliver("2348031112222", "link 000000", "m0")).statusCode, 200);
+    assert.match(sent.at(-1).text.body, /isn't valid/);
+    await deliver("2348031112222", `LINK ${link.code}`, "m1");
+    assert.match(sent.at(-1).text.body, /linked/); assert.equal(sent.at(-1).to, "2348031112222");
+    const v = (await p.inject({ method: "GET", url: "/api/account/whatsapp", headers: { cookie } })).json();
+    assert.equal(v.linked, true); assert.equal(v.number, "+234 ••• 2222");
+    await deliver("2348031112222", `LINK ${link.code}`, "m1");
+    assert.equal(sent.filter((m) => /linked/.test(m.text?.body ?? "")).length, 1, "the same message twice is handled once");
+    // Commands.
+    await deliver("2348031112222", "Status", "m2"); assert.match(sent.at(-1).text.body, /Wallet: ₦/);
+    await deliver("2348031112222", "restart", "m3"); assert.match(sent.at(-1).text.body, /Done|no active hosting/);
+    await deliver("2348031112222", "renew", "m4"); assert.match(sent.at(-1).text.body, /Nothing is due|Renew in one tap/);
+    await deliver("2348031112222", "hello", "m5"); assert.match(sent.at(-1).text.body, /STATUS/);
+    await deliver("2349990000000", "status", "m6"); assert.match(sent.at(-1).text.body, /Link WhatsApp/, "an unknown number is told how to link");
+    // Alerts: inside 24 h → free text; outside without a template → nothing; with a template → the template.
+    await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1, 'hosting_down', 'ada.com.ng is down', 'We are on it.', 'wa-test-1')", [cust.id]);
+    const before = sent.length;
+    assert.equal(await wa.flush(), 1); assert.match(sent.at(-1).text.body, /\*ada\.com\.ng is down\*/);
+    assert.equal(await wa.flush(), 0, "once");
+    t += 25 * 3600_000;
+    await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1, 'hosting_up', 'back', 'ok', 'wa-test-2')", [cust.id]);
+    assert.equal(await wa.flush(), 0, "outside the window with no template: not sent");
+    const wt = createWhatsApp({ ...wcfg, whatsapp: { ...wcfg.whatsapp, template: "royalman_alert" } }, { db, fetchImpl, now: () => t });
+    await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1, 'hosting_up', 'back again', 'ok', 'wa-test-3')", [cust.id]);
+    assert.equal(await wt.flush(), 1); assert.equal(sent.at(-1).type, "template"); assert.equal(sent.at(-1).template.name, "royalman_alert");
+    assert.equal(sent.length - before, 2);
+    // STOP turns alerts off.
+    await deliver("2348031112222", "STOP", "m7");
+    assert.equal((await p.inject({ method: "GET", url: "/api/account/whatsapp", headers: { cookie } })).json().alerts, false);
+    // Meta's set-up check.
+    assert.equal((await p.inject({ method: "GET", url: "/api/hooks/whatsapp?hub.mode=subscribe&hub.verify_token=vt&hub.challenge=42" })).body, "42");
+    assert.equal((await p.inject({ method: "GET", url: "/api/hooks/whatsapp?hub.mode=subscribe&hub.verify_token=nope&hub.challenge=42" })).statusCode, 403);
+  } finally { await p.close(); }
 });

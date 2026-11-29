@@ -613,6 +613,19 @@ FLUSH PRIVILEGES;
     return { before: r.before, after: r.after, log: r.line };
   },
 
+  // From WhatsApp "restart": the account's PHP and every app it runs.
+  restart_apps(sys, j) {
+    must(isAccount(j.user), "account");
+    const restarted = [];
+    sys.run("systemctl", ["try-restart", `php-fpm@${j.user}.service`]); restarted.push("PHP");
+    for (const site of readSites(sys, j.user).filter((s) => isAppPort(s.proxy))) {
+      const unit = appUnit(j.user, site.proxy);
+      try { sys.run("systemctl", ["reset-failed", `${unit}.service`]); } catch { /* fine */ }
+      sys.run("systemctl", ["restart", `${unit}.service`]); restarted.push(site.domain);
+    }
+    return { restarted };
+  },
+
   // A branch that is gone: its preview link goes too.
   preview_remove(sys, j) {
     must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(isPreviewSlug(j.slug), "preview");

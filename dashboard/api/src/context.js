@@ -23,6 +23,9 @@ import { createAppAlerts } from "./lib/app-alerts.js";
 import { createJobRunner } from "./lib/app-jobs.js";
 import { createSupportAI } from "./lib/support-ai.js";
 import { createSupportChat } from "./lib/support-chat.js";
+import { createWhatsApp, whatsappActions } from "./lib/whatsapp.js";
+import { createCdn } from "./lib/cdn.js";
+import { createHostQueue as hostQueueFor } from "./lib/hosting.js";
 
 export async function createContext(cfg, deps = {}, log) {
   const db = deps.db ?? (await createDb(cfg));
@@ -88,6 +91,12 @@ export async function createContext(cfg, deps = {}, log) {
     ctx.registrar = deps.registrar !== undefined ? deps.registrar : remoteRegistrar(cfg);
   }
   ctx.billing = createBilling(ctx);
+  // WhatsApp (lib/whatsapp.js): the portal answers customers' messages; the admin worker sends alerts (index.js).
+  {
+    const queue = deps.hostQueue ?? hostQueueFor(cfg.hostingJobsDir), cdn = createCdn(cfg, { db, log });
+    ctx.whatsapp = createWhatsApp(cfg, { db, log });
+    ctx.whatsappActions = whatsappActions({ db, cfg, hostQueue: queue, cdn });
+  }
   ctx.supportAi = deps.supportAi ?? createSupportAI(cfg, { db, registrar: ctx.registrar, log });
   ctx.supportChat = createSupportChat({ db, cfg, supportAi: ctx.supportAi, log });
   ctx.close = async () => { ctx.automation?.stop(); ctx.uptime?.stop(); ctx.devPlans?.stop(); ctx.cron?.stop(); ctx.sitePro?.stop(); ctx.hosting?.stop(); await redis?.quit?.().catch(() => {}); if (ctx.ownsDb) await db.close(); };
