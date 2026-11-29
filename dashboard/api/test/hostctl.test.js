@@ -420,3 +420,12 @@ test("deploy from GitHub: what a repository needs is worked out from its files",
   assert.equal(shellEnv({ A: "it's" }), "export A='it'\\''s'\n");
   assert.equal(trimLog(`ok \x1b[32mgreen\x1b[0m ${TOKEN}`, [TOKEN]), "ok green ••••");
 });
+
+test("nginx: a location regex with { } is quoted (nginx reads a bare { as the start of the block)", () => {
+  const conf = nginxSites("habc234", [{ domain: "a.com.ng", spa: true, previews: [{ slug: "dev", host: "dev--k3y9ab.royalmancloud.com" }] }, { domain: "b.com.ng", proxy: 21001 }]);
+  for (const line of conf.split("\n").filter((l) => /^\s*location ~/.test(l))) {
+    const pattern = line.replace(/^\s*location ~\*?\s+/, "").replace(/\s*\{.*$/, "");
+    if (/[{}]/.test(line.slice(0, line.indexOf(pattern) + pattern.length + 1).replace(/^\s*location/, ""))) assert.match(line, /location ~\*? "[^"]+" \{/, line);
+  }
+  assert.match(conf, /location ~\* "\[\.-\]/);
+});

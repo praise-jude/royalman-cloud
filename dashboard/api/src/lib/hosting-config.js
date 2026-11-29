@@ -235,7 +235,7 @@ ${previewServers(user, s)}`;
 // never change, so they are kept a year; other files 5 minutes, so an update shows up quickly.
 const ASSET = "css|js|mjs|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico|mp4|webm|mp3|pdf";
 const STATIC_CACHE = `  location ^~ /_next/static/ { try_files $uri =404; add_header Cache-Control "public, max-age=31536000, immutable"; }
-  location ~* [.-](?=[a-z_-]*[0-9])[a-z0-9_-]{8,}\\.(?:css|js|mjs|woff2?)$ { try_files $uri =404; add_header Cache-Control "public, max-age=31536000, immutable"; }
+  location ~* "[.-](?=[a-z_-]*[0-9])[a-z0-9_-]{8,}\\.(?:css|js|mjs|woff2?)$" { try_files $uri =404; add_header Cache-Control "public, max-age=31536000, immutable"; }
   location ~* \\.(?:${ASSET})$ { try_files $uri =404; add_header Cache-Control "public, max-age=300"; }
 `;
 
