@@ -109,13 +109,18 @@ export default async function portalRoutes(app, { ctx }) {
   // ---------------- account: auth ----------------
   app.post("/api/account/register", { config: { public: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "register", 5))) return;
-    const b = z.object({ email, password, name: z.string().min(2).max(100), phone: z.string().max(30).optional(), acceptTerms: z.literal(true, { message: "you must accept the terms" }) }).parse(req.body);
+    const b = z.object({ email, password, name: z.string().min(2).max(100), phone: z.string().max(30).optional(), acceptTerms: z.literal(true, { message: "you must accept the terms" }), agency: z.string().max(40).optional() }).parse(req.body);
     const { rows: [ex] } = await db.query("SELECT * FROM customers WHERE email = $1", [b.email]);
     if (ex?.password_hash) return reply.code(409).send({ error: "an account with this email exists — sign in or reset your password" });
     const hash = await hashPassword(b.password);
     const { rows: [c] } = ex
       ? await db.query("UPDATE customers SET password_hash = $2, name = $3, phone = COALESCE($4, phone) WHERE id = $1 RETURNING *", [ex.id, hash, b.name, b.phone ?? null])
       : await db.query("INSERT INTO customers (email, name, password_hash, phone) VALUES ($1,$2,$3,$4) RETURNING *", [b.email, b.name, hash, b.phone ?? null]);
+    // Signed up through an agency's page (royalmancloud.com/a/<slug>): the client is the agency's (new accounts only).
+    if (b.agency && !ex) {
+      const { rows: [ag] } = await db.query("SELECT id FROM agencies WHERE slug = $1 AND status = 'active' AND customer_id <> $2", [b.agency.toLowerCase(), c.id]);
+      if (ag) await db.query("UPDATE customers SET agency_id = $2 WHERE id = $1", [c.id, ag.id]);
+    }
     // Without an email provider (local development only) the address is treated as verified so testing works.
     if (!ctx.mailer.configured && cfg.env !== "production") await db.query("UPDATE customers SET email_verified_at = now() WHERE id = $1", [c.id]);
     else {

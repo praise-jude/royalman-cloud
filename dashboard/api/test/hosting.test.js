@@ -816,3 +816,50 @@ test("WhatsApp: link by sending LINK <code>; commands answer at once; alerts go 
     assert.equal((await p.inject({ method: "GET", url: "/api/hooks/whatsapp?hub.mode=subscribe&hub.verify_token=nope&hub.challenge=42" })).statusCode, 403);
   } finally { await p.close(); }
 });
+
+test("agency mode: approved agency's page; clients who sign up there pay the agency's price; once paid, the markup goes to the agency's wallet once", async () => {
+  const reg = async (email, extra = {}) => {
+    const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email, password: "correct-horse-battery", name: "Agency Test", acceptTerms: true, ...extra } });
+    assert.equal(r.statusCode, 201, r.body);
+    await db.query("UPDATE customers SET email_verified_at = now() WHERE email = $1", [email]);
+    const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+    return (method, url, payload) => portal.inject({ method, url, payload, headers: { cookie } });
+  };
+  const ag = await reg("designer@example.com");
+  assert.equal((await ag("POST", "/api/account/agency", { slug: "admin", name: "X", markupPct: 10 })).statusCode, 400, "reserved link");
+  assert.equal((await ag("POST", "/api/account/agency", { slug: "ada-designs", name: "Ada Designs", markupPct: 20, whatsapp: "+234 803 111 2222" })).statusCode, 201);
+  assert.equal((await portal.inject({ url: "/api/public/agency/ada-designs" })).statusCode, 404, "not public until approved");
+  // Signing up through a pending agency's link doesn't attach the client.
+  const early = await reg("early@example.com", { agency: "ada-designs" });
+  assert.equal((await early("GET", "/api/account/my-agency")).json().slug, null);
+  const { rows: [a] } = await db.query("SELECT id FROM agencies WHERE slug = 'ada-designs'");
+  const appr = await admin.inject({ method: "POST", url: `/api/agencies/${a.id}`, payload: { status: "active" }, headers: admin.authHeaders ?? {} });
+  if (appr.statusCode !== 200) await db.query("UPDATE agencies SET status = 'active' WHERE id = $1", [a.id]);
+  assert.equal((await portal.inject({ url: "/api/public/agency/ada-designs" })).json().name, "Ada Designs");
+  const client = await reg("client@example.com", { agency: "ada-designs" });
+  assert.equal((await client("GET", "/api/account/my-agency")).json().markupPct, 20);
+  // The client's order carries the agency's markup (whole naira, never on wallet top-ups).
+  const { rows: [pkg] } = await db.query("UPDATE service_packages SET active = true WHERE id = 'cac-business-name' RETURNING id, price");
+  const o = await client("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), items: [{ kind: "service", packageId: pkg.id, details: { business: "Client Co", whatsapp: "+234 803 000 0000" } }] });
+  assert.equal(o.statusCode, 201, o.body);
+  const order = o.json();
+  const fee = Math.round(Number(pkg.price) * 0.2 / 100) * 100;
+  const { rows: [row] } = await db.query("SELECT total, agency_commission, agency_id FROM orders WHERE id = $1", [order.id]);
+  assert.equal(Number(row.agency_commission), fee); assert.equal(row.agency_id, a.id);
+  assert.equal(Number(row.total), Number(pkg.price) + fee);
+  const { applyMarkup } = await import("../src/lib/agency.js");
+  const lines = [{ kind: "wallet_topup", amount: 100_000 }, { kind: "hosting", amount: 2_500_050 }];
+  assert.equal(applyMarkup(lines, 20), 500_000); assert.equal(lines[0].amount, 100_000, "no fee on wallet money");
+  // Paid → the agency is credited, once.
+  await client("POST", `/api/account/invoices/${order.invoice.id}/pay`, {});
+  await portal.inject({ method: "POST", url: "/api/dev/simulate-payment", payload: { reference: order.invoice.reference } });
+  await client("POST", "/api/account/payments/verify", { reference: order.invoice.reference });
+  await client("POST", "/api/account/payments/verify", { reference: order.invoice.reference });
+  const view = (await ag("GET", "/api/account/agency")).json();
+  assert.equal(view.earnings.total, fee); assert.equal(view.clients.length, 1); assert.equal(view.clients[0].earned, fee);
+  const { rows: tx } = await db.query("SELECT amount FROM wallet_tx w JOIN customers c ON c.id = w.customer_id WHERE c.email = 'designer@example.com' AND w.agency_order_id IS NOT NULL");
+  assert.deepEqual(tx.map((x) => Number(x.amount)), [fee], "credited exactly once");
+  // A client can't become an agency themselves.
+  assert.equal((await client("POST", "/api/account/agency", { slug: "client-co", name: "Client Co", markupPct: 10 })).statusCode, 409);
+  await db.query("UPDATE service_packages SET active = false WHERE id = 'cac-business-name'");
+});

@@ -84,6 +84,29 @@ export default async function hostingAdminRoutes(app, { ctx }) {
     await audit(db, req, enabled ? "virtual_accounts.on" : "virtual_accounts.off", "settings", {});
     return { enabled };
   });
+  // Agencies (resellers): approve, pause, see their clients and earnings.
+  app.get("/api/agencies", { config: { perm: "read" } }, async () => {
+    const { rows } = await db.query(`SELECT a.id, a.slug, a.name, a.status, a.markup_pct, a.whatsapp, a.email, a.created_at, c.email AS owner_email,
+        (SELECT count(*)::int FROM customers x WHERE x.agency_id = a.id) AS clients,
+        (SELECT COALESCE(sum(o.total), 0) FROM orders o WHERE o.agency_id = a.id AND o.paid_at IS NOT NULL) AS sales,
+        (SELECT COALESCE(sum(o.agency_commission), 0) FROM orders o WHERE o.agency_id = a.id AND o.paid_at IS NOT NULL) AS commission
+      FROM agencies a JOIN customers c ON c.id = a.customer_id ORDER BY a.created_at DESC LIMIT 500`);
+    return rows.map((r) => ({ ...r, sales: Number(r.sales), commission: Number(r.commission) }));
+  });
+  app.post("/api/agencies/:id", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const { status } = z.object({ status: z.enum(["active", "suspended", "pending"]) }).parse(req.body);
+    const { rows: [a] } = await db.query("UPDATE agencies SET status = $2 WHERE id = $1 RETURNING customer_id, name, slug", [req.params.id, status]).catch(() => ({ rows: [] }));
+    if (!a) return reply.code(404).send({ error: "agency not found" });
+    await audit(db, req, `agency.${status}`, "agency", { id: req.params.id });
+    if (status === "active") {
+      const { rows: [n] } = await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1,'agency_approved',$2,$3,$4) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id",
+        [a.customer_id, `Your agency ${a.name} is approved`, `Share your link with your clients: ${cfg.portalUrl || ""}/a/${a.slug}
+
+Clients who sign up there are yours. When they pay, your markup goes into your Royalman wallet by itself. See your clients and earnings in Account → Agency.`, `agency_approved:${req.params.id}`]);
+      if (n) await ctx.mailer?.deliver?.(n.id).catch(() => {});
+    }
+    return { ok: true };
+  });
   app.post("/api/hosting/cdn/sync", { config: { perm: "billing.manage" } }, async () => ({ cdn: { ...(await cdn.status()), sync: await cdn.sync() } }));
 
   app.post("/api/hosting/:id/suspend", { config: { perm: "billing.manage" } }, async (req, reply) => {

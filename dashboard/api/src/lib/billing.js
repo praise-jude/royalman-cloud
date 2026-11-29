@@ -4,6 +4,7 @@
 import crypto from "node:crypto";
 import { applyDiscount, findDiscount } from "./discounts.js";
 import { boxSettings, isBox } from "./business-box.js";
+import { agencyOf, applyMarkup, payCommission } from "./agency.js";
 import { VPS_OSES, VPS_LOCATIONS, SSH_KEY_RE, vpsName } from "./vps-sale.js";
 import { AREA_CODE_RE, prettyNumber } from "./numbers.js";
 import { makePins } from "./results.js";
@@ -252,6 +253,9 @@ export function createBilling(ctx) {
       const box = await boxSettings(db);
       if (box.enabled && box.discountPct > 0) discount = applyDiscount(lines, box.discountPct);
     }
+    // An agency's client pays the agency's price; the markup is the agency's commission (paid out once paid).
+    const agency = await agencyOf(db, customer.id);
+    const agencyCommission = agency ? applyMarkup(lines, agency.markup_pct) : 0;
     const subtotal = lines.reduce((s, l) => s + l.amount, 0);
     const tax = lines.reduce((s, l) => s + l.tax, 0);
     const orderId = await db.tx(async (t) => {
@@ -260,8 +264,8 @@ export function createBilling(ctx) {
         if (!used.length) throw bad(`the code ${discountCode} has just been fully used`);
       }
       const { rows: [{ n }] } = await t.query("SELECT nextval('order_number_seq') AS n");
-      const { rows: [o] } = await t.query("INSERT INTO orders (number, customer_id, subtotal, tax, total, idempotency_key, discount, discount_code) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
-        [`RC-${n}`, customer.id, subtotal, tax, subtotal + tax, idempotencyKey, discount, discountCode]);
+      const { rows: [o] } = await t.query("INSERT INTO orders (number, customer_id, subtotal, tax, total, idempotency_key, discount, discount_code, agency_id, agency_commission) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
+        [`RC-${n}`, customer.id, subtotal, tax, subtotal + tax, idempotencyKey, discount, discountCode, agency?.id ?? null, agencyCommission]);
       for (const l of lines) {
         await t.query("INSERT INTO order_items (order_id, kind, description, ref, unit_price, amount, wholesale_cost) VALUES ($1,$2,$3,$4,$5,$5,$6)",
           [o.id, l.kind, l.description, JSON.stringify({ ...l.ref, ...(l.secret ? { authCodeEnc: await ctx.sealer.seal(l.secret) } : {}) }), l.amount, l.wholesale]);
@@ -301,6 +305,7 @@ export function createBilling(ctx) {
         [inv.id, `${source}:charge.success`, reference, amount, JSON.stringify(raw ?? {}), providerTxnId ?? null]);
       if (inv.order_id) {
         await t.query("UPDATE orders SET status = 'paid', paid_at = now() WHERE id = $1 AND status = 'pending_payment'", [inv.order_id]);
+        await payCommission(t, inv.order_id);
         const { rows: items } = await t.query("SELECT i.*, o.customer_id FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.order_id = $1", [inv.order_id]);
         for (const it of items) {
           if (it.kind === "domain_register" || it.kind === "domain_transfer") {

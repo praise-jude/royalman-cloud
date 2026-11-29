@@ -19,6 +19,9 @@ export default function Cart() {
   const [code, setCode] = useState("");
   const [promo, setPromo] = useState<{ code: string; percent: number } | null>(null);
   const [codeErr, setCodeErr] = useState<string | null>(null);
+  // A client of an agency pays the agency's price (our price + its service fee), shown before checkout.
+  const [agency, setAgency] = useState<{ name: string; markupPct: number } | null>(null);
+  useEffect(() => { if (me) api("GET", "/api/account/my-agency").then((a: any) => setAgency(a?.slug ? a : null)).catch(() => {}); }, [me]);
   useEffect(() => { try { const c = localStorage.getItem("rc_discount"); if (c) setCode(c); } catch { /* none */ } }, []);
   const applyCode = async (c = code) => {
     setCodeErr(null);
@@ -65,6 +68,7 @@ export default function Cart() {
   return (
     <>
       <TestModeBanner cat={cat} />
+      {agency && agency.markupPct > 0 && <div className="banner">You're ordering through <b>{agency.name}</b>. Their service fee of {agency.markupPct}% is added to each item at checkout (wallet top-ups excluded) — the order total shows the exact amount.</div>}
       <div className="wrap section stack" style={{ gap: 20, maxWidth: 900 }}>
         <h1 style={{ fontSize: 34 }}>Your cart</h1>
         {items.length === 0 ? <div className="card stack"><p className="soft">Your cart is empty.</p><div><Link href="/domains" className="btn primary">Search domains</Link></div></div> : <>

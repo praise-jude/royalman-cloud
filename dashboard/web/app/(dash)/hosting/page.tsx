@@ -54,6 +54,7 @@ export default function Hosting() {
 
       <BusinessBoxCard mayEdit={mayEdit} />
       <BankAccountsCard mayEdit={mayEdit} />
+      <AgenciesCard mayEdit={mayEdit} />
 
       {data.cdn && (
         <Card title="Global CDN" note="Customers turn it on per website in their hosting panel. Cloudflare then keeps those websites' pages near visitors worldwide, cleared on every deploy. Turning it off here stops it for everyone at once (their choices are kept for when it's back on).">
@@ -150,6 +151,32 @@ function BankAccountsCard({ mayEdit }: { mayEdit: boolean }) {
           if (!data.enabled && !confirm("Has Korapay enabled Virtual Bank Accounts on your account? Customers will be able to open account numbers now.")) return;
           if (await run(() => api("POST", "/api/virtual-accounts", { enabled: !data.enabled }), data.enabled ? "Turned off" : "Turned on")) reload();
         }}>{data.enabled ? "Turn off" : "Turn on"}</button>}
+      </div>
+    </Card>
+  );
+}
+
+// Agencies (resellers): approve or pause; their clients, sales and the commission they've earned.
+type Agency = { id: string; slug: string; name: string; status: "pending" | "active" | "suspended"; markup_pct: number; owner_email: string; whatsapp: string | null; clients: number; sales: number; commission: number; created_at: string };
+function AgenciesCard({ mayEdit }: { mayEdit: boolean }) {
+  const { run } = useActions();
+  const { data, reload } = useApi<Agency[]>("/api/agencies");
+  if (!data) return null;
+  const set = async (a: Agency, status: Agency["status"]) => { if (await run(() => api("POST", `/api/agencies/${a.id}`, { status }), status === "active" ? `${a.name} approved` : "Saved")) reload(); };
+  return (
+    <Card title={`Agencies · ${data.length}`} note="Web designers who resell under their own brand (royalmancloud.com/a/<link>). Their clients pay the agency's price to you; the markup is paid into the agency's wallet when each order is paid. Approve only people you trust — the price their clients pay includes their markup.">
+      {!data.length && <div className="small" style={{ color: C.dim }}>No agencies yet. Designers apply in Account → Agency.</div>}
+      <div style={{ display: "grid", gap: 8 }}>
+        {data.map((a) => (
+          <div key={a.id} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+            <span><b>{a.name}</b> · /a/{a.slug} · {a.owner_email} · {a.markup_pct}% markup<span className="small" style={{ color: C.dim, display: "block" }}>{a.clients} clients · sales ₦{(a.sales / 100).toLocaleString("en-NG")} · earned ₦{(a.commission / 100).toLocaleString("en-NG")}</span></span>
+            <span style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <span style={{ color: a.status === "active" ? C.ok : a.status === "pending" ? C.warn : C.dim, fontWeight: 700 }}>{a.status}</span>
+              {mayEdit && a.status !== "active" && <button className="btn sm primary" onClick={() => set(a, "active")}>Approve</button>}
+              {mayEdit && a.status === "active" && <button className="btn sm" onClick={() => { if (confirm(`Pause ${a.name}? Their page stops working and new client orders have no markup.`)) set(a, "suspended"); }}>Pause</button>}
+            </span>
+          </div>
+        ))}
       </div>
     </Card>
   );
