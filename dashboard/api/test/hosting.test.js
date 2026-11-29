@@ -713,3 +713,40 @@ test("business-in-a-box: the page lists every part with today's price; the disco
   assert.deepEqual(r.json().parts.map((p) => p.key), ["cac-business-name", "website-starter", "business-email", "hosting", "number"]);
   await db.query("DELETE FROM settings WHERE key = 'business_box'");
 });
+
+test("bank transfer to your own account number: off until switched on; BVN never stored; a transfer credits the wallet once, at the amount Korapay confirms", async () => {
+  const { openAccount, creditTransfer } = await import("../src/lib/virtual-accounts.js");
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "va@example.com", password: "correct-horse-battery", name: "Ada Obi", acceptTerms: true } });
+  const { rows: [customer] } = await db.query("SELECT * FROM customers WHERE email = 'va@example.com'");
+  let made = null;
+  const payments = {
+    kind: "korapay",
+    async createVirtualAccount(a) { made = a; return { accountNumber: "9900112233", accountName: "Ada Obi", bankName: "Wema Bank" }; },
+    async verify(ref) { return ref === "pending" ? { paid: false, raw: { status: "processing" } } : { paid: true, amount: 2_500_000, currency: "NGN", raw: { status: "success" } }; },
+  };
+  await db.query("DELETE FROM settings WHERE key = 'virtual_accounts'");
+  await assert.rejects(openAccount({ db, payments, customer, bvn: "12345678901" }), /aren't open yet/);
+  await db.query("INSERT INTO settings (key, value) VALUES ('virtual_accounts', '{\"enabled\":true}')");
+  await assert.rejects(openAccount({ db, payments, customer, bvn: "123" }), /11 digits/);
+  const acct = await openAccount({ db, payments, customer, bvn: "12345678901" });
+  assert.deepEqual({ number: acct.number, bank: acct.bank }, { number: "9900112233", bank: "Wema Bank" });
+  assert.equal(made.reference, `rcva-${customer.id}`);
+  const { rows: [row] } = await db.query("SELECT * FROM virtual_accounts WHERE customer_id = $1", [customer.id]);
+  assert.ok(!JSON.stringify(row).includes("12345678901"), "the BVN isn't kept");
+  assert.equal((await openAccount({ db, payments, customer, bvn: "12345678901" })).number, "9900112233", "one account per customer");
+  // A transfer: the webhook names the account; the amount comes from Korapay's own record.
+  const notes = [];
+  const data = { reference: "KPY-tr-1", amount: 999_999, virtual_bank_account_details: { virtual_bank_account: { account_reference: `rcva-${customer.id}` } } };
+  const out = await creditTransfer({ db, payments, data, notify: async (...a) => notes.push(a) });
+  assert.deepEqual(out, { ok: true, credited: true, amount: 2_500_000 });
+  assert.equal((await creditTransfer({ db, payments, data, notify: async (...a) => notes.push(a) })).credited, false, "a retried webhook doesn't pay twice");
+  const { rows: [w] } = await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [customer.id]);
+  assert.equal(Number(w.balance), 2_500_000); assert.equal(notes.length, 1);
+  assert.deepEqual(await creditTransfer({ db, payments, data: { ...data, reference: "pending" } }), { retry: true, status: "processing" });
+  assert.equal(await creditTransfer({ db, payments, data: { reference: "KPY-card" } }), null, "an ordinary card payment isn't touched");
+  // The customer's wallet page.
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  const wv = (await portal.inject({ method: "GET", url: "/api/account/wallet", headers: { cookie } })).json();
+  assert.equal(wv.balance, 2_500_000); assert.equal(wv.bank.account.number, "9900112233"); assert.equal(wv.tx[0].kind, "topup");
+  await db.query("DELETE FROM settings WHERE key = 'virtual_accounts'");
+});

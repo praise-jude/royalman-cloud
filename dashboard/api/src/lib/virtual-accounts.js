@@ -1,0 +1,47 @@
+// Pay by bank transfer to your own account number (migration 045). Korapay's Virtual Bank Accounts give each customer
+// a permanent account at a Nigerian bank; any transfer to it reaches us as a signed Korapay webhook. We then ask
+// Korapay for that charge ourselves (never trusting the webhook's amount) and credit the wallet once per transfer.
+// Off until the owner switches it on (settings.virtual_accounts) — Korapay has to enable Virtual Accounts first.
+const bad = (msg, code = 400) => Object.assign(new Error(msg), { statusCode: code });
+import { creditWallet } from "./wallet.js";
+
+export const isBvn = (b) => typeof b === "string" && /^\d{11}$/.test(b);
+export async function vaEnabled(db) { return (await db.query("SELECT value FROM settings WHERE key = 'virtual_accounts'")).rows[0]?.value?.enabled === true; }
+export async function myAccount(db, customerId) {
+  const { rows: [a] } = await db.query("SELECT account_number, account_name, bank_name, created_at FROM virtual_accounts WHERE customer_id = $1", [customerId]);
+  return a ? { number: a.account_number, name: a.account_name, bank: a.bank_name, createdAt: a.created_at } : null;
+}
+
+// Makes the customer's account (once). payments must be the Korapay adapter with createVirtualAccount().
+export async function openAccount({ db, payments, customer, bvn }) {
+  if (!(await vaEnabled(db))) throw bad("bank-transfer accounts aren't open yet", 503);
+  if (!payments?.createVirtualAccount) throw bad("payments aren't set up on this server", 503);
+  if (!isBvn(bvn)) throw bad("your BVN is 11 digits — dial *565*0# to see it");
+  const had = await myAccount(db, customer.id);
+  if (had) return had;
+  const reference = `rcva-${customer.id}`;
+  const a = await payments.createVirtualAccount({ reference, name: customer.name || customer.email, email: customer.email, bvn });
+  await db.query("INSERT INTO virtual_accounts (customer_id, account_reference, account_number, account_name, bank_name) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (customer_id) DO NOTHING",
+    [customer.id, reference, a.accountNumber, a.accountName, a.bankName]);
+  return myAccount(db, customer.id);
+}
+
+// From the Korapay webhook: a charge on a virtual account. Returns a result for the webhook log.
+export async function creditTransfer({ db, payments, data, notify }) {
+  const accountRef = data?.virtual_bank_account_details?.virtual_bank_account?.account_reference ?? data?.virtual_bank_account?.account_reference ?? null;
+  if (!accountRef) return null; // not a bank-transfer-account payment
+  const { rows: [va] } = await db.query("SELECT customer_id FROM virtual_accounts WHERE account_reference = $1", [accountRef]);
+  if (!va) return { error: `unknown account ${accountRef}` };
+  const v = await payments.verify(data.reference);
+  if (!v.paid || v.currency !== "NGN" || !(v.amount > 0)) return { retry: true, status: v.raw?.status ?? null };
+  const after = await creditWallet(db, va.customer_id, v.amount, `Bank transfer received · ₦${(v.amount / 100).toLocaleString("en-NG")}`, { transferRef: `korapay:${data.reference}`, kind: "topup" });
+  if (after !== null) await notify?.(va.customer_id, "wallet_transfer", `₦${(v.amount / 100).toLocaleString("en-NG")} added to your wallet`,
+    `We received your bank transfer of ₦${(v.amount / 100).toLocaleString("en-NG")}. Your Royalman wallet balance is now ₦${(after / 100).toLocaleString("en-NG")}.`, `wallet_transfer:${data.reference}`);
+  return { ok: true, credited: after !== null, amount: v.amount };
+}
+
+// A message to the customer (Messages in their account + email), sent once per dedupe key.
+export const notifier = (ctx) => async (customerId, kind, subject, body, key) => {
+  const { rows } = await ctx.db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id", [customerId, kind, subject, body, key]);
+  if (rows.length) await ctx.mailer?.deliver?.(rows[0].id).catch(() => {});
+};

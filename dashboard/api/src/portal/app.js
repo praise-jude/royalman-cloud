@@ -9,6 +9,7 @@ import { createContext } from "../context.js";
 import { MUTATING, errorHandler, logger, routeTableHook } from "../app.js";
 import portalRoutes from "./routes.js";
 import korapayWebhook from "../routes/korapay-webhook.js";
+import walletRoutes from "./wallet.js";
 import chatRoutes from "./chat.js";
 import siteRoutes from "./sites.js";
 import hostingRoutes from "./hosting.js";
@@ -76,6 +77,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(resultRoutes, { ctx });
   await app.register(vtuRoutes, { ctx });
   await app.register(smsRoutes, { ctx });
+  await app.register(walletRoutes, { ctx });
   await app.register(korapayWebhook, { ctx });
   app.addHook("onClose", async () => { if (!deps.ctx) await ctx.close(); });
   return app;

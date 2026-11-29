@@ -42,6 +42,15 @@ export function korapay({ secretKey, notificationUrl }) {
       const d = await api("POST", "/refunds/initiate", { payment_reference: reference, reference: ref, ...(amount ? { amount: naira(amount) } : {}) });
       return { providerRef: String(d.refund_reference || ref), status: d.status };
     },
+    // A permanent bank account for one customer (Virtual Bank Accounts — Korapay enables it per merchant). bank_code
+    // 035 is Wema Bank in live mode; 000 is Korapay's test bank.
+    async createVirtualAccount({ reference, name, email, bvn }) {
+      const d = await api("POST", "/virtual-bank-account", {
+        account_name: String(name).slice(0, 60), account_reference: reference, permanent: true, bank_code: secretKey.startsWith("sk_test_") ? "000" : "035",
+        customer: { name: String(name).slice(0, 60), email }, kyc: { bvn },
+      });
+      return { accountNumber: String(d.account_number), accountName: String(d.account_name || name), bankName: String(d.bank_name || "Wema Bank") };
+    },
     // Korapay signs JSON.stringify(body.data) with HMAC-SHA256, not the raw body.
     verifyWebhook(_rawBody, signature, body) {
       const want = crypto.createHmac("sha256", secretKey).update(JSON.stringify(body?.data ?? null)).digest("hex");

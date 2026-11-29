@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { api, authChanged } from "@/lib/api";
 import { HelpChat } from "@/components/chat";
 
-const LINKS = [["/account", "Overview"], ["/account/messages", "Messages"], ["/account/domains", "Domains"], ["/account/services", "Services"], ["/account/sites", "My website"], ["/account/hosting", "Hosting"], ["/account/vps", "Servers (VPS)"], ["/account/numbers", "Phone numbers"], ["/account/results", "Result portal"], ["/account/sms", "Bulk SMS"], ["/account/monitoring", "Monitoring"], ["/account/cron", "Cron & webhooks"], ["/account/databases", "Databases"], ["/account/developer", "Developer"], ["/account/orders", "Orders"], ["/account/invoices", "Invoices"], ["/account/tickets", "Support"], ["/account/review", "Review us"], ["/account/settings", "Settings"]];
+const LINKS = [["/account", "Overview"], ["/account/messages", "Messages"], ["/account/wallet", "Wallet"], ["/account/domains", "Domains"], ["/account/services", "Services"], ["/account/sites", "My website"], ["/account/hosting", "Hosting"], ["/account/vps", "Servers (VPS)"], ["/account/numbers", "Phone numbers"], ["/account/results", "Result portal"], ["/account/sms", "Bulk SMS"], ["/account/monitoring", "Monitoring"], ["/account/cron", "Cron & webhooks"], ["/account/databases", "Databases"], ["/account/developer", "Developer"], ["/account/orders", "Orders"], ["/account/invoices", "Invoices"], ["/account/tickets", "Support"], ["/account/review", "Review us"], ["/account/settings", "Settings"]];
 
 export default function AccountLayout({ children }: { children: React.ReactNode }) {
   const path = usePathname();

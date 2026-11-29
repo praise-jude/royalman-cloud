@@ -12,7 +12,14 @@ export default async function korapayWebhook(app, { ctx }) {
     const fresh = await db.query("INSERT INTO payment_webhook_events (provider, event_id, event, reference) VALUES ('korapay',$1,$2,$3) ON CONFLICT DO NOTHING RETURNING id", [eventId, event, data.reference ?? null]);
     if (!fresh.rows.length) return { duplicate: true }; // Korapay retries for up to 72 hours until it gets a 200
     let result;
-    if (event === "charge.success") {
+    // A transfer to a customer's own account number (lib/virtual-accounts.js) tops up their wallet.
+    const transfer = event === "charge.success" ? await (await import("../lib/virtual-accounts.js")).creditTransfer({ db, payments, data, notify: (await import("../lib/virtual-accounts.js")).notifier(ctx) }).catch((e) => ({ retry: true, error: e.message })) : null;
+    if (transfer?.retry) {
+      await db.query("DELETE FROM payment_webhook_events WHERE id = $1", [fresh.rows[0].id]);
+      return reply.code(503).send({ retry: true });
+    }
+    if (transfer) result = transfer;
+    else if (event === "charge.success") {
       const v = await payments.verify(data.reference).catch((e) => ({ failed: e.message }));
       if (v.failed || !v.paid) {
         // Korapay's records may lag its webhook, or its API may be down: forget this delivery and ask for a retry

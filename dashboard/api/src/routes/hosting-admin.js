@@ -72,6 +72,18 @@ export default async function hostingAdminRoutes(app, { ctx }) {
     await audit(db, req, "business_box.settings", "settings", b);
     return boxSummary(db);
   });
+  // Pay by bank transfer to a personal account number (Korapay Virtual Accounts): the owner's switch.
+  app.get("/api/virtual-accounts", { config: { perm: "read" } }, async () => {
+    const v = (await db.query("SELECT value FROM settings WHERE key = 'virtual_accounts'")).rows[0]?.value ?? {};
+    const { rows: [n] } = await db.query("SELECT count(*)::int AS accounts FROM virtual_accounts");
+    return { enabled: v.enabled === true, accounts: n.accounts, korapay: ctx.payments?.kind === "korapay", testMode: !!ctx.payments?.testMode };
+  });
+  app.post("/api/virtual-accounts", { config: { perm: "billing.manage" } }, async (req) => {
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+    await db.query("INSERT INTO settings (key, value) VALUES ('virtual_accounts', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ enabled })]);
+    await audit(db, req, enabled ? "virtual_accounts.on" : "virtual_accounts.off", "settings", {});
+    return { enabled };
+  });
   app.post("/api/hosting/cdn/sync", { config: { perm: "billing.manage" } }, async () => ({ cdn: { ...(await cdn.status()), sync: await cdn.sync() } }));
 
   app.post("/api/hosting/:id/suspend", { config: { perm: "billing.manage" } }, async (req, reply) => {

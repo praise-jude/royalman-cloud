@@ -53,6 +53,7 @@ export default function Hosting() {
       </Card>
 
       <BusinessBoxCard mayEdit={mayEdit} />
+      <BankAccountsCard mayEdit={mayEdit} />
 
       {data.cdn && (
         <Card title="Global CDN" note="Customers turn it on per website in their hosting panel. Cloudflare then keeps those websites' pages near visitors worldwide, cleared on every deploy. Turning it off here stops it for everyone at once (their choices are kept for when it's back on).">
@@ -130,6 +131,25 @@ function BusinessBoxCard({ mayEdit }: { mayEdit: boolean }) {
         </div>
         {data.parts.map((p) => <div key={p.key} className="small"><span style={{ color: p.available ? C.ok : C.warn }}>{p.available ? "✓" : "✗ not on sale —"}</span> {p.name} · ₦{(p.naira ?? 0).toLocaleString("en-NG")}</div>)}
         <div className="small">Parts total (plus the domain): <b>₦{total.toLocaleString("en-NG")}</b>{data.discountPct ? ` · customers pay about ₦${Math.round(total * (100 - data.discountPct) / 100).toLocaleString("en-NG")}` : ""}</div>
+      </div>
+    </Card>
+  );
+}
+
+// Pay by bank transfer to a personal account number (Korapay Virtual Accounts).
+function BankAccountsCard({ mayEdit }: { mayEdit: boolean }) {
+  const { run } = useActions();
+  const { data, reload } = useApi<{ enabled: boolean; accounts: number; korapay: boolean; testMode: boolean }>("/api/virtual-accounts");
+  if (!data) return null;
+  return (
+    <Card title="Bank-transfer account numbers" note="Each customer can get their own permanent account number (Wema Bank, through Korapay). Money sent to it tops up their wallet by itself — no card needed. Korapay must first enable Virtual Bank Accounts on your Korapay account (ask your Korapay account manager or support), then turn this on.">
+      <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 20, fontWeight: 800, color: data.enabled ? C.ok : C.dim }}>{data.enabled ? "● ON" : "○ OFF"}</span>
+        <span className="small">{data.accounts} customer account{data.accounts === 1 ? "" : "s"}{!data.korapay ? " · Korapay isn't set up" : data.testMode ? " · Korapay TEST key" : ""}</span>
+        {mayEdit && data.korapay && <button className={`btn ${data.enabled ? "" : "primary"}`} onClick={async () => {
+          if (!data.enabled && !confirm("Has Korapay enabled Virtual Bank Accounts on your account? Customers will be able to open account numbers now.")) return;
+          if (await run(() => api("POST", "/api/virtual-accounts", { enabled: !data.enabled }), data.enabled ? "Turned off" : "Turned on")) reload();
+        }}>{data.enabled ? "Turn off" : "Turn on"}</button>}
       </div>
     </Card>
   );
