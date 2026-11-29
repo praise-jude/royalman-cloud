@@ -429,3 +429,10 @@ test("nginx: a location regex with { } is quoted (nginx reads a bare { as the st
   }
   assert.match(conf, /location ~\* "\[\.-\]/);
 });
+
+test("detect: a build with a static-file start script (sirv, serve) is a website; a start script alone or a server framework is an app", () => {
+  const d = (pkg, top = ["package.json"]) => detect(new Set(top), pkg);
+  assert.equal(d({ scripts: { build: "rollup -c", start: "sirv public --no-clear" }, devDependencies: { rollup: "3", svelte: "3" } }).runtime, "static");
+  assert.equal(d({ scripts: { start: "node bot.js" } }).runtime, "node");
+  assert.equal(d({ scripts: { build: "tsc", start: "node dist/server.js" }, dependencies: { express: "4" } }).runtime, "node");
+});

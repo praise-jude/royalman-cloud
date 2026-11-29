@@ -22,7 +22,7 @@ const WP_CLI_URL = "https://raw.githubusercontent.com/wp-cli/builds/gh-pages/pha
 // The system, behind one small interface so tests can record instead of run.
 export function realSystem() {
   return {
-    run: (cmd, args, input, { timeout = 120000 } = {}) => execFileSync(cmd, args, { input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], timeout, maxBuffer: 64 * 1048576 }).toString(),
+    run: (cmd, args, input, { timeout = 120000 } = {}) => execFileSync(cmd, args, { cwd: "/", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], timeout, maxBuffer: 64 * 1048576 }).toString(),
     write: (file, text, mode = 0o644) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text, { mode }); },
     exists: (file) => fs.existsSync(file),
     read: (file) => fs.readFileSync(file, "utf8"),
@@ -513,7 +513,7 @@ FLUSH PRIVILEGES;
         } else {
           const guess = OUTPUT_GUESSES.find((g) => isDir(`${work}/${g}`) && me(["find", `${work}/${g}`, "-maxdepth", "1", "-name", "index.html", "-type", "f", "-printf", "y"]) === "y");
           const deep = guess ? null : me(["find", work, "-mindepth", "2", "-maxdepth", "4", "-path", `${work}/node_modules`, "-prune", "-o", "-name", "index.html", "-type", "f", "-printf", "%h\n"]).split("\n").filter((d) => d && d.startsWith(`${work}/dist`)).sort((a, b) => a.length - b.length)[0];
-          if (!guess && !deep) throw new Error("the build finished, but we couldn't find the folder with your website's index.html — enter it in the Folder setting (e.g. dist)");
+          if (!guess && !deep) throw new Error("the build finished, but we couldn't find the folder with your website's index.html — enter it in the Folder setting (e.g. dist), or if this is an app, choose \"An app that runs\" in Build settings");
           src = guess ? `${work}/${guess}` : deep;
           if (!isDir(src)) throw new Error("the build's output folder isn't a plain folder");
         }

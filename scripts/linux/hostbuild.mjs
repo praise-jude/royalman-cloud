@@ -54,8 +54,10 @@ export function detect(files, pkg, extra = {}) {
     if (has(deps, "@11ty/eleventy")) return stat("Eleventy", "_site");
     if (has(deps, "@vue/cli-service")) return stat("Vue", "dist");
     if (has(deps, "vite")) return stat("Vite", "dist");
-    // A server (Express, Fastify, NestJS, Hono…) or anything with a start script.
-    if (start || has(deps, "express", "fastify", "koa", "@nestjs/core", "hono", "@hapi/hapi")) {
+    // A server (Express, Fastify, NestJS, Hono…). Otherwise a build makes website files (a start script like
+    // "sirv public" only serves them); a start script with no build is an app.
+    const server = has(deps, "express", "fastify", "koa", "@nestjs/core", "hono", "@hapi/hapi");
+    if (server || (start && !build) || web) {
       const main = pkg.main && /^[\w./-]+\.(c|m)?js$/.test(pkg.main) ? `node ${pkg.main}` : files.has("server.js") ? "node server.js" : files.has("index.js") ? "node index.js" : files.has("app.js") ? "node app.js" : "";
       return node(has(deps, "@nestjs/core") ? "NestJS" : has(deps, "fastify") ? "Fastify" : has(deps, "express") ? "Express" : "Node.js", start || main);
     }
