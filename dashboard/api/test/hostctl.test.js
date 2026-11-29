@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ACTIONS, countTraffic, runJob } from "../../../scripts/linux/hostctl.mjs";
-import { NGINX_LIMITS, isDomain, limitsFor, newAccountName, nginxSites, phpPool, unitLimits, welcomePage } from "../src/lib/hosting-config.js";
+import { detect, plan as buildPlan, shellEnv, trimLog } from "../../../scripts/linux/hostbuild.mjs";
+import { NGINX_LIMITS, appUnitText, isDomain, limitsFor, newAccountName, nginxSites, phpPool, unitLimits, welcomePage } from "../src/lib/hosting-config.js";
 
 // Records commands and keeps files in memory instead of touching the system.
 function fakeSystem() {
@@ -122,6 +123,18 @@ test("security: root never creates or chowns inside the customer's folders; logs
   assert.ok(sys.cmds.some((x) => x.c === "setfacl" && x.a.join(" ") === `-d -m u:habc234:r ${logs}`));
 });
 
+test("security: the shared group gets nothing on an account's folders; builds and apps can't see the server's own folders", () => {
+  const sys = fakeSystem();
+  sys.mkdir = () => {};
+  for (const d of ["sites", "tmp", "backups"]) sys.files.set(`/srv/hosting/habc234/${d}/.keep`, "");
+  runJob(sys, { action: "usage", user: "habc234" });
+  for (const d of ["sites", "tmp", "backups"]) {
+    assert.ok(sys.cmds.some((x) => x.c === "setfacl" && x.a.join(" ") === `-m g::--- /srv/hosting/habc234/${d}`), d);
+    assert.ok(sys.cmds.some((x) => x.c === "setfacl" && x.a.join(" ") === `-d -m g::--- /srv/hosting/habc234/${d}`), d);
+  }
+  assert.match(appUnitText("habc234", { domain: "ada.com.ng", port: 21001 }, limitsFor(plan)), /InaccessiblePaths=-\/opt -\/srv\/royalman -\/var\/lib\/royalman/);
+});
+
 test("traffic: counted from the access logs, which are kept as .1 for the customer", () => {
   assert.deepEqual(countTraffic('1.2.3.4 - - [18/Nov/2026:10:00:00 +0100] "GET / HTTP/1.1" 200 5120 "-" "Mozilla"\n1.2.3.4 - - [x] "GET /a HTTP/1.1" 304 - "-" "x"\n'), { bytes: 5120, requests: 2 });
   const sys = fakeSystem();
@@ -239,53 +252,171 @@ test("logs: the end of a site's log or the PHP errors, after locking the folder 
     assert.equal(runJob(sys, { action: "tail_log", user: "habc234", ...bad }).ok, false, JSON.stringify(bad));
 });
 
-test("deploy from GitHub: clone as the customer, token only via a credentials file, folder checked, one-move swap", () => {
-  const SHA = "a".repeat(40), TOKEN = "github_pat_" + "X".repeat(30);
-  const mk = (over = {}) => {
-    const files = new Map([["/srv/hosting/habc234/.sites.json", JSON.stringify([{ domain: "ada.com.ng" }])]]), cmds = [];
-    return { files, cmds,
-      run: (c, a, input) => {
-        cmds.push({ c, a, input });
-        const inner = c === "runuser" ? a.slice(3) : [c, ...a];
-        const git = inner.indexOf("git"), sub = git >= 0 ? inner.slice(git + 1) : [];
-        if (over[inner[0]]) return over[inner[0]](inner, sub);
-        if (sub.includes("rev-parse")) return SHA + "\n";
-        if (sub.includes("log")) return "Fix the menu\n";
-        if (inner[0] === "du") return "12\t/x\n";
-        if (inner[0] === "realpath") return inner.at(-1) + "\n";
-        if (inner[0] === "find") return "ok";
-        return "";
-      },
-      write: (f, t) => files.set(f, t), read: (f) => files.get(f), exists: (f) => files.has(f), remove: () => {}, mkdir: () => {} };
-  };
-  const sys = mk();
-  const out = runJob(sys, { action: "git_deploy", user: "habc234", domain: "ada.com.ng", repo: "ada/shop", branch: "main", dir: "dist", token: TOKEN });
+// A fake server for deploys: the repo's top-level files, file contents, kept releases and what the build prints.
+const ACCT = "habc234", DOM = "ada.com.ng", SITE = `/srv/hosting/${ACCT}/sites/${DOM}`, ROOT = `${SITE}/public_html`, WORK = `${SITE}/.deploy`;
+const SHA = "a".repeat(40), TOKEN = "github_pat_" + "X".repeat(30), STAMP = "20261129-101500", REL = `${STAMP}-aaaaaaa`;
+function deployFake({ top = [], texts = {}, releases = [], sites = [{ domain: DOM }], answer = "200", noIndex = false, over = {} } = {}) {
+  const files = new Map([[`/srv/hosting/${ACCT}/.sites.json`, JSON.stringify(sites)]]), cmds = [];
+  return { files, cmds,
+    run: (c, a, input) => {
+      cmds.push({ c, a, input });
+      const inner = c === "runuser" ? a.slice(3) : [c, ...a];
+      const git = inner.indexOf("git"), sub = git >= 0 ? inner.slice(git + 1) : [];
+      if (over[inner[0]]) return over[inner[0]](inner, sub);
+      if (sub.includes("rev-parse")) return SHA + "\n";
+      if (sub.includes("log")) return "Fix the menu\n";
+      if (inner[0] === "du") return "12\t/x\n";
+      if (inner[0] === "realpath") return inner.at(-1) + "\n";
+      if (inner[0] === "head") return texts[inner.at(-1).split("/").pop()] ?? "";
+      if (inner[0] === "curl") return typeof answer === "function" ? answer() : answer;
+      if (inner[0] === "systemd-run") return "built ok\n";
+      if (inner[0] === "find") {
+        const where = inner[1];
+        if (inner.includes("%f\n") && where === WORK) return top.join("\n");
+        if (inner.includes("%f\n") && where.endsWith("/.releases")) return releases.join("\n");
+        if (inner.includes("index.html")) return noIndex ? "" : "y";
+        if (inner.includes("%h\n")) return "";
+        return "ok";
+      }
+      return "";
+    },
+    write: (f, t) => files.set(f, t), read: (f) => files.get(f), exists: (f) => files.has(f), remove: (f) => files.delete(f), mkdir: () => {} };
+}
+const job = (j = {}) => ({ action: "git_deploy", user: ACCT, domain: DOM, repo: "ada/shop", branch: "main", stamp: STAMP, port: 21001, plan, ...j });
+const asCustomer = (sys) => sys.cmds.filter((x) => x.c === "runuser");
+const rootCmds = (sys) => sys.cmds.filter((x) => x.c !== "runuser").map((x) => x.c);
+
+test("deploy from GitHub: clone as the customer, token only via a credentials file, folder checked, kept as a release, one-move swap", () => {
+  const sys = deployFake();
+  const out = runJob(sys, job({ dir: "dist", token: TOKEN }));
   assert.equal(out.ok, true, out.error);
-  assert.deepEqual(out.result, { sha: SHA, message: "Fix the menu", sizeMb: 12 });
-  assert.ok(sys.cmds.every((x) => x.c === "runuser" && x.a[1] === "habc234"), "everything runs as the customer, never root");
+  assert.equal(out.result.sha, SHA); assert.equal(out.result.release, REL); assert.equal(out.result.runtime, "static"); assert.equal(out.result.spa, false);
+  assert.match(out.result.log, /Cloning ada\/shop \(main\)[\s\S]*Commit aaaaaaa: Fix the menu[\s\S]*Live/);
+  assert.ok(asCustomer(sys).every((x) => x.a[1] === ACCT), "the customer's files are only touched as the customer");
+  assert.deepEqual([...new Set(rootCmds(sys))].sort(), ["nginx", "systemctl"], "root only checks and reloads nginx");
   assert.ok(!sys.cmds.some((x) => x.a.join(" ").includes(TOKEN)), "the token is never on a command line");
-  assert.ok(sys.cmds.some((x) => x.a.includes("tee") && x.input.includes(TOKEN)), "it goes in on stdin");
+  assert.ok(!out.result.log.includes(TOKEN));
+  assert.ok(sys.cmds.some((x) => x.a.includes("tee") && x.input?.includes(TOKEN)), "it goes in on stdin");
   const clone = sys.cmds.find((x) => x.a.includes("clone")).a;
   assert.ok(clone.includes("https://github.com/ada/shop.git") && clone.includes("--depth") && clone.includes("GIT_TERMINAL_PROMPT=0"));
   const mv = sys.cmds.filter((x) => x.a.includes("mv")).map((x) => x.a.slice(-2));
-  const root = "/srv/hosting/habc234/sites/ada.com.ng/public_html";
-  assert.deepEqual(mv, [[`/srv/hosting/habc234/sites/ada.com.ng/.deploy/dist`, `${root}.new`], [root, `${root}.old`], [`${root}.new`, root]]);
-  const last = sys.cmds.at(-1).a;
-  assert.ok(last.includes("rm") && last.includes(`${root}.old`), "clean up after");
+  assert.deepEqual(mv, [[`${WORK}/dist`, `${SITE}/.releases/${REL}`], [ROOT, `${ROOT}.old`], [`${ROOT}.new`, ROOT]]);
+  assert.ok(sys.cmds.some((x) => x.a.includes("cp") && x.a.includes(`${SITE}/.releases/${REL}`) && x.a.includes(`${ROOT}.new`)), "the live copy is made from the release");
   assert.ok(sys.cmds.findIndex((x) => x.a.includes("rm") && x.a.some((s) => s.endsWith("credentials"))) < sys.cmds.findIndex((x) => x.a.includes("rev-parse")), "credentials removed straight after the clone");
+  assert.ok(sys.cmds.at(-1).a.includes("rm") && sys.cmds.at(-1).a.includes(WORK), "clean up after");
 
   // A folder that's really a symlink out of the clone is refused, and the live site is never touched.
-  const sneaky = mk({ realpath: () => "/srv/hosting/hother1/sites/x/public_html\n" });
-  const bad = runJob(sneaky, { action: "git_deploy", user: "habc234", domain: "ada.com.ng", repo: "ada/shop", branch: "main", dir: "dist" });
-  assert.equal(bad.ok, false); assert.match(bad.error, /no folder "dist"/);
+  const sneaky = deployFake({ over: { realpath: () => "/srv/hosting/hother1/sites/x/public_html\n" } });
+  const bad = runJob(sneaky, job({ dir: "dist" }));
+  assert.equal(bad.ok, false); assert.match(bad.error, /no folder "dist"/); assert.match(bad.log, /✖/);
   assert.ok(!sneaky.cmds.some((x) => x.a.includes("mv")));
-  // Too big.
-  assert.match(runJob(mk({ du: () => "5000\t/x\n" }), { action: "git_deploy", user: "habc234", domain: "ada.com.ng", repo: "ada/shop", branch: "main" }).error, /limit for a deploy/);
+  assert.match(runJob(deployFake({ over: { du: () => "5000\t/x\n" } }), job()).error, /limit for a deploy/);
   // Validation: nothing runs for bad input.
-  for (const j of [{ repo: "ada/shop;rm" }, { repo: "-x/y" }, { branch: "../etc" }, { branch: "--upload-pack=x" }, { dir: "../.." }, { dir: ".git" }, { dir: "/etc" }, { token: "has space in it 12345678901" }, { domain: "other.com" }]) {
-    const s2 = mk();
-    const r = runJob(s2, { action: "git_deploy", user: "habc234", domain: "ada.com.ng", repo: "ada/shop", branch: "main", ...j });
+  for (const j of [{ repo: "ada/shop;rm" }, { repo: "-x/y" }, { branch: "../etc" }, { branch: "--upload-pack=x" }, { dir: "../.." }, { dir: ".git" }, { dir: "/etc" }, { token: "has space in it 12345678901" }, { domain: "other.com" },
+    { stamp: "now" }, { mode: "root" }, { start: "npm start\nrm -rf ~" }, { env: { "BAD KEY": "x" } }, { env: { PATH: "/tmp" } }, { env: { LD_PRELOAD: "x" } }, { env: { A: "two\nlines" } }, { port: 80 }, { preview: { slug: "../x", host: "x.example.com" } }]) {
+    const s2 = deployFake();
+    const r = runJob(s2, job(j));
     assert.equal(r.ok, false, JSON.stringify(j));
     assert.equal(s2.cmds.length, 0, JSON.stringify(j));
   }
+});
+
+test("deploy from GitHub: a Vite site is built in a sandbox as the customer, secret keys never on a command line, its dist goes live with index.html fallback", () => {
+  const pkg = JSON.stringify({ scripts: { build: "vite build" }, devDependencies: { vite: "^5" } });
+  const sys = deployFake({ top: ["package.json", "package-lock.json", "src", "index.html"], texts: { "package.json": pkg } });
+  const out = runJob(sys, job({ env: { VITE_API_KEY: "s3cret-value'quote" } }));
+  assert.equal(out.ok, true, out.error);
+  assert.equal(out.result.framework, "Vite"); assert.equal(out.result.spa, true);
+  const b = sys.cmds.find((x) => x.c === "systemd-run").a;
+  assert.ok(b.some((x) => x.startsWith("InaccessiblePaths=-/opt ")), "the server's own folders are hidden from the build");
+  assert.ok(b.includes(`--uid=${ACCT}`) && b.includes("MemoryMax=1536M") && b.includes("RuntimeMaxSec=900") && b.includes("NoNewPrivileges=yes") && b.includes("ProtectSystem=full"));
+  assert.match(b.at(-1), /npm ci --no-audit --no-fund && .*npm run build/);
+  assert.ok(!sys.cmds.some((x) => x.a.join(" ").includes("s3cret")), "the secret is never on a command line");
+  const envWrite = sys.cmds.find((x) => x.a.includes("tee") && x.a.includes(`/srv/hosting/${ACCT}/tmp/.royalman-build-env`));
+  assert.equal(envWrite.input, "export VITE_API_KEY='s3cret-value'\\''quote'\n");
+  assert.ok(sys.cmds.findIndex((x) => x.a.includes("rm") && x.a.includes(`/srv/hosting/${ACCT}/tmp/.royalman-build-env`)) > sys.cmds.findIndex((x) => x.c === "systemd-run"));
+  assert.ok(sys.cmds.some((x) => x.a.includes("mv") && x.a.includes(`${WORK}/dist`)), "the built folder is published, not the source");
+  assert.match(out.result.log, /Detected Vite[\s\S]*npm run build[\s\S]*built ok[\s\S]*Publishing the folder dist/);
+  assert.match(sys.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`), /try_files \$uri \$uri\.html \$uri\/ \/index\.html;/);
+  assert.match(sys.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`), /immutable/, "hashed files are kept long at the edge");
+
+  // A failing build: the log comes back (without the token), nothing goes live.
+  const fails = deployFake({ top: ["package.json"], texts: { "package.json": pkg }, over: { "systemd-run": () => { throw Object.assign(new Error("Command failed"), { status: 1, stdout: Buffer.from(`error TS2304: Cannot find name 'x'. ${TOKEN}\n`) }); } } });
+  const r = runJob(fails, job({ token: TOKEN }));
+  assert.equal(r.ok, false); assert.match(r.error, /build stopped with an error \(exit code 1\)/);
+  assert.match(r.log, /Cannot find name 'x'/); assert.ok(!r.log.includes(TOKEN));
+  assert.ok(!fails.cmds.some((x) => x.a.includes("cp")), "the live site isn't touched");
+  // A build with no output folder to find.
+  assert.match(runJob(deployFake({ top: ["package.json"], texts: { "package.json": JSON.stringify({ scripts: { build: "ng build" }, dependencies: { "@angular/core": "19" } }) }, noIndex: true }), job()).error, /couldn't find the folder/);
+});
+
+test("deploy from GitHub: a Next.js app runs as its own service (the customer's user, plan limits), nginx proxies once it answers; if it never answers the old version stays", () => {
+  const pkg = JSON.stringify({ scripts: { build: "next build", start: "next start" }, dependencies: { next: "16", react: "19" } });
+  const sys = deployFake({ top: ["package.json", "package-lock.json", "app"], texts: { "package.json": pkg }, releases: ["20261101-000000-1111111", "20261102-000000-2222222", "20261103-000000-3333333", "20261104-000000-4444444", REL] });
+  const out = runJob(sys, job({ env: { DATABASE_URL: "postgres://u:p@h/db" }, live: "20261101-000000-1111111" }));
+  assert.equal(out.ok, true, out.error);
+  assert.equal(out.result.runtime, "node"); assert.equal(out.result.framework, "Next.js"); assert.equal(out.result.start, "npm run start");
+  const unit = sys.files.get(`/etc/systemd/system/hostapp-${ACCT}-21001.service`);
+  assert.match(unit, /User=habc234\nGroup=hostsftp/); assert.match(unit, /MemoryMax=512M/); assert.match(unit, /CPUQuota=50%/); assert.match(unit, /NoNewPrivileges=true/);
+  const env = sys.files.get(`/etc/royalman/hostapps/hostapp-${ACCT}-21001.env`);
+  assert.match(env, /DATABASE_URL="postgres:\/\/u:p@h\/db"/); assert.match(env, /PORT="21001"/); assert.match(env, new RegExp(`APP_DIR="${SITE}/.releases/${REL}"`));
+  assert.ok(!sys.cmds.some((x) => x.a.join(" ").includes("postgres://")), "settings never on a command line");
+  assert.ok(sys.cmds.some((x) => x.c === "systemctl" && x.a.join(" ") === `restart hostapp-${ACCT}-21001.service`));
+  assert.match(sys.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`), /proxy_pass http:\/\/127\.0\.0\.1:21001;/);
+  assert.equal(JSON.parse(sys.files.get(`/srv/hosting/${ACCT}/.sites.json`))[0].proxy, 21001);
+  assert.deepEqual(out.result.removed, ["20261102-000000-2222222"], "keeps the newest 3 and the one the API still points at");
+
+  // A version that never answers: the one before it is started again, the error says why, with the app's output.
+  const dead = deployFake({ top: ["package.json"], texts: { "package.json": pkg }, answer: (() => { let n = 0; return () => (++n > 30 ? "200" : "000"); })(), over: { journalctl: () => "Error: Cannot find module 'next'\n" } });
+  const r = runJob(dead, job({ live: "20261101-000000-1111111", liveSettings: { runtime: "node", start: "npm start" } }));
+  assert.equal(r.ok, false); assert.match(r.error, /didn't answer on its port/); assert.match(r.log, /Cannot find module 'next'/); assert.match(r.log, /Kept the previous version/);
+  assert.match(dead.files.get(`/etc/royalman/hostapps/hostapp-${ACCT}-21001.env`), /APP_DIR=".*20261101-000000-1111111"/);
+  // A preview can't be an app.
+  assert.match(runJob(deployFake({ top: ["package.json"], texts: { "package.json": pkg } }), job({ preview: { slug: "dev", host: "dev--k3y9.royalmancloud.com" } })).error, /preview links are for websites that build to static files/);
+});
+
+test("deploy from GitHub: rollback puts a kept release back; a branch preview gets its own address; going back to static stops the app", () => {
+  const sys = deployFake({ sites: [{ domain: DOM, proxy: 21001 }] });
+  const back = runJob(sys, { action: "git_activate", user: ACCT, domain: DOM, release: "20261101-000000-1111111", runtime: "static", spa: true, plan });
+  assert.equal(back.ok, true, back.error);
+  assert.ok(sys.cmds.some((x) => x.a.includes("cp") && x.a.includes(`${SITE}/.releases/20261101-000000-1111111`)));
+  assert.ok(sys.cmds.some((x) => x.c === "systemctl" && x.a.join(" ") === `disable --now hostapp-${ACCT}-21001.service`), "the old app stops");
+  assert.equal(JSON.parse(sys.files.get(`/srv/hosting/${ACCT}/.sites.json`))[0].proxy, undefined);
+  assert.equal(runJob(deployFake({ over: { find: () => "" } }), { action: "git_activate", user: ACCT, domain: DOM, release: "20261101-000000-1111111", runtime: "static" }).ok, false);
+  assert.equal(runJob(deployFake(), { action: "git_activate", user: ACCT, domain: DOM, release: "../../etc", runtime: "static" }).ok, false);
+
+  const pv = deployFake();
+  const out = runJob(pv, job({ branch: "feature/menu", preview: { slug: "feature-menu", host: "feature-menu--k3y9.royalmancloud.com" } }));
+  assert.equal(out.ok, true, out.error);
+  assert.ok(pv.cmds.some((x) => x.a.includes("mv") && x.a.includes(`${SITE}/.previews/feature-menu.new`)));
+  assert.ok(!pv.cmds.some((x) => x.a.includes(ROOT) || x.a.includes(`${ROOT}.new`)), "the live website isn't touched");
+  const conf = pv.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`);
+  assert.match(conf, /server_name feature-menu--k3y9\.royalmancloud\.com;\n  root \/srv\/hosting\/habc234\/sites\/ada\.com\.ng\/\.previews\/feature-menu;/);
+  assert.match(conf, /X-Robots-Tag "noindex, nofollow"/); assert.match(conf, /location ~ \\\.php\$ \{ return 404; \}/);
+  const gone = runJob(pv, { action: "preview_remove", user: ACCT, domain: DOM, slug: "feature-menu" });
+  assert.equal(gone.ok, true, gone.error);
+  assert.doesNotMatch(pv.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`), /feature-menu--k3y9/);
+});
+
+test("deploy from GitHub: what a repository needs is worked out from its files", () => {
+  const d = (top, pkg, extra) => detect(new Set(top), pkg, extra);
+  assert.deepEqual(d(["index.html"], null), { runtime: "static", framework: "Static site", install: "", build: "", start: "", out: "" });
+  assert.equal(d(["index.php"], null).framework, "PHP");
+  assert.equal(d(["package.json", "yarn.lock"], { scripts: { build: "react-scripts build" }, dependencies: { "react-scripts": "5" } }).install, "npx --yes yarn@1 install --frozen-lockfile --non-interactive");
+  assert.equal(d(["package.json"], { scripts: { build: "react-scripts build" }, dependencies: { "react-scripts": "5" } }).out, "build");
+  assert.equal(d(["package.json"], { scripts: { build: "next build" }, dependencies: { next: "16" } }, { nextConfig: "export default { output: 'export' }" }).out, "out");
+  assert.equal(d(["package.json"], { scripts: { build: "nuxt build" }, dependencies: { nuxt: "3" } }).start, "node .output/server/index.mjs");
+  assert.equal(d(["package.json", "server.js"], { dependencies: { express: "4" } }).start, "node server.js");
+  assert.equal(d(["package.json"], { scripts: { start: "node a.js" } }, { procfile: "web: node web.js\nworker: node w.js" }).start, "node web.js");
+  const flask = d(["requirements.txt", "app.py"], null, { requirements: "Flask==3.0\ngunicorn" });
+  assert.equal(flask.runtime, "python"); assert.equal(flask.start, "gunicorn -b 127.0.0.1:$PORT app:app"); assert.match(flask.install, /^python3\.12 -m venv \.venv && \.venv\/bin\/pip install/);
+  assert.equal(d(["requirements.txt", "main.py"], null, { requirements: "fastapi\nuvicorn" }).start, "uvicorn main:app --host 127.0.0.1 --port $PORT");
+  assert.equal(d(["manage.py", "requirements.txt"], null).framework, "Django");
+  // The panel's settings win.
+  const vite = d(["package.json"], { scripts: { build: "vite build" }, devDependencies: { vite: "5" } });
+  assert.deepEqual(buildPlan(vite, { dir: "site" }).out, "site");
+  assert.equal(buildPlan(vite, { mode: "app", start: "node serve.js" }).runtime, "node");
+  assert.equal(buildPlan(d(["package.json"], { scripts: { start: "node s.js" }, dependencies: { express: "4" } }), { mode: "static" }).runtime, "static");
+  assert.equal(shellEnv({ A: "it's" }), "export A='it'\\''s'\n");
+  assert.equal(trimLog(`ok \x1b[32mgreen\x1b[0m ${TOKEN}`, [TOKEN]), "ok green ••••");
 });

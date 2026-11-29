@@ -8,19 +8,25 @@ import { useToast } from "@/components/site";
 
 type Site = { id: string; domain: string; temporary: boolean; live: boolean; status: string; cfStatus: string | null; cfError: string | null;
   app: string | null; appStatus: "installing" | "installed" | "failed" | null; appError: string | null; git: Git | null };
+type Deploy = { id: string; kind: "deploy" | "rollback" | "preview"; trigger: "push" | "manual" | "connect" | "rollback" | "settings"; branch: string | null; sha: string | null; message: string | null;
+  status: "building" | "ready" | "failed"; error: string | null; framework: string | null; runtime: string | null; sizeMb: number | null; previewHost: string | null;
+  createdAt: string; finishedAt: string | null; hasLog: boolean; kept: boolean; canRollback: boolean; live: boolean };
 type Git = { repo: string; branch: string; dir: string; private: boolean; auto: boolean; sha: string | null; message: string | null;
-  status: "deploying" | "live" | "failed" | null; error: string | null; deployedAt: string | null; checkedAt: string | null; hookUrl: string | null };
+  status: "deploying" | "live" | "failed" | null; error: string | null; deployedAt: string | null; checkedAt: string | null; hookUrl: string | null;
+  mode: "auto" | "static" | "app"; install: string; build: string; start: string; runtime: "static" | "node" | "python" | null; framework: string | null; port: number | null;
+  rolledBack: boolean; previewsOn: boolean; previewsMax: number; envMax: number; deploys: Deploy[]; env: { key: string; updatedAt: string }[];
+  previews: { branch: string; url: string; sha: string | null; status: "building" | "live" | "failed" | null; error: string | null; deployedAt: string | null }[] };
 type Backup = { id: string; kind: "daily" | "weekly" | "manual" | "safety"; sizeMb: number; databases: string[]; createdAt: string };
 type Hosting = { id: string; plan: string; planId: string; status: string; cycle: "monthly" | "annual"; paidUntil: string | null; suspendReason: string | null;
   limits: { sites: number; storageGb: number; ramMb: number; cpu: number; bandwidthGb: number; backups: string }; diskMb: number | null; trafficMb: number;
-  job: "backup" | "restore" | "wordpress" | "deploy" | null; jobError: string | null; lastBackupAt: string | null; backups: Backup[];
+  job: "backup" | "restore" | "wordpress" | "deploy" | "preview" | null; jobError: string | null; lastBackupAt: string | null; backups: Backup[];
   sftp: { host: string; port: number; user: string; folder: string } | null; database: { host: string; user: string; prefix: string } | null;
   cnameTarget: string; sites: Site[]; databases: string[] };
 
 const day = (d: string | null) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "—");
 const when = (d: string) => new Date(d).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const KIND = { daily: "Daily", weekly: "Weekly", manual: "Made by you", safety: "Before a restore" } as const;
-const JOB = { backup: "Making a backup", restore: "Restoring your backup", wordpress: "Installing WordPress", deploy: "Deploying from GitHub" } as const;
+const JOB = { backup: "Making a backup", restore: "Restoring your backup", wordpress: "Installing WordPress", deploy: "Deploying from GitHub", preview: "Updating preview links" } as const;
 const Row = ({ k, v }: { k: string; v: React.ReactNode }) => <><span className="muted">{k}</span><b style={{ overflowWrap: "anywhere" }}>{v}</b></>;
 
 // A password is shown once, right after it's made; we don't keep it.
@@ -81,26 +87,92 @@ function WordPress({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }
   );
 }
 
-// Deploy from GitHub: connect a repo (and branch, and a folder like dist/); every push goes live by itself.
+// Deploy from GitHub: connect a repo; we build it (npm/pnpm/yarn, Python) and every push goes live by itself.
+// Static sites are served as files; Next.js, Nuxt, Express, Flask… run as an app. History with logs and rollback,
+// secret keys for the build and the app, and a preview link for every other branch.
+const TRIGGER = { push: "push", manual: "Deploy now", connect: "connected", rollback: "rolled back", settings: "settings changed" } as const;
+const RUNTIME = { static: "website files", node: "Node.js app", python: "Python app" } as const;
+const pre = { margin: 0, maxHeight: 360, overflow: "auto", whiteSpace: "pre-wrap", overflowWrap: "anywhere", background: "var(--surface-2)", padding: 10, borderRadius: 8 } as const;
+
+function DeployRow({ d, h, base, reload }: { d: Deploy; h: Hosting; base: string; reload: () => void }) {
+  const toast = useToast();
+  const [log, setLog] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const show = async () => { if (log !== null) return setLog(null); try { setLog((await api("GET", `${base}/deploys/${d.id}/log`)).log || "No log for this one."); } catch (x: any) { toast(x.message); } };
+  const back = async () => {
+    if (!confirm(`Put ${d.sha?.slice(0, 7) ?? "this version"} back live? Your next push goes live as usual.`)) return;
+    setBusy(true); try { await api("POST", `${base}/deploys/${d.id}/rollback`); toast("Rolling back"); reload(); } catch (x: any) { toast(x.message); } finally { setBusy(false); }
+  };
+  const tag = d.status === "building" ? <span className="tag gold">Building…</span> : d.status === "failed" ? <span className="tag bad">Failed</span> : d.live ? <span className="tag ok">Live</span> : d.kind === "preview" ? <span className="tag">Preview</span> : <span className="tag">Ready</span>;
+  return (
+    <div className="stack" style={{ gap: 4, padding: "8px 0", borderTop: "1px solid var(--border)" }}>
+      <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <span style={{ overflowWrap: "anywhere", minWidth: 0 }}>{tag} {d.sha && <code>{d.sha.slice(0, 7)}</code>} {d.message ?? ""}</span>
+        <span className="xs muted">{when(d.createdAt)}{d.finishedAt ? ` · ${Math.max(1, Math.round((Date.parse(d.finishedAt) - Date.parse(d.createdAt)) / 1000))} s` : ""}</span>
+      </div>
+      <span className="xs soft">{d.kind === "preview" ? `Preview of ${d.branch}` : d.kind === "rollback" ? "Rolled back to this version" : `${d.branch ?? ""} · ${TRIGGER[d.trigger] ?? d.trigger}`}{d.framework ? ` · ${d.framework}` : ""}{d.sizeMb != null ? ` · ${d.sizeMb} MB` : ""}</span>
+      {d.error && <span className="xs" style={{ color: "var(--warn)" }}>{d.error}</span>}
+      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+        {(d.hasLog || d.status === "building") && <button type="button" className="btn sm ghost" onClick={show}>{log !== null ? "Hide log" : "Log"}</button>}
+        {d.canRollback && h.status === "active" && <button type="button" className="btn sm" disabled={busy || !!h.job} onClick={back}>Roll back to this</button>}
+      </div>
+      {log !== null && <pre className="xs" style={pre}>{log}</pre>}
+    </div>
+  );
+}
+
+function SecretKeys({ g, h, s, reload }: { g: Git; h: Hosting; s: Site; reload: () => void }) {
+  const toast = useToast();
+  const [k, setK] = useState(""), [v, setV] = useState(""), [busy, setBusy] = useState(false);
+  const url = `/api/account/hosting/${h.id}/sites/${s.id}/env`;
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true);
+    try { await api("PUT", url, { key: k.trim(), value: v }); toast(`${k.trim()} saved — it's used from the next deploy`); setK(""); setV(""); reload(); } catch (x: any) { toast(x.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <span className="xs soft">Passwords and API keys your build or app needs (environment variables, like <code>DATABASE_URL</code> or <code>VITE_API_URL</code>). We keep them encrypted and never show a value again. Changes apply from the next deploy — press Deploy now.</span>
+      {g.env.map((e) => (
+        <div key={e.key} className="row between" style={{ gap: 8 }}>
+          <code style={{ overflowWrap: "anywhere" }}>{e.key}</code>
+          <span className="row" style={{ gap: 6 }}><span className="xs muted">{when(e.updatedAt)}</span>
+            <button type="button" className="btn sm ghost" onClick={async () => { if (!confirm(`Delete ${e.key}?`)) return; try { await api("DELETE", `${url}/${encodeURIComponent(e.key)}`); reload(); } catch (x: any) { toast(x.message); } }}>Delete</button></span>
+        </div>
+      ))}
+      {h.status === "active" && g.env.length < g.envMax && (
+        <form className="row" style={{ gap: 6, flexWrap: "wrap" }} onSubmit={save}>
+          <input className="input" style={{ flex: "1 1 140px", minWidth: 0 }} value={k} onChange={(e) => setK(e.target.value.replace(/[^A-Za-z0-9_]/g, "").slice(0, 64))} placeholder="NAME" aria-label="Key name" />
+          <input className="input" style={{ flex: "2 1 180px", minWidth: 0 }} type="password" autoComplete="off" value={v} onChange={(e) => setV(e.target.value)} placeholder="value" aria-label="Key value" />
+          <button className="btn sm" disabled={busy || !k.trim()}>{busy ? "…" : "Save"}</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 function GitHub({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
   const toast = useToast();
   const g = s.git;
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ repo: g?.repo ?? "", branch: g?.branch ?? "main", dir: g?.dir ?? "", token: "", priv: g?.private ?? false, auto: g?.auto ?? true });
+  const blank = () => ({ repo: g?.repo ?? "", branch: g?.branch ?? "main", dir: g?.dir ?? "", token: "", priv: g?.private ?? false, auto: g?.auto ?? true,
+    mode: g?.mode ?? "auto", install: g?.install ?? "", build: g?.build ?? "", start: g?.start ?? "", previews: g?.previewsOn ?? false });
+  const [f, setF] = useState(blank);
   const [busy, setBusy] = useState(false);
   const base = `/api/account/hosting/${h.id}/sites/${s.id}/git`;
   const run = async (fn: () => Promise<unknown>, ok: string) => { setBusy(true); try { await fn(); toast(ok); setOpen(false); reload(); } catch (x: any) { toast(x.message); } finally { setBusy(false); } };
   const copy = (t: string) => navigator.clipboard?.writeText(t).then(() => toast("Copied")).catch(() => {});
-  if (!open && !g) return <div><button className="btn sm" disabled={!!h.job} onClick={() => setOpen(true)}>Deploy from GitHub</button></div>;
+  if (!open && !g) return <div><button className="btn sm" disabled={!!h.job} onClick={() => { setF(blank()); setOpen(true); }}>Deploy from GitHub</button></div>;
   if (!open && g) return (
     <div className="card small stack" style={{ gap: 6, padding: 12 }}>
       <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
         <span style={{ overflowWrap: "anywhere" }}>GitHub: <a href={`https://github.com/${g.repo}/tree/${g.branch}`} target="_blank" rel="noopener noreferrer"><b>{g.repo}</b></a> · {g.branch}{g.dir ? ` · /${g.dir}` : ""}{g.private ? " · private" : ""}</span>
         <span className={`tag ${g.status === "live" ? "ok" : g.status === "failed" ? "bad" : "gold"}`}>{g.status === "live" ? "Deployed" : g.status === "failed" ? "Deploy failed" : g.status === "deploying" ? "Deploying…" : "Waiting"}</span>
       </div>
+      {g.runtime && <span className="soft">{g.framework ?? "Website"} · {RUNTIME[g.runtime]}</span>}
       {g.sha && <span className="soft" style={{ overflowWrap: "anywhere" }}>Live: <code>{g.sha.slice(0, 7)}</code> {g.message}{g.deployedAt ? ` · ${when(g.deployedAt)}` : ""}</span>}
+      {g.rolledBack && <span className="xs" style={{ color: "var(--warn)" }}>Rolled back — your next push goes live as usual (or press Deploy now for the newest commit).</span>}
       {g.error && <span className="xs" style={{ color: "var(--warn)" }}>{g.error}</span>}
-      <span className="xs soft">{g.auto ? "Every push to this branch goes live within about 3 minutes." : "Automatic deploys are off — press Deploy now after you push."}</span>
+      <span className="xs soft">{g.auto ? "Every push to this branch is built and goes live within about 3 minutes." : "Automatic deploys are off — press Deploy now after you push."}</span>
       {g.auto && g.hookUrl && (
         <details className="xs"><summary style={{ cursor: "pointer" }}>Make it instant (optional)</summary>
           <div className="stack" style={{ gap: 4, marginTop: 6 }}>
@@ -111,23 +183,41 @@ function GitHub({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
       )}
       <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
         {h.status === "active" && <button className="btn sm primary" disabled={busy || !!h.job} onClick={() => run(() => api("POST", `${base}/deploy`), "Deploy started")}>Deploy now</button>}
-        {h.status === "active" && <button className="btn sm" disabled={busy} onClick={() => setOpen(true)}>Change</button>}
-        <button className="btn sm ghost" disabled={busy} onClick={() => { if (confirm(`Disconnect ${g.repo}? The website keeps its files as they are now.`)) run(() => api("DELETE", base), "Disconnected"); }}>Disconnect</button>
+        {h.status === "active" && <button className="btn sm" disabled={busy} onClick={() => { setF(blank()); setOpen(true); }}>Settings</button>}
+        <button className="btn sm ghost" disabled={busy} onClick={() => { if (confirm(`Disconnect ${g.repo}? The website stays as it is now${g.runtime && g.runtime !== "static" ? " (the app keeps running)" : ""}; preview links are removed.`)) run(() => api("DELETE", base), "Disconnected"); }}>Disconnect</button>
       </div>
+      <details className="xs" open={g.deploys.length > 0 && g.deploys[0].status !== "ready"}><summary style={{ cursor: "pointer" }}>Deploys ({g.deploys.length})</summary>
+        <div style={{ marginTop: 4 }}>{g.deploys.length ? g.deploys.map((d) => <DeployRow key={d.id} d={d} h={h} base={base} reload={reload} />) : <span className="muted">None yet.</span>}</div>
+        <span className="muted">The newest 3 versions are kept on the server, so you can roll back to them in one click.</span>
+      </details>
+      <details className="xs"><summary style={{ cursor: "pointer" }}>Secret keys ({g.env.length})</summary><div style={{ marginTop: 6 }}><SecretKeys g={g} h={h} s={s} reload={reload} /></div></details>
+      <details className="xs"><summary style={{ cursor: "pointer" }}>Preview links {g.previewsOn ? `(${g.previews.length})` : "(off)"}</summary>
+        <div className="stack" style={{ gap: 6, marginTop: 6 }}>
+          {!g.previewsOn && <span className="soft">Turn them on in Settings: every other branch of the repo (up to {g.previewsMax}) gets its own address to try changes before they go live. For websites that build to files (React, Vue, Astro…).</span>}
+          {g.previewsOn && !g.previews.length && <span className="soft">Push a branch other than {g.branch} and its preview link appears here within a few minutes.</span>}
+          {g.previews.map((p) => (
+            <div key={p.branch} className="stack" style={{ gap: 2 }}>
+              <span style={{ overflowWrap: "anywhere" }}><b>{p.branch}</b> · {p.status === "live" ? <a href={p.url} target="_blank" rel="noopener noreferrer">{p.url.replace("https://", "")}</a> : p.status === "failed" ? <span style={{ color: "var(--warn)" }}>failed</span> : "building…"}{p.sha ? <> · <code>{p.sha.slice(0, 7)}</code></> : null}</span>
+              {p.error && <span style={{ color: "var(--warn)" }}>{p.error}</span>}
+            </div>
+          ))}
+        </div>
+      </details>
     </div>
   );
   return (
     <form className="card small stack" style={{ gap: 8, padding: 12 }} onSubmit={(e) => {
       e.preventDefault();
-      if (!g && !confirm(`Deploy ${f.repo} to ${s.domain}? Everything in this website's folder is replaced by the files from GitHub (a backup first is a good idea).`)) return;
-      run(() => api("PUT", base, { repo: f.repo.trim(), branch: f.branch.trim(), dir: f.dir.trim(), token: f.priv ? f.token.trim() || undefined : undefined, removeToken: !f.priv, auto: f.auto }), "Connected — deploying now");
+      if (!g && !confirm(`Deploy ${f.repo} to ${s.domain}? Everything in this website's folder is replaced by your project (a backup first is a good idea).`)) return;
+      run(() => api("PUT", base, { repo: f.repo.trim(), branch: f.branch.trim(), dir: f.dir.trim(), token: f.priv ? f.token.trim() || undefined : undefined, removeToken: !f.priv, auto: f.auto,
+        mode: f.mode, install: f.install.trim(), build: f.build.trim(), start: f.start.trim(), previews: f.previews }), g ? "Saved — deploying now" : "Connected — deploying now");
     }}>
       <b>Deploy {s.domain} from GitHub</b>
-      <span className="soft">We copy the files from your repository onto this website, and again every time you push. HTML, CSS, JavaScript and PHP work as they are. For React, Vue or other apps that need a build, commit the built folder (e.g. <code>dist</code>) and enter it below. <a href="/hosting/github" target="_blank" rel="noopener noreferrer">Step-by-step guide</a></span>
+      <span className="soft">We build your project on every push (npm, pnpm or yarn; Python with pip) and put it live. Plain HTML/PHP, React, Vue, Vite, Astro and Angular become website files; Next.js, Nuxt, Express, Flask, FastAPI and Django run as an app. <a href="/hosting/github" target="_blank" rel="noopener noreferrer">Step-by-step guide</a></span>
       <input className="input" value={f.repo} onChange={(e) => setF({ ...f, repo: e.target.value })} placeholder="Repository, e.g. ada/my-website or its GitHub link" aria-label="Repository" required />
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <input className="input" style={{ flex: "1 1 140px", minWidth: 0 }} value={f.branch} onChange={(e) => setF({ ...f, branch: e.target.value })} placeholder="Branch (main)" aria-label="Branch" />
-        <input className="input" style={{ flex: "1 1 140px", minWidth: 0 }} value={f.dir} onChange={(e) => setF({ ...f, dir: e.target.value })} placeholder="Folder (empty = whole repo)" aria-label="Folder to publish" />
+        <input className="input" style={{ flex: "1 1 140px", minWidth: 0 }} value={f.dir} onChange={(e) => setF({ ...f, dir: e.target.value })} placeholder="Folder to publish (found by itself)" aria-label="Folder to publish" />
       </div>
       <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={f.priv} onChange={(e) => setF({ ...f, priv: e.target.checked })} /> It&apos;s a private repository</label>
       {f.priv && (
@@ -137,6 +227,18 @@ function GitHub({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
         </div>
       )}
       <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={f.auto} onChange={(e) => setF({ ...f, auto: e.target.checked })} /> Deploy automatically when I push</label>
+      <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={f.previews} onChange={(e) => setF({ ...f, previews: e.target.checked })} /> Preview link for every other branch</label>
+      <details className="xs" open={!!(f.install || f.build || f.start || f.mode !== "auto")}><summary style={{ cursor: "pointer" }}>Build settings (optional — we detect them)</summary>
+        <div className="stack" style={{ gap: 6, marginTop: 6 }}>
+          <select className="input" value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value as Git["mode"] })} aria-label="How it runs">
+            <option value="auto">Detect from my project</option><option value="static">Website files (HTML, PHP, or a build&apos;s output folder)</option><option value="app">An app that runs (Node.js or Python)</option>
+          </select>
+          <input className="input" value={f.install} onChange={(e) => setF({ ...f, install: e.target.value })} placeholder="Install command (e.g. npm ci)" aria-label="Install command" maxLength={500} />
+          <input className="input" value={f.build} onChange={(e) => setF({ ...f, build: e.target.value })} placeholder="Build command (e.g. npm run build)" aria-label="Build command" maxLength={500} />
+          <input className="input" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} placeholder="Start command for an app (e.g. npm start)" aria-label="Start command" maxLength={500} />
+          <span className="soft">An app must listen on the port in the <code>PORT</code> setting (we set it). Builds get 15 minutes and 1.5 GB of memory; apps get your plan&apos;s memory and CPU.</span>
+        </div>
+      </details>
       <div className="row" style={{ gap: 8 }}>
         <button className="btn sm primary" disabled={busy || !!h.job || f.repo.trim().length < 3 || (f.priv && !g?.private && !f.token.trim())}>{busy ? "Checking…" : g ? "Save and deploy" : "Connect and deploy"}</button>
         <button type="button" className="btn sm ghost" onClick={() => setOpen(false)}>Cancel</button>
@@ -185,7 +287,8 @@ function Backups({ h, reload }: { h: Hosting; reload: () => void }) {
 function Logs({ h }: { h: Hosting }) {
   const toast = useToast();
   const [site, setSite] = useState(h.sites[0]?.id ?? "");
-  const [log, setLog] = useState<"error" | "access" | "php">("error");
+  const [log, setLog] = useState<"error" | "access" | "php" | "app">("error");
+  const anyApp = h.sites.some((x) => x.git?.runtime === "node" || x.git?.runtime === "python");
   const [lines, setLines] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const load = async () => {
@@ -199,7 +302,7 @@ function Logs({ h }: { h: Hosting }) {
       <span className="small soft">See what your websites are doing — handy when a page shows an error.</span>
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <select className="input" style={{ width: "auto" }} value={log} onChange={(e) => setLog(e.target.value as any)} aria-label="Which log">
-          <option value="error">Website errors</option><option value="php">PHP errors</option><option value="access">Visits</option>
+          <option value="error">Website errors</option><option value="php">PHP errors</option><option value="access">Visits</option>{anyApp && <option value="app">App output (Node.js / Python)</option>}
         </select>
         {log !== "php" && (
           <select className="input" style={{ width: "auto", minWidth: 0, maxWidth: "100%" }} value={site} onChange={(e) => setSite(e.target.value)} aria-label="Which website">

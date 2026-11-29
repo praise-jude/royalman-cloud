@@ -7,7 +7,7 @@ const ARTICLES = [
   ["renew", "How do renewals work?", "We email you 30, 14, 7 and 1 day before expiry with a link to pay. We never charge your card automatically without a saved authorisation you agreed to."],
   ["transfer", "How do I transfer a domain to or from you?", "To us: unlock it at your current registrar, get the transfer code, and use “Transfer a domain”. Away from us: unlock it in your account and request the transfer code — we email it to your account address."],
   ["ng", "Rules for .ng and .com.ng", ".ng domains are run by NiRA. Registrant details must be accurate; NiRA may suspend domains with false information."],
-  ["github", "How do I deploy my website from GitHub?", "Open My account → Hosting, press Deploy from GitHub next to the website, enter your repository and branch, and press Connect and deploy. After that every push goes live by itself. Full steps, including private repositories: royalmancloud.com/hosting/github."],
+  ["github", "How do I deploy my website from GitHub?", "Open My account → Hosting, press Deploy from GitHub next to the website, enter your repository and branch, and press Connect and deploy. We build it (React, Vue, Next.js, Node.js and Python apps too), and every push goes live by itself, with deploy logs, one-click rollback, secret keys and preview links. Full steps: royalmancloud.com/hosting/github."],
   ["payment", "My payment went through but the order says unpaid", "We only mark an invoice paid after Korapay confirms it to our server. That usually takes seconds, sometimes a few minutes. If it still says unpaid after 30 minutes, open a support ticket with your payment reference."],
 ];
 export default function Page() {

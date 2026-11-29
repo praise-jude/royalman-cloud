@@ -9,7 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { BACKUP_KINDS, BACKUP_ROOT, GIT_MAX_MB, NGINX_LIMITS, backupDir, docroot, isAccount, isGitBranch, isGitDir, isGitRepo, isGitToken, isBackupFile, isDbName, isDomain, isEmail, isStamp, isWpTitle, isWpUser, limitsFor, nginxSites, paths, phpPool, unitLimits, welcomePage } from "../../dashboard/api/src/lib/hosting-config.js";
+import { BACKUP_KINDS, BACKUP_ROOT, GIT_MAX_MB, GIT_MODES, KEEP_RELEASES, NGINX_LIMITS, RELEASE_MAX_MB, RUNTIMES, SANDBOX_HIDE, appEnvText, appFiles, appUnit, appUnitText, backupDir, docroot, isAccount, isAppPort, isCmd, isEnv, isGitBranch, isGitDir, isGitRepo, isGitToken, isBackupFile, isDbName, isDomain, isEmail, isPreviewSlug, isRelease, isStamp, isWpTitle, isWpUser, limitsFor, nginxSites, paths, phpPool, previewDir, releasesDir, siteDir, unitLimits, welcomePage } from "../../dashboard/api/src/lib/hosting-config.js";
+import { OUTPUT_GUESSES, detect, plan, shellEnv, trimLog } from "./hostbuild.mjs";
 
 export const JOBS_DIR = process.env.HOSTCTL_JOBS_DIR || "/var/lib/royalman/host-jobs";
 const isPassword = (p) => typeof p === "string" && /^[A-Za-z0-9]{20,64}$/.test(p);
@@ -32,6 +33,7 @@ export function realSystem() {
 
 const sitesFile = (user) => `${paths(user).home}/.sites.json`; // root-owned record of the account's sites
 const readSites = (sys, user) => (sys.exists(sitesFile(user)) ? JSON.parse(sys.read(sitesFile(user))) : []);
+const appPorts = (sys, user) => readSites(sys, user).map((s) => s.proxy).filter(isAppPort);
 
 // Anything inside the customer's own folders (sites/, tmp/) is done AS the customer: root must never create, chown
 // or write there, because the customer can plant symlinks (SFTP) that would point root at system files.
@@ -52,6 +54,19 @@ function secureLogs(sys, user) {
   sys.run("setfacl", ["-R", "-m", `u:${user}:r`, logs]); // existing files (and the folder, fixed next)
   sys.run("setfacl", ["-m", `u:${user}:rx`, logs]);
   sys.run("setfacl", ["-d", "-m", `u:${user}:r`, logs]); // new log files nginx creates
+  lockGroup(sys, user);
+}
+
+// Every account's user is in the group hostsftp, so the group gets nothing on the account's own folders: only the
+// customer (and nginx, through its own entry) can open them — a build or app can't read another customer's files.
+// Only the top folders (root-owned home, so they can't be swapped for a symlink); what's inside can't be reached.
+function lockGroup(sys, user) {
+  const p = paths(user);
+  for (const d of [p.sites, p.tmp, p.backups]) {
+    if (!sys.exists(d)) continue;
+    sys.run("setfacl", ["-m", "g::---", d]);
+    sys.run("setfacl", ["-d", "-m", "g::---", d]);
+  }
 }
 
 // Databases of the account (<user>_...), straight from MariaDB.
@@ -99,6 +114,105 @@ function writeWeb(sys, user, sites, suspended) {
   sys.run("systemctl", ["reload", "nginx"]);
 }
 
+// --- Deploy from GitHub: builds, releases and apps ---
+const shq = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+const duMb = (me, dir) => Number(String(me(["du", "-sm", "--", dir])).split(/\s/)[0]) || 0;
+// One build at a time (jobs run in turn), so the websites on the server keep their share of it.
+export const BUILD = { memory: "1536M", memoryText: "1.5 GB", cpu: "100%", tasks: "1024", seconds: 900 };
+
+// The install + build commands, as the customer, in a throw-away systemd sandbox. The customer's secret keys reach the
+// commands through a file their own user writes (mode 600) and the shell reads and deletes first — never on a
+// command line, where every user could see them. Returns the output (stdout and stderr together).
+function sandboxBuild(sys, user, dir, cmd, env) {
+  const p = paths(user), envFile = `${p.tmp}/.royalman-build-env`;
+  asUser(sys, user, ["tee", envFile], shellEnv(env));
+  asUser(sys, user, ["chmod", "600", envFile]);
+  const script = 'cd -- "$1" || exit 1; set -a; . "$2"; set +a; rm -f -- "$2"; exec 2>&1; eval "$3"';
+  try {
+    return sys.run("systemd-run", ["--quiet", "--wait", "--pipe", "--collect", `--uid=${user}`, "--gid=hostsftp", "--nice=10",
+      "-p", `MemoryMax=${BUILD.memory}`, "-p", `CPUQuota=${BUILD.cpu}`, "-p", `TasksMax=${BUILD.tasks}`, "-p", `RuntimeMaxSec=${BUILD.seconds}`,
+      "-p", "NoNewPrivileges=yes", "-p", "PrivateTmp=yes", "-p", "ProtectSystem=full", "-p", "ProtectHome=yes", "-p", `InaccessiblePaths=${SANDBOX_HIDE}`,
+      `--setenv=HOME=${p.tmp}`, `--setenv=PATH=${dir}/node_modules/.bin:/usr/local/bin:/usr/bin:/bin`, "--setenv=CI=1",
+      "--setenv=NEXT_TELEMETRY_DISABLED=1", "--setenv=npm_config_update_notifier=false", "--setenv=PIP_DISABLE_PIP_VERSION_CHECK=1",
+      "--", "/bin/sh", "-c", script, "build", dir, envFile, cmd], undefined, { timeout: (BUILD.seconds + 120) * 1000 });
+  } catch (e) {
+    const out = String(e.stdout ?? "");
+    const killed = e.status === 137 || e.status === 143 || e.signal;
+    const why = e.code === "ETIMEDOUT" || e.status === 124 ? `the build took longer than ${BUILD.seconds / 60} minutes`
+      : killed ? `the build was stopped — it may have run out of memory (builds get ${BUILD.memoryText}) or time (${BUILD.seconds / 60} minutes)`
+        : `the build stopped with an error${e.status != null ? ` (exit code ${e.status})` : ""} — the log shows what went wrong`;
+    throw Object.assign(new Error(why), { log: out });
+  } finally { try { asUser(sys, user, ["rm", "-f", "--", envFile]); } catch { /* gone already */ } }
+}
+
+// Waits up to a minute for the app to answer on its port (any HTTP answer counts — a 404 still means it's running).
+function waitForApp(sys, port) {
+  for (let i = 0; i < 30; i++) {
+    try { const code = sys.run("curl", ["-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "3", `http://127.0.0.1:${port}/`]).trim(); if (code && code !== "000") return true; } catch { /* not yet */ }
+    sys.run("sleep", ["2"]);
+  }
+  return false;
+}
+const journal = (sys, unit, lines) => { try { return sys.run("journalctl", ["-u", `${unit}.service`, "-n", String(lines), "--no-pager", "-o", "cat"]); } catch { return ""; } };
+
+// The app's service and files go (the site went back to static files, or was removed).
+function stopApp(sys, user, port) {
+  const unit = appUnit(user, port), f = appFiles(unit);
+  try { sys.run("systemctl", ["disable", "--now", `${unit}.service`]); } catch { /* not there */ }
+  sys.remove(f.unit); sys.remove(f.env);
+  sys.run("systemctl", ["daemon-reload"]);
+}
+
+// Makes a kept release live. Static: copied (as the customer) into public_html in one move. App: its service points at
+// the release and restarts; nginx only switches to it once it answers. Returns log lines.
+function activate(sys, user, domain, release, s) {
+  const rel = `${releasesDir(user, domain)}/${release}`, root = docroot(user, domain);
+  const me = (args, input, opts) => asUser(sys, user, args, input, opts);
+  const lines = [];
+  let sites = readSites(sys, user);
+  const before = sites.find((x) => x.domain === domain);
+  if (s.runtime === "static") {
+    const fresh = `${root}.new`, old = `${root}.old`;
+    me(["rm", "-rf", "--", fresh, old]);
+    me(["cp", "-a", "--", rel, fresh], undefined, { timeout: LONG });
+    let moved = false;
+    try { me(["mv", "-T", "--", root, old]); moved = true; } catch { /* no site folder yet */ }
+    try { me(["mv", "-T", "--", fresh, root]); } catch (e) { if (moved) me(["mv", "-T", "--", old, root]); throw e; }
+    me(["rm", "-rf", "--", old]);
+    sites = sites.map((x) => { if (x.domain !== domain) return x; const { proxy, ...rest } = x; return { ...rest, spa: !!s.spa }; });
+  } else {
+    const unit = appUnit(user, s.port), f = appFiles(unit);
+    sys.run("install", ["-d", "-m", "700", "-o", "root", "-g", "root", path.posix.dirname(f.env)]);
+    sys.write(f.env, appEnvText(user, { dir: rel, start: s.start, port: s.port, runtime: s.runtime }, s.env), 0o600);
+    sys.write(f.unit, appUnitText(user, { domain, port: s.port }, limitsFor(s.plan ?? {})));
+    sys.run("systemctl", ["daemon-reload"]);
+    sys.run("systemctl", ["enable", `${unit}.service`]);
+    sys.run("systemctl", ["restart", `${unit}.service`]);
+    lines.push(`▸ Starting the app: ${s.start}`);
+    if (!waitForApp(sys, s.port)) {
+      const tail = journal(sys, unit, 80);
+      try { sys.run("systemctl", ["stop", `${unit}.service`]); } catch { /* already stopped */ }
+      throw Object.assign(new Error(`the app didn't answer on its port within a minute — it must listen on the port in the PORT setting (${s.port})`), { log: `${lines.join("\n")}\n▸ The app's own output:\n${tail}` });
+    }
+    lines.push("▸ The app is answering");
+    sites = sites.map((x) => (x.domain === domain ? { ...x, proxy: s.port, spa: false } : x));
+  }
+  sys.write(sitesFile(user), JSON.stringify(sites), 0o600);
+  writeWeb(sys, user, sites, false);
+  if (s.runtime === "static" && before?.proxy != null) stopApp(sys, user, before.proxy); // after nginx stopped using it
+  return lines;
+}
+
+// Keeps the newest few releases (and any the API still needs); returns the ones removed.
+function pruneReleases(sys, user, domain, keep = []) {
+  const dir = releasesDir(user, domain);
+  const all = asUser(sys, user, ["find", dir, "-mindepth", "1", "-maxdepth", "1", "-type", "d", "-printf", "%f\n"]).split("\n").filter(isRelease).sort().reverse();
+  const stay = new Set([...all.slice(0, KEEP_RELEASES), ...keep]);
+  const removed = all.filter((r) => !stay.has(r));
+  for (const r of removed) asUser(sys, user, ["rm", "-rf", "--", `${dir}/${r}`], undefined, { timeout: LONG });
+  return removed;
+}
+
 export const ACTIONS = {
   // New account: Linux user (SFTP only, chrooted), folders, PHP with plan limits, MariaDB user, first site.
   create_account(sys, j) {
@@ -130,7 +244,8 @@ export const ACTIONS = {
       asUser(sys, j.user, ["mkdir", "-p", root]);
       asUser(sys, j.user, ["tee", `${root}/index.html`], welcomePage(j.domain));
     }
-    const sites = readSites(sys, j.user).filter((s) => s.domain !== j.domain).concat([{ domain: j.domain, aliases }]);
+    const all = readSites(sys, j.user), had = all.find((s) => s.domain === j.domain);
+    const sites = all.filter((s) => s.domain !== j.domain).concat([{ ...had, domain: j.domain, aliases }]);
     sys.write(sitesFile(j.user), JSON.stringify(sites), 0o600);
     writeWeb(sys, j.user, sites, false);
     return { sites: sites.map((s) => s.domain) };
@@ -138,9 +253,11 @@ export const ACTIONS = {
 
   remove_site(sys, j) {
     must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain");
+    const gone = readSites(sys, j.user).find((s) => s.domain === j.domain);
     const sites = readSites(sys, j.user).filter((s) => s.domain !== j.domain);
     sys.write(sitesFile(j.user), JSON.stringify(sites), 0o600);
-    writeWeb(sys, j.user, sites, false); // files are kept (the customer can download them) until the account is deleted
+    writeWeb(sys, j.user, sites, false);
+    if (gone?.proxy != null) stopApp(sys, j.user, gone.proxy); // files are kept (the customer can download them) until the account is deleted
     return { sites: sites.map((s) => s.domain) };
   },
 
@@ -149,6 +266,7 @@ export const ACTIONS = {
     must(isAccount(j.user), "account");
     writeWeb(sys, j.user, readSites(sys, j.user), true);
     sys.run("systemctl", ["disable", "--now", `php-fpm@${j.user}.service`]);
+    for (const port of appPorts(sys, j.user)) sys.run("systemctl", ["disable", "--now", `${appUnit(j.user, port)}.service`]);
     sys.run("usermod", ["--lock", j.user]);
     return { suspended: true };
   },
@@ -156,6 +274,7 @@ export const ACTIONS = {
     must(isAccount(j.user), "account");
     sys.run("usermod", ["--unlock", j.user]);
     sys.run("systemctl", ["enable", "--now", `php-fpm@${j.user}.service`]);
+    for (const port of appPorts(sys, j.user)) sys.run("systemctl", ["enable", "--now", `${appUnit(j.user, port)}.service`]);
     writeWeb(sys, j.user, readSites(sys, j.user), false);
     return { suspended: false };
   },
@@ -190,6 +309,13 @@ FLUSH PRIVILEGES;
     sys.write(paths(j.user).unitDrop, unitLimits(L));
     sys.run("systemctl", ["daemon-reload"]);
     sys.run("systemctl", ["try-restart", `php-fpm@${j.user}.service`]);
+    for (const site of readSites(sys, j.user).filter((x) => x.proxy != null)) {
+      const unit = appUnit(j.user, site.proxy);
+      if (!sys.exists(appFiles(unit).unit)) continue;
+      sys.write(appFiles(unit).unit, appUnitText(j.user, { domain: site.domain, port: site.proxy }, L));
+      sys.run("systemctl", ["daemon-reload"]);
+      sys.run("systemctl", ["try-restart", `${unit}.service`]);
+    }
     return { limits: L };
   },
 
@@ -217,8 +343,15 @@ FLUSH PRIVILEGES;
 
   // The end of a log for the customer's panel: a site's visits or errors, or the account's PHP errors.
   tail_log(sys, j) {
-    must(isAccount(j.user), "account"); must(["access", "error", "php"].includes(j.log), "log");
+    must(isAccount(j.user), "account"); must(["access", "error", "php", "app"].includes(j.log), "log");
     const p = paths(j.user);
+    if (j.log === "app") {
+      must(isDomain(j.domain), "domain");
+      const site = readSites(sys, j.user).find((s) => s.domain === j.domain);
+      if (!isAppPort(site?.proxy)) return { lines: [] };
+      const n = Math.max(10, Math.min(500, Number.isInteger(j.lines) ? j.lines : 200));
+      return { lines: journal(sys, appUnit(j.user, site.proxy), n).split("\n").filter(Boolean).map((l) => l.slice(0, 2000)) };
+    }
     secureLogs(sys, j.user); // root reads here: no planted symlinks, even on an account not yet fixed by the daily check
     let file = `${p.logs}/php-error.log`;
     if (j.log !== "php") {
@@ -310,51 +443,151 @@ FLUSH PRIVILEGES;
     return { url: `https://${j.domain}`, adminUrl: `https://${j.domain}/wp-admin/`, database: db };
   },
 
-  // Deploy from GitHub: a shallow clone (as the customer, next to the site) replaces public_html in one move, so
-  // visitors never see a half-copied site. A private repo's token goes to git through a credentials file the
-  // customer's user writes from stdin and that is removed straight after — never on a command line.
+  // Deploy from GitHub (docs/HOSTING.md). As the customer, next to the site: a shallow clone, then the install and
+  // build in a sandbox (systemd-run: the customer's user, capped memory/CPU/time, no new privileges, system files
+  // read-only). The result is kept as a release (.releases/<stamp>-<sha>, the newest few, for rollback) and made live:
+  // a static site is copied into public_html in one move; an app (Node/Python) runs as its own service behind nginx.
+  // A private repo's token goes to git through a file the customer's user writes from stdin, removed straight after.
+  // j.preview: a branch's preview link instead (static only), at its own address, nothing else touched.
   git_deploy(sys, j) {
     must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(isGitRepo(j.repo), "repository");
     must(isGitBranch(j.branch), "branch"); must(isGitDir(j.dir ?? ""), "folder"); if (j.token != null) must(isGitToken(j.token), "token");
-    if (!readSites(sys, j.user).some((s) => s.domain === j.domain)) throw new Error("that website isn't on this account");
-    const p = paths(j.user), root = docroot(j.user, j.domain), base = path.posix.dirname(root);
-    const work = `${base}/.deploy`, fresh = `${root}.new`, old = `${root}.old`, cred = `${p.tmp}/.git-deploy-credentials`;
+    must(GIT_MODES.includes(j.mode ?? "auto"), "mode"); for (const c of ["install", "build", "start"]) must(isCmd(j[c] ?? ""), `${c} command`);
+    must(isEnv(j.env ?? {}), "settings"); must(isStamp(j.stamp), "time"); must(j.port == null || isAppPort(j.port), "port");
+    must(j.live == null || isRelease(j.live), "release");
+    must(j.liveSettings == null || (RUNTIMES.includes(j.liveSettings.runtime) && isCmd(j.liveSettings.start ?? "")), "live settings");
+    if (j.preview) { must(isPreviewSlug(j.preview.slug), "preview"); must(isDomain(j.preview.host), "preview address"); }
+    const site = readSites(sys, j.user).find((s) => s.domain === j.domain);
+    if (!site) throw new Error("that website isn't on this account");
+    const p = paths(j.user), base = siteDir(j.user, j.domain);
+    const work = `${base}/.deploy`, cred = `${p.tmp}/.git-deploy-credentials`;
     const me = (args, input, opts) => asUser(sys, j.user, args, input, opts);
     const git = (args, opts) => me(["env", `HOME=${p.tmp}`, "GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1", "git", ...args], undefined, opts);
-    me(["rm", "-rf", "--", work, fresh, old]);
+    const log = [];
+    const say = (line) => log.push(`▸ ${line}`);
     try {
-      if (j.token) { me(["tee", cred], `https://x-access-token:${j.token}@github.com\n`); me(["chmod", "600", cred]); }
+      me(["rm", "-rf", "--", work]);
+      say(`Cloning ${j.repo} (${j.branch})`);
       try {
+        if (j.token) { me(["tee", cred], `https://x-access-token:${j.token}@github.com\n`); me(["chmod", "600", cred]); }
         git([...(j.token ? ["-c", `credential.helper=store --file=${cred}`] : []), "clone", "--depth", "1", "--single-branch", "--no-tags", "--branch", j.branch, "--", `https://github.com/${j.repo}.git`, work], { timeout: LONG });
       } catch (e) {
         const msg = String(e.stderr?.toString() || e.message);
         if (/could not read Username|Authentication failed|not found|403/i.test(msg)) throw new Error(`GitHub refused access to ${j.repo} — check the name, or add a read-only token for a private repo`);
         if (/Remote branch .* not found/i.test(msg)) throw new Error(`there's no branch "${j.branch}" in ${j.repo}`);
         throw e;
-      }
-    } finally { if (j.token) me(["rm", "-f", "--", cred]); }
-    try {
+      } finally { if (j.token) me(["rm", "-f", "--", cred]); }
       const sha = git(["-C", work, "rev-parse", "HEAD"]).trim();
       const message = git(["-C", work, "log", "-1", "--format=%s"]).trim().slice(0, 200);
-      const sizeMb = Number(String(me(["du", "-sm", "--exclude=.git", work])).split(/\s/)[0]) || 0;
-      if (sizeMb > GIT_MAX_MB) throw new Error(`the repository is ${sizeMb} MB — the limit for a deploy is ${GIT_MAX_MB} MB`);
-      let src = work;
-      if (j.dir) {
-        // The folder must really be inside the clone (no symlink pointing elsewhere).
-        src = `${work}/${j.dir}`;
-        let real = "";
-        try { real = me(["realpath", "-e", "--", src]).trim(); } catch { /* missing */ }
-        if (real !== src || me(["find", src, "-maxdepth", "0", "-type", "d", "-printf", "ok"]) !== "ok") throw new Error(`there's no folder "${j.dir}" in ${j.repo} (${j.branch})`);
-      } else {
-        me(["rm", "-rf", "--", `${work}/.git`]);
+      say(`Commit ${sha.slice(0, 7)}: ${message}`);
+      me(["rm", "-rf", "--", `${work}/.git`]);
+      const cloneMb = duMb(me, work);
+      if (cloneMb > GIT_MAX_MB) throw new Error(`the repository is ${cloneMb} MB — the limit for a deploy is ${GIT_MAX_MB} MB`);
+
+      // What to run: detected from the files, the panel's settings win.
+      const files = new Set(me(["find", work, "-mindepth", "1", "-maxdepth", "1", "-printf", "%f\n"]).split("\n").filter(Boolean));
+      const text = (name) => (files.has(name) ? me(["head", "-c", "1048576", "--", `${work}/${name}`]) : null);
+      let pkg = null;
+      if (files.has("package.json")) { try { pkg = JSON.parse(text("package.json")); } catch { throw new Error("package.json isn't valid JSON — fix it and push again"); } }
+      const nextConfig = ["next.config.js", "next.config.mjs", "next.config.ts", "next.config.cjs"].map(text).filter(Boolean).join("\n");
+      const found = detect(files, pkg, { procfile: text("Procfile"), nextConfig, requirements: text("requirements.txt") });
+      const run = plan(found, { mode: j.mode ?? "auto", install: j.install, build: j.build, start: j.start, dir: j.dir });
+      say(`Detected ${found.framework}${run.runtime === "static" ? "" : ` — runs as a ${run.runtime === "python" ? "Python" : "Node.js"} app`}`);
+      if (j.preview && run.runtime !== "static") throw new Error("preview links are for websites that build to static files — this one runs as an app, so it has no preview");
+      if (run.runtime !== "static" && !run.start) throw new Error("we couldn't tell how to start your app — enter a start command in the settings (e.g. npm start)");
+      if (run.runtime !== "static" && j.port == null) throw new Error("this website has no app port yet — try again");
+
+      if (run.install || run.build) {
+        const steps = [run.install, run.build].filter(Boolean);
+        say(steps.map((c) => `$ ${c}`).join("  →  "));
+        log.push(sandboxBuild(sys, j.user, work, steps.map((c) => `printf '%s\\n' ${shq(`$ ${c}`)} && ${c}`).join(" && "), j.env ?? {}));
       }
-      me(["mv", "-T", "--", src, fresh]);
-      let moved = false;
-      try { me(["mv", "-T", "--", root, old]); moved = true; } catch { /* no site folder yet */ }
-      try { me(["mv", "-T", "--", fresh, root]); }
-      catch (e) { if (moved) me(["mv", "-T", "--", old, root]); throw e; }
-      return { sha, message, sizeMb };
-    } finally { me(["rm", "-rf", "--", work, fresh, old]); }
+
+      // The folder that goes live.
+      let src = work, spa = false;
+      if (run.runtime === "static" && run.out !== "") {
+        const isDir = (d) => { let real = ""; try { real = me(["realpath", "-e", "--", d]).trim(); } catch { /* missing */ } return real === d && me(["find", d, "-maxdepth", "0", "-type", "d", "-printf", "ok"]) === "ok"; };
+        if (run.out) {
+          src = `${work}/${run.out}`;
+          if (!isDir(src)) throw new Error(run.build ? `the build finished, but there's no folder "${run.out}" — check the Folder setting` : `there's no folder "${run.out}" in ${j.repo} (${j.branch})`);
+        } else {
+          const guess = OUTPUT_GUESSES.find((g) => isDir(`${work}/${g}`) && me(["find", `${work}/${g}`, "-maxdepth", "1", "-name", "index.html", "-type", "f", "-printf", "y"]) === "y");
+          const deep = guess ? null : me(["find", work, "-mindepth", "2", "-maxdepth", "4", "-path", `${work}/node_modules`, "-prune", "-o", "-name", "index.html", "-type", "f", "-printf", "%h\n"]).split("\n").filter((d) => d && d.startsWith(`${work}/dist`)).sort((a, b) => a.length - b.length)[0];
+          if (!guess && !deep) throw new Error("the build finished, but we couldn't find the folder with your website's index.html — enter it in the Folder setting (e.g. dist)");
+          src = guess ? `${work}/${guess}` : deep;
+          if (!isDir(src)) throw new Error("the build's output folder isn't a plain folder");
+        }
+        spa = !!run.build;
+        say(`Publishing the folder ${src.slice(work.length + 1)}`);
+      }
+      const sizeMb = duMb(me, src);
+      if (sizeMb > RELEASE_MAX_MB) throw new Error(`the built website is ${sizeMb} MB — the limit is ${RELEASE_MAX_MB} MB`);
+
+      if (j.preview) {
+        const dest = previewDir(j.user, j.domain, j.preview.slug);
+        me(["mkdir", "-p", "--", path.posix.dirname(dest)]);
+        me(["rm", "-rf", "--", `${dest}.old`]);
+        me(["mv", "-T", "--", src, `${dest}.new`]);
+        try { me(["mv", "-T", "--", dest, `${dest}.old`]); } catch { /* first preview */ }
+        me(["mv", "-T", "--", `${dest}.new`, dest]);
+        me(["rm", "-rf", "--", `${dest}.old`]);
+        const sites = readSites(sys, j.user).map((s) => (s.domain === j.domain ? { ...s, previews: [...(s.previews ?? []).filter((v) => v.slug !== j.preview.slug), { slug: j.preview.slug, host: j.preview.host }] } : s));
+        sys.write(sitesFile(j.user), JSON.stringify(sites), 0o600);
+        writeWeb(sys, j.user, sites, false);
+        say(`Preview ready at https://${j.preview.host} (${sizeMb} MB)`);
+        return { sha, message, sizeMb, runtime: "static", framework: found.framework, spa, log: trimLog(log.join("\n"), [j.token]) };
+      }
+
+      const release = `${j.stamp}-${sha.slice(0, 7)}`;
+      const rel = `${releasesDir(j.user, j.domain)}/${release}`;
+      me(["mkdir", "-p", "--", releasesDir(j.user, j.domain)]);
+      me(["rm", "-rf", "--", rel]);
+      me(["mv", "-T", "--", src, rel]);
+      const settings = { runtime: run.runtime, start: run.start, spa, port: j.port, env: j.env ?? {}, plan: j.plan };
+      try { log.push(...activate(sys, j.user, j.domain, release, settings)); }
+      catch (e) {
+        // A new app version that doesn't start: the one before it keeps running.
+        if (run.runtime !== "static" && j.live && j.live !== release && j.liveSettings) {
+          try { activate(sys, j.user, j.domain, j.live, { ...j.liveSettings, port: j.port, env: j.env ?? {}, plan: j.plan }); say(`Kept the previous version (${j.live}) running`); } catch { /* reported below */ }
+        }
+        throw e;
+      }
+      say(`Live (${sizeMb} MB)`);
+      return { sha, message, sizeMb, release, runtime: run.runtime, framework: found.framework, spa, start: run.start, removed: pruneReleases(sys, j.user, j.domain, [release, j.live].filter(Boolean)), log: trimLog(log.join("\n"), [j.token]) };
+    } catch (e) {
+      const err = String(e.stderr?.toString() || e.message).trim();
+      throw Object.assign(new Error(err.split("\n").filter(Boolean).at(-1)?.slice(0, 300) || "deploy failed"), { log: trimLog(`${log.join("\n")}\n${e.log ? `${e.log}\n` : ""}✖ ${err}`, [j.token]) });
+    } finally { me(["rm", "-rf", "--", work]); }
+  },
+
+  // One-click rollback: a kept release goes live again (an app restarts on it).
+  git_activate(sys, j) {
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(isRelease(j.release), "release");
+    must(RUNTIMES.includes(j.runtime), "runtime"); must(isCmd(j.start ?? ""), "start command"); must(isEnv(j.env ?? {}), "settings");
+    must(j.port == null || isAppPort(j.port), "port");
+    if (!readSites(sys, j.user).some((s) => s.domain === j.domain)) throw new Error("that website isn't on this account");
+    const rel = `${releasesDir(j.user, j.domain)}/${j.release}`;
+    if (asUser(sys, j.user, ["find", rel, "-maxdepth", "0", "-type", "d", "-printf", "ok"]) !== "ok") throw new Error("that version is no longer kept on the server");
+    try {
+      const log = activate(sys, j.user, j.domain, j.release, { runtime: j.runtime, start: j.start, spa: !!j.spa, port: j.port, env: j.env ?? {}, plan: j.plan });
+      return { release: j.release, log: log.join("\n") };
+    } catch (e) {
+      // An app version that won't start again: the one that was live goes back.
+      if (j.runtime !== "static" && isRelease(j.live) && j.live !== j.release && j.liveSettings && RUNTIMES.includes(j.liveSettings.runtime) && isCmd(j.liveSettings.start ?? "")) {
+        try { activate(sys, j.user, j.domain, j.live, { ...j.liveSettings, port: j.port, env: j.env ?? {}, plan: j.plan }); e.log = `${e.log ?? ""}\n▸ Kept the version that was live (${j.live})`; } catch { /* reported below */ }
+      }
+      throw e;
+    }
+  },
+
+  // A branch that is gone: its preview link goes too.
+  preview_remove(sys, j) {
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(isPreviewSlug(j.slug), "preview");
+    asUser(sys, j.user, ["rm", "-rf", "--", previewDir(j.user, j.domain, j.slug)]);
+    const sites = readSites(sys, j.user).map((s) => (s.domain === j.domain ? { ...s, previews: (s.previews ?? []).filter((v) => v.slug !== j.slug) } : s));
+    sys.write(sitesFile(j.user), JSON.stringify(sites), 0o600);
+    writeWeb(sys, j.user, sites, false);
+    return { removed: j.slug };
   },
 
   // Final: everything goes (the API only asks for this after the grace period, with a backup kept elsewhere).
@@ -362,6 +595,7 @@ FLUSH PRIVILEGES;
     must(isAccount(j.user), "account");
     const p = paths(j.user);
     sys.run("systemctl", ["disable", "--now", `php-fpm@${j.user}.service`]);
+    for (const port of appPorts(sys, j.user)) stopApp(sys, j.user, port);
     for (const f of [p.nginx, p.pool, path.dirname(p.unitDrop)]) sys.remove(f);
     sys.run("nginx", ["-t", "-q"]); sys.run("systemctl", ["reload", "nginx"]);
     sys.run("systemctl", ["daemon-reload"]);
@@ -384,7 +618,7 @@ export function runJob(sys, job) {
     if (!fn) throw new Error(`unknown action ${String(job?.action).slice(0, 40)}`);
     return { ok: true, result: fn(sys, job) };
   } catch (e) {
-    return { ok: false, error: String(e.stderr?.toString() || e.message).slice(0, 500) };
+    return { ok: false, error: String(e.stderr?.toString() || e.message).slice(0, 500), ...(e.log ? { log: String(e.log).slice(-60_000) } : {}) };
   }
 }
 

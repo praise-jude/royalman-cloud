@@ -4,8 +4,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { backupPolicy, newAccountName } from "./hosting-config.js";
-import { remoteHead } from "./hosting-git.js";
+import { APP_PORTS, PREVIEWS_MAX, backupPolicy, newAccountName } from "./hosting-config.js";
+import { previewHost, previewSlug, remoteHead, remoteRefs } from "./hosting-git.js";
 
 export const newPassword = () => crypto.randomBytes(18).toString("base64").replace(/[^A-Za-z0-9]/g, "").slice(0, 20).padEnd(20, "x");
 
@@ -25,7 +25,7 @@ export function createHostQueue(dir, { timeoutMs = 90_000, pollMs = 500 } = {}) 
         if (fs.existsSync(result)) {
           const out = JSON.parse(fs.readFileSync(result, "utf8"));
           fs.rmSync(result, { force: true });
-          if (!out.ok) throw new Error(out.error || "hosting job failed");
+          if (!out.ok) throw Object.assign(new Error(out.error || "hosting job failed"), { log: out.log });
           return out.result;
         }
         await new Promise((r) => setTimeout(r, pollMs));
@@ -42,7 +42,21 @@ export const backupStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "
 
 // Long jobs on one account (backup, restore, WordPress). Only one at a time per account (hosting_services.job);
 // start() claims the account and returns at once, the work carries on in the background and records its outcome.
-export function createHostingJobs({ db, queue, log, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
+// Each site's app gets its own local port, chosen once (the unique column settles a race between two sites).
+export async function ensurePort(db, site) {
+  if (site.run_port) return site.run_port;
+  for (let i = 0; i < 20; i++) {
+    const port = APP_PORTS.min + crypto.randomInt(APP_PORTS.max - APP_PORTS.min + 1);
+    try {
+      const { rows: [r] } = await db.query("UPDATE hosting_sites SET run_port = COALESCE(run_port, $2) WHERE id = $1 RETURNING run_port", [site.id, port]);
+      site.run_port = r.run_port;
+      return r.run_port;
+    } catch (e) { if (!/unique|duplicate/i.test(e.message)) throw e; }
+  }
+  throw new Error("no free app port — please contact support");
+}
+
+export function createHostingJobs({ db, queue, log, sealer = null, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
   async function claim(svcId, job) {
     const { rows } = await db.query("UPDATE hosting_services SET job = $2, job_started_at = now(), job_error = NULL WHERE id = $1 AND job IS NULL RETURNING id", [svcId, job]);
     if (!rows.length) throw Object.assign(new Error("another task is still running on this hosting — try again when it has finished"), { statusCode: 409 });
@@ -57,6 +71,26 @@ export function createHostingJobs({ db, queue, log, now = () => Date.now(), disk
   function background(svc, work) {
     return work().then(() => finish(svc.id, null), async (e) => { log?.warn({ err: e.message, service: svc.id }, "hosting job failed"); await finish(svc.id, e.message); });
   }
+
+  // What every deploy needs: the site's app port (given once), its secret keys (opened here, only for the server),
+  // the plan's limits, and how the live version runs (so a new app that fails to start can hand back to it).
+  async function deploySetup(svc, site) {
+    const port = await ensurePort(db, site);
+    const { rows: keys } = await db.query("SELECT key, value_enc FROM hosting_env WHERE site_id = $1 ORDER BY key", [site.id]);
+    if (keys.length && !sealer) throw new Error("secret keys can't be opened on this server");
+    const env = {};
+    for (const k of keys) env[k.key] = await sealer.open(k.value_enc);
+    const { rows: [plan] } = await db.query("SELECT p.ram_mb, p.cpu, p.storage_gb, p.sites FROM hosting_plans p JOIN hosting_services s ON s.plan_id = p.id WHERE s.id = $1", [svc.id]);
+    let liveSettings;
+    if (site.git_release) {
+      const { rows: [d] } = await db.query("SELECT runtime, start_cmd, spa FROM hosting_deploys WHERE site_id = $1 AND release = $2 AND status = 'ready' ORDER BY created_at DESC LIMIT 1", [site.id, site.git_release]);
+      if (d?.runtime) liveSettings = { runtime: d.runtime, start: d.start_cmd || "", spa: d.spa };
+    }
+    return { port, env, plan: plan ? { ram_mb: plan.ram_mb, cpu: Number(plan.cpu), storage_gb: plan.storage_gb, sites: plan.sites } : {}, liveSettings };
+  }
+  // The newest 30 deploys of a site are kept (and any whose release is still on the server).
+  const tidyHistory = (siteId, live) => db.query(`DELETE FROM hosting_deploys WHERE site_id = $1 AND release IS DISTINCT FROM $2 AND release IS NULL
+    AND id NOT IN (SELECT id FROM hosting_deploys WHERE site_id = $1 ORDER BY created_at DESC LIMIT 30)`, [siteId, live ?? null]).catch(() => {});
 
   return {
     async backup(svc, kind = "manual") {
@@ -77,18 +111,94 @@ export function createHostingJobs({ db, queue, log, now = () => Date.now(), disk
       });
       return { started: true, done };
     },
-    // Deploy from GitHub (lib/hosting-git.js): the token, if any, is already opened by the caller.
-    async deploy(svc, site, token = null) {
+    // Deploy from GitHub (lib/hosting-git.js, hostctl git_deploy): clone, build, keep as a release, make it live.
+    // Every deploy is a row in hosting_deploys with its log. The token, if any, is already opened by the caller.
+    async deploy(svc, site, token = null, { trigger = "manual", sha = null } = {}) {
       await claim(svc.id, "deploy");
-      await db.query("UPDATE hosting_sites SET git_status = 'deploying', git_error = NULL WHERE id = $1", [site.id]);
+      let setup;
+      try {
+        setup = await deploySetup(svc, site);
+        setup.id = (await db.query("INSERT INTO hosting_deploys (site_id, kind, trigger, branch, sha) VALUES ($1, 'deploy', $2, $3, $4) RETURNING id", [site.id, trigger, site.git_branch, sha])).rows[0].id;
+        await db.query("UPDATE hosting_sites SET git_status = 'deploying', git_error = NULL WHERE id = $1", [site.id]);
+      } catch (e) { await finish(svc.id, e.message); throw e; }
+      const { id, port, env, plan, liveSettings } = setup;
       const done = background(svc, async () => {
         try {
-          const r = await queue.run({ action: "git_deploy", user: svc.account, domain: site.domain, repo: site.git_repo, branch: site.git_branch, dir: site.git_dir || "", token }, { timeoutMs: LONG_MS });
-          await db.query("UPDATE hosting_sites SET git_status = 'live', git_sha = $2, git_message = $3, git_error = NULL, git_failed_sha = NULL, git_deployed_at = now() WHERE id = $1", [site.id, r.sha, r.message ?? null]);
+          const r = await queue.run({ action: "git_deploy", user: svc.account, domain: site.domain, repo: site.git_repo, branch: site.git_branch, dir: site.git_dir || "", token,
+            mode: site.git_mode || "auto", install: site.git_install_cmd || "", build: site.git_build_cmd || "", start: site.git_start_cmd || "",
+            env, stamp: backupStamp(now()), port, plan, live: site.git_release ?? undefined, liveSettings }, { timeoutMs: LONG_MS });
+          await db.query(`UPDATE hosting_deploys SET status = 'ready', sha = $2, message = $3, log = $4, release = $5, runtime = $6, framework = $7, spa = $8, start_cmd = $9, size_mb = $10, finished_at = now() WHERE id = $1`,
+            [id, r.sha, r.message ?? null, r.log ?? null, r.release, r.runtime, r.framework ?? null, !!r.spa, r.start || null, r.sizeMb ?? null]);
+          await db.query(`UPDATE hosting_sites SET git_status = 'live', git_sha = $2, git_message = $3, git_error = NULL, git_failed_sha = NULL, git_skip_sha = NULL, git_deployed_at = now(),
+            git_release = $4, git_runtime = $5, git_framework = $6 WHERE id = $1`, [site.id, r.sha, r.message ?? null, r.release, r.runtime, r.framework ?? null]);
+          if (r.removed?.length) await db.query("UPDATE hosting_deploys SET release = NULL WHERE site_id = $1 AND release = ANY($2)", [site.id, r.removed]);
+          await tidyHistory(site.id, r.release);
         } catch (e) {
+          await db.query("UPDATE hosting_deploys SET status = 'failed', error = $2, log = $3, finished_at = now() WHERE id = $1", [id, String(e.message).slice(0, 300), e.log ?? null]);
           await db.query("UPDATE hosting_sites SET git_status = 'failed', git_error = $2 WHERE id = $1", [site.id, String(e.message).slice(0, 300)]);
           throw e;
         }
+      });
+      return { started: true, done, deployId: id };
+    },
+    // One-click rollback to a kept release. The commit rolled back from isn't redeployed by itself; the next push is.
+    async rollback(svc, site, dep) {
+      await claim(svc.id, "deploy");
+      let setup;
+      try {
+        setup = await deploySetup(svc, site);
+        setup.id = (await db.query(`INSERT INTO hosting_deploys (site_id, kind, trigger, branch, sha, message, release, runtime, framework, spa, start_cmd, size_mb)
+          VALUES ($1, 'rollback', 'rollback', $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`, [site.id, dep.branch, dep.sha, dep.message, dep.release, dep.runtime, dep.framework, dep.spa, dep.start_cmd, dep.size_mb])).rows[0].id;
+        await db.query("UPDATE hosting_sites SET git_status = 'deploying', git_error = NULL WHERE id = $1", [site.id]);
+      } catch (e) { await finish(svc.id, e.message); throw e; }
+      const { id, port, env, plan, liveSettings } = setup;
+      const done = background(svc, async () => {
+        try {
+          const r = await queue.run({ action: "git_activate", user: svc.account, domain: site.domain, release: dep.release, runtime: dep.runtime, start: dep.start_cmd || "", spa: dep.spa, port, env, plan,
+            live: site.git_release ?? undefined, liveSettings }, { timeoutMs: LONG_MS });
+          await db.query("UPDATE hosting_deploys SET status = 'ready', log = $2, finished_at = now() WHERE id = $1", [id, r.log ?? null]);
+          await db.query(`UPDATE hosting_sites SET git_status = 'live', git_sha = $2, git_message = $3, git_error = NULL, git_deployed_at = now(), git_release = $4, git_runtime = $5, git_framework = $6,
+            git_skip_sha = COALESCE($7, git_skip_sha) WHERE id = $1`, [site.id, dep.sha, dep.message, dep.release, dep.runtime, dep.framework, site.git_sha]);
+        } catch (e) {
+          await db.query("UPDATE hosting_deploys SET status = 'failed', error = $2, log = $3, finished_at = now() WHERE id = $1", [id, String(e.message).slice(0, 300), e.log ?? null]);
+          await db.query("UPDATE hosting_sites SET git_status = $2, git_error = $3 WHERE id = $1", [site.id, site.git_release ? "live" : "failed", `rollback failed: ${String(e.message).slice(0, 280)}`]);
+          throw e;
+        }
+      });
+      return { started: true, done, deployId: id };
+    },
+    // A branch's preview link (static builds only): built like a deploy, put at its own address, the live site untouched.
+    async preview(svc, site, token, pv, sha) {
+      await claim(svc.id, "deploy");
+      let setup;
+      try {
+        setup = await deploySetup(svc, site);
+        setup.id = (await db.query("INSERT INTO hosting_deploys (site_id, kind, trigger, branch, sha, preview_host) VALUES ($1, 'preview', 'push', $2, $3, $4) RETURNING id", [site.id, pv.branch, sha, pv.host])).rows[0].id;
+        await db.query("UPDATE hosting_previews SET status = 'building', error = NULL WHERE id = $1", [pv.id]);
+      } catch (e) { await finish(svc.id, e.message); throw e; }
+      const { id, env, plan } = setup;
+      const done = background(svc, async () => {
+        try {
+          const r = await queue.run({ action: "git_deploy", user: svc.account, domain: site.domain, repo: site.git_repo, branch: pv.branch, dir: site.git_dir || "", token,
+            mode: site.git_mode === "app" ? "auto" : site.git_mode || "auto", install: site.git_install_cmd || "", build: site.git_build_cmd || "", start: "",
+            env, stamp: backupStamp(now()), plan, preview: { slug: pv.slug, host: pv.host } }, { timeoutMs: LONG_MS });
+          await db.query("UPDATE hosting_deploys SET status = 'ready', sha = $2, message = $3, log = $4, runtime = 'static', framework = $5, size_mb = $6, finished_at = now() WHERE id = $1", [id, r.sha, r.message ?? null, r.log ?? null, r.framework ?? null, r.sizeMb ?? null]);
+          await db.query("UPDATE hosting_previews SET status = 'live', sha = $2, failed_sha = NULL, error = NULL, deployed_at = now() WHERE id = $1", [pv.id, r.sha]);
+        } catch (e) {
+          await db.query("UPDATE hosting_deploys SET status = 'failed', error = $2, log = $3, finished_at = now() WHERE id = $1", [id, String(e.message).slice(0, 300), e.log ?? null]);
+          await db.query("UPDATE hosting_previews SET status = 'failed', failed_sha = $2, error = $3 WHERE id = $1", [pv.id, sha, String(e.message).slice(0, 300)]);
+          throw e;
+        }
+        await tidyHistory(site.id, site.git_release);
+      });
+      return { started: true, done, deployId: id };
+    },
+    // A preview whose branch is gone (or previews turned off / repo disconnected).
+    async removePreview(svc, site, pv) {
+      await claim(svc.id, "preview");
+      const done = background(svc, async () => {
+        await queue.run({ action: "preview_remove", user: svc.account, domain: site.domain, slug: pv.slug }, { timeoutMs: LONG_MS });
+        await db.query("DELETE FROM hosting_previews WHERE id = $1", [pv.id]);
       });
       return { started: true, done };
     },
@@ -115,7 +225,7 @@ export function createHostingJobs({ db, queue, log, now = () => Date.now(), disk
   };
 }
 
-export function createHosting({ db, cfg, queue, mailer, log, domains = null, sealer = null, gitHead = remoteHead, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
+export function createHosting({ db, cfg, queue, mailer, log, domains = null, sealer = null, gitHead = remoteHead, gitRefs = remoteRefs, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
   const base = cfg.appsBaseDomain || "royalmancloud.com";
   const tempDomain = (account) => `h-${account}.${base}`;
 
@@ -214,6 +324,8 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
 
     // A job whose process restarted never finishes by itself.
     await db.query("UPDATE hosting_sites SET git_status = 'failed', git_error = 'interrupted — please try again' WHERE git_status = 'deploying' AND service_id IN (SELECT id FROM hosting_services WHERE job IS NOT NULL AND job_started_at < $1::timestamptz - interval '2 hours')", [at]);
+    await db.query("UPDATE hosting_deploys SET status = 'failed', error = 'interrupted — please try again', finished_at = now() WHERE status = 'building' AND created_at < $1::timestamptz - interval '2 hours'", [at]);
+    await db.query("UPDATE hosting_previews SET status = 'failed', error = 'interrupted — it will be tried again on the next push' WHERE status = 'building' AND id IN (SELECT p.id FROM hosting_previews p JOIN hosting_sites h ON h.id = p.site_id JOIN hosting_services s ON s.id = h.service_id WHERE s.job IS NULL)", []);
     await db.query("UPDATE hosting_sites SET app_status = 'failed', app_error = 'interrupted — please try again' WHERE app_status = 'installing' AND service_id IN (SELECT id FROM hosting_services WHERE job IS NOT NULL AND job_started_at < $1::timestamptz - interval '2 hours')", [at]);
     await db.query("UPDATE hosting_services SET job = NULL, job_started_at = NULL, job_error = 'interrupted — please try again' WHERE job IS NOT NULL AND job_started_at < $1::timestamptz - interval '2 hours'", [at]);
 
@@ -244,10 +356,16 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
       await db.query("UPDATE hosting_sites SET git_checked_at = $2::timestamptz WHERE id = $1", [site.id, at]);
       try {
         const token = site.git_token_enc && sealer ? await sealer.open(site.git_token_enc) : null;
-        const head = await gitHead(site.git_repo, site.git_branch, token);
-        if (head === site.git_sha || head === site.git_failed_sha) continue;
+        // With preview links on, every branch is read at once (the same single request to GitHub).
+        const refs = site.git_previews ? await gitRefs(site.git_repo, token) : null;
+        const head = refs ? refs.get(site.git_branch) : await gitHead(site.git_repo, site.git_branch, token);
+        if (!head) throw new Error(`there's no branch "${site.git_branch}" in ${site.git_repo}`);
         const svc = { id: site.service_id, account: site.account, plan_id: null };
-        const r = await jobs.deploy(svc, site, token).catch(() => null); // another task started meanwhile: next round
+        if (head === site.git_sha || head === site.git_failed_sha || head === site.git_skip_sha) {
+          if (refs) await previewCheck(svc, site, token, refs, page);
+          continue;
+        }
+        const r = await jobs.deploy(svc, site, token, { trigger: "push", sha: head }).catch(() => null); // another task started meanwhile: next round
         r?.done.then(async () => {
           const { rows: [after] } = await db.query("SELECT git_status, git_error FROM hosting_sites WHERE id = $1", [site.id]);
           if (after?.git_status !== "failed") return;
@@ -261,8 +379,31 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
       }
     }
   }
+  // Preview links: a branch that's gone loses its preview; a new or changed branch (up to PREVIEWS_MAX) gets built.
+  // One job per round (the account does one task at a time).
+  async function previewCheck(svc, site, token, refs) {
+    const { rows: pvs } = await db.query("SELECT * FROM hosting_previews WHERE site_id = $1 ORDER BY created_at", [site.id]);
+    const gone = pvs.find((p) => !refs.has(p.branch) || p.branch === site.git_branch);
+    if (gone) { await jobs.removePreview(svc, site, gone).catch(() => null); return; }
+    if (!site.git_preview_key) return;
+    for (const branch of [...refs.keys()].filter((b) => b !== site.git_branch).sort()) {
+      const sha = refs.get(branch);
+      let pv = pvs.find((p) => p.branch === branch);
+      if (!pv) {
+        if (pvs.length >= PREVIEWS_MAX) continue;
+        let slug = previewSlug(branch);
+        for (let n = 2; pvs.some((p) => p.slug === slug); n++) slug = `${previewSlug(branch).slice(0, 27)}-${n}`;
+        pv = (await db.query("INSERT INTO hosting_previews (site_id, branch, slug, host) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING *", [site.id, branch, slug, previewHost(slug, site.git_preview_key, base)])).rows[0];
+        if (!pv) continue;
+        pvs.push(pv);
+      }
+      if (pv.sha === sha || pv.failed_sha === sha) continue;
+      await jobs.preview(svc, site, token, pv, sha).catch(() => null);
+      return;
+    }
+  }
 
-  const jobs = createHostingJobs({ db, queue, log, now, diskUsedPct });
+  const jobs = createHostingJobs({ db, queue, log, sealer, now, diskUsedPct });
   let scheduled = null, busy = false;
 
   async function tick() {

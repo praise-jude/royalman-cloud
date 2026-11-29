@@ -21,6 +21,13 @@ const gitError = (message, statusCode = 400) => Object.assign(new Error(message)
 // The newest commit on a branch, the way `git ls-remote` reads it (GitHub's smart-HTTP refs list: no API rate
 // limit, and the token goes in a header, never a URL). Throws a message a customer can act on.
 export async function remoteHead(repo, branch, token = null, { fetchImpl = fetch } = {}) {
+  const refs = await remoteRefs(repo, token, { fetchImpl });
+  if (!refs.has(branch)) throw gitError(`there's no branch "${branch}" in ${repo}`);
+  return refs.get(branch);
+}
+
+// Every branch and its newest commit (for preview links), from the same refs list.
+export async function remoteRefs(repo, token = null, { fetchImpl = fetch } = {}) {
   const headers = { "user-agent": "git/2.43.0 (Royalman hosting)", accept: "*/*" };
   if (token) headers.authorization = "Basic " + Buffer.from(`x-access-token:${token}`).toString("base64");
   let res;
@@ -31,8 +38,11 @@ export async function remoteHead(repo, branch, token = null, { fetchImpl = fetch
   }
   if (!res.ok) throw gitError(`GitHub answered ${res.status} — try again in a minute`, 502);
   const text = await res.text();
-  const esc = branch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const m = new RegExp(`([0-9a-f]{40}) refs/heads/${esc}(?:\\x00|\\n)`).exec(text);
-  if (!m) throw gitError(`there's no branch "${branch}" in ${repo}`);
-  return m[1];
+  const refs = new Map();
+  for (const m of text.matchAll(/([0-9a-f]{40}) refs\/heads\/([^\x00\n]+)/g)) if (isGitBranch(m[2])) refs.set(m[2], m[1]);
+  return refs;
 }
+
+// Preview address of a branch: <slug>--<key>.<base> — one DNS label, so the wildcard certificate covers it.
+export const previewSlug = (branch) => String(branch).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30).replace(/-+$/, "") || "branch";
+export const previewHost = (slug, key, base) => `${slug}--${key}.${base}`;

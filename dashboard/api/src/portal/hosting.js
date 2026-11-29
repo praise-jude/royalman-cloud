@@ -1,11 +1,12 @@
 // Web hosting — customer API (docs/HOSTING.md, stage H2). Every query is scoped to req.customer.id; every change on
 // the server is a job for scripts/linux/hostctl.mjs (root) through the queue in lib/hosting.js.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { z } from "zod";
 import { createHostQueue, createHostingJobs, newPassword } from "../lib/hosting.js";
 import { BACKUP_ROOT, isBackupFile, isEmail, isWpTitle, isWpUser } from "../lib/hosting-config.js";
 import { createCustomDomains, hostnameProblem } from "../lib/custom-domains.js";
-import { isGitToken } from "../lib/hosting-config.js";
+import { ENV_MAX, GIT_MODES, PREVIEWS_MAX, isCmd, isEnvKey, isEnvValue, isGitToken } from "../lib/hosting-config.js";
 import { normaliseBranch, normaliseDir, normaliseRepo, remoteHead } from "../lib/hosting-git.js";
 import { randomToken } from "../lib/crypto.js";
 
@@ -13,7 +14,7 @@ export default async function hostingRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
   const queue = ctx.hostQueue ?? createHostQueue(cfg.hostingJobsDir);
   const domains = ctx.customDomains ?? createCustomDomains(cfg);
-  const jobs = createHostingJobs({ db, queue, log: app.log, diskUsedPct: ctx.diskUsedPct }); // ctx.diskUsedPct: tests only
+  const jobs = createHostingJobs({ db, queue, log: app.log, sealer: ctx.sealer, diskUsedPct: ctx.diskUsedPct }); // ctx.diskUsedPct: tests only
   const gitHead = ctx.gitHead ?? remoteHead; // ctx.gitHead: tests only
   const backupsDir = cfg.hostingBackupsDir || BACKUP_ROOT;
   const base = cfg.appsBaseDomain || "royalmancloud.com";
@@ -36,14 +37,36 @@ export default async function hostingRoutes(app, { ctx }) {
     return s;
   }
   const hookUrl = (key) => `${(cfg.portalUrl || `https://${base}`).replace(/\/$/, "")}/api/hooks/hosting-git/${key}`;
-  const gitView = (x) => (x.git_repo ? {
-    repo: x.git_repo, branch: x.git_branch, dir: x.git_dir || "", private: !!x.git_token_enc, auto: x.git_auto, sha: x.git_sha, message: x.git_message,
-    status: x.git_status, error: x.git_error, deployedAt: x.git_deployed_at, checkedAt: x.git_checked_at, hookUrl: x.git_hook_key ? hookUrl(x.git_hook_key) : null,
-  } : null);
+  const deployView = (d, site) => ({
+    id: d.id, kind: d.kind, trigger: d.trigger, branch: d.branch, sha: d.sha, message: d.message, status: d.status, error: d.error, framework: d.framework, runtime: d.runtime,
+    sizeMb: d.size_mb == null ? null : Number(d.size_mb), previewHost: d.preview_host, createdAt: d.created_at, finishedAt: d.finished_at, hasLog: !!d.has_log,
+    kept: !!d.release, canRollback: !!d.release && d.status === "ready" && d.kind !== "preview" && d.release !== site.git_release,
+  });
+  const gitView = (x, extra = {}) => {
+    if (!x.git_repo) return null;
+    const deploys = (extra.deploys ?? []).filter((d) => d.site_id === x.id).slice(0, 20);
+    const liveId = deploys.find((d) => d.release && d.release === x.git_release && d.status === "ready")?.id ?? null;
+    return {
+      repo: x.git_repo, branch: x.git_branch, dir: x.git_dir || "", private: !!x.git_token_enc, auto: x.git_auto, sha: x.git_sha, message: x.git_message,
+      status: x.git_status, error: x.git_error, deployedAt: x.git_deployed_at, checkedAt: x.git_checked_at, hookUrl: x.git_hook_key ? hookUrl(x.git_hook_key) : null,
+      mode: x.git_mode, install: x.git_install_cmd || "", build: x.git_build_cmd || "", start: x.git_start_cmd || "", runtime: x.git_runtime, framework: x.git_framework,
+      port: x.git_runtime && x.git_runtime !== "static" ? x.run_port : null, rolledBack: !!x.git_skip_sha,
+      previewsOn: x.git_previews, previewsMax: PREVIEWS_MAX,
+      previews: (extra.previews ?? []).filter((p) => p.site_id === x.id).map((p) => ({ branch: p.branch, url: `https://${p.host}`, sha: p.sha, status: p.status, error: p.error, deployedAt: p.deployed_at })),
+      env: (extra.env ?? []).filter((e) => e.site_id === x.id).map((e) => ({ key: e.key, updatedAt: e.updated_at })), envMax: ENV_MAX,
+      deploys: deploys.map((d) => ({ ...deployView(d, x), live: d.id === liveId })),
+    };
+  };
   const view = async (s) => {
     const { rows: sites } = await db.query("SELECT * FROM hosting_sites WHERE service_id = $1 ORDER BY temporary DESC, created_at", [s.id]);
     const { rows: dbs } = await db.query("SELECT name, created_at FROM hosting_databases WHERE service_id = $1 ORDER BY created_at", [s.id]);
     const { rows: backups } = await db.query("SELECT id, kind, size_mb, databases, created_at FROM hosting_backups WHERE service_id = $1 ORDER BY created_at DESC LIMIT 50", [s.id]);
+    const git = sites.some((x) => x.git_repo) ? {
+      deploys: (await db.query(`SELECT d.id, d.site_id, d.kind, d.trigger, d.branch, d.sha, d.message, d.status, d.error, d.release, d.runtime, d.framework, d.size_mb, d.preview_host, d.created_at, d.finished_at, d.log IS NOT NULL AS has_log
+        FROM hosting_deploys d JOIN hosting_sites h ON h.id = d.site_id WHERE h.service_id = $1 ORDER BY d.created_at DESC LIMIT 200`, [s.id])).rows,
+      env: (await db.query("SELECT e.site_id, e.key, e.updated_at FROM hosting_env e JOIN hosting_sites h ON h.id = e.site_id WHERE h.service_id = $1 ORDER BY e.key", [s.id])).rows,
+      previews: (await db.query("SELECT p.* FROM hosting_previews p JOIN hosting_sites h ON h.id = p.site_id WHERE h.service_id = $1 ORDER BY p.branch", [s.id])).rows,
+    } : {};
     return {
       id: s.id, plan: s.plan_name, planId: s.plan_id, status: s.status, cycle: s.billing_cycle, paidUntil: s.paid_until, suspendReason: s.suspend_reason, createdAt: s.created_at,
       limits: { sites: s.max_sites, storageGb: s.storage_gb, ramMb: s.ram_mb, cpu: Number(s.cpu), bandwidthGb: s.bandwidth_gb, backups: s.plan_backups }, diskMb: s.disk_mb,
@@ -53,7 +76,7 @@ export default async function hostingRoutes(app, { ctx }) {
       sftp: s.account ? { host: sftpHost, port: 22, user: s.account, folder: "sites/<your domain>/public_html" } : null,
       database: s.account ? { host: "localhost", user: s.account, prefix: `${s.account}_` } : null,
       cnameTarget: domains.target,
-      sites: sites.map((x) => ({ id: x.id, domain: x.domain, temporary: x.temporary, live: x.status === "active" && (x.temporary || x.cf_status === "active"), status: x.status, cfStatus: x.cf_status, cfError: x.cf_error, app: x.app, appStatus: x.app_status, appError: x.app_error, git: gitView(x) })),
+      sites: sites.map((x) => ({ id: x.id, domain: x.domain, temporary: x.temporary, live: x.status === "active" && (x.temporary || x.cf_status === "active"), status: x.status, cfStatus: x.cf_status, cfError: x.cf_error, app: x.app, appStatus: x.app_status, appError: x.app_error, git: gitView(x, git) })),
       databases: dbs.map((d) => d.name),
     };
   };
@@ -166,7 +189,7 @@ export default async function hostingRoutes(app, { ctx }) {
   app.get("/api/account/hosting/:id/logs", { config: { customer: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "hosting-logs", 20))) return;
     const s = await own(req, reply, { active: false }); if (!s) return;
-    const { log, site: siteId } = z.object({ log: z.enum(["access", "error", "php"]), site: z.string().uuid().optional() }).parse(req.query);
+    const { log, site: siteId } = z.object({ log: z.enum(["access", "error", "php", "app"]), site: z.string().uuid().optional() }).parse(req.query);
     let domain;
     if (log !== "php") {
       const { rows: [site] } = await db.query("SELECT domain FROM hosting_sites WHERE id = $1 AND service_id = $2", [siteId ?? null, s.id]).catch(() => ({ rows: [] }));
@@ -187,7 +210,9 @@ export default async function hostingRoutes(app, { ctx }) {
     const s = await own(req, reply); if (!s) return;
     const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
     if (site.app_status === "installed" || site.app_status === "installing") return bad(reply, 409, "this website runs WordPress — deploying from GitHub would replace it. Use another website, or delete WordPress first");
-    const body = z.object({ repo: z.string().max(300), branch: z.string().max(120).optional(), dir: z.string().max(330).optional(), token: z.string().max(300).optional(), removeToken: z.boolean().optional(), auto: z.boolean().optional() }).parse(req.body);
+    const cmd = (what) => z.string().trim().max(500).refine(isCmd, `the ${what} command should be one line`).optional();
+    const body = z.object({ repo: z.string().max(300), branch: z.string().max(120).optional(), dir: z.string().max(330).optional(), token: z.string().max(300).optional(), removeToken: z.boolean().optional(), auto: z.boolean().optional(),
+      mode: z.enum(GIT_MODES).optional(), install: cmd("install"), build: cmd("build"), start: cmd("start"), previews: z.boolean().optional() }).parse(req.body);
     const repo = normaliseRepo(body.repo);
     if (!repo) return bad(reply, 400, "enter the repository as owner/name, e.g. ada/my-website, or paste its GitHub link");
     const branch = normaliseBranch(body.branch);
@@ -201,9 +226,13 @@ export default async function hostingRoutes(app, { ctx }) {
     const tokenEnc = typed ? await ctx.sealer.seal(typed) : body.removeToken ? null : site.git_token_enc;
     const { rows: [saved] } = await db.query(
       `UPDATE hosting_sites SET git_repo = $2, git_branch = $3, git_dir = $4, git_token_enc = $5, git_auto = $6, git_hook_key = COALESCE(git_hook_key, $7),
-         git_failed_sha = NULL, git_error = NULL, git_checked_at = now() WHERE id = $1 RETURNING *`,
-      [site.id, repo, branch, dir, tokenEnc, body.auto ?? true, randomToken(24)]);
-    await jobs.deploy(s, saved, token);
+         git_mode = $8, git_install_cmd = NULLIF($9, ''), git_build_cmd = NULLIF($10, ''), git_start_cmd = NULLIF($11, ''), git_previews = $12, git_preview_key = COALESCE(git_preview_key, $13),
+         git_failed_sha = NULL, git_skip_sha = NULL, git_error = NULL, git_checked_at = now() WHERE id = $1 RETURNING *`,
+      [site.id, repo, branch, dir, tokenEnc, body.auto ?? true, randomToken(24), body.mode ?? site.git_mode ?? "auto", body.install ?? site.git_install_cmd ?? "",
+        body.build ?? site.git_build_cmd ?? "", body.start ?? site.git_start_cmd ?? "", body.previews ?? site.git_previews ?? false, newPreviewKey()]);
+    // Previews turned off, or another repo: the old preview links go.
+    if (!saved.git_previews || repo !== site.git_repo) dropPreviews(s, saved);
+    await jobs.deploy(s, saved, token, { trigger: site.git_repo ? "settings" : "connect" });
     return reply.code(202).send(await view({ ...s, job: "deploy", job_error: null }));
   });
   app.post("/api/account/hosting/:id/sites/:siteId/git/deploy", { config: { customer: true } }, async (req, reply) => {
@@ -211,16 +240,75 @@ export default async function hostingRoutes(app, { ctx }) {
     const s = await own(req, reply); if (!s) return;
     const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
     if (!site.git_repo) return bad(reply, 400, "connect a GitHub repository first");
-    await jobs.deploy(s, site, await openToken(site));
+    await db.query("UPDATE hosting_sites SET git_skip_sha = NULL WHERE id = $1", [site.id]);
+    await jobs.deploy(s, site, await openToken(site), { trigger: "manual" });
     return reply.code(202).send(await view({ ...s, job: "deploy", job_error: null }));
   });
   app.delete("/api/account/hosting/:id/sites/:siteId/git", { config: { customer: true } }, async (req, reply) => {
     const s = await own(req, reply, { active: false }); if (!s) return;
     const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
     await db.query(`UPDATE hosting_sites SET git_repo = NULL, git_branch = NULL, git_dir = NULL, git_token_enc = NULL, git_hook_key = NULL, git_sha = NULL, git_message = NULL,
-      git_status = NULL, git_error = NULL, git_failed_sha = NULL, git_deployed_at = NULL, git_checked_at = NULL WHERE id = $1`, [site.id]);
-    return view(s); // the website's files stay as they are
+      git_status = NULL, git_error = NULL, git_failed_sha = NULL, git_skip_sha = NULL, git_deployed_at = NULL, git_checked_at = NULL, git_previews = false WHERE id = $1`, [site.id]);
+    dropPreviews(s, site);
+    return view(s); // the website stays as it is (a running app keeps running); preview links go
   });
+  // Preview links that should go: removed in the background, one at a time (the account does one task at a time).
+  const newPreviewKey = () => Array.from({ length: 6 }, () => "abcdefghjkmnpqrstuvwxyz23456789"[crypto.randomInt(31)]).join("");
+  function dropPreviews(s, site) {
+    (async () => {
+      const { rows } = await db.query("SELECT * FROM hosting_previews WHERE site_id = $1", [site.id]);
+      for (const pv of rows) {
+        for (let i = 0; i < 150; i++) { // waits for the task running now (up to 5 minutes)
+          const r = await jobs.removePreview(s, site, pv).catch(() => null);
+          if (r) { await r.done; break; }
+          await new Promise((res) => setTimeout(res, 2000).unref?.());
+        }
+      }
+    })().catch((e) => app.log.warn({ err: e.message }, "removing previews failed"));
+  }
+  const ownDeploy = async (site, reply, id) => {
+    const { rows: [d] } = await db.query("SELECT * FROM hosting_deploys WHERE id = $1 AND site_id = $2", [id, site.id]).catch(() => ({ rows: [] }));
+    return d ?? bad(reply, 404, "deploy not found");
+  };
+  // The full log of one deploy (install, build and start output).
+  app.get("/api/account/hosting/:id/sites/:siteId/git/deploys/:deployId/log", { config: { customer: true } }, async (req, reply) => {
+    const s = await own(req, reply, { active: false }); if (!s) return;
+    const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
+    const d = await ownDeploy(site, reply, req.params.deployId); if (!d) return;
+    return { status: d.status, log: d.log ?? (d.status === "building" ? "Still running — the log appears when it finishes." : "") };
+  });
+  // One-click rollback to an earlier version the server still keeps.
+  app.post("/api/account/hosting/:id/sites/:siteId/git/deploys/:deployId/rollback", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-git", 10))) return;
+    const s = await own(req, reply); if (!s) return;
+    const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
+    const d = await ownDeploy(site, reply, req.params.deployId); if (!d) return;
+    if (d.kind === "preview" || d.status !== "ready" || !d.release) return bad(reply, 400, "that version can't be put back — only the newest few are kept on the server");
+    if (d.release === site.git_release) return bad(reply, 400, "that version is already live");
+    await jobs.rollback(s, site, d);
+    return reply.code(202).send(await view({ ...s, job: "deploy", job_error: null }));
+  });
+  // Secret keys (environment variables) for the build and the app. Values are sealed and never shown again.
+  app.put("/api/account/hosting/:id/sites/:siteId/env", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-env", 30))) return;
+    const s = await own(req, reply); if (!s) return;
+    const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
+    const body = z.object({ key: z.string().trim().max(64), value: z.string().max(8192) }).parse(req.body);
+    if (!isEnvKey(body.key)) return bad(reply, 400, "use letters, numbers and _ for the name, starting with a letter (PATH, HOME, PORT and names starting APP_ are kept for the server)");
+    if (!isEnvValue(body.value)) return bad(reply, 400, "the value must be one line, up to 8,000 characters (write a line break as \\n if your app expects one)");
+    const { rows: [{ n }] } = await db.query("SELECT count(*)::int AS n FROM hosting_env WHERE site_id = $1 AND key <> $2", [site.id, body.key]);
+    if (n >= ENV_MAX) return bad(reply, 400, `a website can have up to ${ENV_MAX} secret keys`);
+    await db.query("INSERT INTO hosting_env (site_id, key, value_enc) VALUES ($1,$2,$3) ON CONFLICT (site_id, key) DO UPDATE SET value_enc = EXCLUDED.value_enc, updated_at = now()",
+      [site.id, body.key, await ctx.sealer.seal(body.value)]);
+    return view(s);
+  });
+  app.delete("/api/account/hosting/:id/sites/:siteId/env/:key", { config: { customer: true } }, async (req, reply) => {
+    const s = await own(req, reply, { active: false }); if (!s) return;
+    const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
+    await db.query("DELETE FROM hosting_env WHERE site_id = $1 AND key = $2", [site.id, String(req.params.key)]);
+    return view(s);
+  });
+
   // GitHub → Settings → Webhooks → this address: a push makes the next check happen now (within about 30 seconds).
   // The secret is in the address; nothing in the request is trusted, it only asks for a check.
   await app.register(async (hooks) => {

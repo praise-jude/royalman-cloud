@@ -22,6 +22,76 @@ export const isGitDir = (d) => d === "" || (typeof d === "string" && /^[A-Za-z0-
 export const isGitToken = (t) => typeof t === "string" && /^[A-Za-z0-9_]{20,255}$/.test(t);
 export const isGitSha = (s) => typeof s === "string" && /^[0-9a-f]{40}$/.test(s);
 export const GIT_MAX_MB = 1024; // a deploy bigger than this is refused (the plan's disk is shared with backups)
+// Builds, apps and previews (deploy from GitHub — scripts/linux/hostbuild.mjs detects what to run). Commands are the
+// customer's own and run as the customer, in a sandbox, through /bin/sh; they are kept to one plain line here.
+export const isCmd = (c) => c === "" || (typeof c === "string" && c.length <= 500 && !/[\x00-\x1f\x7f]/.test(c));
+export const RESERVED_ENV = new Set(["PATH", "HOME", "PORT", "HOST", "USER", "SHELL", "PWD", "LOGNAME", "IFS"]);
+export const isEnvKey = (k) => typeof k === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) && !RESERVED_ENV.has(k.toUpperCase()) && !/^(LD_|SYSTEMD_|APP_|BASH_)/i.test(k);
+export const isEnvValue = (v) => typeof v === "string" && v.length <= 8192 && !/[\x00\r\n]/.test(v);
+export const ENV_MAX = 100; // secret keys per website
+export const isEnv = (env) => env != null && typeof env === "object" && !Array.isArray(env) && Object.keys(env).length <= ENV_MAX && Object.entries(env).every(([k, v]) => isEnvKey(k) && isEnvValue(v));
+export const isRelease = (r) => typeof r === "string" && /^\d{8}-\d{6}-[0-9a-f]{7}$/.test(r);
+export const isPreviewSlug = (s) => typeof s === "string" && /^[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?$/.test(s);
+export const GIT_MODES = ["auto", "static", "app"];
+export const RUNTIMES = ["static", "node", "python"];
+export const APP_PORTS = { min: 21000, max: 29999 };
+export const isAppPort = (p) => Number.isInteger(p) && p >= APP_PORTS.min && p <= APP_PORTS.max;
+export const KEEP_RELEASES = 3; // the live version and the two before it, for one-click rollback
+export const RELEASE_MAX_MB = 2048; // a built app with its node_modules
+export const PREVIEWS_MAX = 5; // preview links per website (one per branch)
+export const siteDir = (user, domain) => { must(isDomain(domain), "domain"); return `${paths(user).sites}/${domain}`; };
+export const releasesDir = (user, domain) => `${siteDir(user, domain)}/.releases`;
+export const previewDir = (user, domain, slug) => { must(isPreviewSlug(slug), "preview"); return `${siteDir(user, domain)}/.previews/${slug}`; };
+export const appUnit = (user, port) => { must(isAccount(user), "account"); must(isAppPort(port), "port"); return `hostapp-${user}-${port}`; };
+// Server folders a build or app never needs: other apps, the platform's own code and data, backups, app settings.
+export const SANDBOX_HIDE = "-/opt -/srv/royalman -/var/lib/royalman -/srv/hosting-backups -/var/backups -/etc/royalman";
+export const appFiles = (unit) => ({ unit: `/etc/systemd/system/${unit}.service`, env: `/etc/royalman/hostapps/${unit}.env` });
+
+// The app's settings, in systemd's EnvironmentFile format, root-owned (systemd reads it as root, so it must never be
+// a file the customer can swap). The customer's keys come first; ours last, so they always win.
+const sdQuote = (v) => `"${String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+export function appEnvText(user, { dir, start, port, runtime }, env = {}) {
+  must(isAppPort(port), "port"); must(isCmd(start) && start, "start command"); must(isEnv(env), "settings");
+  must(typeof dir === "string" && dir.startsWith(`${paths(user).sites}/`) && !dir.includes(".."), "folder");
+  return ["# Royalman hosting app (generated — do not edit)", `NODE_ENV="production"`, ...(runtime === "python" ? [`PYTHONUNBUFFERED="1"`] : []),
+    ...Object.entries(env).map(([k, v]) => `${k}=${sdQuote(v)}`),
+    `HOME=${sdQuote(paths(user).tmp)}`, `PATH="/usr/local/bin:/usr/bin:/bin"`, `PORT="${port}"`, `HOST="127.0.0.1"`, `APP_DIR=${sdQuote(dir)}`, `APP_START=${sdQuote(start)}`, ""].join("\n");
+}
+// One service per app, as the customer, with the plan's memory and CPU, restarted if it stops. Output → the journal
+// (the customer reads it in the panel's logs). $$ is a literal $ for systemd.
+export function appUnitText(user, { domain, port }, limits) {
+  const unit = appUnit(user, port);
+  must(isDomain(domain), "domain");
+  return `# Royalman hosting app ${domain} (generated — do not edit)
+[Unit]
+Description=Royalman hosting app ${domain} (${user})
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+User=${user}
+Group=hostsftp
+EnvironmentFile=${appFiles(unit).env}
+ExecStart=/bin/sh -c 'cd -- "$$APP_DIR" || exit 1; PATH="$$APP_DIR/node_modules/.bin:$$APP_DIR/.venv/bin:$$PATH"; export PATH; exec 2>&1; eval "$$APP_START"'
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+MemoryMax=${limits.ramMb}M
+MemoryHigh=${Math.floor(limits.ramMb * 0.9)}M
+CPUQuota=${limits.cpuPct}%
+TasksMax=256
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+InaccessiblePaths=${SANDBOX_HIDE}
+
+[Install]
+WantedBy=multi-user.target
+`;
+}
+
 export const newAccountName =(rand = Math.random) => "h" + Array.from({ length: 6 }, () => "abcdefghjkmnpqrstuvwxyz23456789"[Math.floor(rand() * 31)]).join("");
 
 function must(ok, what) { if (!ok) throw new Error(`invalid ${what}`); }
@@ -103,6 +173,7 @@ NoNewPrivileges=true
 export const NGINX_LIMITS = { file: "/etc/nginx/hosting.d/00-royalman-limits.conf", text: `# Royalman hosting (generated — do not edit)
 limit_req_zone $binary_remote_addr zone=royalman_login:10m rate=10r/m;
 limit_req_status 429;
+map $http_upgrade $royalman_connection { default upgrade; '' ''; }
 ` };
 
 // nginx: every site of the account. Requests come only from the app router on localhost (Cloudflare in front).
@@ -119,16 +190,35 @@ export function nginxSites(user, sites, { suspended = false } = {}) {
     const names = [s.domain, ...(s.aliases ?? [])];
     names.forEach((n) => must(isDomain(n), "domain"));
     const root = docroot(user, s.domain);
-    return `server {
+    const head = `server {
   listen 127.0.0.1:${NGINX_PORT};
   server_name ${names.join(" ")};
-  root ${root};
-  index index.php index.html index.htm;
   client_max_body_size 64m;
   access_log ${p.logs}/${s.domain}.access.log;
   error_log ${p.logs}/${s.domain}.error.log warn;
 ${suspended ? "  return 503;\n" : ""}  location ~ /\\.(?!well-known) { deny all; }
-  location / { try_files $uri $uri/ /index.php?$args; }
+`;
+    // A Node or Python app from GitHub: everything goes to its process (WebSockets too).
+    if (s.proxy != null) {
+      must(isAppPort(s.proxy), "port");
+      return `${head}  location / {
+    proxy_pass http://127.0.0.1:${s.proxy};
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $royalman_connection;
+    proxy_read_timeout 120s;
+  }
+}
+${previewServers(user, s)}`;
+    }
+    // A built site (React, Vue…): routes the app handles itself fall back to index.html.
+    const front = s.spa ? "try_files $uri $uri.html $uri/ /index.html;" : "try_files $uri $uri/ /index.php?$args;";
+    return `${head}  root ${root};
+  index index.php index.html index.htm;
+${STATIC_CACHE}  location / { ${front} }
   location ~ ^/(wp-login|xmlrpc)\\.php$ {
     limit_req zone=royalman_login burst=5 nodelay;
     ${php}
@@ -137,8 +227,35 @@ ${suspended ? "  return 503;\n" : ""}  location ~ /\\.(?!well-known) { deny all;
     ${php}
   }
 }
-`;
+${previewServers(user, s)}`;
   }).join("\n");
+}
+
+// Files Cloudflare may keep at its edge, near the visitor. Names with a build hash (main.3f9a1c2b.js, /_next/static/)
+// never change, so they are kept a year; other files 5 minutes, so an update shows up quickly.
+const ASSET = "css|js|mjs|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico|mp4|webm|mp3|pdf";
+const STATIC_CACHE = `  location ^~ /_next/static/ { try_files $uri =404; add_header Cache-Control "public, max-age=31536000, immutable"; }
+  location ~* [.-](?=[a-z_-]*[0-9])[a-z0-9_-]{8,}\\.(?:css|js|mjs|woff2?)$ { try_files $uri =404; add_header Cache-Control "public, max-age=31536000, immutable"; }
+  location ~* \\.(?:${ASSET})$ { try_files $uri =404; add_header Cache-Control "public, max-age=300"; }
+`;
+
+// Preview links: one static copy per branch at <branch>--<key>.<base>, never indexed, no PHP.
+function previewServers(user, s) {
+  return (s.previews ?? []).map((pv) => {
+    must(isDomain(pv.host), "domain");
+    return `server {
+  listen 127.0.0.1:${NGINX_PORT};
+  server_name ${pv.host};
+  root ${previewDir(user, s.domain, pv.slug)};
+  index index.html index.htm;
+  access_log off;
+  add_header X-Robots-Tag "noindex, nofollow" always;
+  location ~ /\\.(?!well-known) { deny all; }
+  location ~ \\.php$ { return 404; }
+  location / { try_files $uri $uri.html $uri/ /index.html; }
+}
+`;
+  }).join("");
 }
 
 // The page a new site shows until the customer uploads their own.

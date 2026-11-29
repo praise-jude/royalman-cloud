@@ -11,6 +11,8 @@ say "Packages: nginx, PHP 8.2 (FPM + common extensions), MariaDB 10.11, ACL tool
 for m in php nginx mariadb; do dnf -y -q module reset "$m" >/dev/null 2>&1 || true; done
 if dnf -q module list php 2>/dev/null | grep -q '^php *8\.2'; then dnf -y -q module enable php:8.2; else dnf -y -q module enable php:8.1; fi
 dnf -y -q module enable mariadb:10.11   # nginx stays on the stream PHP 8.2 selects (1.14, maintained by AlmaLinux)
+# Deploys from GitHub: builds run Node (already installed for the API) and Python 3.12 apps.
+dnf -y -q install python3.12 python3.12-pip git >/dev/null || true
 dnf -y -q install nginx php-fpm php-cli php-mysqlnd php-gd php-xml php-mbstring php-intl php-opcache php-pdo php-process \
   php-pecl-zip mariadb-server acl >/dev/null || dnf -y -q install nginx php-fpm php-cli php-mysqlnd php-gd php-xml php-mbstring php-intl php-opcache php-pdo mariadb-server acl
 php -v | head -1; nginx -v 2>&1; mysql --version

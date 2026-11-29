@@ -278,7 +278,8 @@ test("H3: backups (one task at a time, download, restore), one-click WordPress, 
     await hosting.lifecycle();
     await hosting.scheduledBackup();
     await idle();
-    assert.equal(jobs.filter((j) => j.action === "backup").at(-1).kind, "daily");
+    // Sundays make the weekly one (the plan is daily, so every other night is a daily).
+    assert.equal(jobs.filter((j) => j.action === "backup").at(-1).kind, new Date(t).getUTCDay() === 0 ? "weekly" : "daily");
     const { rows: [after] } = await db.query("SELECT traffic_mb, traffic_month FROM hosting_services WHERE id = $1", [svc.id]);
     assert.deepEqual({ mb: Number(after.traffic_mb), month: after.traffic_month }, { mb: 310 * 1024, month: today.slice(0, 7) });
     assert.equal((await db.query("SELECT count(*)::int AS n FROM notifications WHERE customer_id = $1 AND kind = 'hosting_traffic'", [svc.customer_id])).rows[0].n, 1);
@@ -378,7 +379,8 @@ test("deploy from GitHub: connect (repo checked first), deploy, push → redeplo
     const c = await call("PUT", url, { repo: "https://github.com/ada/secret", branch: "main", dir: "/dist/", token: TOKEN });
     assert.equal(c.statusCode, 202, c.body);
     await idle();
-    assert.deepEqual(jobs.at(-1), { action: "git_deploy", user: "hgitgit", domain: "h-hgitgit.example.com", repo: "ada/secret", branch: "main", dir: "dist", token: TOKEN });
+    const { action, user, domain, repo, branch, dir, token } = jobs.at(-1);
+    assert.deepEqual({ action, user, domain, repo, branch, dir, token }, { action: "git_deploy", user: "hgitgit", domain: "h-hgitgit.example.com", repo: "ada/secret", branch: "main", dir: "dist", token: TOKEN });
     let g = await git();
     assert.equal(g.status, "live"); assert.equal(g.sha, S1); assert.equal(g.private, true); assert.equal(g.dir, "dist");
     assert.match(g.hookUrl, /^http:\/\/portal\.test\/api\/hooks\/hosting-git\/[A-Za-z0-9_-]{32}$/);
@@ -421,5 +423,131 @@ test("deploy from GitHub: connect (repo checked first), deploy, push → redeplo
     assert.equal((await db.query("SELECT git_token_enc FROM hosting_sites WHERE id = $1", [site.id])).rows[0].git_token_enc, null);
     await db.query("UPDATE hosting_sites SET app = 'wordpress', app_status = 'installed' WHERE id = $1", [site.id]);
     assert.equal((await call("PUT", url, { repo: "ada/shop" })).statusCode, 409);
+  } finally { await p.close(); }
+});
+
+test("deploy from GitHub: secret keys, an app with settings, history with logs, one-click rollback (not undone by itself), preview links per branch", async () => {
+  const S = (c) => c.repeat(40);
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "gitbuild@example.com", password: "correct-horse-battery", name: "Build", acceptTerms: true } });
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  await db.query("UPDATE customers SET email_verified_at = now() WHERE email = 'gitbuild@example.com'");
+  const { rows: [svc] } = await db.query(`INSERT INTO hosting_services (customer_id, plan_id, status, billing_cycle, account, paid_until, last_backup_at, disk_checked_at)
+    SELECT id, 'starter', 'active', 'annual', 'hgitbld', now() + interval '200 days', now(), now() FROM customers WHERE email = 'gitbuild@example.com' RETURNING *`);
+  const { rows: [site] } = await db.query("INSERT INTO hosting_sites (service_id, domain, temporary, status) VALUES ($1, 'h-hgitbld.example.com', true, 'active') RETURNING id", [svc.id]);
+  let refs = new Map([["main", S("1")]]), n = 0;
+  const jobs = [];
+  const rel = (k, sha) => `20261129-00000${k}-${sha.slice(0, 7)}`;
+  const fake = { enabled: true, async run(job) {
+    jobs.push(job);
+    if (job.action === "git_deploy" && job.preview) {
+      if (job.branch === "broken") throw Object.assign(new Error("the build stopped with an error (exit code 1)"), { log: "▸ $ npm run build\nerror TS2304: Cannot find name 'x'" });
+      return { sha: refs.get(job.branch), message: `on ${job.branch}`, sizeMb: 1, runtime: "static", framework: "Vite", spa: true, log: "▸ Preview ready" };
+    }
+    if (job.action === "git_deploy") {
+      n++;
+      const sha = refs.get(job.branch);
+      return { sha, message: `commit ${n}`, sizeMb: 2, release: rel(n, sha), runtime: "node", framework: "Next.js", start: "npm run start", spa: false, log: `▸ Detected Next.js\nbuild ${n} ok`, removed: n === 4 ? [rel(1, S("1"))] : [] };
+    }
+    if (job.action === "git_activate") return { release: job.release, log: "▸ The app is answering" };
+    if (job.action === "preview_remove") return { removed: job.slug };
+    return {};
+  } };
+  const acfg = { ...admin.ctx.cfg, service: "portal", portalUrl: "http://portal.test", appsBaseDomain: "example.com" };
+  const gctx = await createContext(acfg, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
+  gctx.ownsDb = false; gctx.hostQueue = fake;
+  const head = async (repo, branch) => { if (!refs.has(branch)) throw Object.assign(new Error(`there's no branch "${branch}"`), { statusCode: 400 }); return refs.get(branch); };
+  gctx.gitHead = head;
+  const p = await buildPortalApp(acfg, { ctx: gctx });
+  const call = (method, url, payload) => p.inject({ method, url, payload, headers: { cookie } });
+  const idle = async () => { for (let i = 0; i < 300; i++) { if (!(await db.query("SELECT job FROM hosting_services WHERE id = $1", [svc.id])).rows[0].job) return; await new Promise((res) => setTimeout(res, 10)); } throw new Error("task never finished"); };
+  const git = async () => (await call("GET", "/api/account/hosting")).json().find((h) => h.id === svc.id).sites[0].git;
+  const base = `/api/account/hosting/${svc.id}/sites/${site.id}`;
+  const worker = createHosting({ db, cfg: { appsBaseDomain: "example.com", portalUrl: "http://portal.test" }, queue: fake, sealer: admin.ctx.sealer, mailer: () => ({ deliver: async () => {} }), gitHead: head, gitRefs: async () => new Map(refs) });
+  const tick = async () => { await db.query("UPDATE hosting_sites SET git_checked_at = NULL WHERE id = $1", [site.id]); await worker.lifecycle(); await idle(); };
+  const deploys = () => jobs.filter((j) => j.action === "git_deploy" && !j.preview);
+  await db.query("UPDATE hosting_services SET last_backup_at = now(), disk_checked_at = now() WHERE id <> $1", [svc.id]);
+  try {
+    // Secret keys: names only come back, values sealed; server-owned names and multi-line values refused.
+    assert.equal((await call("PUT", `${base}/env`, { key: "DATABASE_URL", value: "postgres://u:p@h/db" })).statusCode, 200);
+    for (const bad of [{ key: "PATH", value: "x" }, { key: "1X", value: "x" }, { key: "APP_START", value: "x" }, { key: "OK", value: "a\nb" }]) assert.equal((await call("PUT", `${base}/env`, bad)).statusCode, 400, JSON.stringify(bad));
+    const { rows: [sealed] } = await db.query("SELECT value_enc FROM hosting_env WHERE site_id = $1", [site.id]);
+    assert.ok(!sealed.value_enc.includes("postgres://"), "sealed at rest");
+
+    // Connect as an app with a start command and preview links on.
+    const c = await call("PUT", `${base}/git`, { repo: "ada/app", mode: "app", start: "npm start", previews: true });
+    assert.equal(c.statusCode, 202, c.body);
+    assert.ok(!c.body.includes("postgres://"), "the value is never shown back");
+    await idle();
+    const j1 = deploys().at(-1);
+    assert.equal(j1.mode, "app"); assert.equal(j1.start, "npm start"); assert.deepEqual(j1.env, { DATABASE_URL: "postgres://u:p@h/db" });
+    assert.ok(j1.port >= 21000 && j1.port <= 29999); assert.equal(j1.plan.ram_mb > 0, true); assert.equal(j1.live, undefined);
+    let g = await git();
+    assert.equal(g.status, "live"); assert.equal(g.runtime, "node"); assert.equal(g.framework, "Next.js"); assert.equal(g.port, j1.port);
+    assert.deepEqual(g.env.map((e) => e.key), ["DATABASE_URL"]);
+    assert.equal(g.deploys.length, 1); assert.equal(g.deploys[0].live, true); assert.equal(g.deploys[0].trigger, "connect"); assert.equal(g.deploys[0].canRollback, false);
+    const first = g.deploys[0].id;
+    assert.match((await call("GET", `${base}/git/deploys/${first}/log`)).json().log, /build 1 ok/);
+
+    // A push: deployed, handing the live version's settings over in case the new one won't start.
+    refs.set("main", S("2"));
+    await tick();
+    const j2 = deploys().at(-1);
+    assert.equal(j2.live, rel(1, S("1"))); assert.deepEqual(j2.liveSettings, { runtime: "node", start: "npm run start", spa: false });
+    g = await git();
+    assert.equal(g.sha, S("2")); assert.equal(g.deploys[0].live, true); assert.equal(g.deploys[0].trigger, "push"); assert.equal(g.deploys[1].canRollback, true);
+
+    // Rollback to the first version: the app restarts on it, with today's secret keys.
+    assert.equal((await call("POST", `${base}/git/deploys/${first}/rollback`)).statusCode, 202);
+    await idle();
+    const act = jobs.at(-1);
+    assert.equal(act.action, "git_activate"); assert.equal(act.release, rel(1, S("1"))); assert.equal(act.start, "npm run start"); assert.deepEqual(act.env, { DATABASE_URL: "postgres://u:p@h/db" });
+    g = await git();
+    assert.equal(g.sha, S("1")); assert.equal(g.rolledBack, true); assert.equal(g.deploys[0].kind, "rollback"); assert.equal(g.deploys[0].live, true);
+    assert.equal((await call("POST", `${base}/git/deploys/${first}/rollback`)).statusCode, 400, "already live");
+    // …and the newest commit isn't put straight back by the next check.
+    await tick();
+    assert.equal(deploys().length, 2, "a rollback isn't undone by itself");
+
+    // Preview links: a new branch gets one at its own address; a broken branch fails once and isn't retried; a deleted branch loses it.
+    refs.set("feature/menu", S("3"));
+    await tick();
+    const pj = jobs.at(-1);
+    assert.equal(pj.action, "git_deploy"); assert.equal(pj.branch, "feature/menu"); assert.equal(pj.preview.slug, "feature-menu");
+    assert.match(pj.preview.host, /^feature-menu--[a-z2-9]{6}\.example\.com$/);
+    g = await git();
+    assert.deepEqual(g.previews.map((x) => [x.branch, x.status, x.url]), [["feature/menu", "live", `https://${pj.preview.host}`]]);
+    assert.equal(deploys().length, 2, "the live site isn't redeployed for a preview");
+    refs.set("broken", S("4"));
+    await tick();
+    g = await git();
+    const broken = g.previews.find((x) => x.branch === "broken");
+    assert.equal(broken.status, "failed"); assert.match(broken.error, /exit code 1/);
+    const failedLog = g.deploys.find((d) => d.kind === "preview" && d.status === "failed");
+    assert.match((await call("GET", `${base}/git/deploys/${failedLog.id}/log`)).json().log, /Cannot find name 'x'/);
+    const before = jobs.length;
+    await tick();
+    assert.equal(jobs.length, before, "a failed preview commit isn't retried until a new push");
+    refs.delete("feature/menu");
+    await tick();
+    assert.equal(jobs.at(-1).action, "preview_remove"); assert.equal(jobs.at(-1).slug, "feature-menu");
+    assert.deepEqual((await git()).previews.map((x) => x.branch), ["broken"]);
+
+    // A new push after the rollback goes live as usual; once the oldest release is gone it can't be put back.
+    refs.set("main", S("5"));
+    await tick();
+    g = await git(); assert.equal(g.sha, S("5")); assert.equal(g.rolledBack, false);
+    refs.set("main", S("6"));
+    await tick();
+    g = await git();
+    assert.equal(g.deploys.find((d) => d.id === first).kept, false);
+    assert.equal((await call("POST", `${base}/git/deploys/${first}/rollback`)).statusCode, 400);
+
+    // Previews off: the rest go. Secret key removed.
+    assert.equal((await call("PUT", `${base}/git`, { repo: "ada/app", previews: false })).statusCode, 202);
+    await idle();
+    for (let i = 0; i < 300 && (await git()).previews.length; i++) await new Promise((res) => setTimeout(res, 20));
+    assert.deepEqual((await git()).previews, []);
+    assert.equal((await call("DELETE", `${base}/env/DATABASE_URL`)).statusCode, 200);
+    assert.deepEqual((await git()).env, []);
   } finally { await p.close(); }
 });
