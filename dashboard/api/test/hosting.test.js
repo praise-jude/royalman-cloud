@@ -696,3 +696,20 @@ test("light-data: the 3G score weighs the home page and its own files (other sit
   assert.ok(w.tips.some((x) => /over 300 KB/.test(x))); assert.ok(w.tips.some((x) => /JavaScript/.test(x)));
   assert.equal(grade(500_000, 10).grade, "A"); assert.equal(grade(9_000_000, 10).grade, "D");
 });
+
+test("business-in-a-box: the page lists every part with today's price; the discount comes off only when one new order has them all", async () => {
+  const { isBox, boxSettings } = await import("../src/lib/business-box.js");
+  const all = [{ kind: "domain_register", ref: {} }, { kind: "hosting", ref: {} }, { kind: "number", ref: {} },
+    ...["cac-business-name", "website-starter", "business-email"].map((packageId) => ({ kind: "service", ref: { packageId } }))];
+  assert.equal(isBox(all), true);
+  assert.equal(isBox(all.filter((l) => l.kind !== "number")), false, "a part missing: no bundle");
+  assert.equal(isBox(all.map((l) => (l.kind === "hosting" ? { ...l, ref: { renewOf: "x" } } : l))), false, "renewals don't count");
+  await db.query("DELETE FROM settings WHERE key = 'business_box'");
+  assert.deepEqual(await boxSettings(db), { enabled: true, discountPct: 0 }, "no discount until the owner sets one");
+  await db.query("INSERT INTO settings (key, value) VALUES ('business_box', '{\"enabled\":true,\"discountPct\":99}')");
+  assert.equal((await boxSettings(db)).discountPct, 30, "capped");
+  const r = await portal.inject({ method: "GET", url: "/api/public/business-box" });
+  assert.equal(r.statusCode, 200);
+  assert.deepEqual(r.json().parts.map((p) => p.key), ["cac-business-name", "website-starter", "business-email", "hosting", "number"]);
+  await db.query("DELETE FROM settings WHERE key = 'business_box'");
+});

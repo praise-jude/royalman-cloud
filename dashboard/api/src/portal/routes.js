@@ -55,6 +55,9 @@ export default async function portalRoutes(app, { ctx }) {
   });
 
   // Availability always comes from the registrar; nothing is shown as available without a provider check.
+  // Business-in-a-box (lib/business-box.js): the parts and today's prices for the bundle page.
+  app.get("/api/public/business-box", { config: { public: true } }, async () => (await import("../lib/business-box.js")).boxSummary(db));
+
   app.get("/api/public/domains/search", { config: { public: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "search", 30))) return;
     const q = String(req.query.q || "").trim().toLowerCase();

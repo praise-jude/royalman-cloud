@@ -63,6 +63,15 @@ export default async function hostingAdminRoutes(app, { ctx }) {
     if (!enabled) { const hosts = (await db.query("SELECT domain FROM hosting_sites WHERE cdn")).rows.map((x) => x.domain); for (let i = 0; i < hosts.length; i += 30) await cdn.purge(hosts.slice(i, i + 30)).catch(() => {}); }
     return { cdn: { ...(await cdn.status()), sync: r } };
   });
+  // Business-in-a-box: on/off and the bundle discount (0–30%).
+  app.get("/api/business-box", { config: { perm: "read" } }, async () => (await import("../lib/business-box.js")).boxSummary(db));
+  app.post("/api/business-box", { config: { perm: "billing.manage" } }, async (req) => {
+    const { MAX_DISCOUNT, boxSummary } = await import("../lib/business-box.js");
+    const b = z.object({ enabled: z.boolean(), discountPct: z.number().int().min(0).max(MAX_DISCOUNT) }).parse(req.body);
+    await db.query("INSERT INTO settings (key, value) VALUES ('business_box', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(b)]);
+    await audit(db, req, "business_box.settings", "settings", b);
+    return boxSummary(db);
+  });
   app.post("/api/hosting/cdn/sync", { config: { perm: "billing.manage" } }, async () => ({ cdn: { ...(await cdn.status()), sync: await cdn.sync() } }));
 
   app.post("/api/hosting/:id/suspend", { config: { perm: "billing.manage" } }, async (req, reply) => {

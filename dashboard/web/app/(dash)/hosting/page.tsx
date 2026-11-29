@@ -52,6 +52,8 @@ export default function Hosting() {
         </div>
       </Card>
 
+      <BusinessBoxCard mayEdit={mayEdit} />
+
       {data.cdn && (
         <Card title="Global CDN" note="Customers turn it on per website in their hosting panel. Cloudflare then keeps those websites' pages near visitors worldwide, cleared on every deploy. Turning it off here stops it for everyone at once (their choices are kept for when it's back on).">
           <div style={{ display: "grid", gap: 8 }}>
@@ -99,5 +101,36 @@ export default function Hosting() {
         </div>
       </Card>
     </div>
+  );
+}
+
+// Business-in-a-box: the bundle page at royalmancloud.com/business-in-a-box. The discount comes off by itself when one
+// order has every part (CAC, domain, website, hosting, email, US number).
+type BoxPart = { key: string; name: string; naira: number | null; available: boolean };
+type Box = { enabled: boolean; discountPct: number; available: boolean; parts: BoxPart[] };
+function BusinessBoxCard({ mayEdit }: { mayEdit: boolean }) {
+  const { run } = useActions();
+  const { data, reload } = useApi<Box>("/api/business-box");
+  if (!data) return null;
+  const total = data.parts.reduce((n, p) => n + (p.naira ?? 0), 0);
+  const save = async (patch: Partial<Box>) => { if (await run(() => api("POST", "/api/business-box", { enabled: data.enabled, discountPct: data.discountPct, ...patch }), "Saved")) reload(); };
+  return (
+    <Card title="Business-in-a-box" note="royalmancloud.com/business-in-a-box — CAC business name, .com.ng domain, one-page website, Starter hosting, business email and a US number in one checkout. Each part is delivered as usual; the bundle discount comes off by itself when an order has them all.">
+      <div style={{ display: "grid", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 20, fontWeight: 800, color: data.available ? C.ok : C.dim }}>{!data.enabled ? "○ OFF" : data.available ? "● ON — customers can order it" : "◐ ON, but a part isn't on sale"}</span>
+          {mayEdit && <button className="btn" onClick={() => save({ enabled: !data.enabled })}>{data.enabled ? "Turn off" : "Turn on"}</button>}
+          {mayEdit && (
+            <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>Bundle discount
+              <select className="input" style={{ width: "auto" }} value={data.discountPct} onChange={(e) => save({ discountPct: Number(e.target.value) })}>
+                {[0, 5, 10, 15, 20, 25, 30].map((p) => <option key={p} value={p}>{p}%</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+        {data.parts.map((p) => <div key={p.key} className="small"><span style={{ color: p.available ? C.ok : C.warn }}>{p.available ? "✓" : "✗ not on sale —"}</span> {p.name} · ₦{(p.naira ?? 0).toLocaleString("en-NG")}</div>)}
+        <div className="small">Parts total (plus the domain): <b>₦{total.toLocaleString("en-NG")}</b>{data.discountPct ? ` · customers pay about ₦${Math.round(total * (100 - data.discountPct) / 100).toLocaleString("en-NG")}` : ""}</div>
+      </div>
+    </Card>
   );
 }

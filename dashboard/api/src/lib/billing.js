@@ -3,6 +3,7 @@
 // becomes active only after the registrar confirms it, and uncertain outcomes are reconciled before any retry.
 import crypto from "node:crypto";
 import { applyDiscount, findDiscount } from "./discounts.js";
+import { boxSettings, isBox } from "./business-box.js";
 import { VPS_OSES, VPS_LOCATIONS, SSH_KEY_RE, vpsName } from "./vps-sale.js";
 import { AREA_CODE_RE, prettyNumber } from "./numbers.js";
 import { makePins } from "./results.js";
@@ -246,6 +247,10 @@ export function createBilling(ctx) {
       discount = applyDiscount(lines, d.percent);
       if (!discount) throw bad(`the code ${d.code} doesn't apply to these items`);
       discountCode = d.code;
+    } else if (isBox(lines)) {
+      // Business-in-a-box: the whole bundle in one order → the owner's bundle discount, by itself.
+      const box = await boxSettings(db);
+      if (box.enabled && box.discountPct > 0) discount = applyDiscount(lines, box.discountPct);
     }
     const subtotal = lines.reduce((s, l) => s + l.amount, 0);
     const tax = lines.reduce((s, l) => s + l.tax, 0);
