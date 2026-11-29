@@ -36,6 +36,11 @@ export default function Hosting() {
             </div>
           ))}
         </div>
+        <div className="grid g3">
+          <div className="card stack"><b>99.9% uptime — or money back</b><span className="small soft">If your websites are down longer than we promise in a month, part of your hosting price goes back into your wallet by itself. No forms, no asking.</span></div>
+          <div className="card stack"><b>Light on mobile data</b><span className="small soft">Images shrunk for you, and a &ldquo;loads fast on 3G&rdquo; score for every website — your visitors pay for their data.</span></div>
+          <div className="card stack"><b>Global CDN, free</b><span className="small soft">Every website is served from Cloudflare servers near your visitors, in Nigeria and abroad.</span></div>
+        </div>
         <p className="small">Developers: <Link href="/hosting/github">deploy from GitHub</Link> — we build React, Vue, Next.js, Node.js and Python apps; every push goes live, with logs, rollback and preview links.</p>
         <p className="muted small">Fair use: limits apply per plan. If a site regularly exceeds its plan we'll contact you about upgrading before anything is throttled. See the <Link href="/legal/aup">acceptable use policy</Link>.</p>
       </div>

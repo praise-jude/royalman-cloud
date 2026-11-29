@@ -293,7 +293,9 @@ test("deploy from GitHub: clone as the customer, token only via a credentials fi
   assert.equal(out.result.sha, SHA); assert.equal(out.result.release, REL); assert.equal(out.result.runtime, "static"); assert.equal(out.result.spa, false);
   assert.match(out.result.log, /Cloning ada\/shop \(main\)[\s\S]*Commit aaaaaaa: Fix the menu[\s\S]*Live/);
   assert.ok(asCustomer(sys).every((x) => x.a[1] === ACCT), "the customer's files are only touched as the customer");
-  assert.deepEqual([...new Set(rootCmds(sys))].sort(), ["nginx", "systemctl"], "root only checks and reloads nginx");
+  assert.deepEqual([...new Set(rootCmds(sys))].sort(), ["nginx", "systemctl", "systemd-run"], "root only checks and reloads nginx, and starts the sandbox");
+  assert.ok(sys.cmds.filter((x) => x.c === "systemd-run").every((x) => x.a.includes(`--uid=${ACCT}`)), "the sandbox runs as the customer");
+  assert.match(out.result.log, /Images already small|Shrank images/);
   assert.ok(!sys.cmds.some((x) => x.a.join(" ").includes(TOKEN)), "the token is never on a command line");
   assert.ok(!out.result.log.includes(TOKEN));
   assert.ok(sys.cmds.some((x) => x.a.includes("tee") && x.input?.includes(TOKEN)), "it goes in on stdin");
@@ -447,4 +449,19 @@ test("global CDN: the switch marks only the site's plain pages for Cloudflare (n
   assert.equal(runJob(sys, { action: "set_site_cdn", user: ACCT, domain: "other.com", ttl: 60 }).ok, false);
   assert.equal(runJob(sys, { action: "set_site_cdn", user: ACCT, domain: DOM, ttl: null }).ok, true);
   assert.doesNotMatch(sys.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`), /Cloudflare-CDN-Cache-Control/);
+});
+
+test("light-data: images are shrunk as the customer in the sandbox (deploys, unless turned off, and the Shrink button); every site answers the uptime check itself", () => {
+  let n = 0;
+  const sys = deployFake({ over: { du: (inner) => (inner[1] === "-sb" ? `${n++ === 0 ? 5_000_000 : 1_000_000}\t/x\n` : "12\t/x\n") } });
+  const r = runJob(sys, { action: "shrink_images", user: ACCT, domain: DOM });
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual([r.result.before, r.result.after], [5_000_000, 1_000_000]); assert.match(r.result.log, /4\.8 MB → 1\.0 MB/);
+  const b = sys.cmds.find((x) => x.c === "systemd-run").a;
+  assert.ok(b.includes(`--uid=${ACCT}`)); assert.match(b.at(-1), /jpegoptim --max=82/); assert.match(b.at(-1), /pngquant --skip-if-larger/);
+  assert.ok(b.includes(ROOT), "in the website's own folder");
+  const off = deployFake();
+  assert.equal(runJob(off, job({ images: false })).ok, true);
+  assert.ok(!off.cmds.some((x) => x.c === "systemd-run"), "turned off: images left alone");
+  assert.match(nginxSites(ACCT, [{ domain: DOM }]), /location = \/__royalman_up \{ access_log off; return 204; \}/);
 });

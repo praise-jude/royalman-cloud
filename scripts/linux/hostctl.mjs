@@ -145,6 +145,19 @@ function sandboxBuild(sys, user, dir, cmd, env) {
   } finally { try { asUser(sys, user, ["rm", "-f", "--", envFile]); } catch { /* gone already */ } }
 }
 
+// Light-data websites: photos re-saved smaller (JPG at quality 82, PNG with fewer colours, only when that's smaller),
+// as the customer in the build sandbox. Files under 40 KB and node_modules are left alone. Returns a log line.
+const SHRINK = "find . -type f \\( -iname '*.jpg' -o -iname '*.jpeg' \\) -size +40k -not -path './node_modules/*' -exec jpegoptim --max=82 --strip-all --preserve --quiet {} + ; "
+  + "find . -type f -iname '*.png' -size +40k -not -path './node_modules/*' -exec pngquant --skip-if-larger --force --ext .png --quality=65-90 --strip {} + ; true";
+const bytesOf = (sys, user, dir) => Number(String(asUser(sys, user, ["du", "-sb", "--", dir])).split(/\s/)[0]) || 0;
+function shrinkImages(sys, user, dir) {
+  const before = bytesOf(sys, user, dir);
+  try { sandboxBuild(sys, user, dir, SHRINK, {}); } catch (e) { return { line: `▸ Images left as they were (${e.message})`, before, after: before }; }
+  const after = bytesOf(sys, user, dir);
+  const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
+  return { line: after < before ? `▸ Shrank images: ${mb(before)} → ${mb(after)} for visitors on mobile data` : "▸ Images already small", before, after };
+}
+
 // Waits up to a minute for the app to answer on its port (any HTTP answer counts — a 404 still means it's running).
 function waitForApp(sys, port) {
   for (let i = 0; i < 30; i++) {
@@ -453,7 +466,7 @@ FLUSH PRIVILEGES;
     must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(isGitRepo(j.repo), "repository");
     must(isGitBranch(j.branch), "branch"); must(isGitDir(j.dir ?? ""), "folder"); if (j.token != null) must(isGitToken(j.token), "token");
     must(GIT_MODES.includes(j.mode ?? "auto"), "mode"); for (const c of ["install", "build", "start"]) must(isCmd(j[c] ?? ""), `${c} command`);
-    must(isEnv(j.env ?? {}), "settings"); must(isStamp(j.stamp), "time"); must(j.port == null || isAppPort(j.port), "port");
+    must(isEnv(j.env ?? {}), "settings"); must(isStamp(j.stamp), "time"); must(j.images == null || typeof j.images === "boolean", "images"); must(j.port == null || isAppPort(j.port), "port");
     must(j.live == null || isRelease(j.live), "release");
     must(j.liveSettings == null || (RUNTIMES.includes(j.liveSettings.runtime) && isCmd(j.liveSettings.start ?? "")), "live settings");
     if (j.preview) { must(isPreviewSlug(j.preview.slug), "preview"); must(isDomain(j.preview.host), "preview address"); }
@@ -520,6 +533,7 @@ FLUSH PRIVILEGES;
         spa = !!run.build;
         say(`Publishing the folder ${src.slice(work.length + 1)}`);
       }
+      if (run.runtime === "static" && j.images !== false) log.push(shrinkImages(sys, j.user, src).line);
       const sizeMb = duMb(me, src);
       if (sizeMb > RELEASE_MAX_MB) throw new Error(`the built website is ${sizeMb} MB — the limit is ${RELEASE_MAX_MB} MB`);
 
@@ -589,6 +603,14 @@ FLUSH PRIVILEGES;
     sys.write(sitesFile(j.user), JSON.stringify(sites), 0o600);
     writeWeb(sys, j.user, sites, false);
     return { cdn: j.ttl };
+  },
+
+  // "Shrink images" for a website uploaded by SFTP: its public_html, as the customer, in the sandbox.
+  shrink_images(sys, j) {
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain");
+    if (!readSites(sys, j.user).some((s) => s.domain === j.domain)) throw new Error("that website isn't on this account");
+    const r = shrinkImages(sys, j.user, docroot(j.user, j.domain));
+    return { before: r.before, after: r.after, log: r.line };
   },
 
   // A branch that is gone: its preview link goes too.

@@ -634,3 +634,65 @@ test("global CDN: one Cloudflare rule lists exactly the sites with it on (the ow
     await p.close();
   }
 });
+
+test("uptime promise: outages counted from real checks (and while the checker was away); under 99.9% a month, the wallet is credited once with an email", async () => {
+  const { createHostingUptime, creditPct } = await import("../src/lib/hosting-uptime.js");
+  assert.equal(creditPct(99.95), 0); assert.equal(creditPct(99.5), 10); assert.equal(creditPct(98), 25); assert.equal(creditPct(90), 50);
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "sla@example.com", password: "correct-horse-battery", name: "Sla", acceptTerms: true } });
+  const { rows: [svc] } = await db.query(`INSERT INTO hosting_services (customer_id, plan_id, status, billing_cycle, account, paid_until, last_backup_at, disk_checked_at, created_at)
+    SELECT id, 'starter', 'active', 'monthly', 'hslasla', now() + interval '200 days', now(), now(), '2026-09-01' FROM customers WHERE email = 'sla@example.com' RETURNING *`);
+  const { rows: [site] } = await db.query("INSERT INTO hosting_sites (service_id, domain, temporary, status) VALUES ($1, 'h-hslasla.example.com', true, 'active') RETURNING id", [svc.id]);
+  // Only this test's site is checked.
+  await db.query("UPDATE hosting_sites SET status = 'removed' WHERE id <> $1 AND status = 'active'", [site.id]).catch(() => db.query("UPDATE hosting_services SET status = 'suspended' WHERE id <> $1 AND status = 'active'", [svc.id]));
+  let t = Date.parse("2026-10-10T10:00:00Z"), answer = 204;
+  const hits = [], notes = [];
+  const u = createHostingUptime({ db, cfg: { portalUrl: "http://portal.test" }, now: () => t, notify: async (...a) => notes.push(a),
+    fetchImpl: async (url) => { hits.push(url); if (answer === 0) throw new Error("timeout"); return new Response(null, { status: answer }); } });
+  await db.query("DELETE FROM settings WHERE key IN ('hosting_uptime_round', 'hosting_sla_month')");
+  await u.round();
+  assert.equal(hits[0], "https://h-hslasla.example.com/__royalman_up", "our own check address, not the customer's page");
+  // Down 3 hours (2 failures in a row open it, a success closes it).
+  answer = 0; t += 2 * 60_000; await u.round(); t += 2 * 60_000; await u.round();
+  const { rows: [open] } = await db.query("SELECT * FROM hosting_outages WHERE site_id = $1 AND ended_at IS NULL", [site.id]);
+  assert.ok(open, "outage opened after 2 failures");
+  t += 3 * 3600_000; answer = 204; await u.round();
+  // The checker away for an hour counts too.
+  t += 3600_000; await u.round();
+  const { rows: outs } = await db.query("SELECT cause, started_at, ended_at FROM hosting_outages WHERE site_id = $1 ORDER BY started_at", [site.id]);
+  assert.equal(outs[0].cause, "check"); assert.ok(outs.some((o) => o.cause === "server"), "time the checker was away counts too (overlaps are merged below)");
+  const min = await u.downtime(svc.id, Date.parse("2026-09-30T23:00:00Z"), Date.parse("2026-10-31T23:00:00Z"));
+  assert.ok(min > 240 && min < 250, `about 4 hours down: ${min}`);
+  // 1 November (Lagos): October was ~99.46% → 10% of the month's price back, once.
+  t = Date.parse("2026-11-01T06:00:00Z");
+  const credits = await u.monthly();
+  assert.equal(credits.length, 1); assert.equal(credits[0].credit_pct, 10); assert.equal(credits[0].month, "2026-10");
+  const { rows: [plan] } = await db.query("SELECT price_monthly FROM hosting_plans WHERE id = 'starter'");
+  assert.equal(Number(credits[0].credit_kobo), Math.round(Number(plan.price_monthly) / 10 / 100) * 100);
+  const { rows: [w] } = await db.query("SELECT w.balance, (SELECT count(*)::int FROM wallet_tx x WHERE x.customer_id = w.customer_id AND x.kind = 'credit') AS n FROM wallets w WHERE w.customer_id = $1", [svc.customer_id]);
+  assert.equal(Number(w.balance), Number(credits[0].credit_kobo)); assert.equal(w.n, 1);
+  assert.equal(notes.length, 1); assert.match(notes[0][2], /credited ₦/);
+  assert.deepEqual(await u.monthly(), [], "never twice");
+  // The panel shows this month and the refund.
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  await db.query("UPDATE customers SET email_verified_at = now() WHERE email = 'sla@example.com'");
+  const h = (await portal.inject({ method: "GET", url: "/api/account/hosting", headers: { cookie } })).json().find((x) => x.id === svc.id);
+  assert.equal(h.uptime.promise, 99.9); assert.equal(h.uptime.credits[0].month, "2026-10"); assert.equal(h.uptime.credits[0].pct, 10);
+});
+
+test("light-data: the 3G score weighs the home page and its own files (other sites' files ignored), with tips", async () => {
+  const { measure, resources, grade } = await import("../src/lib/page-weight.js");
+  const html = `<html><link rel="stylesheet" href="/s.css"><script src="/app.js"></script><img src="/hero.png"><img srcset="/a.jpg 1x, /b.jpg 2x"><img src="https://cdn.other.com/x.png"><div style="background:url('/bg.jpg')"></div></html>`;
+  assert.deepEqual(resources(html, "https://ada.com.ng/").map((u) => new URL(u).pathname).sort(), ["/a.jpg", "/app.js", "/bg.jpg", "/hero.png", "/s.css"]);
+  const sizes = { "/": html.length, "/s.css": 20_000, "/app.js": 900_000, "/hero.png": 1_300_000, "/a.jpg": 100_000, "/bg.jpg": 80_000 };
+  const types = { css: "text/css", js: "application/javascript", png: "image/png", jpg: "image/jpeg" };
+  const fetchImpl = async (url) => {
+    const p = new URL(url).pathname;
+    if (p === "/") return new Response(html, { headers: { "content-type": "text/html" } });
+    return new Response(null, { headers: { "content-length": String(sizes[p]), "content-type": types[p.split(".").pop()] } });
+  };
+  const w = await measure("ada.com.ng", { fetchImpl });
+  assert.equal(w.requests, 6); assert.equal(w.grade, "B"); assert.equal(w.label, "OK on 3G");
+  assert.equal(w.heaviest[0].path, "/hero.png");
+  assert.ok(w.tips.some((x) => /over 300 KB/.test(x))); assert.ok(w.tips.some((x) => /JavaScript/.test(x)));
+  assert.equal(grade(500_000, 10).grade, "A"); assert.equal(grade(9_000_000, 10).grade, "D");
+});

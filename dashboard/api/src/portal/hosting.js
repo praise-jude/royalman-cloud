@@ -10,13 +10,15 @@ import { ENV_MAX, GIT_MODES, PREVIEWS_MAX, isCmd, isEnvKey, isEnvValue, isGitTok
 import { normaliseBranch, normaliseDir, normaliseRepo, remoteHead } from "../lib/hosting-git.js";
 import { randomToken } from "../lib/crypto.js";
 import { CDN_TTLS, createCdn } from "../lib/cdn.js";
+import { createHostingUptime, CREDIT_TIERS, PROMISE } from "../lib/hosting-uptime.js";
 
 export default async function hostingRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
   const queue = ctx.hostQueue ?? createHostQueue(cfg.hostingJobsDir);
   const domains = ctx.customDomains ?? createCustomDomains(cfg);
   const cdn = ctx.cdn ?? createCdn(cfg, { db, log: app.log }); // ctx.cdn: tests only
-  const jobs = createHostingJobs({ db, queue, log: app.log, sealer: ctx.sealer, cdn, diskUsedPct: ctx.diskUsedPct }); // ctx.diskUsedPct: tests only
+  const jobs = createHostingJobs({ db, queue, log: app.log, sealer: ctx.sealer, cdn, weigh: ctx.weigh, diskUsedPct: ctx.diskUsedPct }); // ctx.weigh: tests only
+  const uptime = createHostingUptime({ db, cfg, log: app.log }); // ctx.diskUsedPct: tests only
   const gitHead = ctx.gitHead ?? remoteHead; // ctx.gitHead: tests only
   const backupsDir = cfg.hostingBackupsDir || BACKUP_ROOT;
   const base = cfg.appsBaseDomain || "royalmancloud.com";
@@ -80,8 +82,12 @@ export default async function hostingRoutes(app, { ctx }) {
       database: s.account ? { host: "localhost", user: s.account, prefix: `${s.account}_` } : null,
       cnameTarget: domains.target,
       sites: sites.map((x) => ({ id: x.id, domain: x.domain, temporary: x.temporary, live: x.status === "active" && (x.temporary || x.cf_status === "active"), status: x.status, cfStatus: x.cf_status, cfError: x.cf_error, app: x.app, appStatus: x.app_status, appError: x.app_error, git: gitView(x, git),
+        weight: x.weight ? { ...x.weight, at: x.weight_at } : null, images: x.git_images,
         cdn: { available: cdnOn, on: x.cdn, ttl: x.cdn_ttl, ttls: CDN_TTLS, purgedAt: x.cdn_purged_at, kind: x.git_runtime === "node" || x.git_runtime === "python" ? "app" : x.app === "wordpress" ? "wordpress" : "files" } })),
       databases: dbs.map((d) => d.name),
+      uptime: { ...(await uptime.current(s.id)), tiers: CREDIT_TIERS,
+        credits: (await db.query("SELECT month, uptime_pct, credit_pct, credit_kobo, created_at FROM hosting_sla_credits WHERE service_id = $1 ORDER BY month DESC LIMIT 12", [s.id])).rows
+          .map((c) => ({ month: c.month, uptime: Number(c.uptime_pct), pct: c.credit_pct, naira: Number(c.credit_kobo) / 100, at: c.created_at })) },
     };
   };
 
@@ -216,7 +222,9 @@ export default async function hostingRoutes(app, { ctx }) {
     if (site.app_status === "installed" || site.app_status === "installing") return bad(reply, 409, "this website runs WordPress — deploying from GitHub would replace it. Use another website, or delete WordPress first");
     const cmd = (what) => z.string().trim().max(500).refine(isCmd, `the ${what} command should be one line`).optional();
     const body = z.object({ repo: z.string().max(300), branch: z.string().max(120).optional(), dir: z.string().max(330).optional(), token: z.string().max(300).optional(), removeToken: z.boolean().optional(), auto: z.boolean().optional(),
-      mode: z.enum(GIT_MODES).optional(), install: cmd("install"), build: cmd("build"), start: cmd("start"), previews: z.boolean().optional() }).parse(req.body);
+      mode: z.enum(GIT_MODES).optional(), install: cmd("install"), build: cmd("build"), start: cmd("start"), previews: z.boolean().optional(), images: z.boolean().optional() }).parse(req.body);
+    if (body.images != null) await db.query("UPDATE hosting_sites SET git_images = $2 WHERE id = $1", [site.id, body.images]);
+    site.git_images = body.images ?? site.git_images;
     const repo = normaliseRepo(body.repo);
     if (!repo) return bad(reply, 400, "enter the repository as owner/name, e.g. ada/my-website, or paste its GitHub link");
     const branch = normaliseBranch(body.branch);
@@ -311,6 +319,23 @@ export default async function hostingRoutes(app, { ctx }) {
     const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
     await db.query("DELETE FROM hosting_env WHERE site_id = $1 AND key = $2", [site.id, String(req.params.key)]);
     return view(s);
+  });
+
+  // Light-data: "Test on 3G" weighs the home page now; "Shrink images" re-saves an SFTP website's photos smaller.
+  app.post("/api/account/hosting/:id/sites/:siteId/speed", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-speed", 5))) return;
+    const s = await own(req, reply); if (!s) return;
+    const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
+    try { await jobs.measureNow(site); } catch { return bad(reply, 502, `we couldn't open https://${site.domain} just now — check it loads, then try again`); }
+    return view(s);
+  });
+  app.post("/api/account/hosting/:id/sites/:siteId/shrink-images", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-images", 3))) return;
+    const s = await own(req, reply); if (!s) return;
+    const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
+    if (site.git_runtime === "node" || site.git_runtime === "python") return bad(reply, 400, "this website runs as an app — shrink the images in your project, or turn on Shrink images in its GitHub settings");
+    await jobs.shrinkImages(s, site);
+    return reply.code(202).send(await view({ ...s, job: "images", job_error: null }));
   });
 
   // Global CDN (lib/cdn.js): on/off and how long Cloudflare keeps the pages; "Clear cache" empties its copy.

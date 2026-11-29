@@ -7,6 +7,8 @@ import path from "node:path";
 import { APP_PORTS, PREVIEWS_MAX, backupPolicy, newAccountName } from "./hosting-config.js";
 import { previewHost, previewSlug, remoteHead, remoteRefs } from "./hosting-git.js";
 import { createCdn } from "./cdn.js";
+import { createHostingUptime } from "./hosting-uptime.js";
+import { measure } from "./page-weight.js";
 
 export const newPassword = () => crypto.randomBytes(18).toString("base64").replace(/[^A-Za-z0-9]/g, "").slice(0, 20).padEnd(20, "x");
 
@@ -57,13 +59,25 @@ export async function ensurePort(db, site) {
   throw new Error("no free app port — please contact support");
 }
 
-export function createHostingJobs({ db, queue, log, sealer = null, cdn = null, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
+export function createHostingJobs({ db, queue, log, sealer = null, cdn = null, weigh = measure, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
+  // The "loads fast on 3G" score, measured again after anything that changes the website (in the background).
+  const reweigh = (site) => {
+    setTimeout(async () => {
+      try {
+        const { rows: [x] } = await db.query("SELECT domain FROM hosting_sites WHERE id = $1", [site.id]);
+        if (!x) return;
+        const w = await weigh(x.domain);
+        await db.query("UPDATE hosting_sites SET weight = $2, weight_at = now() WHERE id = $1", [site.id, JSON.stringify(w)]);
+      } catch { /* the site may not answer yet — the customer can press Test again */ }
+    }, 5000).unref?.();
+  };
   // A site with the global CDN on: Cloudflare's copy is cleared once the new version is live.
   const freshEdge = async (site) => {
     const { rows: [x] } = await db.query("SELECT domain, cdn FROM hosting_sites WHERE id = $1", [site.id]);
     if (!x?.cdn || !cdn?.configured) return;
     try { await cdn.purge([x.domain]); await db.query("UPDATE hosting_sites SET cdn_purged_at = now() WHERE id = $1", [site.id]); } catch (e) { log?.warn({ err: e.message, site: site.id }, "CDN purge failed"); }
   };
+  const afterChange = async (site) => { await freshEdge(site); reweigh(site); };
   async function claim(svcId, job) {
     const { rows } = await db.query("UPDATE hosting_services SET job = $2, job_started_at = now(), job_error = NULL WHERE id = $1 AND job IS NULL RETURNING id", [svcId, job]);
     if (!rows.length) throw Object.assign(new Error("another task is still running on this hosting — try again when it has finished"), { statusCode: 409 });
@@ -133,14 +147,14 @@ export function createHostingJobs({ db, queue, log, sealer = null, cdn = null, n
         try {
           const r = await queue.run({ action: "git_deploy", user: svc.account, domain: site.domain, repo: site.git_repo, branch: site.git_branch, dir: site.git_dir || "", token,
             mode: site.git_mode || "auto", install: site.git_install_cmd || "", build: site.git_build_cmd || "", start: site.git_start_cmd || "",
-            env, stamp: backupStamp(now()), port, plan, live: site.git_release ?? undefined, liveSettings }, { timeoutMs: LONG_MS });
+            env, stamp: backupStamp(now()), port, plan, live: site.git_release ?? undefined, liveSettings, images: site.git_images !== false }, { timeoutMs: LONG_MS });
           await db.query(`UPDATE hosting_deploys SET status = 'ready', sha = $2, message = $3, log = $4, release = $5, runtime = $6, framework = $7, spa = $8, start_cmd = $9, size_mb = $10, finished_at = now() WHERE id = $1`,
             [id, r.sha, r.message ?? null, r.log ?? null, r.release, r.runtime, r.framework ?? null, !!r.spa, r.start || null, r.sizeMb ?? null]);
           await db.query(`UPDATE hosting_sites SET git_status = 'live', git_sha = $2, git_message = $3, git_error = NULL, git_failed_sha = NULL, git_skip_sha = NULL, git_deployed_at = now(),
             git_release = $4, git_runtime = $5, git_framework = $6 WHERE id = $1`, [site.id, r.sha, r.message ?? null, r.release, r.runtime, r.framework ?? null]);
           if (r.removed?.length) await db.query("UPDATE hosting_deploys SET release = NULL WHERE site_id = $1 AND release = ANY($2)", [site.id, r.removed]);
           await tidyHistory(site.id, r.release);
-          await freshEdge(site);
+          await afterChange(site);
         } catch (e) {
           await db.query("UPDATE hosting_deploys SET status = 'failed', error = $2, log = $3, finished_at = now() WHERE id = $1", [id, String(e.message).slice(0, 300), e.log ?? null]);
           await db.query("UPDATE hosting_sites SET git_status = 'failed', git_error = $2 WHERE id = $1", [site.id, String(e.message).slice(0, 300)]);
@@ -167,7 +181,7 @@ export function createHostingJobs({ db, queue, log, sealer = null, cdn = null, n
           await db.query("UPDATE hosting_deploys SET status = 'ready', log = $2, finished_at = now() WHERE id = $1", [id, r.log ?? null]);
           await db.query(`UPDATE hosting_sites SET git_status = 'live', git_sha = $2, git_message = $3, git_error = NULL, git_deployed_at = now(), git_release = $4, git_runtime = $5, git_framework = $6,
             git_skip_sha = COALESCE($7, git_skip_sha) WHERE id = $1`, [site.id, dep.sha, dep.message, dep.release, dep.runtime, dep.framework, site.git_sha]);
-          await freshEdge(site);
+          await afterChange(site);
         } catch (e) {
           await db.query("UPDATE hosting_deploys SET status = 'failed', error = $2, log = $3, finished_at = now() WHERE id = $1", [id, String(e.message).slice(0, 300), e.log ?? null]);
           await db.query("UPDATE hosting_sites SET git_status = $2, git_error = $3 WHERE id = $1", [site.id, site.git_release ? "live" : "failed", `rollback failed: ${String(e.message).slice(0, 280)}`]);
@@ -202,6 +216,17 @@ export function createHostingJobs({ db, queue, log, sealer = null, cdn = null, n
       });
       return { started: true, done, deployId: id };
     },
+    // "Shrink images" for a website uploaded by SFTP (photos re-saved smaller, in place, as the customer).
+    async shrinkImages(svc, site) {
+      await claim(svc.id, "images");
+      let result = null;
+      const done = background(svc, async () => {
+        result = await queue.run({ action: "shrink_images", user: svc.account, domain: site.domain }, { timeoutMs: LONG_MS });
+        await afterChange(site);
+      });
+      return { started: true, done, result: () => result };
+    },
+    measureNow: async (site) => { const w = await weigh(site.domain); await db.query("UPDATE hosting_sites SET weight = $2, weight_at = now() WHERE id = $1", [site.id, JSON.stringify(w)]); return w; },
     // A preview whose branch is gone (or previews turned off / repo disconnected).
     async removePreview(svc, site, pv) {
       await claim(svc.id, "preview");
@@ -234,7 +259,7 @@ export function createHostingJobs({ db, queue, log, sealer = null, cdn = null, n
   };
 }
 
-export function createHosting({ db, cfg, queue, mailer, log, domains = null, sealer = null, cdn = createCdn(cfg, { db, log }), gitHead = remoteHead, gitRefs = remoteRefs, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
+export function createHosting({ db, cfg, queue, mailer, log, domains = null, sealer = null, cdn = createCdn(cfg, { db, log }), uptimeChecks = cfg.env === "production", uptimeFetch = fetch, gitHead = remoteHead, gitRefs = remoteRefs, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
   const base = cfg.appsBaseDomain || "royalmancloud.com";
   const tempDomain = (account) => `h-${account}.${base}`;
 
@@ -330,6 +355,11 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
     }
 
     await gitCheck(at, page);
+    // Uptime promise: checks every 2 minutes, refunds on the 1st of the month.
+    if (uptimeChecks) {
+      await uptime.round().catch((e) => log?.warn({ err: e.message }, "uptime round failed"));
+      await uptime.monthly().catch((e) => log?.warn({ err: e.message }, "uptime refunds failed"));
+    }
     // Global CDN: each active site's nginx gets its cache time (on by default for every site), then the rule follows.
     if (cdn?.configured && (await cdn.globalOn())) {
       const { rows: todo } = await db.query(`SELECT h.id, h.domain, h.cdn, h.cdn_ttl, s.account FROM hosting_sites h JOIN hosting_services s ON s.id = h.service_id
@@ -426,6 +456,7 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
   }
 
   const jobs = createHostingJobs({ db, queue, log, sealer, cdn, now, diskUsedPct });
+  const uptime = createHostingUptime({ db, cfg, log, notify, fetchImpl: uptimeFetch, now });
   let scheduled = null, busy = false, lastCdnSync = 0;
 
   async function tick() {
@@ -443,7 +474,7 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
 
   let timer = null;
   return {
-    tempDomain, provisionOne, tick, lifecycle, jobs,
+    tempDomain, provisionOne, tick, lifecycle, jobs, uptime,
     scheduledBackup: () => scheduled, // the backup the night schedule started, if one is running (tests wait on it)
     run: (job) => queue.run(job),
     enabled: queue.enabled,

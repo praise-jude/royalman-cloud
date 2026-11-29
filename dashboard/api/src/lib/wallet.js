@@ -55,3 +55,20 @@ export async function payOrderFromWallet(ctx, customerId, order) {
   }
   return { paid: true, walletTx: charged.id };
 }
+
+// Money we give back (an uptime refund, a bank transfer received): kind 'credit' (or 'topup' for a transfer).
+// Each source can credit only once — slaCreditId / transferRef are unique on wallet_tx. Returns the new balance, or
+// null if it was already credited.
+export async function creditWallet(db, customerId, amount, description, { slaCreditId = null, transferRef = null, kind = "credit" } = {}) {
+  return db.tx(async (t) => {
+    await t.query("INSERT INTO wallets (customer_id) VALUES ($1) ON CONFLICT DO NOTHING", [customerId]);
+    const { rows: [w] } = await t.query("SELECT balance FROM wallets WHERE customer_id = $1 FOR UPDATE", [customerId]);
+    if (slaCreditId && (await t.query("SELECT 1 FROM wallet_tx WHERE sla_credit_id = $1", [slaCreditId])).rows.length) return null;
+    if (transferRef && (await t.query("SELECT 1 FROM wallet_tx WHERE transfer_ref = $1", [transferRef])).rows.length) return null;
+    const after = Number(w.balance) + Number(amount);
+    await t.query("UPDATE wallets SET balance = $2, updated_at = now() WHERE customer_id = $1", [customerId, after]);
+    await t.query("INSERT INTO wallet_tx (customer_id, amount, kind, description, balance_after, sla_credit_id, transfer_ref) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+      [customerId, amount, kind, String(description).slice(0, 300), after, slaCreditId, transferRef]);
+    return after;
+  });
+}

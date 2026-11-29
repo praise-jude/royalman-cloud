@@ -8,6 +8,7 @@ import { useToast } from "@/components/site";
 
 type Site = { id: string; domain: string; temporary: boolean; live: boolean; status: string; cfStatus: string | null; cfError: string | null;
   app: string | null; appStatus: "installing" | "installed" | "failed" | null; appError: string | null; git: Git | null;
+  weight: Weight | null; images: boolean;
   cdn: { available: boolean; on: boolean; ttl: number; ttls: number[]; purgedAt: string | null; kind: "files" | "app" | "wordpress" } };
 type Deploy = { id: string; kind: "deploy" | "rollback" | "preview"; trigger: "push" | "manual" | "connect" | "rollback" | "settings"; branch: string | null; sha: string | null; message: string | null;
   status: "building" | "ready" | "failed"; error: string | null; framework: string | null; runtime: string | null; sizeMb: number | null; previewHost: string | null;
@@ -17,17 +18,19 @@ type Git = { repo: string; branch: string; dir: string; private: boolean; auto: 
   mode: "auto" | "static" | "app"; install: string; build: string; start: string; runtime: "static" | "node" | "python" | null; framework: string | null; port: number | null;
   rolledBack: boolean; previewsOn: boolean; previewsMax: number; envMax: number; deploys: Deploy[]; env: { key: string; updatedAt: string }[];
   previews: { branch: string; url: string; sha: string | null; status: "building" | "live" | "failed" | null; error: string | null; deployedAt: string | null }[] };
+type Weight = { grade: "A" | "B" | "C" | "D"; label: string; seconds: number; bytes: number; requests: number; imageBytes: number; heaviest: { path: string; bytes: number }[]; tips: string[]; at: string };
 type Backup = { id: string; kind: "daily" | "weekly" | "manual" | "safety"; sizeMb: number; databases: string[]; createdAt: string };
 type Hosting = { id: string; plan: string; planId: string; status: string; cycle: "monthly" | "annual"; paidUntil: string | null; suspendReason: string | null;
   limits: { sites: number; storageGb: number; ramMb: number; cpu: number; bandwidthGb: number; backups: string }; diskMb: number | null; trafficMb: number;
-  job: "backup" | "restore" | "wordpress" | "deploy" | "preview" | null; jobError: string | null; lastBackupAt: string | null; backups: Backup[];
+  job: "backup" | "restore" | "wordpress" | "deploy" | "preview" | "images" | null; jobError: string | null; lastBackupAt: string | null; backups: Backup[];
   sftp: { host: string; port: number; user: string; folder: string } | null; database: { host: string; user: string; prefix: string } | null;
-  cnameTarget: string; sites: Site[]; databases: string[] };
+  cnameTarget: string; sites: Site[]; databases: string[];
+  uptime: { month: string; promise: number; uptime: number; downtimeMin: number; tiers: [number, number][]; credits: { month: string; uptime: number; pct: number; naira: number; at: string }[] } };
 
 const day = (d: string | null) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "—");
 const when = (d: string) => new Date(d).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const KIND = { daily: "Daily", weekly: "Weekly", manual: "Made by you", safety: "Before a restore" } as const;
-const JOB = { backup: "Making a backup", restore: "Restoring your backup", wordpress: "Installing WordPress", deploy: "Deploying from GitHub", preview: "Updating preview links" } as const;
+const JOB = { backup: "Making a backup", restore: "Restoring your backup", wordpress: "Installing WordPress", deploy: "Deploying from GitHub", preview: "Updating preview links", images: "Shrinking images" } as const;
 const Row = ({ k, v }: { k: string; v: React.ReactNode }) => <><span className="muted">{k}</span><b style={{ overflowWrap: "anywhere" }}>{v}</b></>;
 
 // A password is shown once, right after it's made; we don't keep it.
@@ -156,7 +159,7 @@ function GitHub({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
   const g = s.git;
   const [open, setOpen] = useState(false);
   const blank = () => ({ repo: g?.repo ?? "", branch: g?.branch ?? "main", dir: g?.dir ?? "", token: "", priv: g?.private ?? false, auto: g?.auto ?? true,
-    mode: g?.mode ?? "auto", install: g?.install ?? "", build: g?.build ?? "", start: g?.start ?? "", previews: g?.previewsOn ?? false });
+    mode: g?.mode ?? "auto", install: g?.install ?? "", build: g?.build ?? "", start: g?.start ?? "", previews: g?.previewsOn ?? false, images: s.images ?? true });
   const [f, setF] = useState(blank);
   const [busy, setBusy] = useState(false);
   const base = `/api/account/hosting/${h.id}/sites/${s.id}/git`;
@@ -211,7 +214,7 @@ function GitHub({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
       e.preventDefault();
       if (!g && !confirm(`Deploy ${f.repo} to ${s.domain}? Everything in this website's folder is replaced by your project (a backup first is a good idea).`)) return;
       run(() => api("PUT", base, { repo: f.repo.trim(), branch: f.branch.trim(), dir: f.dir.trim(), token: f.priv ? f.token.trim() || undefined : undefined, removeToken: !f.priv, auto: f.auto,
-        mode: f.mode, install: f.install.trim(), build: f.build.trim(), start: f.start.trim(), previews: f.previews }), g ? "Saved — deploying now" : "Connected — deploying now");
+        mode: f.mode, install: f.install.trim(), build: f.build.trim(), start: f.start.trim(), previews: f.previews, images: f.images }), g ? "Saved — deploying now" : "Connected — deploying now");
     }}>
       <b>Deploy {s.domain} from GitHub</b>
       <span className="soft">We build your project on every push (npm, pnpm or yarn; Python with pip) and put it live. Plain HTML/PHP, React, Vue, Vite, Astro and Angular become website files; Next.js, Nuxt, Express, Flask, FastAPI and Django run as an app. <a href="/hosting/github" target="_blank" rel="noopener noreferrer">Step-by-step guide</a></span>
@@ -228,6 +231,7 @@ function GitHub({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
         </div>
       )}
       <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={f.auto} onChange={(e) => setF({ ...f, auto: e.target.checked })} /> Deploy automatically when I push</label>
+      <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={f.images} onChange={(e) => setF({ ...f, images: e.target.checked })} /> Shrink images on every deploy (faster on mobile data)</label>
       <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={f.previews} onChange={(e) => setF({ ...f, previews: e.target.checked })} /> Preview link for every other branch</label>
       <details className="xs" open={!!(f.install || f.build || f.start || f.mode !== "auto")}><summary style={{ cursor: "pointer" }}>Build settings (optional — we detect them)</summary>
         <div className="stack" style={{ gap: 6, marginTop: 6 }}>
@@ -277,6 +281,54 @@ function Cdn({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
           <button className="btn sm ghost" disabled={busy || h.status !== "active"} onClick={() => go(() => api("PUT", url, { on: false }), "Global CDN off")}>Turn off</button>
         </> : <button className="btn sm primary" disabled={busy || h.status !== "active"} onClick={() => go(() => api("PUT", url, { on: true, ttl: c.ttl }), "Global CDN on")}>Turn on</button>}
       </div>
+    </div>
+  );
+}
+
+// Light-data: how fast the home page loads on a Nigerian 3G connection, with what to fix; shrink an SFTP site's images.
+const kb = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
+const GRADE_TAG = { A: "ok", B: "ok", C: "gold", D: "bad" } as const;
+function Speed({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  if (!s.live) return null;
+  const w = s.weight;
+  const url = `/api/account/hosting/${h.id}/sites/${s.id}`;
+  const go = async (fn: () => Promise<unknown>, ok: string) => { setBusy(true); try { await fn(); toast(ok); reload(); } catch (x: any) { toast(x.message); } finally { setBusy(false); } };
+  const app = s.git?.runtime === "node" || s.git?.runtime === "python";
+  return (
+    <div className="small stack" style={{ gap: 6 }}>
+      <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <span><b>Mobile data</b> {w ? <span className={`tag ${GRADE_TAG[w.grade]}`}>{w.grade} · {w.label}</span> : <span className="tag">Not tested</span>}</span>
+        {w && <span className="xs muted">{kb(w.bytes)} · {w.requests} files · about {w.seconds} s on 3G · {when(w.at)}</span>}
+      </div>
+      {w && w.tips.length > 0 && <ul className="xs soft" style={{ margin: 0, paddingLeft: 18 }}>{w.tips.map((t) => <li key={t}>{t}</li>)}</ul>}
+      {w && w.grade !== "A" && w.heaviest.length > 0 && <span className="xs muted" style={{ overflowWrap: "anywhere" }}>Heaviest: {w.heaviest.slice(0, 3).map((f) => `${f.path} (${kb(f.bytes)})`).join(", ")}</span>}
+      {!w && <span className="xs soft">Most of your visitors pay for data. See how heavy your home page is and how long it takes on 3G.</span>}
+      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+        <button className="btn sm" disabled={busy} onClick={() => go(() => api("POST", `${url}/speed`), "Tested")}>{busy ? "Testing…" : w ? "Test again" : "Test on 3G"}</button>
+        {!app && !s.git && h.status === "active" && <button className="btn sm ghost" disabled={busy || !!h.job} onClick={() => {
+          if (confirm("Shrink the photos in this website? JPG and PNG files over 40 KB are saved again smaller (they look the same on a phone). Press Back up now first if you want to keep the originals.")) go(() => api("POST", `${url}/shrink-images`), "Shrinking images…");
+        }}>Shrink images</button>}
+      </div>
+    </div>
+  );
+}
+
+// Uptime promise: this month so far, and refunds already paid into the wallet.
+function Uptime({ h }: { h: Hosting }) {
+  const u = h.uptime;
+  if (!u) return null;
+  const ok = u.uptime >= u.promise;
+  return (
+    <div className="card stack" style={{ gap: 8 }}>
+      <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <h3 style={{ margin: 0 }}>Uptime promise</h3>
+        <span className={`tag ${ok ? "ok" : "gold"}`}>{u.uptime.toFixed(u.uptime === 100 ? 0 : 2)}% this month</span>
+      </div>
+      <span className="small soft">We promise your websites are online {u.promise}% of every month. If we miss it, money goes back into your wallet by itself on the 1st — {u.tiers.map(([below, pct]) => `${pct}% of the month's price under ${below}%`).join(", ")}. No forms, no asking.</span>
+      {u.downtimeMin > 0 && <span className="xs muted">Down about {u.downtimeMin} minutes so far in {u.month}.</span>}
+      {u.credits.map((c) => <span key={c.month} className="small">✓ {c.month}: up {c.uptime}% — ₦{c.naira.toLocaleString("en-NG")} credited to your wallet ({c.pct}%)</span>)}
     </div>
   );
 }
@@ -403,6 +455,7 @@ function Account({ h, reload }: { h: Hosting; reload: () => void }) {
                 <div className="row" style={{ gap: 8 }}><button className="btn sm" disabled={!!busy} onClick={() => act(`chk${s.id}`, () => api("POST", `/api/account/hosting/${h.id}/sites/${s.id}/check`), "Checked")}>Check now</button></div>
               </div>
             )}
+            <Speed h={h} s={s} reload={reload} />
             <Cdn h={h} s={s} reload={reload} />
             {active && !s.git && <WordPress h={h} s={s} reload={reload} />}
             {(active || s.git) && s.appStatus !== "installed" && s.appStatus !== "installing" && <GitHub h={h} s={s} reload={reload} />}
@@ -430,6 +483,7 @@ function Account({ h, reload }: { h: Hosting; reload: () => void }) {
       )}
 
       {h.sftp && <Backups h={h} reload={reload} />}
+      {h.status === "active" && <Uptime h={h} />}
       {h.sftp && h.sites.length > 0 && <Logs h={h} />}
 
       {h.database && (

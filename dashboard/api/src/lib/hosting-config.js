@@ -36,6 +36,8 @@ export const GIT_MODES = ["auto", "static", "app"];
 export const RUNTIMES = ["static", "node", "python"];
 export const APP_PORTS = { min: 21000, max: 29999 };
 export const isAppPort = (p) => Number.isInteger(p) && p >= APP_PORTS.min && p <= APP_PORTS.max;
+// Uptime check (lib/hosting-uptime.js): nginx answers this itself, so it measures our side, not the customer's code.
+export const UPTIME_PATH = "/__royalman_up";
 export const CDN_TTLS = [60, 600, 3600, 86400]; // global CDN: how long Cloudflare keeps a page (lib/cdn.js)
 export const KEEP_RELEASES = 3; // the live version and the two before it, for one-click rollback
 export const RELEASE_MAX_MB = 2048; // a built app with its node_modules
@@ -197,7 +199,8 @@ export function nginxSites(user, sites, { suspended = false } = {}) {
   client_max_body_size 64m;
   access_log ${p.logs}/${s.domain}.access.log;
   error_log ${p.logs}/${s.domain}.error.log warn;
-${suspended ? "  return 503;\n" : ""}  location ~ /\\.(?!well-known) { deny all; }
+${suspended ? "  return 503;\n" : ""}  location = ${UPTIME_PATH} { access_log off; return 204; }
+  location ~ /\\.(?!well-known) { deny all; }
 `;
     // A Node or Python app from GitHub: everything goes to its process (WebSockets too).
     if (s.proxy != null) {
