@@ -72,6 +72,16 @@ for (const a of phpNoSocket) {
   const r = sh("systemctl", ["restart", `php-fpm@${a}`]);
   quickFixes.push({ at: now(), what: `Restarted PHP for hosting account ${a} — its websites were answering 502`, ok: r.ok && fs.existsSync(`/run/php-fpm/${a}.sock`), detail: r.ok ? undefined : r.out.slice(-300), by: "maintenance" });
 }
+// Customers' apps (every run, docs/HOSTING.md): every enabled hostapp-<account>-<port> service must be running;
+// systemd restarts a crash, this catches one that gave up (too many crashes in a row) or was stopped.
+const appUnits = fs.existsSync("/etc/systemd/system") ? fs.readdirSync("/etc/systemd/system").filter((f) => /^hostapp-h[a-z0-9]{6}-\d{5}\.service$/.test(f)).map((f) => f.slice(0, -8)) : [];
+const appsDown = appUnits.filter((u) => unitEnabled(u) && !unitActive(u));
+for (const u of appsDown) {
+  if (!auto("hostingapps")) continue;
+  sh("systemctl", ["reset-failed", u]);
+  const r = sh("systemctl", ["restart", u]);
+  quickFixes.push({ at: now(), what: `Restarted the customer app ${u} — it had stopped`, ok: r.ok, detail: r.ok ? undefined : r.out.slice(-300), by: "maintenance" });
+}
 if (quickFixes.length) await telegram(`🛠 Royalman auto-repair\n${quickFixes.map((x) => `• ${x.ok ? "" : "FAILED: "}${x.what}`).join("\n")}`);
 
 const requested = settings.runRequestedAt && (!state.lastFull || settings.runRequestedAt > state.lastFull);
@@ -102,6 +112,41 @@ const repair = (key, what, fn) => {
   add("frozen", "Services answering", still.length ? "bad" : "ok",
     still.length ? `Running but not answering: ${still.join(", ")}` : "Admin API, customer API, shop and admin control center all answer",
     still.length && !auto("frozen") ? "On the server: systemctl restart royalman-api royalman-storefront royalman-dashboard" : null);
+}
+
+{
+  // Customers' apps: running, not crash-looping, and none left over from a website that's gone.
+  const down = appsDown.filter((u) => !unitActive(u));
+  const looping = appUnits.filter((u) => unitActive(u) && Number(sh("systemctl", ["show", u, "-p", "NRestarts", "--value"]).out) > 20);
+  const owned = new Set();
+  for (const f of fs.existsSync("/srv/hosting") ? fs.readdirSync("/srv/hosting").filter((a) => /^h[a-z0-9]{6}$/.test(a)) : []) {
+    try { for (const s of JSON.parse(fs.readFileSync(`/srv/hosting/${f}/.sites.json`, "utf8"))) if (s.proxy) owned.add(`hostapp-${f}-${s.proxy}`); } catch { /* no sites */ }
+  }
+  const orphans = appUnits.filter((u) => !owned.has(u));
+  add("hostingapps", "Customer apps (Node.js / Python)", down.length ? "bad" : looping.length || orphans.length ? "warn" : "ok",
+    down.length ? `Stopped: ${down.join(", ")}` : looping.length ? `Restarting over and over (the customer's code is crashing — they see it under Logs → App output): ${looping.join(", ")}`
+      : orphans.length ? `Left over from a removed website: ${orphans.join(", ")}` : appUnits.length ? `${appUnits.length} running` : "None yet",
+    down.length && !auto("hostingapps") ? `On the server: systemctl restart ${down.join(" ")}` : orphans.length ? `On the server: systemctl disable --now ${orphans.join(" ")} (then delete its file in /etc/systemd/system)` : null);
+}
+
+{
+  // GitHub deploys: git, Python 3.12 and the build sandbox must be there; deploys must finish.
+  const need = [["git", ["--version"], "git"], ["python3.12", ["--version"], "python3.12 python3.12-pip"], ["node", ["--version"], null]];
+  let missing = need.filter(([c, a]) => !sh(c, a).ok);
+  const pkgs = missing.map((m) => m[2]).filter(Boolean).join(" ");
+  if (pkgs) { repair("buildtools", `Reinstalled ${pkgs}`, () => sh("dnf", ["install", "-y", "-q", ...pkgs.split(" ")])); missing = need.filter(([c, a]) => !sh(c, a).ok); }
+  const h = settings.hosting ?? {};
+  add("buildtools", "GitHub deploys (builds)", missing.length || h.stuckDeploys ? "bad" : "ok",
+    missing.length ? `Missing on the server: ${missing.map((m) => m[0]).join(", ")}` : h.stuckDeploys ? `${h.stuckDeploys} deploy(s) building for over an hour` : `Git, Node.js and Python 3.12 ready${h.failedDeploys24h ? ` · ${h.failedDeploys24h} customer deploy(s) failed today (their code — they were emailed)` : ""}`,
+    missing.length ? `On the server: dnf install -y git python3.12 python3.12-pip` : h.stuckDeploys ? "Check Admin → Hosting; a stuck deploy is cleared by itself after 2 hours" : null);
+  // Global CDN: the Cloudflare rule must be in step (it's re-checked hourly by the API).
+  const c = h.cdn;
+  if (c) {
+    const st = c.status, ageH = st?.at ? (Date.now() - new Date(st.at).getTime()) / 3600_000 : null;
+    add("cdn", "Global CDN (Cloudflare)", !c.enabled ? "off" : st?.ok === false ? "bad" : ageH === null || ageH > 3 ? "warn" : "ok",
+      !c.enabled ? "Turned off for everyone in Admin → Hosting" : st?.ok === false ? `Cloudflare: ${st.error}` : ageH === null ? "Not checked yet" : ageH > 3 ? `Last check with Cloudflare ${Math.round(ageH)} hours ago` : `${st.hosts ?? 0} website(s) served from Cloudflare's edge`,
+      st?.ok === false ? "Admin → Hosting → Global CDN → Check now. If it says the token is refused, give CF_API_TOKEN the Cache Rules: Edit and Cache Purge permissions in Cloudflare" : null);
+  }
 }
 
 {

@@ -20,6 +20,9 @@ const LINUX_REPAIRS = {
   frozen: "Restart a service that is running but has stopped answering (checked every 2 minutes)",
   tunnel: "Restart the Cloudflare tunnel when the site can't be reached from the internet but works on the server",
   memory: "Add a 1 GB swap file if the server has none, so it doesn't run out of memory",
+  hostingphp: "Restart a hosting account's PHP when its websites answer 502 (checked every 2 minutes)",
+  hostingapps: "Restart a customer's Node.js or Python app that has stopped (checked every 2 minutes)",
+  buildtools: "Reinstall Git or Python 3.12 if a system update removed them (GitHub deploys need them)",
 };
 const WINDOWS_REPAIRS = {
   supervisor: "Start the supervisor again if it stops (watchdog, every 5 minutes)",
@@ -84,7 +87,15 @@ export default async function maintenanceRoutes(app, { ctx }) {
   });
 
   // ---- host side (x-internal-token) ----
-  app.get("/api/internal/maintenance-settings", { config: { internal: true } }, async () => settings(db));
+  // Plus what the maintenance script can't see from the server itself: the CDN's link with Cloudflare, and deploys
+  // from GitHub that have been building for over an hour.
+  app.get("/api/internal/maintenance-settings", { config: { internal: true } }, async () => {
+    const { rows: [stuck] } = await db.query("SELECT count(*)::int AS n FROM hosting_deploys WHERE status = 'building' AND created_at < now() - interval '1 hour'").catch(() => ({ rows: [{ n: 0 }] }));
+    const { rows: [failed] } = await db.query("SELECT count(*)::int AS n FROM hosting_deploys WHERE status = 'failed' AND created_at > now() - interval '1 day'").catch(() => ({ rows: [{ n: 0 }] }));
+    const enabled = (await db.query("SELECT value FROM settings WHERE key = 'hosting_cdn_enabled'").catch(() => ({ rows: [] }))).rows[0]?.value !== false;
+    const status = (await db.query("SELECT value FROM settings WHERE key = 'hosting_cdn_status'").catch(() => ({ rows: [] }))).rows[0]?.value ?? null;
+    return { ...(await settings(db)), hosting: { cdn: { enabled, status }, stuckDeploys: stuck?.n ?? 0, failedDeploys24h: failed?.n ?? 0 } };
+  });
 
   app.post("/api/internal/maintenance-report", { config: { internal: true } }, async (req) => {
     const check = z.object({
