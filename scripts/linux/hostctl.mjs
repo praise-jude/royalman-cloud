@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { BACKUP_KINDS, BACKUP_ROOT, GIT_MAX_MB, GIT_MODES, KEEP_RELEASES, NGINX_LIMITS, RELEASE_MAX_MB, RUNTIMES, SANDBOX_HIDE, appEnvText, appFiles, appUnit, appUnitText, backupDir, docroot, isAccount, isAppPort, isCmd, isEnv, isGitBranch, isGitDir, isGitRepo, isGitToken, isBackupFile, isDbName, isDomain, isEmail, isPreviewSlug, isRelease, isStamp, isWpTitle, isWpUser, limitsFor, nginxSites, paths, phpPool, previewDir, releasesDir, siteDir, unitLimits, welcomePage } from "../../dashboard/api/src/lib/hosting-config.js";
+import { BACKUP_KINDS, BACKUP_ROOT, CDN_TTLS, GIT_MAX_MB, GIT_MODES, KEEP_RELEASES, NGINX_LIMITS, RELEASE_MAX_MB, RUNTIMES, SANDBOX_HIDE, appEnvText, appFiles, appUnit, appUnitText, backupDir, docroot, isAccount, isAppPort, isCmd, isEnv, isGitBranch, isGitDir, isGitRepo, isGitToken, isBackupFile, isDbName, isDomain, isEmail, isPreviewSlug, isRelease, isStamp, isWpTitle, isWpUser, limitsFor, nginxSites, paths, phpPool, previewDir, releasesDir, siteDir, unitLimits, welcomePage } from "../../dashboard/api/src/lib/hosting-config.js";
 import { OUTPUT_GUESSES, detect, plan, shellEnv, trimLog } from "./hostbuild.mjs";
 
 export const JOBS_DIR = process.env.HOSTCTL_JOBS_DIR || "/var/lib/royalman/host-jobs";
@@ -578,6 +578,17 @@ FLUSH PRIVILEGES;
       }
       throw e;
     }
+  },
+
+  // Global CDN on (a cache time in seconds) or off (null) for one site: nginx marks its plain pages for Cloudflare.
+  set_site_cdn(sys, j) {
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(j.ttl === null || CDN_TTLS.includes(j.ttl), "cache time");
+    const all = readSites(sys, j.user);
+    if (!all.some((s) => s.domain === j.domain)) throw new Error("that website isn't on this account");
+    const sites = all.map((s) => { if (s.domain !== j.domain) return s; const { cdn, ...rest } = s; return j.ttl === null ? rest : { ...rest, cdn: j.ttl }; });
+    sys.write(sitesFile(j.user), JSON.stringify(sites), 0o600);
+    writeWeb(sys, j.user, sites, false);
+    return { cdn: j.ttl };
   },
 
   // A branch that is gone: its preview link goes too.

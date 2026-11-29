@@ -36,6 +36,7 @@ export const GIT_MODES = ["auto", "static", "app"];
 export const RUNTIMES = ["static", "node", "python"];
 export const APP_PORTS = { min: 21000, max: 29999 };
 export const isAppPort = (p) => Number.isInteger(p) && p >= APP_PORTS.min && p <= APP_PORTS.max;
+export const CDN_TTLS = [60, 600, 3600, 86400]; // global CDN: how long Cloudflare keeps a page (lib/cdn.js)
 export const KEEP_RELEASES = 3; // the live version and the two before it, for one-click rollback
 export const RELEASE_MAX_MB = 2048; // a built app with its node_modules
 export const PREVIEWS_MAX = 5; // preview links per website (one per branch)
@@ -215,7 +216,10 @@ ${suspended ? "  return 503;\n" : ""}  location ~ /\\.(?!well-known) { deny all;
 ${previewServers(user, s)}`;
     }
     // A built site (React, Vue…): routes the app handles itself fall back to index.html.
-    const front = s.spa ? "try_files $uri $uri.html $uri/ /index.html =404;" : "try_files $uri $uri/ /index.php?$args;";
+    let front = s.spa ? "try_files $uri $uri.html $uri/ /index.html =404;" : "try_files $uri $uri/ /index.php?$args;";
+    // Global CDN on (lib/cdn.js): Cloudflare keeps the site's plain pages for the chosen time. Only here — a page PHP
+    // makes (WordPress, a shop) is handled in the .php location and never gets it.
+    if (s.cdn != null) { must(CDN_TTLS.includes(s.cdn), "cache time"); front += ` add_header Cloudflare-CDN-Cache-Control "max-age=${s.cdn}";`; }
     return `${head}  root ${root};
   index index.php index.html index.htm;
 ${STATIC_CACHE}  location / { ${front} }

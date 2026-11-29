@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { createHostQueue } from "../lib/hosting.js";
+import { createCdn } from "../lib/cdn.js";
 
 const MIN_CPUS = 2; // the VPS has 2 CPU / 3.8 GB (owner, 2026-11-18); plans are sized to it at H4
 const isActive = (unit) => new Promise((resolve) => execFile("systemctl", ["is-active", unit], { timeout: 5000 }, (e, out) => resolve(String(out || "").trim() === "active")));
@@ -11,6 +12,7 @@ const isActive = (unit) => new Promise((resolve) => execFile("systemctl", ["is-a
 export default async function hostingAdminRoutes(app, { ctx }) {
   const { db, cfg } = ctx;
   const queue = ctx.hostQueue ?? createHostQueue(cfg.hostingJobsDir);
+  const cdn = ctx.cdn ?? createCdn(cfg, { db, log: app.log });
   const salesOpen = async () => (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value === true;
 
   async function readiness() {
@@ -35,7 +37,8 @@ export default async function hostingAdminRoutes(app, { ctx }) {
               (SELECT string_agg(h.domain, ', ' ORDER BY h.temporary DESC, h.created_at) FROM hosting_sites h WHERE h.service_id = s.id) AS sites
        FROM hosting_services s JOIN hosting_plans p ON p.id = s.plan_id JOIN customers c ON c.id = s.customer_id
        WHERE s.status <> 'terminated' ORDER BY s.created_at DESC LIMIT 500`);
-    return { salesOpen: await salesOpen(), ...(await readiness()), accounts: rows };
+    const { rows: [n] } = await db.query("SELECT count(*)::int AS sites FROM hosting_sites WHERE cdn");
+    return { salesOpen: await salesOpen(), ...(await readiness()), accounts: rows, cdn: { ...(await cdn.status()), sitesOn: n.sites } };
   });
 
   // The switch. Opening sales needs every check green unless the owner explicitly overrides.
@@ -50,6 +53,17 @@ export default async function hostingAdminRoutes(app, { ctx }) {
     await audit(db, req, open ? "hosting.sales_open" : "hosting.sales_close", "hosting", { override });
     return { salesOpen: open };
   });
+
+  // Global CDN for every customer at once: off removes the Cloudflare rule (sites keep their own setting for later).
+  app.post("/api/hosting/cdn", { config: { perm: "billing.manage" } }, async (req) => {
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+    await db.query("INSERT INTO settings (key, value) VALUES ('hosting_cdn_enabled', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(enabled)]);
+    await audit(db, req, enabled ? "hosting.cdn_on" : "hosting.cdn_off", "hosting", {});
+    const r = await cdn.sync();
+    if (!enabled) { const hosts = (await db.query("SELECT domain FROM hosting_sites WHERE cdn")).rows.map((x) => x.domain); for (let i = 0; i < hosts.length; i += 30) await cdn.purge(hosts.slice(i, i + 30)).catch(() => {}); }
+    return { cdn: { ...(await cdn.status()), sync: r } };
+  });
+  app.post("/api/hosting/cdn/sync", { config: { perm: "billing.manage" } }, async () => ({ cdn: { ...(await cdn.status()), sync: await cdn.sync() } }));
 
   app.post("/api/hosting/:id/suspend", { config: { perm: "billing.manage" } }, async (req, reply) => {
     const { suspend } = z.object({ suspend: z.boolean() }).parse(req.body);

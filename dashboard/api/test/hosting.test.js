@@ -551,3 +551,77 @@ test("deploy from GitHub: secret keys, an app with settings, history with logs, 
     assert.deepEqual((await git()).env, []);
   } finally { await p.close(); }
 });
+
+test("global CDN: one Cloudflare rule lists exactly the sites with it on (the owner's own rule untouched); deploys and the panel clear the cache; admin can turn it off for everyone", async () => {
+  const { createCdn, CDN_REF } = await import("../src/lib/cdn.js");
+  // A fake Cloudflare zone: the owner's rule plus whatever we add.
+  const zone = { id: "rs1", rules: [{ id: "own", ref: "own", description: "Cache public pages", expression: '(http.host in {"royalmancloud.com"})' }] };
+  const calls = [];
+  const fetchImpl = async (url, opts) => {
+    const path = url.replace(/^.*\/zones\/z1/, ""), body = opts.body ? JSON.parse(opts.body) : null;
+    calls.push({ method: opts.method, path, body });
+    if (opts.method === "GET") return Response.json({ success: true, result: zone });
+    if (opts.method === "POST" && path === "/rulesets/rs1/rules") { zone.rules.push({ ...body, id: "mine" }); return Response.json({ success: true, result: zone }); }
+    if (opts.method === "PATCH") { Object.assign(zone.rules.find((r) => r.id === "mine"), body); return Response.json({ success: true, result: zone }); }
+    if (opts.method === "DELETE") { zone.rules = zone.rules.filter((r) => r.id !== "mine"); return Response.json({ success: true, result: zone }); }
+    if (path === "/purge_cache") return Response.json({ success: true, result: { id: "p" } });
+    return Response.json({ success: false, errors: [{ message: "unexpected" }] });
+  };
+  const cdn = createCdn({ cloudflare: { zoneId: "z1", apiToken: "t" } }, { db, fetchImpl });
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "cdn@example.com", password: "correct-horse-battery", name: "Cdn", acceptTerms: true } });
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  await db.query("UPDATE customers SET email_verified_at = now() WHERE email = 'cdn@example.com'");
+  const { rows: [svc] } = await db.query(`INSERT INTO hosting_services (customer_id, plan_id, status, billing_cycle, account, paid_until, last_backup_at, disk_checked_at)
+    SELECT id, 'starter', 'active', 'annual', 'hcdncdn', now() + interval '200 days', now(), now() FROM customers WHERE email = 'cdn@example.com' RETURNING *`);
+  const { rows: [site] } = await db.query("INSERT INTO hosting_sites (service_id, domain, temporary, status) VALUES ($1, 'h-hcdncdn.example.com', true, 'active') RETURNING id", [svc.id]);
+  const jobs = [];
+  const fake = { enabled: true, async run(job) { jobs.push(job); return job.action === "git_deploy" ? { sha: "a".repeat(40), message: "m", sizeMb: 1, release: "20261129-000001-aaaaaaa", runtime: "static", log: "" } : {}; } };
+  const acfg = { ...admin.ctx.cfg, service: "portal", portalUrl: "http://portal.test", appsBaseDomain: "example.com" };
+  const gctx = await createContext(acfg, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
+  gctx.ownsDb = false; gctx.hostQueue = fake; gctx.cdn = cdn; gctx.gitHead = async () => "a".repeat(40);
+  const p = await buildPortalApp(acfg, { ctx: gctx });
+  const call = (method, url, payload) => p.inject({ method, url, payload, headers: { cookie } });
+  const base = `/api/account/hosting/${svc.id}/sites/${site.id}`;
+  const siteView = async () => (await call("GET", "/api/account/hosting")).json().find((h) => h.id === svc.id).sites[0];
+  try {
+    assert.deepEqual((await siteView()).cdn, { available: true, on: false, ttl: 3600, ttls: [60, 600, 3600, 86400], purgedAt: null, kind: "files" });
+    assert.equal((await call("PUT", `${base}/cdn`, { on: true, ttl: 77 })).statusCode, 400);
+    const on = await call("PUT", `${base}/cdn`, { on: true, ttl: 600 });
+    assert.equal(on.statusCode, 200, on.body);
+    assert.deepEqual(jobs.at(-1), { action: "set_site_cdn", user: "hcdncdn", domain: "h-hcdncdn.example.com", ttl: 600 });
+    const mine = zone.rules.find((x) => x.ref === CDN_REF);
+    assert.match(mine.expression, /"h-hcdncdn\.example\.com"/);
+    assert.deepEqual(mine.action_parameters.edge_ttl, { mode: "bypass_by_default" }, "only what nginx marks is cached");
+    assert.equal(zone.rules.find((x) => x.id === "own").expression, '(http.host in {"royalmancloud.com"})', "the owner's own rule is untouched");
+    assert.ok(calls.some((c) => c.path === "/purge_cache" && c.body.hosts[0] === "h-hcdncdn.example.com"));
+    assert.equal((await siteView()).cdn.on, true);
+    // A deploy clears Cloudflare's copy once the new version is live.
+    const purges = () => calls.filter((c) => c.path === "/purge_cache").length;
+    const before = purges();
+    assert.equal((await call("PUT", `${base}/git`, { repo: "ada/site" })).statusCode, 202);
+    for (let i = 0; i < 300 && purges() === before; i++) await new Promise((res) => setTimeout(res, 10));
+    assert.equal(purges(), before + 1);
+    // "Clear cache".
+    assert.equal((await call("POST", `${base}/cdn/purge`)).statusCode, 200);
+    assert.ok((await siteView()).cdn.purgedAt);
+    // A paused account drops out of the rule at the next sync; nothing left → the rule goes.
+    await db.query("UPDATE hosting_services SET status = 'suspended' WHERE id = $1", [svc.id]);
+    await cdn.sync();
+    assert.equal(zone.rules.some((x) => x.ref === CDN_REF), false);
+    await db.query("UPDATE hosting_services SET status = 'active' WHERE id = $1", [svc.id]);
+    await cdn.sync();
+    assert.equal(zone.rules.some((x) => x.ref === CDN_REF), true);
+    // Admin: off for everyone.
+    admin.ctx.cdn = cdn;
+    await db.query("INSERT INTO settings (key, value) VALUES ('hosting_cdn_enabled', 'false') ON CONFLICT (key) DO UPDATE SET value = 'false'");
+    await cdn.sync();
+    assert.equal(zone.rules.some((x) => x.ref === CDN_REF), false);
+    assert.equal((await siteView()).cdn.available, false);
+    assert.equal((await call("PUT", `${base}/cdn`, { on: true })).statusCode, 503);
+    assert.equal((await cdn.status()).enabled, false);
+  } finally {
+    await db.query("DELETE FROM settings WHERE key IN ('hosting_cdn_enabled', 'hosting_cdn_status')");
+    await db.query("UPDATE hosting_sites SET cdn = false WHERE id = $1", [site.id]);
+    await p.close();
+  }
+});

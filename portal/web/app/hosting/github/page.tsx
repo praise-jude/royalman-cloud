@@ -12,7 +12,7 @@ export default function Page() {
         <li><b>Deploy logs</b>: see exactly what happened during each install and build, and your app&apos;s own output.</li>
         <li><b>Secret keys</b> (environment variables) for your build and app, stored encrypted.</li>
         <li><b>Preview links</b>: every other branch gets its own address to try changes before they go live.</li>
-        <li><b>Fast everywhere</b>: your website&apos;s images, scripts and styles are kept at Cloudflare&apos;s edge, close to your visitors.</li>
+        <li><b>Global CDN</b>: one switch and Cloudflare serves your website from servers near your visitors, everywhere in the world — cleared by itself on every deploy.</li>
       </ul>
 
       <h2 id="connect">Connect your repository</h2>
@@ -55,6 +55,13 @@ export default function Page() {
 
       <h2 id="previews">Preview links</h2>
       <p>Tick <b>Preview link for every other branch</b> in Settings. Each branch you push (up to 5) gets its own address, like <code>my-feature--abc123.royalmancloud.com</code>, that updates on every push and goes away when you delete the branch. Previews are for websites that build to files (React, Vue, Astro…), and search engines don&apos;t index them.</p>
+
+      <h2 id="cdn">Global CDN</h2>
+      <p>Under each website in your hosting panel, press <b>Turn on</b> next to <b>Global CDN</b> and choose how long pages are kept (1 minute to 1 day). Cloudflare then answers your visitors from a server near them, in Lagos, London, New York or anywhere else. It&apos;s free on every plan.</p>
+      <ul>
+        <li>The cache is cleared by itself on every deploy. After uploading files by SFTP, press <b>Clear cache</b>.</li>
+        <li>PHP pages, WordPress pages and its admin always come fresh, so forms, carts and logins keep working. Apps decide for themselves (Next.js static pages are kept).</li>
+      </ul>
 
       <h2 id="good-to-know">Good to know</h2>
       <ul>

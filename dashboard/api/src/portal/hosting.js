@@ -9,12 +9,14 @@ import { createCustomDomains, hostnameProblem } from "../lib/custom-domains.js";
 import { ENV_MAX, GIT_MODES, PREVIEWS_MAX, isCmd, isEnvKey, isEnvValue, isGitToken } from "../lib/hosting-config.js";
 import { normaliseBranch, normaliseDir, normaliseRepo, remoteHead } from "../lib/hosting-git.js";
 import { randomToken } from "../lib/crypto.js";
+import { CDN_TTLS, createCdn } from "../lib/cdn.js";
 
 export default async function hostingRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
   const queue = ctx.hostQueue ?? createHostQueue(cfg.hostingJobsDir);
   const domains = ctx.customDomains ?? createCustomDomains(cfg);
-  const jobs = createHostingJobs({ db, queue, log: app.log, sealer: ctx.sealer, diskUsedPct: ctx.diskUsedPct }); // ctx.diskUsedPct: tests only
+  const cdn = ctx.cdn ?? createCdn(cfg, { db, log: app.log }); // ctx.cdn: tests only
+  const jobs = createHostingJobs({ db, queue, log: app.log, sealer: ctx.sealer, cdn, diskUsedPct: ctx.diskUsedPct }); // ctx.diskUsedPct: tests only
   const gitHead = ctx.gitHead ?? remoteHead; // ctx.gitHead: tests only
   const backupsDir = cfg.hostingBackupsDir || BACKUP_ROOT;
   const base = cfg.appsBaseDomain || "royalmancloud.com";
@@ -58,6 +60,7 @@ export default async function hostingRoutes(app, { ctx }) {
     };
   };
   const view = async (s) => {
+    const cdnOn = cdn.configured && (await cdn.globalOn());
     const { rows: sites } = await db.query("SELECT * FROM hosting_sites WHERE service_id = $1 ORDER BY temporary DESC, created_at", [s.id]);
     const { rows: dbs } = await db.query("SELECT name, created_at FROM hosting_databases WHERE service_id = $1 ORDER BY created_at", [s.id]);
     const { rows: backups } = await db.query("SELECT id, kind, size_mb, databases, created_at FROM hosting_backups WHERE service_id = $1 ORDER BY created_at DESC LIMIT 50", [s.id]);
@@ -76,7 +79,8 @@ export default async function hostingRoutes(app, { ctx }) {
       sftp: s.account ? { host: sftpHost, port: 22, user: s.account, folder: "sites/<your domain>/public_html" } : null,
       database: s.account ? { host: "localhost", user: s.account, prefix: `${s.account}_` } : null,
       cnameTarget: domains.target,
-      sites: sites.map((x) => ({ id: x.id, domain: x.domain, temporary: x.temporary, live: x.status === "active" && (x.temporary || x.cf_status === "active"), status: x.status, cfStatus: x.cf_status, cfError: x.cf_error, app: x.app, appStatus: x.app_status, appError: x.app_error, git: gitView(x, git) })),
+      sites: sites.map((x) => ({ id: x.id, domain: x.domain, temporary: x.temporary, live: x.status === "active" && (x.temporary || x.cf_status === "active"), status: x.status, cfStatus: x.cf_status, cfError: x.cf_error, app: x.app, appStatus: x.app_status, appError: x.app_error, git: gitView(x, git),
+        cdn: { available: cdnOn, on: x.cdn, ttl: x.cdn_ttl, ttls: CDN_TTLS, purgedAt: x.cdn_purged_at, kind: x.git_runtime === "node" || x.git_runtime === "python" ? "app" : x.app === "wordpress" ? "wordpress" : "files" } })),
       databases: dbs.map((d) => d.name),
     };
   };
@@ -306,6 +310,32 @@ export default async function hostingRoutes(app, { ctx }) {
     const s = await own(req, reply, { active: false }); if (!s) return;
     const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
     await db.query("DELETE FROM hosting_env WHERE site_id = $1 AND key = $2", [site.id, String(req.params.key)]);
+    return view(s);
+  });
+
+  // Global CDN (lib/cdn.js): on/off and how long Cloudflare keeps the pages; "Clear cache" empties its copy.
+  app.put("/api/account/hosting/:id/sites/:siteId/cdn", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-cdn", 10))) return;
+    const s = await own(req, reply); if (!s) return;
+    const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
+    if (!cdn.configured || !(await cdn.globalOn())) return bad(reply, 503, "the global CDN isn't available right now");
+    const body = z.object({ on: z.boolean(), ttl: z.number().int().refine((t) => CDN_TTLS.includes(t), "choose one of the cache times").optional() }).parse(req.body);
+    const ttl = body.ttl ?? site.cdn_ttl;
+    await queue.run({ action: "set_site_cdn", user: s.account, domain: site.domain, ttl: body.on ? ttl : null });
+    await db.query("UPDATE hosting_sites SET cdn = $2, cdn_ttl = $3 WHERE id = $1", [site.id, body.on, ttl]);
+    const synced = await cdn.sync();
+    await cdn.purge([site.domain]).catch(() => {}); // the new setting applies to every page at once
+    await db.query("UPDATE hosting_sites SET cdn_purged_at = now() WHERE id = $1", [site.id]);
+    if (!synced.ok) app.log.warn({ err: synced.error }, "CDN rule not updated");
+    return view(s);
+  });
+  app.post("/api/account/hosting/:id/sites/:siteId/cdn/purge", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-cdn-purge", 5))) return;
+    const s = await own(req, reply); if (!s) return;
+    const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
+    if (!cdn.configured) return bad(reply, 503, "the global CDN isn't available right now");
+    try { await cdn.purge([site.domain]); } catch (e) { return bad(reply, 502, "Cloudflare didn't clear the cache just now — try again in a minute"); }
+    await db.query("UPDATE hosting_sites SET cdn_purged_at = now() WHERE id = $1", [site.id]);
     return view(s);
   });
 

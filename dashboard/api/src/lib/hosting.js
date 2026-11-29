@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { APP_PORTS, PREVIEWS_MAX, backupPolicy, newAccountName } from "./hosting-config.js";
 import { previewHost, previewSlug, remoteHead, remoteRefs } from "./hosting-git.js";
+import { createCdn } from "./cdn.js";
 
 export const newPassword = () => crypto.randomBytes(18).toString("base64").replace(/[^A-Za-z0-9]/g, "").slice(0, 20).padEnd(20, "x");
 
@@ -56,7 +57,13 @@ export async function ensurePort(db, site) {
   throw new Error("no free app port — please contact support");
 }
 
-export function createHostingJobs({ db, queue, log, sealer = null, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
+export function createHostingJobs({ db, queue, log, sealer = null, cdn = null, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
+  // A site with the global CDN on: Cloudflare's copy is cleared once the new version is live.
+  const freshEdge = async (site) => {
+    const { rows: [x] } = await db.query("SELECT domain, cdn FROM hosting_sites WHERE id = $1", [site.id]);
+    if (!x?.cdn || !cdn?.configured) return;
+    try { await cdn.purge([x.domain]); await db.query("UPDATE hosting_sites SET cdn_purged_at = now() WHERE id = $1", [site.id]); } catch (e) { log?.warn({ err: e.message, site: site.id }, "CDN purge failed"); }
+  };
   async function claim(svcId, job) {
     const { rows } = await db.query("UPDATE hosting_services SET job = $2, job_started_at = now(), job_error = NULL WHERE id = $1 AND job IS NULL RETURNING id", [svcId, job]);
     if (!rows.length) throw Object.assign(new Error("another task is still running on this hosting — try again when it has finished"), { statusCode: 409 });
@@ -133,6 +140,7 @@ export function createHostingJobs({ db, queue, log, sealer = null, now = () => D
             git_release = $4, git_runtime = $5, git_framework = $6 WHERE id = $1`, [site.id, r.sha, r.message ?? null, r.release, r.runtime, r.framework ?? null]);
           if (r.removed?.length) await db.query("UPDATE hosting_deploys SET release = NULL WHERE site_id = $1 AND release = ANY($2)", [site.id, r.removed]);
           await tidyHistory(site.id, r.release);
+          await freshEdge(site);
         } catch (e) {
           await db.query("UPDATE hosting_deploys SET status = 'failed', error = $2, log = $3, finished_at = now() WHERE id = $1", [id, String(e.message).slice(0, 300), e.log ?? null]);
           await db.query("UPDATE hosting_sites SET git_status = 'failed', git_error = $2 WHERE id = $1", [site.id, String(e.message).slice(0, 300)]);
@@ -159,6 +167,7 @@ export function createHostingJobs({ db, queue, log, sealer = null, now = () => D
           await db.query("UPDATE hosting_deploys SET status = 'ready', log = $2, finished_at = now() WHERE id = $1", [id, r.log ?? null]);
           await db.query(`UPDATE hosting_sites SET git_status = 'live', git_sha = $2, git_message = $3, git_error = NULL, git_deployed_at = now(), git_release = $4, git_runtime = $5, git_framework = $6,
             git_skip_sha = COALESCE($7, git_skip_sha) WHERE id = $1`, [site.id, dep.sha, dep.message, dep.release, dep.runtime, dep.framework, site.git_sha]);
+          await freshEdge(site);
         } catch (e) {
           await db.query("UPDATE hosting_deploys SET status = 'failed', error = $2, log = $3, finished_at = now() WHERE id = $1", [id, String(e.message).slice(0, 300), e.log ?? null]);
           await db.query("UPDATE hosting_sites SET git_status = $2, git_error = $3 WHERE id = $1", [site.id, site.git_release ? "live" : "failed", `rollback failed: ${String(e.message).slice(0, 280)}`]);
@@ -225,7 +234,7 @@ export function createHostingJobs({ db, queue, log, sealer = null, now = () => D
   };
 }
 
-export function createHosting({ db, cfg, queue, mailer, log, domains = null, sealer = null, gitHead = remoteHead, gitRefs = remoteRefs, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
+export function createHosting({ db, cfg, queue, mailer, log, domains = null, sealer = null, cdn = createCdn(cfg, { db, log }), gitHead = remoteHead, gitRefs = remoteRefs, now = () => Date.now(), diskUsedPct = rootDiskUsedPct }) {
   const base = cfg.appsBaseDomain || "royalmancloud.com";
   const tempDomain = (account) => `h-${account}.${base}`;
 
@@ -321,6 +330,8 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
     }
 
     await gitCheck(at, page);
+    // The CDN rule follows the sites (paused, renewed, domain gone live) — checked hourly.
+    if (cdn?.configured && (!lastCdnSync || now() - lastCdnSync > 3600_000)) { lastCdnSync = now(); await cdn.sync(); }
 
     // A job whose process restarted never finishes by itself.
     await db.query("UPDATE hosting_sites SET git_status = 'failed', git_error = 'interrupted — please try again' WHERE git_status = 'deploying' AND service_id IN (SELECT id FROM hosting_services WHERE job IS NOT NULL AND job_started_at < $1::timestamptz - interval '2 hours')", [at]);
@@ -403,8 +414,8 @@ If it isn't renewed, your websites are paused ${GRACE_DAYS} days after that date
     }
   }
 
-  const jobs = createHostingJobs({ db, queue, log, sealer, now, diskUsedPct });
-  let scheduled = null, busy = false;
+  const jobs = createHostingJobs({ db, queue, log, sealer, cdn, now, diskUsedPct });
+  let scheduled = null, busy = false, lastCdnSync = 0;
 
   async function tick() {
     if (!queue.enabled || busy) return 0;

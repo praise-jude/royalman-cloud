@@ -7,7 +7,8 @@ import { cart } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
 type Site = { id: string; domain: string; temporary: boolean; live: boolean; status: string; cfStatus: string | null; cfError: string | null;
-  app: string | null; appStatus: "installing" | "installed" | "failed" | null; appError: string | null; git: Git | null };
+  app: string | null; appStatus: "installing" | "installed" | "failed" | null; appError: string | null; git: Git | null;
+  cdn: { available: boolean; on: boolean; ttl: number; ttls: number[]; purgedAt: string | null; kind: "files" | "app" | "wordpress" } };
 type Deploy = { id: string; kind: "deploy" | "rollback" | "preview"; trigger: "push" | "manual" | "connect" | "rollback" | "settings"; branch: string | null; sha: string | null; message: string | null;
   status: "building" | "ready" | "failed"; error: string | null; framework: string | null; runtime: string | null; sizeMb: number | null; previewHost: string | null;
   createdAt: string; finishedAt: string | null; hasLog: boolean; kept: boolean; canRollback: boolean; live: boolean };
@@ -247,6 +248,39 @@ function GitHub({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
   );
 }
 
+// Global CDN: Cloudflare keeps the website's pages close to visitors everywhere; cleared on every deploy.
+const TTL: Record<number, string> = { 60: "1 minute", 600: "10 minutes", 3600: "1 hour", 86400: "1 day" };
+function Cdn({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const c = s.cdn;
+  if (!c?.available || !s.live) return null;
+  const url = `/api/account/hosting/${h.id}/sites/${s.id}/cdn`;
+  const go = async (fn: () => Promise<unknown>, ok: string) => { setBusy(true); try { await fn(); toast(ok); reload(); } catch (x: any) { toast(x.message); } finally { setBusy(false); } };
+  const what = c.kind === "app" ? "Your app's pages are kept when your app marks them cacheable (e.g. Next.js static pages); everything else always comes fresh."
+    : c.kind === "wordpress" ? "Images, styles and scripts are kept; WordPress pages and the admin always come fresh."
+      : "Your pages, images, styles and scripts are kept; PHP pages always come fresh.";
+  return (
+    <div className="small stack" style={{ gap: 6 }}>
+      <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <span><b>Global CDN</b> {c.on ? <span className="tag ok">On</span> : <span className="tag">Off</span>}</span>
+        {c.on && <span className="xs muted">{c.purgedAt ? `Cache cleared ${when(c.purgedAt)}` : ""}</span>}
+      </div>
+      <span className="xs soft">{c.on ? `Visitors anywhere get your website from a Cloudflare server near them. ${what} Pages are kept up to ${TTL[c.ttl]}, and cleared by themselves on every deploy — after an SFTP upload, press Clear cache.` : "Serve your website from Cloudflare servers near your visitors, everywhere in the world — faster pages, less load. Free on every plan."}</span>
+      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+        <select className="input" style={{ width: "auto" }} value={c.ttl} disabled={busy || !!h.job || h.status !== "active"} aria-label="How long pages are kept"
+          onChange={(e) => go(() => api("PUT", url, { on: c.on, ttl: Number(e.target.value) }), "Saved")}>
+          {c.ttls.map((t) => <option key={t} value={t}>Keep pages {TTL[t] ?? `${t} s`}</option>)}
+        </select>
+        {c.on ? <>
+          <button className="btn sm" disabled={busy} onClick={() => go(() => api("POST", `${url}/purge`), "Cache cleared — visitors get the newest version")}>Clear cache</button>
+          <button className="btn sm ghost" disabled={busy || h.status !== "active"} onClick={() => go(() => api("PUT", url, { on: false }), "Global CDN off")}>Turn off</button>
+        </> : <button className="btn sm primary" disabled={busy || h.status !== "active"} onClick={() => go(() => api("PUT", url, { on: true, ttl: c.ttl }), "Global CDN on")}>Turn on</button>}
+      </div>
+    </div>
+  );
+}
+
 // Backups: the plan's automatic ones plus "Back up now"; download any; restore files, databases or both.
 function Backups({ h, reload }: { h: Hosting; reload: () => void }) {
   const toast = useToast();
@@ -369,6 +403,7 @@ function Account({ h, reload }: { h: Hosting; reload: () => void }) {
                 <div className="row" style={{ gap: 8 }}><button className="btn sm" disabled={!!busy} onClick={() => act(`chk${s.id}`, () => api("POST", `/api/account/hosting/${h.id}/sites/${s.id}/check`), "Checked")}>Check now</button></div>
               </div>
             )}
+            <Cdn h={h} s={s} reload={reload} />
             {active && !s.git && <WordPress h={h} s={s} reload={reload} />}
             {(active || s.git) && s.appStatus !== "installed" && s.appStatus !== "installing" && <GitHub h={h} s={s} reload={reload} />}
             {!s.temporary && active && <div><button className="btn sm ghost" disabled={!!busy} onClick={() => { if (confirm(`Remove ${s.domain}? Its files stay in your account.`)) act(`rm${s.id}`, () => api("DELETE", `/api/account/hosting/${h.id}/sites/${s.id}`), "Removed"); }}>Remove</button></div>}

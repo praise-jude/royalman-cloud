@@ -436,3 +436,15 @@ test("detect: a build with a static-file start script (sirv, serve) is a website
   assert.equal(d({ scripts: { start: "node bot.js" } }).runtime, "node");
   assert.equal(d({ scripts: { build: "tsc", start: "node dist/server.js" }, dependencies: { express: "4" } }).runtime, "node");
 });
+
+test("global CDN: the switch marks only the site's plain pages for Cloudflare (never PHP), and can be turned off", () => {
+  const sys = deployFake();
+  assert.equal(runJob(sys, { action: "set_site_cdn", user: ACCT, domain: DOM, ttl: 3600 }).ok, true);
+  const conf = sys.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`);
+  assert.match(conf, /location \/ \{ try_files \$uri \$uri\/ \/index\.php\?\$args; add_header Cloudflare-CDN-Cache-Control "max-age=3600"; \}/);
+  assert.equal(conf.match(/Cloudflare-CDN-Cache-Control/g).length, 1, "not in the PHP locations");
+  assert.equal(runJob(sys, { action: "set_site_cdn", user: ACCT, domain: DOM, ttl: 99 }).ok, false);
+  assert.equal(runJob(sys, { action: "set_site_cdn", user: ACCT, domain: "other.com", ttl: 60 }).ok, false);
+  assert.equal(runJob(sys, { action: "set_site_cdn", user: ACCT, domain: DOM, ttl: null }).ok, true);
+  assert.doesNotMatch(sys.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`), /Cloudflare-CDN-Cache-Control/);
+});
