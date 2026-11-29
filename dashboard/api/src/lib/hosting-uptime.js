@@ -30,7 +30,7 @@ export function createHostingUptime({ db, cfg, log, notify, fetchImpl = fetch, n
   async function up(domain) {
     try {
       const r = await fetchImpl(`https://${domain}${PROBE_PATH}`, { redirect: "manual", signal: AbortSignal.timeout(15000), headers: { "user-agent": "Royalman uptime check" } });
-      return r.status === 204;
+      return r.status < 500; // nginx answers 204 itself; any answer from it means our side works (404 = config not refreshed yet)
     } catch { return false; }
   }
 
