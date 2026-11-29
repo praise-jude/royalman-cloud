@@ -337,7 +337,7 @@ test("deploy from GitHub: a Vite site is built in a sandbox as the customer, sec
   assert.ok(sys.cmds.findIndex((x) => x.a.includes("rm") && x.a.includes(`/srv/hosting/${ACCT}/tmp/.royalman-build-env`)) > sys.cmds.findIndex((x) => x.c === "systemd-run"));
   assert.ok(sys.cmds.some((x) => x.a.includes("mv") && x.a.includes(`${WORK}/dist`)), "the built folder is published, not the source");
   assert.match(out.result.log, /Detected Vite[\s\S]*npm run build[\s\S]*built ok[\s\S]*Publishing the folder dist/);
-  assert.match(sys.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`), /try_files \$uri \$uri\.html \$uri\/ \/index\.html;/);
+  assert.match(sys.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`), /try_files \$uri \$uri\.html \$uri\/ \/index\.html =404;/);
   assert.match(sys.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`), /immutable/, "hashed files are kept long at the edge");
 
   // A failing build: the log comes back (without the token), nothing goes live.

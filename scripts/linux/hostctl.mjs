@@ -583,10 +583,10 @@ FLUSH PRIVILEGES;
   // A branch that is gone: its preview link goes too.
   preview_remove(sys, j) {
     must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(isPreviewSlug(j.slug), "preview");
-    asUser(sys, j.user, ["rm", "-rf", "--", previewDir(j.user, j.domain, j.slug)]);
     const sites = readSites(sys, j.user).map((s) => (s.domain === j.domain ? { ...s, previews: (s.previews ?? []).filter((v) => v.slug !== j.slug) } : s));
     sys.write(sitesFile(j.user), JSON.stringify(sites), 0o600);
-    writeWeb(sys, j.user, sites, false);
+    writeWeb(sys, j.user, sites, false); // nginx stops serving it first, then its files go
+    asUser(sys, j.user, ["rm", "-rf", "--", previewDir(j.user, j.domain, j.slug)]);
     return { removed: j.slug };
   },
 

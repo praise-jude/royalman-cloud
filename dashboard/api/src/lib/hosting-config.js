@@ -215,7 +215,7 @@ ${suspended ? "  return 503;\n" : ""}  location ~ /\\.(?!well-known) { deny all;
 ${previewServers(user, s)}`;
     }
     // A built site (React, Vue…): routes the app handles itself fall back to index.html.
-    const front = s.spa ? "try_files $uri $uri.html $uri/ /index.html;" : "try_files $uri $uri/ /index.php?$args;";
+    const front = s.spa ? "try_files $uri $uri.html $uri/ /index.html =404;" : "try_files $uri $uri/ /index.php?$args;";
     return `${head}  root ${root};
   index index.php index.html index.htm;
 ${STATIC_CACHE}  location / { ${front} }
@@ -252,7 +252,7 @@ function previewServers(user, s) {
   add_header X-Robots-Tag "noindex, nofollow" always;
   location ~ /\\.(?!well-known) { deny all; }
   location ~ \\.php$ { return 404; }
-  location / { try_files $uri $uri.html $uri/ /index.html; }
+  location / { try_files $uri $uri.html $uri/ /index.html =404; }
 }
 `;
   }).join("");
