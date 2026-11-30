@@ -107,6 +107,14 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     }
     return { ok: true };
   });
+  // SSL supplier (GoGetSSL): set up?, balance, and certificates in progress.
+  app.get("/api/ssl-supplier", { config: { perm: "read" } }, async () => {
+    const g = ctx.ssl?.gogetssl;
+    const { rows } = await db.query("SELECT status, count(*)::int AS n FROM ssl_orders GROUP BY status");
+    let balance = null, error = null;
+    if (g?.configured) { try { balance = (await g.balance()).usd; } catch (e) { error = e.message; } }
+    return { configured: !!g?.configured, balance, error, orders: Object.fromEntries(rows.map((r) => [r.status, r.n])) };
+  });
   app.post("/api/hosting/cdn/sync", { config: { perm: "billing.manage" } }, async () => ({ cdn: { ...(await cdn.status()), sync: await cdn.sync() } }));
 
   app.post("/api/hosting/:id/suspend", { config: { perm: "billing.manage" } }, async (req, reply) => {

@@ -626,6 +626,19 @@ FLUSH PRIVILEGES;
     return { restarted };
   },
 
+  // SSL certificate (lib/ssl-orders.js): the certificate authority's proof file, put in the website as the customer.
+  place_dcv_file(sys, j) {
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain");
+    must(typeof j.path === "string" && /^\/\.well-known\/pki-validation\/[A-Za-z0-9._-]{1,100}$/.test(j.path) && !j.path.includes(".."), "file");
+    must(typeof j.content === "string" && j.content.length > 0 && j.content.length <= 4000 && !j.content.includes(String.fromCharCode(0)), "content");
+    const site = readSites(sys, j.user).find((s) => s.domain === j.domain || (s.aliases ?? []).includes(j.domain) || s.domain === `www.${j.domain}`);
+    if (!site) throw new Error("that website isn't on this account");
+    const root = docroot(j.user, site.domain), dir = `${root}/.well-known/pki-validation`;
+    asUser(sys, j.user, ["mkdir", "-p", "--", dir]);
+    asUser(sys, j.user, ["tee", `${root}${j.path}`], j.content);
+    return { placed: j.path };
+  },
+
   // A branch that is gone: its preview link goes too.
   preview_remove(sys, j) {
     must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(isPreviewSlug(j.slug), "preview");

@@ -26,6 +26,8 @@ import { createSupportChat } from "./lib/support-chat.js";
 import { createWhatsApp, whatsappActions } from "./lib/whatsapp.js";
 import { createCdn } from "./lib/cdn.js";
 import { createHostQueue as hostQueueFor } from "./lib/hosting.js";
+import { createSslOrders } from "./lib/ssl-orders.js";
+import { notifier } from "./lib/virtual-accounts.js";
 
 export async function createContext(cfg, deps = {}, log) {
   const db = deps.db ?? (await createDb(cfg));
@@ -96,6 +98,9 @@ export async function createContext(cfg, deps = {}, log) {
     const queue = deps.hostQueue ?? hostQueueFor(cfg.hostingJobsDir), cdn = createCdn(cfg, { db, log });
     ctx.whatsapp = createWhatsApp(cfg, { db, log });
     ctx.whatsappActions = whatsappActions({ db, cfg, hostQueue: queue, cdn });
+    // SSL certificates from GoGetSSL (lib/ssl-orders.js); the admin worker runs it (index.js), once GOGETSSL_* is set.
+    ctx.ssl = createSslOrders({ db, cfg, sealer, log, hostQueue: queue, notify: notifier(ctx),
+      staff: (subject, body) => db.query("INSERT INTO notifications (kind, subject, body, channel) VALUES ('ssl_supplier', $1, $2, 'staff')", [subject, body]).catch(() => {}) });
   }
   ctx.supportAi = deps.supportAi ?? createSupportAI(cfg, { db, registrar: ctx.registrar, log });
   ctx.supportChat = createSupportChat({ db, cfg, supportAi: ctx.supportAi, log });

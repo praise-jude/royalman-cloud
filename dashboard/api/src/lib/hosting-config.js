@@ -205,7 +205,8 @@ ${suspended ? "  return 503;\n" : ""}  location = ${UPTIME_PATH} { access_log of
     // A Node or Python app from GitHub: everything goes to its process (WebSockets too).
     if (s.proxy != null) {
       must(isAppPort(s.proxy), "port");
-      return `${head}  location / {
+      return `${head}  location ^~ /.well-known/pki-validation/ { root ${root}; try_files $uri =404; }
+  location / {
     proxy_pass http://127.0.0.1:${s.proxy};
     proxy_http_version 1.1;
     proxy_set_header Host $host;

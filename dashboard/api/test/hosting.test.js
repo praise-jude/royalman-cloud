@@ -863,3 +863,69 @@ test("agency mode: approved agency's page; clients who sign up there pay the age
   assert.equal((await client("POST", "/api/account/agency", { slug: "client-co", name: "Client Co", markupPct: 10 })).statusCode, 409);
   await db.query("UPDATE service_packages SET active = false WHERE id = 'cac-business-name'");
 });
+
+test("SSL from GoGetSSL: paid → hosted domain proved by a file we place, outside domain waits for the customer's choice; low balance waits (owner told once); issued → download for the owner only", async () => {
+  const { createSslOrders } = await import("../src/lib/ssl-orders.js");
+  const { createGoGetSSL, readValidation } = await import("../src/lib/gogetssl.js");
+  // The client sends GoGetSSL's field names and reads its answer.
+  const calls = [];
+  const g = createGoGetSSL({ gogetssl: { user: "me@x.com", pass: "p" } }, { fetchImpl: async (url, opts) => {
+    calls.push({ url, body: opts.body ? Object.fromEntries(opts.body) : null });
+    if (url.includes("/auth/")) return Response.json({ key: "K1", success: true });
+    if (url.includes("/orders/add_ssl_order/")) return Response.json({ success: true, order_id: 777, approver_method: { http: { link: "http://ada.com.ng/.well-known/pki-validation/ABC.txt", content: "hash\ncomodoca.com" } } });
+    return Response.json({ success: true, balance: "12.50", currency: "USD" });
+  } });
+  assert.equal((await g.balance()).usd, 12.5);
+  assert.match(calls[1].url, /\/account\/balance\/\?auth_key=K1$/);
+  const added = await g.addOrder({ productId: 45, csr: "CSR", domain: "ada.com.ng", dcvMethod: "http", admin: { firstname: "Ada", lastname: "Obi", email: "a@x.com", phone: "+234" } });
+  assert.equal(added.supplierOrderId, "777"); assert.equal(added.validation.http.path, "/.well-known/pki-validation/ABC.txt");
+  const sent = calls.at(-1).body;
+  assert.equal(sent.product_id, "45"); assert.equal(sent.period, "12"); assert.equal(sent.dcv_method, "http"); assert.equal(sent.approver_email, "http"); assert.equal(sent.admin_firstname, "Ada");
+  assert.deepEqual(readValidation({ approver_method: { dns: { record: "_abc.ada.com.ng CNAME x.sectigo.com" } } }).dns, { record: "_abc.ada.com.ng CNAME x.sectigo.com" });
+
+  // The worker, with a stand-in GoGetSSL.
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "ssl@example.com", password: "correct-horse-battery", name: "Ada Obi", acceptTerms: true } });
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  const { rows: [cust] } = await db.query("SELECT id FROM customers WHERE email = 'ssl@example.com'");
+  const { rows: [svc] } = await db.query("INSERT INTO hosting_services (customer_id, plan_id, status, billing_cycle, account, paid_until, last_backup_at, disk_checked_at) VALUES ($1, 'starter', 'active', 'annual', 'hsslssl', now() + interval '200 days', now(), now()) RETURNING id", [cust.id]);
+  await db.query("INSERT INTO hosting_sites (service_id, domain, temporary, status) VALUES ($1, 'adashop.com.ng', false, 'active')", [svc.id]);
+  const req1 = (await db.query("INSERT INTO service_requests (customer_id, package_id, domain_name, details) VALUES ($1, 'ssl-dv', 'www.adashop.com.ng', '{}') RETURNING id", [cust.id])).rows[0].id;
+  await db.query("INSERT INTO service_requests (customer_id, package_id, domain_name, details) VALUES ($1, 'ssl-wildcard', 'elsewhere.com', '{}')", [cust.id]);
+  let balance = 5, state = "processing";
+  const jobs = [], staff = [], notes = [];
+  const fake = { configured: true, balance: async () => ({ usd: balance }), approverEmails: async (d) => [`admin@${d}`, `webmaster@${d}`],
+    addOrder: async (o) => ({ supplierOrderId: `S-${o.productId}`, validation: o.dcvMethod === "http" ? { http: { path: "/.well-known/pki-validation/F1.txt", content: "abc" } } : { dns: { record: "_x CNAME y" } }, raw: {} }),
+    status: async () => ({ status: state, crt: state === "active" ? "-----BEGIN CERTIFICATE-----\nCRT" : null, ca: "CA", validFrom: "2026-11-30", validTill: "2027-11-30", validation: {}, raw: {} }) };
+  const ssl = createSslOrders({ db, cfg: { portalUrl: "http://portal.test" }, sealer: admin.ctx.sealer, gogetssl: fake, csr: async (d, o) => ({ key: "-----BEGIN PRIVATE KEY-----\nSECRETKEY", csr: "CSR", cn: o.wildcard ? `*.${d}` : d }),
+    hostQueue: { enabled: true, run: async (j) => { jobs.push(j); return {}; } }, notify: async (...a) => notes.push(a), staff: async (s) => staff.push(s) });
+  await ssl.tick();
+  const rows = async () => (await db.query("SELECT * FROM ssl_orders WHERE customer_id = $1 ORDER BY package_id", [cust.id])).rows;
+  let [dv, wild] = await rows();
+  assert.equal(dv.domain, "adashop.com.ng"); assert.equal(dv.hosted_account, "hsslssl"); assert.equal(dv.dcv_method, "http");
+  assert.equal(dv.status, "waiting_funds", "balance $5 < $8.03"); assert.equal(staff.length, 1);
+  assert.equal(wild.status, "needs_details", "a wildcard elsewhere waits for the customer"); assert.ok(notes.some((n) => n[1] === "ssl_action"));
+  await ssl.tick(); assert.equal(staff.length, 1, "the owner is told once");
+  balance = 50; await ssl.tick();
+  [dv] = await rows();
+  assert.equal(dv.status, "validating"); assert.equal(dv.supplier_order_id, "S-45"); assert.ok(dv.key_enc && !dv.key_enc.includes("SECRETKEY"), "key sealed");
+  assert.deepEqual(jobs.at(-1), { action: "place_dcv_file", user: "hsslssl", domain: "adashop.com.ng", path: "/.well-known/pki-validation/F1.txt", content: "abc" });
+  // The customer chooses for the wildcard: HTTP isn't allowed, email must be at the domain.
+  const call = (m, u, p) => portal.inject({ method: m, url: u, payload: p, headers: { cookie } });
+  assert.equal((await call("POST", `/api/account/ssl/${wild.id}/method`, { method: "http" })).statusCode, 400);
+  assert.equal((await call("POST", `/api/account/ssl/${wild.id}/method`, { method: "email", email: "me@gmail.com" })).statusCode, 400);
+  assert.equal((await call("POST", `/api/account/ssl/${wild.id}/method`, { method: "dns" })).statusCode, 200);
+  // Issued → stored, request done, customer emailed; downloads for the owner only.
+  state = "active"; balance = 100;
+  await ssl.tick();
+  await db.query("UPDATE ssl_orders SET checked_at = NULL WHERE customer_id = $1", [cust.id]);
+  await ssl.tick();
+  [dv, wild] = await rows();
+  assert.equal(dv.status, "issued"); assert.equal(wild.status, "issued");
+  assert.equal((await db.query("SELECT status FROM service_requests WHERE id = $1", [req1])).rows[0].status, "done");
+  assert.ok(notes.some((n) => n[1] === "ssl_issued"));
+  assert.equal((await call("GET", "/api/account/ssl")).json().length, 2);
+  const key = await call("GET", `/api/account/ssl/${dv.id}/download/key`);
+  assert.equal(key.statusCode, 200); assert.match(key.body, /SECRETKEY/); assert.equal(key.headers["cache-control"], "no-store");
+  const other = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "ssl2@example.com", password: "correct-horse-battery", name: "Other", acceptTerms: true } });
+  assert.equal((await portal.inject({ method: "GET", url: `/api/account/ssl/${dv.id}/download/key`, headers: { cookie: `rc_customer=${other.cookies.find((c) => c.name === "rc_customer").value}` } })).statusCode, 404, "never another customer's key");
+});

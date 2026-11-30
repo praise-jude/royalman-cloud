@@ -12,6 +12,7 @@ import korapayWebhook from "../routes/korapay-webhook.js";
 import walletRoutes from "./wallet.js";
 import whatsappRoutes from "./whatsapp.js";
 import agencyRoutes from "./agency.js";
+import sslRoutes from "./ssl.js";
 import chatRoutes from "./chat.js";
 import siteRoutes from "./sites.js";
 import hostingRoutes from "./hosting.js";
@@ -82,6 +83,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(walletRoutes, { ctx });
   await app.register(whatsappRoutes, { ctx });
   await app.register(agencyRoutes, { ctx });
+  await app.register(sslRoutes, { ctx });
   await app.register(korapayWebhook, { ctx });
   app.addHook("onClose", async () => { if (!deps.ctx) await ctx.close(); });
   return app;

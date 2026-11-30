@@ -465,3 +465,13 @@ test("light-data: images are shrunk as the customer in the sandbox (deploys, unl
   assert.ok(!off.cmds.some((x) => x.c === "systemd-run"), "turned off: images left alone");
   assert.match(nginxSites(ACCT, [{ domain: DOM }]), /location = \/__royalman_up \{ access_log off; return 204; \}/);
 });
+
+test("SSL proof file: put in the website as the customer; only a pki-validation file name; apps still serve it", () => {
+  const sys = deployFake();
+  const ok = runJob(sys, { action: "place_dcv_file", user: ACCT, domain: DOM, path: "/.well-known/pki-validation/ABC123.txt", content: "hash\ncomodoca.com" });
+  assert.equal(ok.ok, true, ok.error);
+  const tee = sys.cmds.find((x) => x.a.includes("tee"));
+  assert.equal(tee.c, "runuser"); assert.equal(tee.a.at(-1), `${ROOT}/.well-known/pki-validation/ABC123.txt`); assert.equal(tee.input, "hash\ncomodoca.com");
+  for (const path of ["/.well-known/pki-validation/../../x", "/etc/passwd", "/.well-known/pki-validation/a/b"]) assert.equal(runJob(deployFake(), { action: "place_dcv_file", user: ACCT, domain: DOM, path, content: "x" }).ok, false, path);
+  assert.match(nginxSites(ACCT, [{ domain: DOM, proxy: 21001 }]), /location \^~ \/\.well-known\/pki-validation\/ \{ root \/srv\/hosting\/habc234\/sites\/ada\.com\.ng\/public_html;/);
+});

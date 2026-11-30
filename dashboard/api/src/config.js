@@ -110,6 +110,8 @@ export function loadConfig(overrides = {}) {
     termii: { apiKey: env.TERMII_API_KEY || "", baseUrl: (env.TERMII_BASE_URL || "https://v3.api.termii.com").replace(/\/$/, ""), defaultSender: env.TERMII_SENDER_ID || "" },
     telnyx: { apiKey: env.TELNYX_API_KEY || "", publicKey: env.TELNYX_PUBLIC_KEY || "", messagingProfileId: env.TELNYX_MESSAGING_PROFILE_ID || "", connectionId: env.TELNYX_CONNECTION_ID || "" },
     korapaySecret: env.KORAPAY_SECRET_KEY || "",
+    // SSL certificates from GoGetSSL (lib/gogetssl.js): the account email and the separate API password.
+    gogetssl: { user: env.GOGETSSL_USER || "", pass: env.GOGETSSL_API_PASSWORD || "" },
     // WhatsApp Business Cloud API (lib/whatsapp.js). WHATSAPP_NUMBER is the business number customers message (e.g. 2348012345678).
     whatsapp: { token: env.WHATSAPP_TOKEN || "", phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID || "", appSecret: env.WHATSAPP_APP_SECRET || "", verifyToken: env.WHATSAPP_VERIFY_TOKEN || "",
       displayNumber: env.WHATSAPP_NUMBER || "", template: env.WHATSAPP_TEMPLATE || "", templateLang: env.WHATSAPP_TEMPLATE_LANG || "en" },

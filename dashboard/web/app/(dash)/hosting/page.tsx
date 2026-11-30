@@ -55,6 +55,7 @@ export default function Hosting() {
       <BusinessBoxCard mayEdit={mayEdit} />
       <BankAccountsCard mayEdit={mayEdit} />
       <AgenciesCard mayEdit={mayEdit} />
+      <SslSupplierCard />
 
       {data.cdn && (
         <Card title="Global CDN" note="Customers turn it on per website in their hosting panel. Cloudflare then keeps those websites' pages near visitors worldwide, cleared on every deploy. Turning it off here stops it for everyone at once (their choices are kept for when it's back on).">
@@ -177,6 +178,22 @@ function AgenciesCard({ mayEdit }: { mayEdit: boolean }) {
             </span>
           </div>
         ))}
+      </div>
+    </Card>
+  );
+}
+
+// SSL supplier (GoGetSSL): connected?, prepaid balance, and certificates by status.
+function SslSupplierCard() {
+  const { data } = useApi<{ configured: boolean; balance: number | null; error: string | null; orders: Record<string, number> }>("/api/ssl-supplier");
+  if (!data) return null;
+  const n = (k: string) => data.orders[k] ?? 0;
+  return (
+    <Card title="SSL certificates (GoGetSSL)" note="Paid SSL orders go to GoGetSSL by themselves: we make the key, order, prove the domain and deliver the certificate. GoGetSSL takes the cost from your prepaid dollar balance — keep it topped up at my.gogetssl.com (Finances → Deposit). The four SSL products stay off on the site until you switch them on in Client services.">
+      <div style={{ display: "grid", gap: 6 }}>
+        <span style={{ fontSize: 20, fontWeight: 800, color: data.configured && !data.error ? C.ok : C.dim }}>{!data.configured ? "○ Not connected — add GOGETSSL_USER and GOGETSSL_API_PASSWORD" : data.error ? `✗ ${data.error}` : `● Connected · balance $${(data.balance ?? 0).toFixed(2)}`}</span>
+        {data.configured && data.balance !== null && data.balance < 10 && <span className="small" style={{ color: C.warn }}>Balance is low — a DV certificate costs $8.03, a wildcard $60, EV $99.98.</span>}
+        <span className="small">Waiting for the customer: {n("needs_details")} · ordering: {n("ready") + n("waiting_funds")}{n("waiting_funds") ? ` (${n("waiting_funds")} waiting for balance)` : ""} · checking domain: {n("validating")} · issued: {n("issued")} · needs you: {n("failed")}</span>
       </div>
     </Card>
   );
