@@ -65,6 +65,9 @@ test("domain API: keys shown once; wallet top-up; register from the wallet once 
   // Top up ₦50,000 by card, then register.
   assert.match((await me("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), items: [{ kind: "wallet_topup", amount: 100 }] })).json().error, /between/);
   const top = (await me("POST", "/api/account/orders", { idempotencyKey: crypto.randomUUID(), items: [{ kind: "wallet_topup", amount: 5_000_000 }] })).json();
+  const { rows: [line] } = await admin.ctx.db.query("SELECT amount, description FROM order_items WHERE kind = 'wallet_topup' AND ref->>'amount' = '5000000' LIMIT 1");
+  assert.equal(Number(line.amount), 5_000_000 + 80_625, "the card fee (1.6125%) is added for the customer to pay");
+  assert.match(line.description, /\+ ₦806.25 payment fee/);
   await pay(me, top);
   await me("POST", "/api/account/payments/verify", { reference: top.invoice.reference }); // a second confirmation credits nothing
   assert.equal((await apiCall(k.key, "GET", "/api/v1/wallet")).json().balance, 5_000_000);

@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api, ngn, useApi } from "@/lib/api";
-import { cart } from "@/lib/cart";
+import { cart, topupLabel, topupTotal } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
 type Mine = { balance: number; defaultSender: string; senders: { senderId: string; status: string }[];
@@ -63,7 +63,7 @@ export default function BulkSms() {
         <div><div className="muted small">Wallet balance</div><b style={{ fontSize: 26 }}>{ngn(data.balance)}</b></div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <select className="input" value={topup} onChange={(e) => setTopup(Number(e.target.value))} aria-label="Top-up amount" style={{ width: 140 }}>{TOPUPS.map((t) => <option key={t} value={t}>{ngn(t * 100)}</option>)}</select>
-          <button className="btn primary" onClick={() => { cart.add({ kind: "wallet_topup", amount: topup * 100, price: topup * 100, label: `Wallet top-up · ${ngn(topup * 100)}` }); toast("Added to cart"); }}>Fund wallet</button>
+          <button className="btn primary" onClick={() => { cart.add({ kind: "wallet_topup", amount: topup * 100, price: topupTotal(topup * 100), label: topupLabel(topup * 100) }); toast("Added to cart"); }}>Fund wallet</button>
           <Link className="btn ghost" href="/cart">Cart</Link>
         </div>
       </div>

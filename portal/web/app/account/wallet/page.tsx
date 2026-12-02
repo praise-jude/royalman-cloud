@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { api, ngn, useApi } from "@/lib/api";
-import { cart } from "@/lib/cart";
+import { cart, topupLabel, topupTotal } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
 type Wallet = { balance: number; minTopup: number; maxTopup: number; tx: { amount: number; kind: string; description: string; balanceAfter: number; at: string }[];
@@ -29,7 +29,7 @@ export default function WalletPage() {
       <div className="card stack" style={{ gap: 10 }}>
         <h3 style={{ margin: 0 }}>Your own bank account number</h3>
         {data.bank.account ? <>
-          <span className="small soft">Send money to this account from any Nigerian bank app, USSD or POS — it&apos;s in your wallet within minutes, any time, any amount. Save it as a beneficiary.</span>
+          <span className="small soft">Send money to this account from any Nigerian bank app, USSD or POS — it&apos;s in your wallet within minutes, any time, any amount. Save it as a beneficiary. The bank charge for receiving (about 1.5%) is taken from each transfer — send ₦1,000, get ₦985.</span>
           <div className="card" style={{ display: "grid", gridTemplateColumns: "auto 1fr auto", gap: "6px 12px", padding: 12, alignItems: "center" }}>
             <span className="muted">Account number</span><b style={{ fontSize: 22, letterSpacing: 1 }}>{data.bank.account.number}</b><button className="btn sm" onClick={() => copy(data.bank.account!.number)}>Copy</button>
             <span className="muted">Bank</span><b>{data.bank.account.bank}</b><span />
@@ -53,11 +53,12 @@ export default function WalletPage() {
 
       <div className="card stack" style={{ gap: 8 }}>
         <h3 style={{ margin: 0 }}>Top up by card</h3>
+        <span className="small soft">The card payment fee (1.6%) is added at checkout, so your wallet gets exactly the amount you choose.</span>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <select className="input" style={{ width: "auto" }} value={amount} onChange={(e) => setAmount(Number(e.target.value))} aria-label="Amount">
             {[1000, 2000, 5000, 10000, 20000, 50000, 100000].filter((n) => n * 100 >= data.minTopup && n * 100 <= data.maxTopup).map((n) => <option key={n} value={n}>{ngn(n * 100)}</option>)}
           </select>
-          <button className="btn" onClick={() => { cart.add({ kind: "wallet_topup", amount: amount * 100, price: amount * 100, label: `Wallet top-up · ${ngn(amount * 100)}` }); toast("Added to cart — pay to add the money to your wallet"); }}>Add to cart</button>
+          <button className="btn" onClick={() => { cart.add({ kind: "wallet_topup", amount: amount * 100, price: topupTotal(amount * 100), label: topupLabel(amount * 100) }); toast("Added to cart — pay to add the money to your wallet"); }}>Add to cart</button>
         </div>
       </div>
 

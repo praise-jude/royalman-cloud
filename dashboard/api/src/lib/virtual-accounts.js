@@ -5,6 +5,12 @@
 const bad = (msg, code = 400) => Object.assign(new Error(msg), { statusCode: code });
 import { creditWallet } from "./wallet.js";
 
+// Korapay's fee on each transfer (it reports it, in naira) is the customer's: the wallet gets the amount less the fee.
+// Kept sane: never negative, never more than 5% of the transfer.
+const feeOf = (amountKobo, feeNaira) => Math.min(Math.max(0, Math.round(Number(feeNaira || 0) * 100)), Math.floor(amountKobo * 0.05));
+const ngn = (k) => `₦${(k / 100).toLocaleString("en-NG", { minimumFractionDigits: k % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+const receivedText = (amount, fee, from) => `Bank transfer received${from ? ` from ${from}` : ""} · ${ngn(amount)}${fee ? ` less ${ngn(fee)} bank fee` : ""}`;
+const receivedBody = (amount, fee, after) => `We received your bank transfer of ${ngn(amount)}${fee ? `. The bank charge of ${ngn(fee)} was taken, so ${ngn(amount - fee)} was added` : ""}. Your Royalman wallet balance is now ${ngn(after)}.`;
 export const isBvn = (b) => typeof b === "string" && /^\d{11}$/.test(b);
 export async function vaEnabled(db) { return (await db.query("SELECT value FROM settings WHERE key = 'virtual_accounts'")).rows[0]?.value?.enabled === true; }
 export async function myAccount(db, customerId) {
@@ -34,10 +40,10 @@ export async function creditTransfer({ db, payments, data, notify }) {
   if (!va) return { error: `unknown account ${accountRef}` };
   const v = await payments.verify(data.reference);
   if (!v.paid || v.currency !== "NGN" || !(v.amount > 0)) return { retry: true, status: v.raw?.status ?? null };
-  const after = await creditWallet(db, va.customer_id, v.amount, `Bank transfer received · ₦${(v.amount / 100).toLocaleString("en-NG")}`, { transferRef: `korapay:${data.reference}`, kind: "topup" });
-  if (after !== null) await notify?.(va.customer_id, "wallet_transfer", `₦${(v.amount / 100).toLocaleString("en-NG")} added to your wallet`,
-    `We received your bank transfer of ₦${(v.amount / 100).toLocaleString("en-NG")}. Your Royalman wallet balance is now ₦${(after / 100).toLocaleString("en-NG")}.`, `wallet_transfer:${data.reference}`);
-  return { ok: true, credited: after !== null, amount: v.amount };
+  const fee = feeOf(v.amount, v.raw?.fee ?? data.fee);
+  const after = await creditWallet(db, va.customer_id, v.amount - fee, receivedText(v.amount, fee), { transferRef: `korapay:${data.reference}`, kind: "topup" });
+  if (after !== null) await notify?.(va.customer_id, "wallet_transfer", `${ngn(v.amount - fee)} added to your wallet`, receivedBody(v.amount, fee, after), `wallet_transfer:${data.reference}`);
+  return { ok: true, credited: after !== null, amount: v.amount - fee, fee };
 }
 
 // A message to the customer (Messages in their account + email), sent once per dedupe key.
@@ -58,11 +64,11 @@ export async function syncTransfers({ db, payments, notify, log }) {
     try { list = await payments.virtualTransactions(a.account_number); } catch (e) { log?.warn({ err: e.message }, "virtual account transactions not read"); continue; }
     for (const t of list) {
       if (t.status !== "success" || t.currency !== "NGN" || !(t.amount > 0)) continue;
-      const after = await creditWallet(db, a.customer_id, t.amount, `Bank transfer received${t.from ? ` from ${t.from}` : ""} · ₦${(t.amount / 100).toLocaleString("en-NG")}`, { transferRef: `korapay:${t.reference}`, kind: "topup" });
+      const fee = feeOf(t.amount, (t.fee ?? 0) / 100);
+      const after = await creditWallet(db, a.customer_id, t.amount - fee, receivedText(t.amount, fee, t.from), { transferRef: `korapay:${t.reference}`, kind: "topup" });
       if (after === null) continue;
       credited++;
-      await notify?.(a.customer_id, "wallet_transfer", `₦${(t.amount / 100).toLocaleString("en-NG")} added to your wallet`,
-        `We received your bank transfer of ₦${(t.amount / 100).toLocaleString("en-NG")}. Your Royalman wallet balance is now ₦${(after / 100).toLocaleString("en-NG")}.`, `wallet_transfer:${t.reference}`);
+      await notify?.(a.customer_id, "wallet_transfer", `${ngn(t.amount - fee)} added to your wallet`, receivedBody(t.amount, fee, after), `wallet_transfer:${t.reference}`);
     }
   }
   return credited;

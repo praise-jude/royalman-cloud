@@ -2,7 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { api, date, daysUntil, ngn, useApi } from "@/lib/api";
-import { cart } from "@/lib/cart";
+import { cart, topupLabel, topupTotal } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
 type Num = { id: string; number: string | null; pretty: string; product: string; status: string; paidUntil: string | null; emailSms: boolean; texts: number; price: number; areaCode: string | null; forwardTo: string | null; forwarding: boolean };
@@ -36,7 +36,7 @@ function Forwarding({ n, perMinute, balance, reload }: { n: Num; perMinute: numb
   const [to, setTo] = useState(n.forwardTo ? `0${n.forwardTo.slice(4)}` : "");
   const [busy, setBusy] = useState(false);
   const [topup, setTopup] = useState(2000);
-  const fund = () => { cart.add({ kind: "wallet_topup", amount: topup * 100, price: topup * 100, label: `Wallet top-up · ${ngn(topup * 100)}` }); toast("Added to cart — pay to fund your wallet"); };
+  const fund = () => { cart.add({ kind: "wallet_topup", amount: topup * 100, price: topupTotal(topup * 100), label: topupLabel(topup * 100) }); toast("Added to cart — pay to fund your wallet"); };
   const { data } = useApi<{ calls: Call[] }>(`/api/account/numbers/${n.id}/calls`, 60000);
   const set = async (value: string | null) => {
     setBusy(true);

@@ -724,7 +724,7 @@ test("bank transfer to your own account number: off until switched on; BVN never
   const payments = {
     kind: "korapay",
     async createVirtualAccount(a) { made = a; return { accountNumber: "9900112233", accountName: "Ada Obi", bankName: "Wema Bank" }; },
-    async verify(ref) { return ref === "pending" ? { paid: false, raw: { status: "processing" } } : { paid: true, amount: 2_500_000, currency: "NGN", raw: { status: "success" } }; },
+    async verify(ref) { return ref === "pending" ? { paid: false, raw: { status: "processing" } } : { paid: true, amount: 2_500_000, currency: "NGN", raw: { status: "success", fee: "375.00" } }; },
   };
   await db.query("DELETE FROM settings WHERE key = 'virtual_accounts'");
   await assert.rejects(openAccount({ db, payments, customer, bvn: "12345678901" }), /aren't open yet/);
@@ -740,16 +740,17 @@ test("bank transfer to your own account number: off until switched on; BVN never
   const notes = [];
   const data = { reference: "KPY-tr-1", amount: 999_999, virtual_bank_account_details: { virtual_bank_account: { account_reference: `rcva-${customer.id}` } } };
   const out = await creditTransfer({ db, payments, data, notify: async (...a) => notes.push(a) });
-  assert.deepEqual(out, { ok: true, credited: true, amount: 2_500_000 });
+  assert.deepEqual(out, { ok: true, credited: true, amount: 2_462_500, fee: 37_500 }, "Korapay's fee is taken from the transfer");
   assert.equal((await creditTransfer({ db, payments, data, notify: async (...a) => notes.push(a) })).credited, false, "a retried webhook doesn't pay twice");
   const { rows: [w] } = await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [customer.id]);
-  assert.equal(Number(w.balance), 2_500_000); assert.equal(notes.length, 1);
+  assert.equal(Number(w.balance), 2_462_500); assert.equal(notes.length, 1);
+  assert.match(notes[0][3], /bank charge of ₦375 was taken, so ₦24,625 was added/);
   assert.deepEqual(await creditTransfer({ db, payments, data: { ...data, reference: "pending" } }), { retry: true, status: "processing" });
   assert.equal(await creditTransfer({ db, payments, data: { reference: "KPY-card" } }), null, "an ordinary card payment isn't touched");
   // The customer's wallet page.
   const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
   const wv = (await portal.inject({ method: "GET", url: "/api/account/wallet", headers: { cookie } })).json();
-  assert.equal(wv.balance, 2_500_000); assert.equal(wv.bank.account.number, "9900112233"); assert.equal(wv.tx[0].kind, "topup");
+  assert.equal(wv.balance, 2_462_500); assert.equal(wv.bank.account.number, "9900112233"); assert.equal(wv.tx[0].kind, "topup");
   await db.query("DELETE FROM settings WHERE key = 'virtual_accounts'");
 });
 

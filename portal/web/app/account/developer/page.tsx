@@ -2,7 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { api, ngn, useApi } from "@/lib/api";
-import { cart } from "@/lib/cart";
+import { cart, topupLabel, topupTotal } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
 type Data = { open: boolean; emailVerified: boolean; hasContact: boolean;
@@ -32,7 +32,7 @@ export default function Developer() {
   };
   const resetSandbox = async () => { try { await api("POST", "/api/account/developer/sandbox/reset"); toast("Sandbox reset: ₦1,000,000 test balance, no test domains"); await reload(); } catch (x: any) { toast(x.message); } };
   const copy = async (s: string) => { try { await navigator.clipboard.writeText(s); toast("Copied"); } catch { toast("Select the key and copy it"); } };
-  const topUp = () => { cart.add({ kind: "wallet_topup", amount: amount * 100, price: amount * 100, label: `Wallet top-up · ${ngn(amount * 100)}` }); toast("Added to cart — pay to add the money to your wallet"); };
+  const topUp = () => { cart.add({ kind: "wallet_topup", amount: amount * 100, price: topupTotal(amount * 100), label: topupLabel(amount * 100) }); toast("Added to cart — pay to add the money to your wallet"); };
 
   if (error && !data) return <div className="banner warn">{error}</div>;
   if (!data) return <p className="muted">Loading…</p>;

@@ -36,3 +36,12 @@ export function useCart() {
   }, []);
   return items;
 }
+
+// Wallet top-ups by card: the payment partner's fee (1.5% + VAT = 1.6125%) is paid by the customer on top, so the wallet
+// gets exactly the amount chosen. Mirrors topupFee() in the API, which is what's actually charged.
+export const topupFee = (kobo: number) => Math.ceil((kobo * 1.6125) / 100);
+export const topupTotal = (kobo: number) => kobo + topupFee(kobo);
+export const topupLabel = (kobo: number) => {
+  const n = (k: number) => `₦${(k / 100).toLocaleString("en-NG", { minimumFractionDigits: k % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+  return `Wallet top-up · ${n(kobo)} + ${n(topupFee(kobo))} payment fee`;
+};

@@ -14,6 +14,13 @@ import { receiptData, receiptEmail, receiptPdf } from "./receipts.js";
 import { enforceCronLimits, enforceMonitoringLimits } from "./dev-plans.js";
 import { MAX_TOPUP, MIN_TOPUP, creditTopup } from "./wallet.js";
 
+// Wallet top-ups by card: Korapay's fee (1.5% + 7.5% VAT = 1.6125%, settings.topup_fees) is added for the customer to pay.
+export async function topupFee(db, amount) {
+  const f = { card_percent: 1.6125, cap_kobo: null, ...((await db.query("SELECT value FROM settings WHERE key = 'topup_fees'")).rows[0]?.value ?? {}) };
+  const fee = Math.ceil((amount * Number(f.card_percent || 0)) / 100);
+  return f.cap_kobo ? Math.min(fee, Number(f.cap_kobo)) : fee;
+}
+
 // Wholesale costs are stored in kobo. Convert to the registrar balance's currency for float checks.
 export function koboToBalanceCurrency(kobo, currency, fx) {
   if (String(currency).toUpperCase() === "NGN") return kobo / 100;
@@ -231,7 +238,10 @@ export function createBilling(ctx) {
         const vtuOpen = (await db.query("SELECT key FROM settings WHERE key IN ('vtu', 'sms', 'number_calls', 'check_api') AND (value->>'on_sale')::boolean")).rows.length > 0;
         const { rows: [w] } = await db.query("SELECT 1 FROM wallets WHERE customer_id = $1", [customer.id]);
         if (!p?.on_sale && !vtuOpen && !w) throw bad("the wallet isn't open yet");
-        lines.push({ kind: "wallet_topup", description: `Wallet top-up · ₦${(amount / 100).toLocaleString("en-NG")}`, ref: { amount }, amount, wholesale: null, tax: 0 });
+        // The payment partner's fee is the customer's: the wallet gets exactly the amount chosen, the fee is added on top.
+        const fee = await topupFee(db, amount);
+        const naira = (k) => (k / 100).toLocaleString("en-NG", { minimumFractionDigits: k % 100 ? 2 : 0, maximumFractionDigits: 2 });
+        lines.push({ kind: "wallet_topup", description: `Wallet top-up · ₦${naira(amount)}${fee ? ` + ₦${naira(fee)} payment fee` : ""}`, ref: { amount, fee }, amount: amount + fee, wholesale: null, tax: 0 });
       } else throw bad(`unknown item kind ${it.kind}`);
     }
     // Live: refuse before payment if the registrar balance (last checked by the admin service) can't cover this
