@@ -30,6 +30,16 @@ export function createWhatsApp(cfg, { db, log, fetchImpl = fetch, hostQueue = nu
   const template = (to, name, message) => post({ to, type: "template", template: { name: w.template, language: { code: w.templateLang || "en" },
     components: [{ type: "body", parameters: [{ type: "text", text: String(name || "there").slice(0, 60) }, { type: "text", text: String(message).replace(/\s*\n+\s*/g, " · ").slice(0, 900) }] }] } });
 
+  // Any approved template, for the WhatsApp and OTP APIs sold to customers (portal/devapi.js). `buttonParam` fills a
+  // URL/copy-code button (Meta's authentication templates need the code there too). Returns Meta's message id.
+  async function sendTemplate(to, name, params = [], { lang, buttonParam } = {}) {
+    if (!configured) throw new Error("WhatsApp isn't set up yet");
+    const components = [{ type: "body", parameters: params.map((p) => ({ type: "text", text: String(p).replace(/\s*\n+\s*/g, " · ").slice(0, 900) })) }];
+    if (buttonParam) components.push({ type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: String(buttonParam) }] });
+    const j = await post({ to: digits(to), type: "template", template: { name, language: { code: lang || w.templateLang || "en" }, components } });
+    return j.messages?.[0]?.id ?? null;
+  }
+
   // Sends to a linked customer: free text inside the 24-hour window, else the approved template (or not at all).
   async function sendTo(link, name, message) {
     const open = link.last_inbound_at && now() - Date.parse(link.last_inbound_at) < WINDOW_MS;
@@ -86,7 +96,7 @@ export function createWhatsApp(cfg, { db, log, fetchImpl = fetch, hostQueue = nu
   }
   async function reply(waId, message) { if (configured) await text(waId, message).catch((e) => log?.warn({ err: e.message }, "WhatsApp reply not sent")); return message; }
   let timer = null;
-  return { configured, businessNumber, flush, verifySignature, handle, sendTo, verifyToken: w.verifyToken,
+  return { configured, businessNumber, flush, verifySignature, handle, sendTo, sendTemplate, verifyToken: w.verifyToken,
     start(ms = 20_000) { if (!configured) return; timer = setInterval(() => flush().catch((e) => log?.warn({ err: e.message }, "WhatsApp alerts failed")), ms); timer.unref?.(); },
     stop() { clearInterval(timer); } };
 }

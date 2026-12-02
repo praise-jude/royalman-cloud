@@ -62,6 +62,8 @@ export default function AgencyAccount() {
         <div><button className="btn primary" disabled={busy}>{busy ? "Saving…" : a ? "Save" : "Apply"}</button></div>
       </form>
 
+      {a?.status === "active" && <ClientReports />}
+
       {a?.status === "active" && (
         <div className="card stack" style={{ gap: 6 }}>
           <h3 style={{ margin: 0 }}>Your clients</h3>
@@ -74,6 +76,62 @@ export default function AgencyAccount() {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+type Reports = { onSale: boolean; price: number; sites: { id: string; domain: string; clientName: string; monthly: boolean; last: null | { period: string; health: number | null; link: string; at: string } }[] };
+
+// Client reports: a website-health report in your brand for each client website, made now or every month by itself,
+// to send to your clients (or sell to them as a monthly service).
+function ClientReports() {
+  const toast = useToast();
+  const { data, reload } = useApi<Reports>("/api/account/agency/reports");
+  const [domain, setDomain] = useState(""), [client, setClient] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  if (!data) return null;
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy("add");
+    try { await api("POST", "/api/account/agency/reports/sites", { domain, clientName: client }); setDomain(""); setClient(""); toast("Added"); reload(); }
+    catch (x: any) { toast(x.message); } finally { setBusy(null); }
+  };
+  const make = async (id: string) => {
+    if (!confirm(`Make a report now for ${ngn(data.price)} from your wallet?`)) return;
+    setBusy(id);
+    try { const r = await api<{ link: string }>("POST", `/api/account/agency/reports/sites/${id}/report`, {}); toast("Report ready"); reload(); window.open(r.link, "_blank", "noopener"); }
+    catch (x: any) { toast(x.message); } finally { setBusy(null); }
+  };
+  const patch = async (id: string, body: object) => { try { await api("PATCH", `/api/account/agency/reports/sites/${id}`, body); reload(); } catch (x: any) { toast(x.message); } };
+  const remove = async (id: string, d: string) => { if (!confirm(`Remove ${d} and its reports?`)) return; try { await api("DELETE", `/api/account/agency/reports/sites/${id}`); reload(); } catch (x: any) { toast(x.message); } };
+  const month = (p: string) => new Date(`${p}-01T12:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <h3 style={{ margin: 0 }}>Client reports</h3>
+        <span className="tag gold">{ngn(data.price)} per report</span>
+      </div>
+      <span className="small soft">A monthly website health report in <b>your</b> name, colours and logo — online or not, speed, SSL, security, Google basics, broken links, and what changed since last month. Share the link or save it as a PDF. Many agencies charge clients ₦5,000–₦20,000 a month for this.</span>
+      {!data.onSale && <span className="small muted">Client reports open soon — you can add your clients' websites now.</span>}
+      <form className="row" style={{ gap: 8, flexWrap: "wrap" }} onSubmit={add}>
+        <input className="input" style={{ flex: "1 1 200px" }} placeholder="clientsite.com" value={domain} onChange={(e) => setDomain(e.target.value)} required />
+        <input className="input" style={{ flex: "1 1 200px" }} placeholder="Client's name" value={client} onChange={(e) => setClient(e.target.value)} required minLength={2} />
+        <button className="btn" disabled={busy === "add"}>Add website</button>
+      </form>
+      {data.sites.map((s) => (
+        <div key={s.id} className="row between small" style={{ gap: 8, flexWrap: "wrap", borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+          <span style={{ minWidth: 0, overflowWrap: "anywhere", flex: "1 1 240px" }}>
+            <b>{s.clientName}</b> · {s.domain}
+            <span className="xs muted" style={{ display: "block" }}>{s.last ? `Last report: ${month(s.last.period)} · health ${s.last.health ?? "—"}/100` : "No report yet"}</span>
+            <label className="xs" style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 4 }}><input type="checkbox" checked={s.monthly} onChange={(e) => patch(s.id, { monthly: e.target.checked })} /> Make a report every month by itself (on the 1st, {ngn(data.price)} from your wallet)</label>
+          </span>
+          <span className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            {s.last && <a className="btn sm" href={s.last.link} target="_blank" rel="noopener noreferrer">Open</a>}
+            {s.last && <button className="btn sm ghost" onClick={() => navigator.clipboard?.writeText(s.last!.link).then(() => toast("Link copied — send it to your client")).catch(() => {})}>Copy link</button>}
+            <button className="btn sm primary" disabled={!data.onSale || busy === s.id} onClick={() => make(s.id)}>{busy === s.id ? "Checking…" : "Make report now"}</button>
+            <button className="btn sm ghost" onClick={() => remove(s.id, s.domain)}>Remove</button>
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

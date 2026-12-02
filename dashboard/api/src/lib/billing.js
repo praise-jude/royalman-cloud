@@ -235,7 +235,7 @@ export function createBilling(ctx) {
         if (!Number.isInteger(amount) || amount < MIN_TOPUP || amount > MAX_TOPUP) throw bad(`top up between ₦${(MIN_TOPUP / 100).toLocaleString("en-NG")} and ₦${(MAX_TOPUP / 100).toLocaleString("en-NG")}`);
         // Open once the Domain API, airtime & bills, bulk SMS or call forwarding is on sale; an existing wallet can always top up.
         const { rows: [p] } = await db.query("SELECT on_sale FROM dev_products WHERE id = 'domain_api'");
-        const vtuOpen = (await db.query("SELECT key FROM settings WHERE key IN ('vtu', 'sms', 'number_calls', 'check_api') AND (value->>'on_sale')::boolean")).rows.length > 0;
+        const vtuOpen = (await db.query("SELECT key FROM settings WHERE key IN ('vtu', 'sms', 'number_calls', 'check_api', 'otp_api', 'wa_api', 'agency_reports') AND (value->>'on_sale')::boolean")).rows.length > 0;
         const { rows: [w] } = await db.query("SELECT 1 FROM wallets WHERE customer_id = $1", [customer.id]);
         if (!p?.on_sale && !vtuOpen && !w) throw bad("the wallet isn't open yet");
         // The payment partner's fee is the customer's: the wallet gets exactly the amount chosen, the fee is added on top.

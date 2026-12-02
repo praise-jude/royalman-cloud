@@ -5,6 +5,7 @@ import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { createHostQueue } from "../lib/hosting.js";
 import { createCdn } from "../lib/cdn.js";
+import { createReportWorker } from "../lib/agency-reports.js";
 
 const MIN_CPUS = 2; // the VPS has 2 CPU / 3.8 GB (owner, 2026-11-18); plans are sized to it at H4
 const isActive = (unit) => new Promise((resolve) => execFile("systemctl", ["is-active", unit], { timeout: 5000 }, (e, out) => resolve(String(out || "").trim() === "active")));
@@ -13,6 +14,7 @@ export default async function hostingAdminRoutes(app, { ctx }) {
   const { db, cfg } = ctx;
   const queue = ctx.hostQueue ?? createHostQueue(cfg.hostingJobsDir);
   const cdn = ctx.cdn ?? createCdn(cfg, { db, log: app.log });
+  ctx.automation?.addCheck?.(createReportWorker(ctx)); // agencies' monthly client reports (lib/agency-reports.js)
   const salesOpen = async () => (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value === true;
 
   async function readiness() {
@@ -146,7 +148,32 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     const { rows: [u] } = await db.query(`SELECT (SELECT count(*)::int FROM customer_api_keys WHERE revoked_at IS NULL) AS keys,
       (SELECT count(*)::int FROM wallet_tx WHERE description LIKE 'Website check%' AND kind = 'charge' AND created_at > now() - interval '30 days') AS checks30,
       (SELECT count(*)::int FROM sms_campaigns WHERE idem_key LIKE 'api-%' AND created_at > now() - interval '30 days') AS sms30`).catch(() => ({ rows: [{}] }));
-    return { domain: { on: domain }, sms: { on: !!sms.on_sale, pricePage: Number(sms.price_kobo_per_page), provider: !!cfg.termii?.apiKey }, check: { on: !!check.on_sale, full: Number(check.price_full_kobo), quick: Number(check.price_quick_kobo) }, usage: u };
+    const otp = await get("otp_api", { on_sale: false, price_sms_kobo: 1200, price_wa_kobo: 2500, sender: "" });
+    const wa = await get("wa_api", { on_sale: false, price_kobo: 2500, daily_cap: 1000, lang: "en", templates: {} });
+    const rep = await get("agency_reports", { on_sale: false, price_kobo: 50000 });
+    const { rows: [u2] } = await db.query(`SELECT (SELECT count(*)::int FROM api_otps WHERE mode = 'live' AND status <> 'failed' AND created_at > now() - interval '30 days') AS otp30,
+      (SELECT count(*)::int FROM api_wa_messages WHERE status = 'sent' AND created_at > now() - interval '30 days') AS wa30,
+      (SELECT count(*)::int FROM agency_reports WHERE created_at > now() - interval '30 days') AS reports30`).catch(() => ({ rows: [{}] }));
+    return { domain: { on: domain }, sms: { on: !!sms.on_sale, pricePage: Number(sms.price_kobo_per_page), provider: !!cfg.termii?.apiKey }, check: { on: !!check.on_sale, full: Number(check.price_full_kobo), quick: Number(check.price_quick_kobo) },
+      otp: { on: !!otp.on_sale, sms: Number(otp.price_sms_kobo), whatsapp: Number(otp.price_wa_kobo), sender: otp.sender || cfg.termii?.defaultSender || "" },
+      wa: { on: !!wa.on_sale, price: Number(wa.price_kobo), dailyCap: Number(wa.daily_cap), templates: wa.templates ?? {}, lang: wa.lang, connected: !!ctx.whatsapp?.configured },
+      reports: { on: !!rep.on_sale, price: Number(rep.price_kobo) }, usage: { ...u, ...u2 } };
+  });
+  // The other products' switches and prices (portal/devapi.js, lib/agency-reports.js). Prices in kobo.
+  const kobo = z.number().int().min(100).max(10_000_000);
+  const PRODUCT_SETTINGS = {
+    otp_api: z.object({ on_sale: z.boolean(), price_sms_kobo: kobo, price_wa_kobo: kobo, sender: z.string().trim().max(11).regex(/^[A-Za-z0-9 ]*$/).default("") }),
+    wa_api: z.object({ on_sale: z.boolean(), price_kobo: kobo, daily_cap: z.number().int().min(1).max(100_000), lang: z.string().regex(/^[a-z]{2}(_[A-Z]{2})?$/).default("en"),
+      templates: z.object({ notice: z.string().regex(/^[a-z0-9_]{0,512}$/).default(""), otp: z.string().regex(/^[a-z0-9_]{0,512}$/).default("") }) }),
+    agency_reports: z.object({ on_sale: z.boolean(), price_kobo: kobo }),
+  };
+  app.post("/api/customer-apis/settings/:key", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const schema = PRODUCT_SETTINGS[req.params.key];
+    if (!schema) return reply.code(404).send({ error: "unknown product" });
+    const b = schema.parse(req.body);
+    await db.query("INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [req.params.key, JSON.stringify(b)]);
+    await audit(db, req, `${req.params.key}.settings`, "settings", b);
+    return b;
   });
   app.post("/api/customer-apis/check", { config: { perm: "billing.manage" } }, async (req) => {
     const b = z.object({ on_sale: z.boolean(), price_full_kobo: z.number().int().min(100).max(10_000_000), price_quick_kobo: z.number().int().min(100).max(10_000_000) }).parse(req.body);

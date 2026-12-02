@@ -26,6 +26,11 @@ const ENDPOINTS: [string, string, string][] = [
   ["GET", "/sms/{id}", "One SMS send: delivered, failed, refunded."],
   ["GET", "/checks/prices", "The price of a full and a quick website check, in kobo."],
   ["POST", "/checks", "Check a website now. Body: { \"domain\", \"type\": \"full\" | \"quick\" }."],
+  ["POST", "/otp", "Send a one-time code by SMS or WhatsApp. Body: { \"to\", \"channel\"?, \"brand\"?, \"length\"?, \"expiresIn\"? }."],
+  ["POST", "/otp/verify", "Check a code. Body: { \"id\", \"code\" } → { \"valid\": true | false }. Free."],
+  ["GET", "/otp/prices", "Price of a code by SMS and by WhatsApp, in kobo."],
+  ["POST", "/whatsapp", "Send a WhatsApp message. Body: { \"to\", \"from\", \"message\" }. Needs an Idempotency-Key header."],
+  ["GET", "/whatsapp/{id}", "One WhatsApp message: sent or failed."],
   ["POST", "/sandbox/reset", "Test keys only: clear test domains and restore the ₦1,000,000 test balance."],
 ];
 
@@ -34,8 +39,8 @@ export default function ApiDocs() {
     <div className="wrap section stack" style={{ gap: 18, maxWidth: 900 }}>
       <span className="tag gold" style={{ alignSelf: "flex-start" }}>Developers</span>
       <h1 style={{ fontSize: 36 }}>Developer API</h1>
-      <p className="soft" style={{ fontSize: 17 }}>Register domains, send SMS and check websites from your own app. Pay per use from a naira wallet — no monthly fee, no dollar card. One key works for all three.</p>
-      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}><a className="tag" href="#domains">Domains & DNS</a><a className="tag" href="#sms">SMS</a><a className="tag" href="#checks">Website checks</a><a className="tag" href="#sandbox">Sandbox</a></div>
+      <p className="soft" style={{ fontSize: 17 }}>Register domains, send SMS and WhatsApp messages, verify phone numbers with one-time codes and check websites from your own app. Pay per use from a naira wallet — no monthly fee, no dollar card. One key works for everything.</p>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}><a className="tag" href="#domains">Domains & DNS</a><a className="tag" href="#sms">SMS</a><a className="tag" href="#otp">OTP codes</a><a className="tag" href="#whatsapp">WhatsApp</a><a className="tag" href="#checks">Website checks</a><a className="tag" href="#sandbox">Sandbox</a></div>
 
       <h2 style={{ fontSize: 22 }}>1. Get a key</h2>
       <ol>
@@ -92,6 +97,35 @@ const domain = await res.json(); // { name, status: "active", expiresAt, nameser
   "issues": [{ "code": "missing_security_headers", "severity": "medium", "title": "…", "advice": "…" }],
   "cost": 5000, "wallet": { "balance": 2445000 } }`}</Code>
       <p className="small muted">Good for agencies: check every client’s website each morning and send them a report. Prices: <code>GET /checks/prices</code>.</p>
+
+      <h2 id="otp" style={{ fontSize: 22 }}>5. OTP codes (phone verification)</h2>
+      <p>Verify a user&apos;s phone in two calls — no sender name to register, no code storage on your side. We make the code, send it by SMS (or WhatsApp), keep only a scrambled copy, and tell you if what the user typed is right. A code works once, expires (10 minutes by default), and locks after 5 wrong tries. At most 5 codes an hour go to one number. You pay per code sent; a code that can&apos;t be sent isn&apos;t charged, and checking is free.</p>
+      <Code>{`curl -X POST ${BASE}/otp \\
+  -H "Authorization: Bearer $ROYALMAN_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"to": "08031234567", "brand": "Shoply"}'
+
+{ "id": "5b1c…", "to": "08031234567", "channel": "sms", "expiresAt": "…", "cost": 1200 }
+// The user gets: "Shoply: Your verification code is 482913. It expires in 10 minutes."
+
+curl -X POST ${BASE}/otp/verify \\
+  -H "Authorization: Bearer $ROYALMAN_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"id": "5b1c…", "code": "482913"}'
+
+{ "valid": true, "to": "08031234567" }   // or { "valid": false, "reason": "wrong code", "attemptsLeft": 4 }`}</Code>
+      <p className="small muted">Options: <code>channel</code> <code>&quot;sms&quot;</code> (Nigerian numbers) or <code>&quot;whatsapp&quot;</code> (any country — send the number with its country code), <code>length</code> 4–8 digits, <code>expiresIn</code> 1–30 minutes. With a test key nothing is sent and the answer includes the <code>code</code>, so you can test both calls.</p>
+
+      <h2 id="whatsapp" style={{ fontSize: 22 }}>6. WhatsApp messages</h2>
+      <p>Send order updates, reminders and alerts to your customers on WhatsApp. Messages go through our verified WhatsApp Business number in a standard layout: <b>your business name</b> and <b>your message</b>. Paid per message; a message WhatsApp refuses isn&apos;t charged. Up to 1,000 messages a day per account (ask support for more).</p>
+      <Code>{`curl -X POST ${BASE}/whatsapp \\
+  -H "Authorization: Bearer $ROYALMAN_KEY" \\
+  -H "Idempotency-Key: order-42-shipped" \\
+  -H "Content-Type: application/json" \\
+  -d '{"to": "2348031234567", "from": "Shoply", "message": "Your order #42 has shipped. Track it at shoply.ng/t/42"}'
+
+{ "id": "9e2f…", "to": "08031234567", "status": "sent", "cost": 2500, "wallet": { "balance": 2442500 } }`}</Code>
+      <p className="small muted">Send only to people who agreed to hear from you — WhatsApp blocks numbers that get reported as spam. No marketing blasts.</p>
 
       <h2 id="sandbox" style={{ fontSize: 22 }}>Sandbox (test mode)</h2>
       <p>Create a <b>test key</b> (<code>rc_test_…</code>) in Account → Developer and use it exactly like a live key — same URLs, same answers. Nothing is real: no domain is registered, no money moves, and you start with a <b>₦1,000,000 test balance</b>.</p>

@@ -20,7 +20,7 @@ export default async function devApiRoutes(app, { ctx }) {
   const bad = (reply, code, error) => reply.code(code).send({ error });
   const domainOpen = async () => (await db.query("SELECT on_sale FROM dev_products WHERE id = 'domain_api'")).rows[0]?.on_sale === true;
   // Keys (and the developer page) open when any API is on sale: domains, SMS or website checks.
-  const open = async () => (await domainOpen()) || (await db.query("SELECT 1 FROM settings WHERE key IN ('sms', 'check_api') AND (value->>'on_sale')::boolean IS TRUE LIMIT 1")).rows.length > 0;
+  const open = async () => (await domainOpen()) || (await db.query("SELECT 1 FROM settings WHERE key IN ('sms', 'check_api', 'otp_api', 'wa_api') AND (value->>'on_sale')::boolean IS TRUE LIMIT 1")).rows.length > 0;
   const limitBy = async (reply, key, perMin) => {
     const r = await limiter.take(key, cfg.env === "test" ? perMin * 100 : perMin);
     if (!r.ok) { reply.code(429).header("retry-after", String(r.retryAfterSec)).send({ error: "rate limit: too many requests, slow down" }); return false; }
@@ -340,5 +340,146 @@ export default async function devApiRoutes(app, { ctx }) {
       return bad(reply, 424, `we couldn't check ${domain} just now — you weren't charged`);
     }
     return { ...checkOut(domain, r, full), cost: price, wallet: { balance: await balance(db, req.customer.id) } };
+  });
+
+  // ---------- OTP / verification API ----------
+  // One call sends a code by SMS (Royalman's approved sender) or WhatsApp (the approved authentication template);
+  // a second call checks it. Codes are stored hashed, used once, expire, and allow 5 tries. Paid per code sent;
+  // a code that can't be sent is refunded. Test keys get the code back in the answer and nothing is sent.
+  const otpSettings = async () => ({ on_sale: false, price_sms_kobo: 1200, price_wa_kobo: 2500, sender: "", ...((await db.query("SELECT value FROM settings WHERE key = 'otp_api'")).rows[0]?.value ?? {}) });
+  const waSettings = async () => ({ on_sale: false, price_kobo: 2500, daily_cap: 1000, lang: "en", templates: {}, ...((await db.query("SELECT value FROM settings WHERE key = 'wa_api'")).rows[0]?.value ?? {}) });
+  // Nigerian numbers (0803…/234803…) for SMS; WhatsApp also takes any international number with its country code.
+  const phoneOf = (to, channel) => {
+    const ng = smsMod.readNumbers(String(to ?? "")).numbers;
+    if (ng.length === 1) return ng[0];
+    const d = String(to ?? "").replace(/[\s()+-]/g, "");
+    return channel === "whatsapp" && /^[1-9]\d{7,14}$/.test(d) ? d : null;
+  };
+  const otpHash = (id, code) => sha256(`${id}:${code}`);
+  const showPhone = (p) => (p.startsWith("234") ? `0${p.slice(3)}` : `+${p}`);
+
+  app.get("/api/v1/otp/prices", v1, async () => { const s = await otpSettings(); return { sms: s.price_sms_kobo, whatsapp: s.price_wa_kobo, currency: "NGN", unit: "kobo" }; });
+  app.post("/api/v1/otp", v1, async (req, reply) => {
+    if (!(await limitBy(reply, `api-otp:${req.customer.id}`, 60))) return;
+    const b = z.object({ to: z.string().max(30), channel: z.enum(["sms", "whatsapp"]).default("sms"), brand: z.string().trim().max(20).optional(),
+      length: z.number().int().min(4).max(8).default(6), expiresIn: z.number().int().min(1).max(30).default(10) }).safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, "send { to: '08031234567', channel: 'sms' | 'whatsapp', brand?: 'YourApp', length?: 6, expiresIn?: 10 }");
+    const { channel, length, expiresIn } = b.data;
+    const phone = phoneOf(b.data.to, channel);
+    if (!phone) return bad(reply, 400, channel === "sms" ? "send one Nigerian phone number (e.g. 08031234567)" : "send one phone number with its country code (e.g. 2348031234567)");
+    const brand = (b.data.brand ?? "").replace(/[^\w .&'-]/g, "").trim();
+    const mode = test(req) ? "test" : "live";
+    // No more than 5 codes to one number an hour — stops someone using your app to flood a phone (or your wallet).
+    const { rows: [recent] } = await db.query("SELECT count(*)::int AS n FROM api_otps WHERE customer_id = $1 AND phone = $2 AND mode = $3 AND created_at > now() - interval '1 hour'", [req.customer.id, phone, mode]);
+    if (recent.n >= 5) return bad(reply, 429, "5 codes were already sent to this number in the last hour — try again later");
+    const s = await otpSettings();
+    const price = Number(channel === "sms" ? s.price_sms_kobo : s.price_wa_kobo);
+    const id = crypto.randomUUID();
+    const code = String(crypto.randomInt(10 ** (length - 1), 10 ** length));
+    const expiresAt = new Date(Date.now() + expiresIn * 60_000);
+    const row = (t, status) => t.query("INSERT INTO api_otps (id, customer_id, mode, phone, channel, code_hash, expires_at, cost, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      [id, req.customer.id, mode, phone, channel, otpHash(id, code), expiresAt, price, status]);
+    const answer = { id, to: showPhone(phone), channel, expiresAt: expiresAt.toISOString(), cost: price };
+    if (mode === "test") {
+      const ok = await db.tx(async (t) => {
+        await t.query("INSERT INTO api_sandbox_wallets (customer_id) VALUES ($1) ON CONFLICT DO NOTHING", [req.customer.id]);
+        const { rows: [w] } = await t.query("SELECT balance FROM api_sandbox_wallets WHERE customer_id = $1 FOR UPDATE", [req.customer.id]);
+        if (Number(w.balance) < price) return false;
+        await t.query("UPDATE api_sandbox_wallets SET balance = balance - $2 WHERE customer_id = $1", [req.customer.id, price]);
+        await row(t, "sent");
+        return true;
+      });
+      if (!ok) return bad(reply, 402, "not enough in your test balance — POST /api/v1/sandbox/reset");
+      return reply.code(201).send({ ...answer, sandbox: true, code, note: "Sandbox: nothing was sent — the code is in this answer so you can test /otp/verify.", wallet: { balance: await sbBalance(req.customer.id) } });
+    }
+    if (!s.on_sale) return bad(reply, 503, "the OTP API isn't open yet — build against your test key (rc_test_…) meanwhile");
+    if (!req.customer.email_verified_at) return bad(reply, 403, "confirm your account email first");
+    const sender = s.sender || defaultSender();
+    const wa = await waSettings();
+    if (channel === "sms" && !(ctx.smsProvider && sender)) return bad(reply, 503, "codes by SMS aren't available right now — try channel: 'whatsapp'");
+    if (channel === "whatsapp" && !(ctx.whatsapp?.configured && wa.templates?.otp)) return bad(reply, 503, "codes by WhatsApp aren't available yet — use channel: 'sms'");
+    try { await db.tx(async (t) => { await walletMove(t, req.customer.id, -price, "charge", `OTP code by ${channel === "sms" ? "SMS" : "WhatsApp"} to ${showPhone(phone)}`); await row(t, "sent"); }); }
+    catch (e) { return bad(reply, e.statusCode ?? 402, e.message); }
+    try {
+      if (channel === "sms") await ctx.smsProvider.send({ to: [phone], from: sender, sms: `${brand ? `${brand}: ` : ""}Your verification code is ${code}. It expires in ${expiresIn} minute${expiresIn === 1 ? "" : "s"}. Don't share it with anyone.`, channel: "dnd" });
+      else await ctx.whatsapp.sendTemplate(phone, wa.templates.otp, [code], { lang: wa.lang, buttonParam: code });
+    } catch (e) {
+      ctx.log?.warn?.({ err: e.message }, "otp not sent");
+      await db.tx(async (t) => { await walletMove(t, req.customer.id, price, "refund", `Refund: OTP to ${showPhone(phone)} couldn't be sent`); await t.query("UPDATE api_otps SET status = 'failed' WHERE id = $1", [id]); });
+      return bad(reply, 424, "the code couldn't be sent just now — you weren't charged");
+    }
+    return reply.code(201).send({ ...answer, wallet: { balance: await balance(db, req.customer.id) } });
+  });
+  app.post("/api/v1/otp/verify", v1, async (req, reply) => {
+    if (!(await limitBy(reply, `api-otpv:${req.customer.id}`, 120))) return;
+    const b = z.object({ id: z.string().uuid(), code: z.string().trim().regex(/^\d{4,8}$/) }).safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, "send { id: '<the id from POST /otp>', code: '123456' }");
+    const mode = test(req) ? "test" : "live";
+    return db.tx(async (t) => {
+      const { rows: [o] } = await t.query("SELECT * FROM api_otps WHERE id = $1 AND customer_id = $2 AND mode = $3 FOR UPDATE", [b.data.id, req.customer.id, mode]);
+      if (!o) return bad(reply, 404, "no code with that id");
+      const no = (reason) => ({ valid: false, reason, attemptsLeft: Math.max(0, 5 - o.attempts) });
+      if (o.status === "verified") return no("this code was already used");
+      if (o.status === "failed") return no("this code was never delivered");
+      if (o.status === "locked" || o.attempts >= 5) return no("too many wrong tries — send a new code");
+      if (new Date(o.expires_at) < new Date()) { await t.query("UPDATE api_otps SET status = 'expired' WHERE id = $1", [o.id]); return no("this code has expired — send a new one"); }
+      const a = Buffer.from(otpHash(o.id, b.data.code)), w = Buffer.from(o.code_hash);
+      if (a.length === w.length && crypto.timingSafeEqual(a, w)) {
+        await t.query("UPDATE api_otps SET status = 'verified', verified_at = now() WHERE id = $1", [o.id]);
+        return { valid: true, to: showPhone(o.phone) };
+      }
+      const { rows: [u] } = await t.query("UPDATE api_otps SET attempts = attempts + 1, status = CASE WHEN attempts + 1 >= 5 THEN 'locked' ELSE status END WHERE id = $1 RETURNING attempts", [o.id]);
+      return { valid: false, reason: "wrong code", attemptsLeft: Math.max(0, 5 - u.attempts) };
+    });
+  });
+
+  // ---------- WhatsApp API ----------
+  // Messages to customers' own users through Royalman's WhatsApp Business number, using the owner's approved
+  // "notice" template ({{1}} = the sender's business name, {{2}} = the message). Meta only allows business-started
+  // messages through approved templates. Daily cap per customer protects the number's quality rating.
+  app.get("/api/v1/whatsapp/prices", v1, async () => { const s = await waSettings(); return { message: s.price_kobo, dailyLimit: s.daily_cap, currency: "NGN", unit: "kobo" }; });
+  app.post("/api/v1/whatsapp", v1, async (req, reply) => {
+    if (!(await limitBy(reply, `api-wa:${req.customer.id}`, 60))) return;
+    const b = z.object({ to: z.string().max(30), from: z.string().trim().min(2).max(40), message: z.string().trim().min(1).max(600) }).safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, "send { to: '2348031234567', from: 'Your business name', message: 'Your order has shipped' }");
+    const phone = phoneOf(b.data.to, "whatsapp");
+    if (!phone) return bad(reply, 400, "send one phone number with its country code (e.g. 2348031234567)");
+    const s = await waSettings();
+    const price = Number(s.price_kobo);
+    if (test(req)) return sbBuy(req, reply, async () => ({ amount: price, description: `WhatsApp message to ${showPhone(phone)}`, apply: async () => {} }));
+    if (!s.on_sale) return bad(reply, 503, "the WhatsApp API isn't open yet — build against your test key (rc_test_…) meanwhile");
+    if (!(ctx.whatsapp?.configured && s.templates?.notice)) return bad(reply, 503, "WhatsApp sending is being set up — try again later");
+    if (!req.customer.email_verified_at) return bad(reply, 403, "confirm your account email first");
+    const k = String(req.headers["idempotency-key"] || "");
+    if (!/^[\w-]{8,64}$/.test(k)) return bad(reply, 400, "send an Idempotency-Key header (8–64 letters, numbers, - or _) so a retried request can't send twice");
+    const out = (m) => ({ id: m.id, to: showPhone(m.phone), status: m.status, cost: m.status === "failed" ? 0 : Number(m.cost), createdAt: m.created_at });
+    const { rows: [prior] } = await db.query("SELECT * FROM api_wa_messages WHERE customer_id = $1 AND idem_key = $2", [req.customer.id, k]);
+    if (prior) return reply.code(201).send({ ...out(prior), wallet: { balance: await balance(db, req.customer.id) } });
+    const { rows: [today] } = await db.query("SELECT count(*)::int AS n FROM api_wa_messages WHERE customer_id = $1 AND created_at > now() - interval '24 hours' AND status <> 'failed'", [req.customer.id]);
+    if (today.n >= Number(s.daily_cap)) return bad(reply, 429, `you've reached today's limit of ${s.daily_cap} WhatsApp messages — ask support to raise it`);
+    let m;
+    try {
+      m = await db.tx(async (t) => {
+        await walletMove(t, req.customer.id, -price, "charge", `WhatsApp message to ${showPhone(phone)}`);
+        return (await t.query("INSERT INTO api_wa_messages (customer_id, idem_key, phone, template, cost) VALUES ($1,$2,$3,'notice',$4) RETURNING *", [req.customer.id, k, phone, price])).rows[0];
+      });
+    } catch (e) { return bad(reply, e.statusCode ?? 402, e.message); }
+    try {
+      const pid = await ctx.whatsapp.sendTemplate(phone, s.templates.notice, [b.data.from, b.data.message], { lang: s.lang });
+      m = (await db.query("UPDATE api_wa_messages SET status = 'sent', provider_id = $2 WHERE id = $1 RETURNING *", [m.id, pid])).rows[0];
+    } catch (e) {
+      m = await db.tx(async (t) => {
+        await walletMove(t, req.customer.id, price, "refund", `Refund: WhatsApp to ${showPhone(phone)} not sent`);
+        return (await t.query("UPDATE api_wa_messages SET status = 'failed', error = $2 WHERE id = $1 RETURNING *", [m.id, String(e.message).slice(0, 300)])).rows[0];
+      });
+      return reply.code(424).send({ ...out(m), error: "WhatsApp didn't accept this message — you weren't charged", wallet: { balance: await balance(db, req.customer.id) } });
+    }
+    return reply.code(201).send({ ...out(m), wallet: { balance: await balance(db, req.customer.id) } });
+  });
+  app.get("/api/v1/whatsapp/:id", v1, async (req, reply) => {
+    if (test(req)) return bad(reply, 404, "sandbox messages aren't kept — the answer to POST /api/v1/whatsapp is the whole result");
+    const { rows: [m] } = await db.query("SELECT * FROM api_wa_messages WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
+    if (!m) return bad(reply, 404, "message not found");
+    return { id: m.id, to: showPhone(m.phone), status: m.status, cost: m.status === "failed" ? 0 : Number(m.cost), createdAt: m.created_at };
   });
 }

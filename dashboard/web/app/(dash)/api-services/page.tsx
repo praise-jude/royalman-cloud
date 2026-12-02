@@ -145,6 +145,39 @@ function CustomerApis() {
           {(full || quick) && <button className="btn sm" onClick={() => saveCheck({})}>Save prices</button>}
           <button className={`btn sm ${data.check.on ? "" : "primary"}`} onClick={() => saveCheck({ on_sale: !data.check.on })}>{data.check.on ? "Turn off" : "Turn on"}</button>
         </>)}
+      {row("OTP / verification API", data.otp.on, `code by SMS ${n(data.otp.sms)} · by WhatsApp ${n(data.otp.whatsapp)} · sender ${data.otp.sender || "none yet (needs an approved Termii sender)"} · ${data.usage?.otp30 ?? 0} codes in 30 days`)}
+      {edit && <ProductSettings k="otp_api" on={data.otp.on} reload={reload} values={{ price_sms_kobo: data.otp.sms, price_wa_kobo: data.otp.whatsapp, sender: data.otp.sender }}
+        fields={[["price_sms_kobo", "SMS code ₦", "naira"], ["price_wa_kobo", "WhatsApp code ₦", "naira"], ["sender", "SMS sender name", "text"]]} />}
+      {row("WhatsApp API", data.wa.on, `${n(data.wa.price)} per message · ${data.wa.dailyCap} a day per customer · ${data.wa.connected ? "WhatsApp connected" : "WhatsApp not connected yet"}${data.wa.templates?.notice ? "" : " · needs the approved message template name"} · ${data.usage?.wa30 ?? 0} sent in 30 days`)}
+      {edit && <ProductSettings k="wa_api" on={data.wa.on} reload={reload} values={{ price_kobo: data.wa.price, daily_cap: data.wa.dailyCap, lang: data.wa.lang, notice: data.wa.templates?.notice ?? "", otp: data.wa.templates?.otp ?? "" }}
+        fields={[["price_kobo", "Per message ₦", "naira"], ["daily_cap", "Daily limit", "int"], ["notice", "Message template ({{1}} business, {{2}} message)", "text"], ["otp", "Code template (authentication)", "text"], ["lang", "Template language", "text"]]}
+        shape={(v) => ({ price_kobo: v.price_kobo, daily_cap: v.daily_cap, lang: v.lang || "en", templates: { notice: v.notice, otp: v.otp } })} />}
+      {row("Agency client reports", data.reports.on, `${n(data.reports.price)} per branded report (agencies, Account → Agency) · ${data.usage?.reports30 ?? 0} made in 30 days`)}
+      {edit && <ProductSettings k="agency_reports" on={data.reports.on} reload={reload} values={{ price_kobo: data.reports.price }} fields={[["price_kobo", "Per report ₦", "naira"]]} />}
     </Card>
+  );
+}
+
+// Prices and settings for one product, with its on/off switch (POST /api/customer-apis/settings/:key).
+function ProductSettings({ k, on, values, fields, reload, shape }: { k: string; on: boolean; values: Record<string, any>; fields: [string, string, "naira" | "int" | "text"][]; reload: () => void; shape?: (v: Record<string, any>) => Record<string, unknown> }) {
+  const { run } = useActions();
+  const [v, setV] = useState<Record<string, string>>({});
+  const val = (f: string, kind: string) => (v[f] !== undefined ? (kind === "naira" ? Math.round(Number(v[f]) * 100) : kind === "int" ? Number(v[f]) : v[f]) : values[f]);
+  const save = async (onSale: boolean) => {
+    const all = Object.fromEntries(fields.map(([f, , kind]) => [f, val(f, kind)]));
+    const body = { on_sale: onSale, ...(shape ? shape({ ...values, ...all }) : all) };
+    if (await run(() => api("POST", `/api/customer-apis/settings/${k}`, body), "Saved")) { setV({}); reload(); }
+  };
+  return (
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end", paddingBottom: 10 }}>
+      {fields.map(([f, label, kind]) => (
+        <label key={f} className="small" style={{ display: "grid", gap: 2 }}>{label}
+          <input className="input" style={{ width: kind === "text" ? 200 : 100 }} placeholder={kind === "naira" ? String(values[f] / 100) : String(values[f] ?? "")}
+            value={v[f] ?? ""} onChange={(e) => setV({ ...v, [f]: kind === "text" ? e.target.value : e.target.value.replace(/[^\d.]/g, "") })} />
+        </label>
+      ))}
+      {Object.keys(v).length > 0 && <button className="btn sm" onClick={() => save(on)}>Save</button>}
+      <button className={`btn sm ${on ? "" : "primary"}`} onClick={() => save(!on)}>{on ? "Turn off" : "Turn on"}</button>
+    </div>
   );
 }
