@@ -367,7 +367,7 @@ if (exists("postgresql-customers")) {
     const ports = [...new Set(sh("ss", ["-H", "-ltnu"]).out.split("\n").map((l) => l.trim().split(/\s+/)).filter((c) => c.length >= 5)
       .filter((c) => !/^(127\.|\[::1\]|::1)/.test(c[4])).map((c) => `${c[4].split(":").pop()}/${c[0].startsWith("udp") ? "udp" : "tcp"}`))]
       .sort((a, b) => parseInt(a) - parseInt(b))
-      .map((port) => ({ port, what: KNOWN[port] ?? "check this", state: allowed.has(port) ? (KNOWN[port] ? "Public" : "OPEN") : "Private" }));
+      .map((port) => ({ port, what: KNOWN[port] ?? (allowed.has(port) ? "check this" : parseInt(port) >= 32768 ? "Outgoing connection — blocked from outside" : "Blocked by the firewall"), state: allowed.has(port) ? (KNOWN[port] ? "Public" : "OPEN") : "Private" }));
     const ok = (t, d, v) => ({ title: t, detail: d, ok: !!v });
     const pw = /^passwordauthentication (\S+)$/m.exec(sshd)?.[1] ?? "?", root = /^permitrootlogin (\S+)$/m.exec(sshd)?.[1] ?? "?";
     const hostChecks = [
