@@ -1,6 +1,6 @@
 // Bulk SMS — sender names and sending (lib/sms.js), paid from the wallet.
 import { z } from "zod";
-import { createSmsProvider, pages, readNumbers, senderProblem, sendCampaign, smsSettings } from "../lib/sms.js";
+import { cancelScheduled, createSmsProvider, pages, readNumbers, senderProblem, sendCampaign, smsSettings } from "../lib/sms.js";
 
 export default async function smsRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
@@ -21,7 +21,7 @@ export default async function smsRoutes(app, { ctx }) {
     return {
       balance: Number(w?.balance ?? 0), defaultSender: defaultSender(),
       senders: senders.map((s) => ({ senderId: s.sender_id, status: s.status, at: s.created_at })),
-      campaigns: campaigns.map((c) => ({ id: c.id, sender: c.sender, message: c.message, recipients: c.recipients, pages: c.pages, cost: Number(c.cost), sent: c.sent, failed: c.failed, refunded: Number(c.refunded), status: c.status, at: c.created_at })),
+      campaigns: campaigns.map((c) => ({ id: c.id, sender: c.sender, message: c.message, recipients: c.recipients, pages: c.pages, cost: Number(c.cost), sent: c.sent, failed: c.failed, refunded: Number(c.refunded), status: c.status, at: c.created_at, sendAt: c.send_at, note: c.note })),
     };
   });
 
@@ -39,6 +39,12 @@ export default async function smsRoutes(app, { ctx }) {
     return reply.code(201).send({ ok: true, note: "The networks usually approve sender names within 1–3 working days." });
   });
 
+  app.post("/api/account/sms/:id/cancel", { config: { customer: true } }, async (req, reply) => {
+    const c = await cancelScheduled(db, req.customer.id, req.params.id);
+    if (!c) return bad(reply, 409, "that send isn't waiting any more");
+    return { ok: true };
+  });
+
   app.post("/api/account/sms/send", { config: { customer: true }, bodyLimit: 2 * 1024 * 1024 }, async (req, reply) => {
     const r = await limiter.take(`sms-send:${req.customer.id}`, cfg.env === "test" ? 1000 : 6);
     if (!r.ok) return bad(reply, 429, "too many sends in a minute — slow down");
@@ -53,7 +59,7 @@ export default async function smsRoutes(app, { ctx }) {
     try {
       const c = await sendCampaign(ctx, req.customer.id, { sender: b.sender, message: b.message, numbers, idemKey: b.idempotencyKey });
       const { rows: [w] } = await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [req.customer.id]);
-      return reply.code(201).send({ sent: c.sent, failed: c.failed, refunded: Number(c.refunded), cost: Number(c.cost), skipped: invalid, status: c.status, balance: Number(w?.balance ?? 0) });
+      return reply.code(201).send({ sent: c.sent, failed: c.failed, refunded: Number(c.refunded), cost: Number(c.cost), skipped: invalid, status: c.status, sendAt: c.send_at, balance: Number(w?.balance ?? 0) });
     } catch (e) { return bad(reply, e.statusCode ?? 500, e.message); }
   });
 

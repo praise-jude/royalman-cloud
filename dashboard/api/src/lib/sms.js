@@ -84,7 +84,20 @@ export async function smsSettings(db) {
 
 const bad = (msg, code = 400) => Object.assign(new Error(msg), { statusCode: code });
 
-// Charge, send in batches of 100, refund what was refused. Returns the campaign row.
+// Networks drop bulk SMS sent between 8pm and 8am Lagos time. Returns when the quiet hours end (8am), or null now.
+export function quietUntil(now = new Date()) {
+  const lagos = new Date(now.getTime() + 3_600_000); // Lagos is UTC+1 all year
+  const h = lagos.getUTCHours();
+  if (h >= 8 && h < 20) return null;
+  const at = new Date(Date.UTC(lagos.getUTCFullYear(), lagos.getUTCMonth(), lagos.getUTCDate(), 7)); // 08:00 Lagos
+  if (h >= 20) at.setUTCDate(at.getUTCDate() + 1);
+  return at;
+}
+
+const chargeText = (sender, n, p) => `Bulk SMS from ${sender} to ${n} number${n === 1 ? "" : "s"} (${p} page${p === 1 ? "" : "s"})`;
+
+// Charge, send in batches of 100, refund what was refused. Returns the campaign row. A send to more than one number
+// during quiet hours is kept as 'scheduled' (not charged yet) and sent at 8am by createScheduledSmsWorker.
 export async function sendCampaign(ctx, customerId, { sender, message, numbers, idemKey }) {
   const { db } = ctx;
   const s = await smsSettings(db);
@@ -93,25 +106,73 @@ export async function sendCampaign(ctx, customerId, { sender, message, numbers, 
   const p = pages(message);
   if (p > 6) throw bad("that message is too long — keep it under 6 pages (about 900 characters)");
   const cost = p * numbers.length * Number(s.price_kobo_per_page);
+  const at = numbers.length > 1 ? quietUntil(ctx.now?.() ?? new Date()) : null;
+  if (at) {
+    const { rows: [w] } = await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [customerId]);
+    if (Number(w?.balance ?? 0) < cost) throw bad("not enough money in your wallet — top up first", 402);
+    const { rows: [c] } = await db.query(`INSERT INTO sms_campaigns (customer_id, idem_key, sender, message, recipients, pages, cost, status, send_at, numbers)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,'scheduled',$8,$9) RETURNING *`, [customerId, idemKey, sender, message, numbers.length, p, cost, at, numbers]);
+    return c;
+  }
   const campaign = await db.tx(async (t) => {
     const { rows: [c] } = await t.query("INSERT INTO sms_campaigns (customer_id, idem_key, sender, message, recipients, pages, cost) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *",
       [customerId, idemKey, sender, message, numbers.length, p, cost]);
-    await walletMove(t, customerId, -cost, "charge", `Bulk SMS from ${sender} to ${numbers.length} number${numbers.length === 1 ? "" : "s"} (${p} page${p === 1 ? "" : "s"})`);
+    await walletMove(t, customerId, -cost, "charge", chargeText(sender, numbers.length, p));
     return c;
   });
+  return deliver(ctx, campaign, numbers, s);
+}
+
+// Send an already-paid campaign in batches of 100 and refund the numbers refused.
+async function deliver(ctx, campaign, numbers, s) {
+  const { db } = ctx;
   let sent = 0, failed = 0;
   for (let i = 0; i < numbers.length; i += 100) {
     const to = numbers.slice(i, i + 100);
-    try { await ctx.smsProvider.send({ to, from: sender, sms: message, channel: s.channel || "dnd" }); sent += to.length; }
+    try { await ctx.smsProvider.send({ to, from: campaign.sender, sms: campaign.message, channel: s.channel || "dnd" }); sent += to.length; }
     catch (e) { failed += to.length; ctx.log?.warn?.({ err: e.message }, "sms batch refused"); }
   }
-  const refund = failed * p * Number(s.price_kobo_per_page);
+  const refund = Math.round(failed * (Number(campaign.cost) / campaign.recipients));
   return db.tx(async (t) => {
-    if (refund) await walletMove(t, customerId, refund, "refund", `Refund: ${failed} SMS not sent`);
-    const { rows: [c] } = await t.query("UPDATE sms_campaigns SET sent = $2, failed = $3, refunded = $4, status = $5 WHERE id = $1 RETURNING *",
+    if (refund) await walletMove(t, campaign.customer_id, refund, "refund", `Refund: ${failed} SMS not sent`);
+    const { rows: [c] } = await t.query("UPDATE sms_campaigns SET sent = $2, failed = $3, refunded = $4, status = $5, numbers = NULL WHERE id = $1 RETURNING *",
       [campaign.id, sent, failed, refund, !failed ? "sent" : sent ? "partial" : "failed"]);
     return c;
   });
+}
+
+// Cancel a scheduled send (nothing was charged). Returns the row, or null if it isn't waiting any more.
+export async function cancelScheduled(db, customerId, id) {
+  const { rows: [c] } = await db.query("UPDATE sms_campaigns SET status = 'cancelled', numbers = NULL WHERE id = $1 AND customer_id = $2 AND status = 'scheduled' RETURNING *", [id, customerId])
+    .catch(() => ({ rows: [] }));
+  return c ?? null;
+}
+
+// Admin worker: at 8am, charge and send what waited through the night. Not enough in the wallet then → not sent.
+export function createScheduledSmsWorker(ctx) {
+  return async () => {
+    if (!ctx.smsProvider || quietUntil(ctx.now?.() ?? new Date())) return [];
+    const { rows } = await ctx.db.query("SELECT id FROM sms_campaigns WHERE status = 'scheduled' AND send_at <= now() ORDER BY send_at LIMIT 20");
+    if (!rows.length) return [];
+    const s = await smsSettings(ctx.db);
+    for (const { id } of rows) {
+      let c;
+      try {
+        c = await ctx.db.tx(async (t) => {
+          const { rows: [x] } = await t.query("SELECT * FROM sms_campaigns WHERE id = $1 AND status = 'scheduled' FOR UPDATE", [id]);
+          if (!x) return null;
+          await walletMove(t, x.customer_id, -Number(x.cost), "charge", chargeText(x.sender, x.recipients, x.pages));
+          return (await t.query("UPDATE sms_campaigns SET status = 'sending' WHERE id = $1 RETURNING *", [id])).rows[0];
+        });
+      } catch (e) {
+        await ctx.db.query("UPDATE sms_campaigns SET status = 'failed', failed = recipients, numbers = NULL, note = $2 WHERE id = $1 AND status = 'scheduled'",
+          [id, e.statusCode === 402 ? "Not sent: not enough in your wallet at 8am — nothing was charged" : "Not sent — nothing was charged"]);
+        continue;
+      }
+      if (c) await deliver(ctx, c, c.numbers ?? [], s);
+    }
+    return [];
+  };
 }
 
 // Admin worker: ask Termii about sender names still waiting (at most every 10 minutes each).

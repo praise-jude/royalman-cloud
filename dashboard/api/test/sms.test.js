@@ -4,16 +4,19 @@ import crypto from "node:crypto";
 import { makeApp } from "./helpers.js";
 import { buildPortalApp } from "../src/portal/app.js";
 import { createContext } from "../src/context.js";
-import { pages, readNumbers, senderProblem } from "../src/lib/sms.js";
+import { pages, quietUntil, readNumbers, senderProblem } from "../src/lib/sms.js";
 import { walletMove } from "../src/lib/vtu.js";
 
 let admin, portal;
+let clock = new Date("2026-12-02T10:00:00Z"); // 11am Lagos — daytime unless a test moves it
 before(async () => {
   const { app, cfg } = await makeApp({ portalUrl: "http://portal.test", korapaySecret: "" });
   admin = app;
   const pctx = await createContext({ ...cfg, service: "portal", portalUrl: "http://portal.test" }, { db: admin.ctx.db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
   pctx.ownsDb = false;
   pctx.smsProvider = admin.ctx.smsProvider;
+  pctx.now = () => clock;
+  admin.ctx.now = () => clock;
   pctx.checkScan = async (domain, full) => { // the Website check API's scanner, faked (no network in tests)
     if (domain.startsWith("down")) throw new Error("unreachable");
     return { status: "up", health: 80, responseMs: 120, facts: { ssl: { validTo: "2027-01-01", daysLeft: 30, issuer: "R3" } }, issues: full ? [{ code: "no_sitemap", severity: "low", title: "No sitemap" }] : [] };
@@ -141,4 +144,51 @@ test("SMS API and Website check API: sandbox for test keys, closed until on sale
   await db.query(`UPDATE settings SET value = value || '{"on_sale": false}' WHERE key = 'check_api'`);
   assert.equal((await call(live, "POST", "/api/v1/checks", { domain: "example.com" })).statusCode, 503);
   assert.equal((await call(test, "POST", "/api/v1/checks", { domain: "example.com" })).statusCode, 200);
+});
+
+test("quiet hours: bulk SMS 8pm–8am waits for 8am, charged only when sent, can be cancelled; single messages go at once", async () => {
+  assert.equal(quietUntil(new Date("2026-12-02T10:00:00Z")), null);
+  assert.equal(quietUntil(new Date("2026-12-02T19:30:00Z")).toISOString(), "2026-12-03T07:00:00.000Z"); // 8:30pm Lagos → 8am tomorrow
+  assert.equal(quietUntil(new Date("2026-12-02T05:00:00Z")).toISOString(), "2026-12-02T07:00:00.000Z"); // 6am Lagos → 8am today
+  assert.equal(quietUntil(new Date("2026-12-02T23:30:00Z")).toISOString(), "2026-12-03T07:00:00.000Z"); // 00:30 Lagos
+
+  const { db } = admin.ctx;
+  await db.query(`UPDATE settings SET value = '{"on_sale": true, "price_kobo_per_page": 900, "channel": "dnd"}' WHERE key = 'sms'`);
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "night@example.com", password: "correct-horse-battery", name: "Night Shop", acceptTerms: true } });
+  await db.query("UPDATE customers SET email_verified_at = now() WHERE email = 'night@example.com'");
+  const cookie = r.cookies.find((c) => c.name === "rc_customer").value;
+  const me = (method, url, payload) => portal.inject({ method, url, payload, headers: { cookie: `rc_customer=${cookie}` } });
+  const { rows: [c] } = await db.query("SELECT id FROM customers WHERE email = 'night@example.com'");
+  await db.query("INSERT INTO sms_senders (customer_id, sender_id, usecase, status) VALUES ($1, 'NightShop', 'Promos', 'approved')", [c.id]);
+  await db.tx((t) => walletMove(t, c.id, 10_000, "adjust", "test credit"));
+  const bal = async () => Number((await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [c.id])).rows[0].balance);
+  const sentBefore = admin.ctx.smsProvider.sent.length;
+  clock = new Date("2026-12-02T20:30:00Z"); // 9:30pm Lagos
+  try {
+    const send = (numbers, key) => me("POST", "/api/account/sms/send", { idempotencyKey: key, sender: "NightShop", message: "Sale tomorrow!", numbers });
+    assert.equal((await send("08031234567,08051234567,08061234567,08071234567,08081234567,08091234567,08011234567,08021234567,08041234567,08101234567,08111234567,08121234567", "night-big-01")).statusCode, 402, "can't schedule more than the wallet holds");
+    const a = (await send("08031234567,08051234567", "night-0001")).json();
+    assert.equal(a.status, "scheduled");
+    assert.equal(a.sendAt, "2026-12-03T07:00:00.000Z");
+    assert.equal(await bal(), 10_000, "nothing charged yet");
+    const b = (await send("08031234567,08061234567", "night-0002")).json();
+    const one = (await send("08031234567", "night-0003")).json(); // a single message (e.g. a code) goes now
+    assert.equal(one.status, "sent");
+    assert.equal(await bal(), 9_100);
+    const { rows: [bid] } = await db.query("SELECT id FROM sms_campaigns WHERE idem_key = 'night-0002'");
+    assert.ok((await me("POST", `/api/account/sms/${bid.id}/cancel`, {})).json().ok);
+    assert.equal((await me("POST", `/api/account/sms/${bid.id}/cancel`, {})).statusCode, 409);
+
+    await admin.ctx.automation.tick(); // still night: nothing goes
+    assert.equal(admin.ctx.smsProvider.sent.length, sentBefore + 1);
+    clock = new Date("2026-12-03T07:05:00Z"); // 8:05am Lagos
+    await db.query("UPDATE sms_campaigns SET send_at = now() - interval '1 minute' WHERE idem_key = 'night-0001'");
+    await admin.ctx.automation.tick();
+    const list = (await me("GET", "/api/account/sms")).json().campaigns;
+    assert.equal(list.find((x) => x.sendAt && x.status === "sent").recipients, 2);
+    assert.equal(list.filter((x) => x.status === "cancelled").length, 1);
+    assert.equal(await bal(), 9_100 - 1_800, "charged at 8am");
+    assert.equal(admin.ctx.smsProvider.sent.length, sentBefore + 2);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM sms_campaigns WHERE customer_id = $1 AND numbers IS NOT NULL", [c.id])).rows[0].n, 0, "numbers aren't kept after sending");
+  } finally { clock = new Date("2026-12-02T10:00:00Z"); }
 });

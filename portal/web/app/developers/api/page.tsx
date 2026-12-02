@@ -77,7 +77,7 @@ const domain = await res.json(); // { name, status: "active", expiresAt, nameser
 
 { "id": "8f0c…", "status": "sent", "recipients": 1, "sent": 1, "failed": 0,
   "pages": 1, "cost": 500, "refunded": 0, "invalid": [], "wallet": { "balance": 2499500 } }`}</Code>
-      <p className="small muted">Ask <code>POST /sms/quote</code> first to see the cost. The same Idempotency-Key never sends twice.</p>
+      <p className="small muted">Ask <code>POST /sms/quote</code> first to see the cost. The same Idempotency-Key never sends twice. Nigerian networks don&apos;t deliver bulk SMS between 8pm and 8am: a send to more than one number in those hours comes back <code>"status": "scheduled"</code> with <code>sendAt</code> (8am), is charged only when it goes, and can be cancelled with <code>POST /sms/{"{id}"}/cancel</code>. A message to a single number (e.g. a login code) always goes at once.</p>
 
       <h2 id="checks" style={{ fontSize: 22 }}>4. Website checks</h2>
       <p>Check any website the way our AI Website Doctor does, and get the answer as data: is it online and how fast, the SSL certificate and its expiry, security headers, SEO basics, broken links, missing files, mixed content and how heavy the page is on 3G. A <b>quick</b> check is only online + SSL — cheap enough to run every few minutes. Pay per check; a check that can’t run at all isn’t charged.</p>

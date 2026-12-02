@@ -278,7 +278,7 @@ export default async function devApiRoutes(app, { ctx }) {
     if (!/^[\w-]{8,64}$/.test(k)) return bad(reply, 400, "send an Idempotency-Key header (8–64 letters, numbers, - or _) so a retried request can't send twice");
     try {
       const c = await smsMod.sendCampaign(ctx, req.customer.id, { sender: b.data.from, message: b.data.message, numbers, idemKey: `api-${k}` });
-      return reply.code(201).send({ id: c.id, status: c.status, recipients: c.recipients, sent: c.sent, failed: c.failed, pages: c.pages, cost: Number(c.cost), refunded: Number(c.refunded), invalid,
+      return reply.code(201).send({ id: c.id, status: c.status, ...(c.send_at ? { sendAt: c.send_at, note: "networks drop bulk SMS between 8pm and 8am — this goes at 8am and is charged then" } : {}), recipients: c.recipients, sent: c.sent, failed: c.failed, pages: c.pages, cost: Number(c.cost), refunded: Number(c.refunded), invalid,
         wallet: { balance: await balance(db, req.customer.id) } });
     } catch (e) { return bad(reply, e.statusCode ?? 500, e.message); }
   });
@@ -286,7 +286,14 @@ export default async function devApiRoutes(app, { ctx }) {
     if (test(req)) return bad(reply, 404, "sandbox sends aren't kept — the answer to POST /api/v1/sms is the whole result");
     const { rows: [c] } = await db.query("SELECT * FROM sms_campaigns WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
     if (!c) return bad(reply, 404, "SMS not found");
-    return { id: c.id, status: c.status, from: c.sender, recipients: c.recipients, sent: c.sent, failed: c.failed, pages: c.pages, cost: Number(c.cost), refunded: Number(c.refunded), createdAt: c.created_at };
+    return { id: c.id, status: c.status, sendAt: c.send_at ?? null, note: c.note ?? null, from: c.sender, recipients: c.recipients, sent: c.sent, failed: c.failed, pages: c.pages, cost: Number(c.cost), refunded: Number(c.refunded), createdAt: c.created_at };
+  });
+
+  app.post("/api/v1/sms/:id/cancel", v1, async (req, reply) => {
+    if (test(req)) return bad(reply, 404, "sandbox sends aren't kept");
+    const c = await smsMod.cancelScheduled(db, req.customer.id, req.params.id);
+    if (!c) return bad(reply, 409, "that send isn't waiting any more");
+    return { id: c.id, status: c.status };
   });
 
   // ---------- Website check API (lib/doctor/scan.js) ----------

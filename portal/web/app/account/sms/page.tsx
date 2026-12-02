@@ -6,7 +6,7 @@ import { cart } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
 type Mine = { balance: number; defaultSender: string; senders: { senderId: string; status: string }[];
-  campaigns: { id: string; sender: string; message: string; recipients: number; pages: number; cost: number; sent: number; failed: number; refunded: number; status: string; at: string }[] };
+  campaigns: { id: string; sender: string; message: string; recipients: number; pages: number; cost: number; sent: number; failed: number; refunded: number; status: string; at: string; sendAt: string | null; note: string | null }[] };
 type Info = { onSale: boolean; pricePerPage: number };
 type Quote = { recipients: number; invalid: number; pages: number; cost: number };
 const key = () => (crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -46,8 +46,8 @@ export default function BulkSms() {
     if (!confirm(`Send to ${quote.recipients} number${quote.recipients === 1 ? "" : "s"} for ${ngn(quote.cost)}?`)) return;
     setBusy(true);
     try {
-      const r = await api<{ sent: number; failed: number; refunded: number }>("POST", "/api/account/sms/send", { idempotencyKey: key(), sender, message, numbers });
-      toast(r.failed ? `Sent ${r.sent}; ${r.failed} failed and ${ngn(r.refunded)} was refunded` : `Sent to ${r.sent} numbers ✓`);
+      const r = await api<{ sent: number; failed: number; refunded: number; status: string; sendAt: string | null }>("POST", "/api/account/sms/send", { idempotencyKey: key(), sender, message, numbers });
+      toast(r.status === "scheduled" && r.sendAt ? `Networks don't deliver bulk SMS between 8pm and 8am — scheduled for ${when(r.sendAt)}. You'll be charged then; cancel any time before.` : r.failed ? `Sent ${r.sent}; ${r.failed} failed and ${ngn(r.refunded)} was refunded` : `Sent to ${r.sent} numbers ✓`);
       setMessage(""); setNumbers(""); await reload();
     } catch (x: any) { toast(x.message); } finally { setBusy(false); }
   };
@@ -99,8 +99,10 @@ export default function BulkSms() {
           <h2 style={{ fontSize: 18, margin: 0 }}>Sent</h2>
           {data.campaigns.map((c) => (
             <div key={c.id} className="row between small" style={{ gap: 8, flexWrap: "wrap", borderTop: "1px solid var(--border)", paddingTop: 6 }}>
-              <span style={{ flex: "1 1 260px", minWidth: 0 }}><b>{c.sender}</b> · {c.message.slice(0, 80)}{c.message.length > 80 ? "…" : ""}<div className="muted xs">{new Date(c.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · {c.sent} sent{c.failed ? ` · ${c.failed} failed (${ngn(c.refunded)} refunded)` : ""}</div></span>
-              <b>{ngn(c.cost - c.refunded)}</b>
+              <span style={{ flex: "1 1 260px", minWidth: 0 }}><b>{c.sender}</b> · {c.message.slice(0, 80)}{c.message.length > 80 ? "…" : ""}<div className="muted xs">{when(c.at)} · {c.status === "scheduled" ? `${c.recipients} numbers · scheduled for ${when(c.sendAt!)} (8pm–8am is closed by the networks) · charged when sent`
+                : c.status === "cancelled" ? "cancelled — nothing charged" : c.note ? c.note : `${c.sent} sent${c.failed ? ` · ${c.failed} failed (${ngn(c.refunded)} refunded)` : ""}`}</div></span>
+              {c.status === "scheduled" ? <span className="row" style={{ gap: 6 }}><b>{ngn(c.cost)}</b><button className="btn sm" onClick={async () => { try { await api("POST", `/api/account/sms/${c.id}/cancel`, {}); toast("Cancelled — nothing charged"); await reload(); } catch (x: any) { toast(x.message); } }}>Cancel</button></span>
+                : <b>{["cancelled"].includes(c.status) || c.note ? ngn(0) : ngn(c.cost - c.refunded)}</b>}
             </div>
           ))}
         </div>
@@ -108,3 +110,5 @@ export default function BulkSms() {
     </>
   );
 }
+
+const when = (d: string) => new Date(d).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lagos" });
