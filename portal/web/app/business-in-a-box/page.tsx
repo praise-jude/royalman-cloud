@@ -28,7 +28,7 @@ export default function BusinessBox() {
       setDom(r.results.find((x: Result) => x.domain === `${label}.com.ng`) ?? r.results[0] ?? null);
     } catch (x: any) { toast(x.message); } finally { setChecking(false); }
   };
-  const partsTotal = (box?.parts ?? []).reduce((n, p) => n + (p.naira ?? 0), 0) + (dom?.available ? dom.register : 0);
+  const partsTotal = (box?.parts ?? []).reduce((n, p) => n + (p.naira ?? 0) * 100, 0) + (dom?.available ? dom.register : 0);
   const off = box?.discountPct ? Math.round((partsTotal * box.discountPct) / 100) : 0;
   const ready = !!box?.available && !!dom?.available && f.business.trim().length >= 2 && /^\+?[\d\s()-]{7,20}$/.test(f.whatsapp.trim());
   const addAll = () => {
@@ -72,7 +72,7 @@ export default function BusinessBox() {
           {!box && <span className="muted small">Loading prices…</span>}
           {box?.parts.map((p) => (
             <div key={p.key} className="row between small" style={{ gap: 8 }}>
-              <span>{p.available ? "✓" : "○"} {p.name}</span><span>{p.naira != null ? ngn(p.naira) : "—"}</span>
+              <span>{p.available ? "✓" : "○"} {p.name}</span><span>{p.naira != null ? ngn(p.naira * 100) : "—"}</span>
             </div>
           ))}
           <div className="row between small"><span>✓ {dom?.available ? dom.domain : ".com.ng domain"} · 1 year</span><span>{dom?.available ? ngn(dom.register) : "—"}</span></div>
