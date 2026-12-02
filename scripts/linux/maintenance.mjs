@@ -16,7 +16,8 @@ const base = `http://127.0.0.1:${env.PORT || 8080}/api/internal`;
 const headers = { "content-type": "application/json", "x-internal-token": env.INTERNAL_TOKEN || "" };
 const PG_SERVICE = fs.existsSync("/usr/pgsql-16/bin") ? "postgresql-16" : "postgresql";
 const PG_BIN = fs.existsSync("/usr/pgsql-16/bin") ? "/usr/pgsql-16/bin" : "/usr/lib/postgresql/16/bin";
-const SERVICES = ["royalman-api", "royalman-storefront", "royalman-dashboard", "royalman-tunnel"];
+// Forex AI (moved from Railway 2026-12-03, /srv/forex-ai) is watched too once its service exists.
+const SERVICES = ["royalman-api", "royalman-storefront", "royalman-dashboard", "royalman-tunnel", ...(fs.existsSync("/etc/systemd/system/forex-ai.service") ? ["forex-ai"] : [])];
 
 const sh = (cmd, args) => { try { return { ok: true, out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000 }).trim() }; } catch (e) { return { ok: false, out: String(e.stdout || e.stderr || e.message).trim() }; } };
 const unitActive = (u) => sh("systemctl", ["is-active", u]).out === "active";
