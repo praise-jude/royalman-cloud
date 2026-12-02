@@ -4,6 +4,7 @@ import dnsPromises from "node:dns/promises";
 import { z } from "zod";
 import { INTERVALS, newVerifyToken } from "../lib/doctor/index.js";
 import { REPAIRS } from "../lib/doctor/repairs.js";
+import { doctorPlan, enforceDoctorLimits } from "../lib/doctor/plans.js";
 
 export default async function doctorRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
@@ -28,8 +29,24 @@ export default async function doctorRoutes(app, { ctx }) {
   const repairView = (r) => ({ id: r.id, code: r.code, title: REPAIRS[r.code]?.title ?? r.code, status: r.status, stage: r.stage, steps: r.steps, plan: r.plan, backup: r.backup ? true : false,
     verified: r.verified, approvedBy: r.approved_by, error: r.error, createdAt: r.created_at, finishedAt: r.finished_at, issueId: r.issue_id });
 
+  // The customer's plan and the plans on sale (Account → Website Doctor shows them; buying goes through the cart).
+  async function planView(customerId) {
+    const p = await doctorPlan(db, customerId);
+    const { rows: products } = await db.query("SELECT id, name, description, price_monthly, price_annual, limits, on_sale FROM dev_products WHERE id IN ('doctor_basic','doctor_pro') ORDER BY sort");
+    const { rows: [{ n }] } = await db.query("SELECT count(*)::int AS n FROM doctor_sites WHERE customer_id = $1 AND hosting_site_id IS NULL AND NOT paused", [customerId]);
+    return { current: p.plan, name: p.name, paidUntil: p.paidUntil, limits: { sites: p.sites, minInterval: p.minInterval, autoRepairs: p.autoRepairs, whatsapp: p.whatsapp, scansPerDay: p.scansPerDay },
+      externalUsed: n, products: products.map((x) => ({ id: x.id, name: x.name, description: x.description, monthly: Number(x.price_monthly), annual: Number(x.price_annual), limits: x.limits, onSale: x.on_sale })) };
+  }
+
+  // The plans on sale, for the public page royalmancloud.com/website-doctor.
+  app.get("/api/public/doctor-plans", { config: { public: true } }, async () => {
+    const { rows } = await db.query("SELECT id, name, description, price_monthly, price_annual, limits FROM dev_products WHERE id IN ('doctor_basic','doctor_pro') AND on_sale ORDER BY sort");
+    return rows.map((x) => ({ id: x.id, name: x.name, description: x.description, monthly: Number(x.price_monthly), annual: Number(x.price_annual), limits: x.limits }));
+  });
+
   app.get("/api/account/doctor", { config: { customer: true } }, async (req) => {
     const id = req.customer.id;
+    await enforceDoctorLimits(db, id); // a plan bought or ended applies at once
     const { rows: sites } = await db.query(`SELECT d.*, (SELECT count(*)::int FROM doctor_issues i WHERE i.site_id = d.id AND i.status = 'open') AS open_issues,
         (SELECT count(*)::int FROM doctor_issues i WHERE i.site_id = d.id AND i.status = 'open' AND i.severity = 'critical') AS critical,
         (SELECT count(*)::int FROM doctor_repairs r WHERE r.site_id = d.id AND r.status = 'needs_approval') AS approvals,
@@ -46,10 +63,11 @@ export default async function doctorRoutes(app, { ctx }) {
         critical: sites.filter((s) => s.critical > 0).length, attention: sites.filter((s) => s.open_issues > 0).length, issuesToday: t.today, autoRepaired: t.repaired, pendingApprovals: t.pending,
         uptime: total ? Math.round((ok / total) * 10000) / 100 : null, avgResponseMs: timed.length ? Math.round(timed.reduce((n, s) => n + s.response_ms, 0) / timed.length) : null },
       sites: sites.map((s) => ({ id: s.id, domain: s.domain, name: s.name, group: s.grp, hosted: !!s.hosting_site_id, provider: s.hosting_site_id ? "Royalman Cloud" : "External",
-        verified: !!s.verified_at, verifyToken: s.hosting_site_id ? null : s.verify_token, interval: s.interval_min, status: s.status, health: s.health, responseMs: s.response_ms,
+        verified: !!s.verified_at, verifyToken: s.hosting_site_id ? null : s.verify_token, interval: s.interval_min, paused: s.paused, status: s.status, health: s.health, responseMs: s.response_ms,
         lastScan: s.last_full_at, lastCheck: s.last_quick_at, openIssues: s.open_issues, critical: s.critical, approvals: s.approvals, deploy: s.git_status, cdn: s.cdn,
         uptime: s.checks_total ? Math.round((s.checks_ok / s.checks_total) * 10000) / 100 : null })),
       intervals: INTERVALS, aiProvider: doc().ai.provider,
+      plan: await planView(id),
     };
   });
 
@@ -69,18 +87,24 @@ export default async function doctorRoutes(app, { ctx }) {
     const domain = doc().normaliseDomain(b.domain);
     if (!domain) return bad(reply, 400, "enter a website address like mybusiness.com.ng");
     const s = await doc().settings();
-    const { rows: [{ n }] } = await db.query("SELECT count(*)::int AS n FROM doctor_sites WHERE customer_id = $1 AND hosting_site_id IS NULL", [req.customer.id]);
-    if (n >= s.maxSites) return bad(reply, 400, `you can watch up to ${s.maxSites} websites hosted elsewhere`);
+    const plan = await doctorPlan(db, req.customer.id);
     const { rows: [h] } = await db.query("SELECT h.id FROM hosting_sites h JOIN hosting_services v ON v.id = h.service_id WHERE h.domain = $1 AND v.customer_id = $2 AND h.status = 'active'", [domain, req.customer.id]);
+    if (!h) {
+      const { rows: [{ n }] } = await db.query("SELECT count(*)::int AS n FROM doctor_sites WHERE customer_id = $1 AND hosting_site_id IS NULL AND NOT paused AND domain <> $2", [req.customer.id, domain]);
+      const cap = Math.min(plan.sites, s.maxSites);
+      if (n >= cap) return bad(reply, 402, plan.sites === 0 ? "Watching websites hosted elsewhere is part of Website Doctor Basic (₦3,000/month) and Pro — choose a plan above. Websites hosted with us are watched free." : `Your ${plan.name} plan watches up to ${cap} websites hosted elsewhere — remove one, or move up to Pro (20 websites).`);
+    }
     const { rows: [site] } = await db.query(`INSERT INTO doctor_sites (customer_id, domain, name, grp, hosting_site_id, verify_token, verified_at, interval_min) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
       ON CONFLICT (customer_id, domain) DO UPDATE SET name = COALESCE(EXCLUDED.name, doctor_sites.name), grp = COALESCE(EXCLUDED.grp, doctor_sites.grp) RETURNING *`,
-      [req.customer.id, domain, b.name || null, b.group || null, h?.id ?? null, newVerifyToken(), h ? new Date().toISOString() : null, b.interval ?? s.defaultInterval]);
+      [req.customer.id, domain, b.name || null, b.group || null, h?.id ?? null, newVerifyToken(), h ? new Date().toISOString() : null, Math.max(b.interval ?? s.defaultInterval, plan.minInterval)]);
     doc().scanSite(site.id, "full").catch(() => {});
     return reply.code(201).send({ id: site.id });
   });
   app.patch("/api/account/doctor/sites/:id", { config: { customer: true } }, async (req, reply) => {
     const s = await ownSite(req, reply); if (!s) return;
     const b = z.object({ name: z.string().trim().max(80).optional(), group: z.string().trim().max(40).optional(), interval: z.number().int().refine((n) => INTERVALS.includes(n)).optional() }).parse(req.body);
+    const plan = await doctorPlan(db, req.customer.id);
+    if (b.interval != null && b.interval < plan.minInterval) return bad(reply, 402, `checks every ${b.interval} minutes are part of ${b.interval >= 30 ? "Website Doctor Basic" : "Website Doctor Pro"} — your plan checks every ${plan.minInterval} minutes or slower`);
     await db.query("UPDATE doctor_sites SET name = COALESCE($2, name), grp = COALESCE($3, grp), interval_min = COALESCE($4, interval_min) WHERE id = $1", [s.id, b.name ?? null, b.group ?? null, b.interval ?? null]);
     return { ok: true };
   });
@@ -108,9 +132,10 @@ export default async function doctorRoutes(app, { ctx }) {
 
   app.post("/api/account/doctor/sites/:id/scan", { config: { customer: true } }, async (req, reply) => {
     const s = await ownSite(req, reply); if (!s) return;
-    const st = await doc().settings();
+    if (s.paused) return bad(reply, 402, "this website is paused because it's over your plan — choose a plan to watch it again");
+    const plan = await doctorPlan(db, req.customer.id);
     const { rows: [{ n }] } = await db.query("SELECT count(*)::int AS n FROM doctor_scans x JOIN doctor_sites d ON d.id = x.site_id WHERE d.customer_id = $1 AND x.kind = 'full' AND x.started_at > now() - interval '1 day'", [req.customer.id]);
-    if (n >= st.scansPerDay) return bad(reply, 429, `you've run ${st.scansPerDay} full scans today — the Doctor keeps checking by itself; try again tomorrow`);
+    if (n >= plan.scansPerDay) return bad(reply, 429, `you've run ${plan.scansPerDay} scans today${plan.plan === "pro" ? "" : " — Pro allows 50 a day"}. The Doctor keeps checking by itself; try again tomorrow`);
     if (!(await limit(req, reply, "doctor-scan", 6))) return;
     const r = await doc().scanSite(s.id, "full");
     return { health: r.health, status: r.status, issues: r.issues.length };

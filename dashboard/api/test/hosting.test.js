@@ -989,6 +989,8 @@ test("Website Doctor engine: hosted sites watched by themselves; auto repair ver
   const { rows: [cust] } = await db.query("SELECT id FROM customers WHERE email = 'doctor@example.com'");
   const { rows: [svc] } = await db.query("INSERT INTO hosting_services (customer_id, plan_id, status, billing_cycle, account, paid_until, last_backup_at, disk_checked_at) VALUES ($1, 'starter', 'active', 'annual', 'hdocdoc', now() + interval '200 days', now(), now()) RETURNING id", [cust.id]);
   await db.query("INSERT INTO hosting_sites (service_id, domain, temporary, status) VALUES ($1, 'h-hdocdoc.example.com', true, 'active')", [svc.id]);
+  // Automatic repairs are a Pro feature.
+  await db.query("INSERT INTO dev_subscriptions (customer_id, product_id, paid_until) VALUES ($1, 'doctor_pro', now() + interval '30 days')", [cust.id]);
   const state = {}, jobs = [], notes = [];
   const queue = { enabled: true, async run(j) { jobs.push(j);
     if (j.action === "doctor_inspect") return { errors5xx: 0, phpFatal: 0, errorSamples: [], app: null, worldWritable: 0, diskMb: 100 };
@@ -1046,9 +1048,15 @@ test("Website Doctor engine: hosted sites watched by themselves; auto repair ver
     assert.ok(detail.issues.length > 0); assert.ok(detail.repairs.some((x) => x.code === "block_sensitive_files" && x.verified));
     const issueId = detail.issues.find((i) => i.status === "open").id;
     assert.match((await call("POST", `/api/account/doctor/issues/${issueId}/explain`)).json().explanation, /About:/);
-    // An external site: public checks only, until verified.
+    // An external site: public checks only, until verified — and only with a plan.
+    await db.query("DELETE FROM dev_subscriptions WHERE customer_id = $1", [cust.id]);
+    const free = await call("POST", "/api/account/doctor/sites", { domain: "https://clean.example.com/" });
+    assert.equal(free.statusCode, 402, "outside websites need a plan"); assert.match(free.json().error, /Basic/);
+    assert.equal((await call("PATCH", `/api/account/doctor/sites/${site.id}`, { interval: 5 })).statusCode, 402, "5-minute checks are Pro");
+    await db.query("INSERT INTO dev_subscriptions (customer_id, product_id, paid_until) VALUES ($1, 'doctor_basic', now() + interval '30 days')", [cust.id]);
     const add = await call("POST", "/api/account/doctor/sites", { domain: "https://clean.example.com/" });
     assert.equal(add.statusCode, 201);
+    assert.equal((await call("GET", "/api/account/doctor")).json().plan.current, "basic");
     assert.equal((await call("POST", "/api/account/doctor/sites", { domain: "not a site" })).statusCode, 400);
     const other = await p.inject({ method: "POST", url: "/api/account/register", payload: { email: "doctor2@example.com", password: "correct-horse-battery", name: "Other", acceptTerms: true } });
     const oc = `rc_customer=${other.cookies.find((c) => c.name === "rc_customer").value}`;
@@ -1106,4 +1114,22 @@ test("bank transfers are also fetched from Korapay (the webhook may go elsewhere
   assert.equal(Number((await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [c.id])).rows[0].balance), 100000);
   assert.equal(notes.length, 1);
   await db.query("DELETE FROM settings WHERE key = 'virtual_accounts'");
+});
+
+test("Website Doctor plans: a plan that ends pauses outside websites (never deleted) and slows checks; renewing brings them back", async () => {
+  const { enforceDoctorLimits, doctorPlan } = await import("../src/lib/doctor/plans.js");
+  await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "docplan@example.com", password: "correct-horse-battery", name: "Doc Plan", acceptTerms: true } });
+  const { rows: [c] } = await db.query("SELECT id FROM customers WHERE email = 'docplan@example.com'");
+  for (const d of ["a.example.com", "b.example.com"]) await db.query("INSERT INTO doctor_sites (customer_id, domain, verify_token, interval_min) VALUES ($1, $2, 'x', 5)", [c.id, d]);
+  await db.query("INSERT INTO dev_subscriptions (customer_id, product_id, paid_until) VALUES ($1, 'doctor_pro', now() + interval '1 day')", [c.id]);
+  assert.equal((await doctorPlan(db, c.id)).plan, "pro");
+  await enforceDoctorLimits(db, c.id);
+  assert.deepEqual((await db.query("SELECT paused, interval_min FROM doctor_sites WHERE customer_id = $1 ORDER BY domain", [c.id])).rows.map((r) => [r.paused, r.interval_min]), [[false, 5], [false, 5]]);
+  await db.query("UPDATE dev_subscriptions SET paid_until = now() - interval '1 minute' WHERE customer_id = $1", [c.id]);
+  await enforceDoctorLimits(db, c.id);
+  const after = (await db.query("SELECT paused, interval_min FROM doctor_sites WHERE customer_id = $1 ORDER BY domain", [c.id])).rows;
+  assert.deepEqual(after.map((r) => [r.paused, r.interval_min]), [[true, 60], [true, 60]], "free plan: no outside websites, hourly at most");
+  await db.query("UPDATE dev_subscriptions SET product_id = 'doctor_basic', paid_until = now() + interval '30 days' WHERE customer_id = $1", [c.id]);
+  await enforceDoctorLimits(db, c.id);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM doctor_sites WHERE customer_id = $1 AND NOT paused", [c.id])).rows[0].n, 2, "renewed: back on");
 });

@@ -431,7 +431,7 @@ export function createBilling(ctx) {
       if (d.productId.startsWith("postgres_") && ctx.customerPg?.configured) await (await import("./customer-pg.js")).enforcePostgres(db, ctx.customerPg).catch(() => {}); // new limits now
       const { rows: [p] } = await db.query("SELECT name FROM dev_products WHERE id = $1", [d.productId]);
       await notify(d.customerId, "dev_plan", `${p?.name ?? "Your plan"} is on`,
-        `Thank you! ${p?.name ?? "Your plan"} is active until ${new Date(d.until).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}. Open your account to use it: ${ctx.cfg.portalUrl}/account/${d.productId === "cron_pro" ? "cron" : d.productId.startsWith("postgres_") ? "databases" : "monitoring"}`, `dev_plan:${d.itemId}`);
+        `Thank you! ${p?.name ?? "Your plan"} is active until ${new Date(d.until).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}. Open your account to use it: ${ctx.cfg.portalUrl}/account/${d.productId === "cron_pro" ? "cron" : d.productId.startsWith("postgres_") ? "databases" : d.productId.startsWith("doctor_") ? "doctor" : "monitoring"}`, `dev_plan:${d.itemId}`);
     }
     for (const p of proActivated) {
       await notify(p.customerId, "site_pro", `Website Pro is on for ${p.host}`,

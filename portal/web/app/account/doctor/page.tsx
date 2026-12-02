@@ -1,11 +1,14 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { api, useApi } from "@/lib/api";
+import { api, ngn, useApi } from "@/lib/api";
+import { cart } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
 type Site = { id: string; domain: string; name: string | null; group: string | null; hosted: boolean; provider: string; verified: boolean; verifyToken: string | null; interval: number;
   status: "unknown" | "online" | "offline" | "degraded"; health: number | null; responseMs: number | null; lastScan: string | null; lastCheck: string | null; openIssues: number; critical: number;
-  approvals: number; deploy: string | null; cdn: boolean | null; uptime: number | null };
+  approvals: number; deploy: string | null; cdn: boolean | null; uptime: number | null; paused: boolean };
+type Plan = { current: "free" | "basic" | "pro"; name: string; paidUntil: string | null; limits: { sites: number; minInterval: number; autoRepairs: boolean; whatsapp: boolean; scansPerDay: number }; externalUsed: number;
+  products: { id: string; name: string; description: string; monthly: number; annual: number; onSale: boolean; limits: any }[] };
 type Overview = { total: number; online: number; offline: number; critical: number; attention: number; issuesToday: number; autoRepaired: number; pendingApprovals: number; uptime: number | null; avgResponseMs: number | null };
 type Issue = { id: string; code: string; severity: "critical" | "high" | "medium" | "low"; title: string; description: string; cause: string | null; evidence: any; advice: string | null;
   status: "open" | "resolved" | "ignored"; explanation: string | null; firstSeen: string; repair: { code: string; title: string; plan: string; risk: string } | null };
@@ -22,7 +25,7 @@ const scoreColor = (h: number | null) => (h == null ? "var(--muted)" : h >= 85 ?
 // AI Website Doctor: every website the customer owns, what's wrong (only confirmed problems), and one-click repairs.
 export default function Doctor() {
   const toast = useToast();
-  const { data, reload } = useApi<{ overview: Overview; sites: Site[]; intervals: number[]; aiProvider: string | null }>("/api/account/doctor");
+  const { data, reload } = useApi<{ overview: Overview; sites: Site[]; intervals: number[]; aiProvider: string | null; plan: Plan }>("/api/account/doctor");
   const [open, setOpen] = useState<string | null>(null);
   const [q, setQ] = useState(""), [filter, setFilter] = useState("all");
   const [add, setAdd] = useState({ domain: "", name: "", group: "" });
@@ -38,6 +41,7 @@ export default function Doctor() {
         <h2 style={{ fontSize: 20, margin: 0 }}>AI Website Doctor</h2>
         <span className="small soft">Checks your websites around the clock, explains any problem in plain words and fixes the ones it safely can — with a restore point first and a check after. Only problems a real check confirmed are shown.</span>
       </div>
+      <PlanCard p={data.plan} />
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
         {tile("Websites watched", o.total)}{tile("Online", o.online, "var(--ok)")}{tile("Offline", o.offline, o.offline ? "#e5484d" : undefined)}
         {tile("Critical problems", o.critical, o.critical ? "#e5484d" : undefined)}{tile("Need attention", o.attention, o.attention ? "var(--warn)" : undefined)}{tile("Issues found today", o.issuesToday)}
@@ -87,6 +91,7 @@ function SiteCard({ s, open, onToggle, reload, intervals }: { s: Site; open: boo
           <span className={`tag ${tone}`}>{st}</span>
           {s.openIssues > 0 && <span className={`tag ${s.critical ? "bad" : "gold"}`}>{s.openIssues} issue{s.openIssues > 1 ? "s" : ""}</span>}
           {s.approvals > 0 && <span className="tag gold">{s.approvals} waiting for OK</span>}
+          {s.paused && <span className="tag bad">Paused — over your plan</span>}
         </div>
       </div>
       <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -176,6 +181,48 @@ function IssueRow({ i, reload, hosted }: { i: Issue; reload: () => void; hosted:
           {i.repair && hosted && <button className="btn sm primary" onClick={async () => { if (!confirm(`${i.repair!.title}?\n\n${i.repair!.plan}`)) return; try { await api("POST", `/api/account/doctor/issues/${i.id}/repair`); toast("Repair started"); reload(); } catch (x: any) { toast(x.message); } }}>Repair automatically</button>}
           <button className="btn sm ghost" onClick={async () => { await api("POST", `/api/account/doctor/issues/${i.id}/ignore`).catch(() => {}); reload(); }}>Ignore</button>
         </div>
+      )}
+    </div>
+  );
+}
+
+// The plan: free with hosting (websites hosted with us), Basic or Pro (websites hosted anywhere, faster, more).
+function PlanCard({ p }: { p: Plan }) {
+  const toast = useToast();
+  const [cycle, setCycle] = useState<"monthly" | "annual">("monthly");
+  const buy = (x: Plan["products"][number]) => {
+    cart.add({ kind: "dev_plan", productId: x.id, cycle, price: cycle === "annual" ? x.annual : x.monthly, label: `${x.name} · ${cycle === "annual" ? "1 year" : "1 month"}` });
+    toast("Added to cart — pay to switch it on");
+    window.location.href = "/cart";
+  };
+  const every = (m: number) => (m >= 60 ? "hour" : `${m} minutes`);
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <span><b>Your plan: {p.name}</b>{p.paidUntil ? <span className="xs muted"> · until {new Date(p.paidUntil).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</span> : null}</span>
+        <span className={`tag ${p.current === "free" ? "" : "ok"}`}>{p.current === "free" ? "Free" : p.current === "basic" ? "Basic" : "Pro"}</span>
+      </div>
+      <span className="small soft">{p.current === "free"
+        ? `Websites hosted with Royalman Cloud are watched free (checked every hour). To watch websites hosted anywhere else, check more often or let the Doctor repair by itself, choose a plan.`
+        : `Up to ${p.limits.sites} websites hosted elsewhere (${p.externalUsed} used) · checks as often as every ${every(p.limits.minInterval)} · ${p.limits.scansPerDay} scans a day${p.limits.autoRepairs ? " · automatic repairs" : ""}${p.limits.whatsapp ? " · WhatsApp alerts" : ""}.`}</span>
+      {p.current !== "pro" && (
+        <>
+          <div className="row" style={{ gap: 6 }}>
+            <button className={`btn sm ${cycle === "monthly" ? "primary" : ""}`} onClick={() => setCycle("monthly")}>Monthly</button>
+            <button className={`btn sm ${cycle === "annual" ? "primary" : ""}`} onClick={() => setCycle("annual")}>Yearly (2 months free)</button>
+          </div>
+          <div className="grid g2" style={{ gap: 10 }}>
+            {p.products.filter((x) => x.onSale && !(p.current === "basic" && x.id === "doctor_basic")).map((x) => (
+              <div key={x.id} className="card stack" style={{ gap: 6, padding: 14 }}>
+                <b>{x.name}</b>
+                <span className="price" style={{ fontSize: 22 }}>{ngn(cycle === "annual" ? x.annual : x.monthly)}<span className="xs muted"> / {cycle === "annual" ? "year" : "month"}</span></span>
+                <span className="small soft">{x.description}</span>
+                <div><button className="btn sm primary" onClick={() => buy(x)}>{p.current === "basic" && x.id === "doctor_pro" ? "Upgrade to Pro" : `Get ${x.id === "doctor_pro" ? "Pro" : "Basic"}`}</button></div>
+              </div>
+            ))}
+          </div>
+          <span className="xs muted">Pay by card, bank transfer or your wallet. It renews when you choose to — never charged automatically.</span>
+        </>
       )}
     </div>
   );

@@ -43,7 +43,9 @@ export function createWhatsApp(cfg, { db, log, fetchImpl = fetch, hostQueue = nu
     if (!configured) return 0;
     const { rows } = await db.query(`SELECT n.id, n.kind, n.subject, n.body, c.name, l.wa_id, l.last_inbound_at FROM notifications n
       JOIN customer_whatsapp l ON l.customer_id = n.customer_id JOIN customers c ON c.id = n.customer_id
-      WHERE n.whatsapp_at IS NULL AND n.kind = ANY($1) AND l.alerts AND l.wa_id IS NOT NULL AND n.created_at > now() - interval '6 hours' ORDER BY n.created_at LIMIT 20`, [WA_KINDS]);
+      WHERE n.whatsapp_at IS NULL AND n.kind = ANY($1) AND l.alerts AND l.wa_id IS NOT NULL AND n.created_at > now() - interval '6 hours'
+        AND (n.kind NOT LIKE 'doctor%' OR EXISTS (SELECT 1 FROM dev_subscriptions d WHERE d.customer_id = n.customer_id AND d.product_id = 'doctor_pro' AND d.paid_until > now()))
+      ORDER BY n.created_at LIMIT 20`, [WA_KINDS]);
     let sent = 0;
     for (const n of rows) {
       await db.query("UPDATE notifications SET whatsapp_at = now() WHERE id = $1", [n.id]); // once, even if sending fails

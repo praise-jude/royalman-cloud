@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import { scan as runScan, normaliseDomain } from "./scan.js";
 import { ACTIONS, REPAIRS, UNDO } from "./repairs.js";
 import { createDoctorAI } from "./ai.js";
+import { ALWAYS_AUTO, doctorPlan, enforceDoctorLimits } from "./plans.js";
 
 export const INTERVALS = [5, 15, 30, 60, 1440];
 const QUICK_CODES = new Set(["dns_missing", "dns_private", "site_down", "redirect_loop", "no_https", "home_4xx", "slow_response", "ssl_invalid", "ssl_expiring"]);
@@ -87,9 +88,12 @@ export function createDoctor({ db, cfg, log, queue = null, jobs = null, cdn = nu
   // Repairs the owner allowed to start by themselves (not twice for the same issue within 6 hours).
   async function autoRepairs(siteId) {
     const s = await settings();
+    const { rows: [owner] } = await db.query("SELECT customer_id FROM doctor_sites WHERE id = $1", [siteId]);
+    const plan = owner ? await doctorPlan(db, owner.customer_id) : null;
     const { rows } = await db.query(`SELECT i.*, d.customer_id FROM doctor_issues i JOIN doctor_sites d ON d.id = i.site_id WHERE i.site_id = $1 AND i.status = 'open' AND i.repair IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM doctor_repairs r WHERE r.issue_id = i.id AND r.created_at > now() - interval '6 hours')`, [siteId]);
-    for (const i of rows) if (modeOf(s, i.repair) === "auto") await request(i.id, { by: "doctor (automatic)", approved: true });
+    // Automatic repairs are a Pro feature — except restarting a stopped website, which keeps everyone online.
+    for (const i of rows) if (modeOf(s, i.repair) === "auto" && (plan?.autoRepairs || ALWAYS_AUTO.has(i.repair))) await request(i.id, { by: "doctor (automatic)", approved: true });
   }
 
   // A repair for an issue: queued when allowed (or approved), else waiting for approval.
@@ -158,7 +162,7 @@ export function createDoctor({ db, cfg, log, queue = null, jobs = null, cdn = nu
       log?.warn({ err: e.message, repair: r.id }, "doctor repair failed");
     }
   }
-  let verifyWaitMs = 20_000;
+  let verifyWaitMs = 20_000, lastEnforce = 0;
 
   // "Roll back" on a finished repair: undo it from its restore point.
   async function rollback(repairId, by) {
@@ -188,9 +192,15 @@ export function createDoctor({ db, cfg, log, queue = null, jobs = null, cdn = nu
     if (!s.enabled) return;
     const t = at();
     await syncHosted();
-    const { rows: quick } = await db.query(`SELECT id FROM doctor_sites WHERE last_quick_at IS NULL OR last_quick_at < $1::timestamptz - make_interval(mins => interval_min) ORDER BY last_quick_at NULLS FIRST LIMIT 10`, [t]);
+    // Plans: once an hour every customer's websites are brought within their plan (a plan that ended pauses extras).
+    if (!lastEnforce || now() - lastEnforce > 3600_000) {
+      lastEnforce = now();
+      const { rows: owners } = await db.query("SELECT DISTINCT customer_id FROM doctor_sites");
+      for (const o of owners) await enforceDoctorLimits(db, o.customer_id).catch(() => {});
+    }
+    const { rows: quick } = await db.query(`SELECT id FROM doctor_sites WHERE NOT paused AND (last_quick_at IS NULL OR last_quick_at < $1::timestamptz - make_interval(mins => interval_min)) ORDER BY last_quick_at NULLS FIRST LIMIT 10`, [t]);
     for (const q of quick) await scanSite(q.id, "quick").catch((e) => log?.warn({ err: e.message, site: q.id }, "doctor quick check failed"));
-    const { rows: full } = await db.query("SELECT id FROM doctor_sites WHERE last_full_at IS NULL OR last_full_at < $1::timestamptz - interval '1 day' ORDER BY last_full_at NULLS FIRST LIMIT 2", [t]);
+    const { rows: full } = await db.query("SELECT id FROM doctor_sites WHERE NOT paused AND (last_full_at IS NULL OR last_full_at < $1::timestamptz - interval '1 day') ORDER BY last_full_at NULLS FIRST LIMIT 2", [t]);
     for (const f of full) await scanSite(f.id, "full").catch((e) => log?.warn({ err: e.message, site: f.id }, "doctor full scan failed"));
     await runRepairs();
     await db.query("INSERT INTO settings (key, value) VALUES ('doctor_worker', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ at: t, quick: quick.length, full: full.length })]);
