@@ -6,7 +6,7 @@ import { api, useApi } from "@/lib/api";
 import { cart } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
-type Site = { id: string; domain: string; temporary: boolean; live: boolean; status: string; cfStatus: string | null; cfError: string | null;
+type Site = { id: string; domain: string; aliases: string[]; temporary: boolean; live: boolean; status: string; cfStatus: string | null; cfError: string | null;
   app: string | null; appStatus: "installing" | "installed" | "failed" | null; appError: string | null; git: Git | null;
   weight: Weight | null; images: boolean;
   cdn: { available: boolean; on: boolean; ttl: number; ttls: number[]; purgedAt: string | null; kind: "files" | "app" | "wordpress" } };
@@ -252,6 +252,32 @@ function GitHub({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
   );
 }
 
+// The free address (<name>.royalmancloud.com): change it to something you'd give out; the old one keeps working.
+function Address({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false), [name, setName] = useState(""), [busy, setBusy] = useState(false);
+  if (!s.temporary) return null;
+  const baseDomain = s.domain.split(".").slice(1).join(".");
+  return (
+    <div className="small stack" style={{ gap: 6 }}>
+      {s.aliases.length > 0 && <span className="xs muted">Also opens at: {s.aliases.join(", ")}</span>}
+      {!open ? <div><button className="btn sm ghost" disabled={!!h.job || h.status !== "active"} onClick={() => setOpen(true)}>Change free address</button></div> : (
+        <form className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }} onSubmit={async (e) => {
+          e.preventDefault(); setBusy(true);
+          try { await api("PUT", `/api/account/hosting/${h.id}/sites/${s.id}/address`, { name }); toast(`Your website is now ${name}.${baseDomain}`); setOpen(false); reload(); }
+          catch (x: any) { toast(x.message); } finally { setBusy(false); }
+        }}>
+          <input className="input" style={{ width: 180 }} value={name} onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 30))} placeholder="yourname" aria-label="New address" autoFocus />
+          <span className="muted">.{baseDomain}</span>
+          <button className="btn sm primary" disabled={busy || name.length < 3}>{busy ? "Changing…" : "Change"}</button>
+          <button type="button" className="btn sm ghost" onClick={() => setOpen(false)}>Cancel</button>
+          <span className="xs muted" style={{ flexBasis: "100%" }}>Your old address ({s.domain}) keeps working too, so links you've already shared don't break.</span>
+        </form>
+      )}
+    </div>
+  );
+}
+
 // Global CDN: Cloudflare keeps the website's pages close to visitors everywhere; cleared on every deploy.
 const TTL: Record<number, string> = { 60: "1 minute", 600: "10 minutes", 3600: "1 hour", 86400: "1 day" };
 function Cdn({ h, s, reload }: { h: Hosting; s: Site; reload: () => void }) {
@@ -455,6 +481,7 @@ function Account({ h, reload }: { h: Hosting; reload: () => void }) {
                 <div className="row" style={{ gap: 8 }}><button className="btn sm" disabled={!!busy} onClick={() => act(`chk${s.id}`, () => api("POST", `/api/account/hosting/${h.id}/sites/${s.id}/check`), "Checked")}>Check now</button></div>
               </div>
             )}
+            <Address h={h} s={s} reload={reload} />
             <Speed h={h} s={s} reload={reload} />
             <Cdn h={h} s={s} reload={reload} />
             {active && !s.git && <WordPress h={h} s={s} reload={reload} />}

@@ -25,7 +25,7 @@ export function createCdn(cfg, { db, fetchImpl = fetch, log } = {}) {
 
   // Hostnames that should be cached: CDN on, site online, account active.
   async function hosts() {
-    const { rows } = await db.query(`SELECT h.domain FROM hosting_sites h JOIN hosting_services s ON s.id = h.service_id
+    const { rows } = await db.query(`SELECT unnest(array_prepend(h.domain, h.aliases)) AS domain FROM hosting_sites h JOIN hosting_services s ON s.id = h.service_id
       WHERE h.cdn AND h.status = 'active' AND s.status = 'active' AND (h.temporary OR h.cf_status = 'active') ORDER BY h.created_at LIMIT ${MAX_HOSTS}`);
     return rows.map((r) => r.domain.toLowerCase()).filter((d) => /^[a-z0-9.-]+$/.test(d));
   }

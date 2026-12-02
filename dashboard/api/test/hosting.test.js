@@ -1059,3 +1059,33 @@ test("Website Doctor engine: hosted sites watched by themselves; auto repair ver
     assert.equal((await call("DELETE", `/api/account/doctor/sites/${site.id}`)).statusCode, 400, "hosted sites are always watched");
   } finally { await p.close(); }
 });
+
+test("change free address: valid, free names only; the old address keeps working in the router", async () => {
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "addr@example.com", password: "correct-horse-battery", name: "Addr", acceptTerms: true } });
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  await db.query("UPDATE customers SET email_verified_at = now() WHERE email = 'addr@example.com'");
+  const { rows: [svc] } = await db.query(`INSERT INTO hosting_services (customer_id, plan_id, status, billing_cycle, account, paid_until, last_backup_at, disk_checked_at)
+    SELECT id, 'starter', 'active', 'annual', 'haddrad', now() + interval '200 days', now(), now() FROM customers WHERE email = 'addr@example.com' RETURNING *`);
+  const { rows: [site] } = await db.query("INSERT INTO hosting_sites (service_id, domain, temporary, status) VALUES ($1, 'h-haddrad.example.com', true, 'active') RETURNING id", [svc.id]);
+  await db.query("INSERT INTO hosting_sites (service_id, domain, temporary, status) VALUES ($1, 'taken.example.com', true, 'active')", [svc.id]);
+  const jobs = [];
+  const acfg = { ...admin.ctx.cfg, service: "portal", portalUrl: "http://portal.test", appsBaseDomain: "example.com" };
+  const gctx = await createContext(acfg, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
+  gctx.ownsDb = false; gctx.hostQueue = { enabled: true, run: async (j) => { jobs.push(j); return {}; } };
+  const p = await buildPortalApp(acfg, { ctx: gctx });
+  const url = `/api/account/hosting/${svc.id}/sites/${site.id}/address`;
+  const put = (name) => p.inject({ method: "PUT", url, payload: { name }, headers: { cookie } });
+  try {
+    for (const bad of ["ab", "-x-", "a--b", "admin", "h-habcdef", "Has Space"]) assert.equal((await put(bad)).statusCode, 400, bad);
+    assert.equal((await put("taken")).statusCode, 409);
+    const ok = await put("ewah");
+    assert.equal(ok.statusCode, 200, ok.body);
+    assert.deepEqual(jobs.at(-1), { action: "rename_site", user: "haddrad", from: "h-haddrad.example.com", to: "ewah.example.com" });
+    const row = (await db.query("SELECT domain, aliases FROM hosting_sites WHERE id = $1", [site.id])).rows[0];
+    assert.deepEqual([row.domain, row.aliases], ["ewah.example.com", ["h-haddrad.example.com"]]);
+    assert.equal((await put("h-haddrad")).statusCode, 400, "the old h- name pattern is kept");
+    // The router serves both names.
+    const { rows } = await db.query("SELECT unnest(array_prepend(h.domain, h.aliases)) AS domain FROM hosting_sites h WHERE h.id = $1", [site.id]);
+    assert.deepEqual(rows.map((x) => x.domain).sort(), ["ewah.example.com", "h-haddrad.example.com"]);
+  } finally { await p.close(); }
+});

@@ -706,6 +706,38 @@ FLUSH PRIVILEGES;
     return { fixed: list.length, files: list.slice(0, 200) };
   },
 
+  // A new free address for a website (e.g. h-hbh86cv.royalmancloud.com → ewah.royalmancloud.com). The website's folder
+  // moves to the new name (as the customer); the old name stays as a second address, so no link anywhere breaks.
+  rename_site(sys, j) {
+    must(isAccount(j.user), "account"); must(isDomain(j.from), "domain"); must(isDomain(j.to), "domain"); must(j.from !== j.to, "new name");
+    const all = readSites(sys, j.user);
+    const site = all.find((s) => s.domain === j.from);
+    if (!site) throw new Error("that website isn't on this account");
+    if (all.some((s) => s.domain === j.to || (s.aliases ?? []).includes(j.to))) throw new Error("that address is already used by this account");
+    const oldDir = siteDir(j.user, j.from), newDir = siteDir(j.user, j.to);
+    if (asUser(sys, j.user, ["find", newDir, "-maxdepth", "0", "-printf", "x"]).trim()) throw new Error("a folder with the new name already exists");
+    asUser(sys, j.user, ["mv", "-T", "--", oldDir, newDir]);
+    const renamed = { ...site, domain: j.to, aliases: [...new Set([...(site.aliases ?? []).filter((a) => a !== j.to), j.from])] };
+    const sites = all.map((s) => (s.domain === j.from ? renamed : s));
+    try {
+      sys.write(sitesFile(j.user), JSON.stringify(sites), 0o600);
+      writeWeb(sys, j.user, sites, false);
+    } catch (e) {
+      asUser(sys, j.user, ["mv", "-T", "--", newDir, oldDir]);
+      sys.write(sitesFile(j.user), JSON.stringify(all), 0o600);
+      throw e;
+    }
+    // An app runs from the website's folder: its settings point at the new path, and it restarts there.
+    if (isAppPort(site.proxy)) {
+      const unit = appUnit(j.user, site.proxy), f = appFiles(unit);
+      if (sys.exists(f.env)) {
+        sys.write(f.env, sys.read(f.env).split(`${oldDir}/`).join(`${newDir}/`), 0o600);
+        sys.run("systemctl", ["try-restart", `${unit}.service`]);
+      }
+    }
+    return { domain: j.to, aliases: renamed.aliases };
+  },
+
   // A branch that is gone: its preview link goes too.
   preview_remove(sys, j) {
     must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(isPreviewSlug(j.slug), "preview");

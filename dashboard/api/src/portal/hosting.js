@@ -81,7 +81,7 @@ export default async function hostingRoutes(app, { ctx }) {
       sftp: s.account ? { host: sftpHost, port: 22, user: s.account, folder: "sites/<your domain>/public_html" } : null,
       database: s.account ? { host: "localhost", user: s.account, prefix: `${s.account}_` } : null,
       cnameTarget: domains.target,
-      sites: sites.map((x) => ({ id: x.id, domain: x.domain, temporary: x.temporary, live: x.status === "active" && (x.temporary || x.cf_status === "active"), status: x.status, cfStatus: x.cf_status, cfError: x.cf_error, app: x.app, appStatus: x.app_status, appError: x.app_error, git: gitView(x, git),
+      sites: sites.map((x) => ({ id: x.id, domain: x.domain, aliases: x.aliases ?? [], temporary: x.temporary, live: x.status === "active" && (x.temporary || x.cf_status === "active"), status: x.status, cfStatus: x.cf_status, cfError: x.cf_error, app: x.app, appStatus: x.app_status, appError: x.app_error, git: gitView(x, git),
         weight: x.weight ? { ...x.weight, at: x.weight_at } : null, images: x.git_images,
         cdn: { available: cdnOn, on: x.cdn, ttl: x.cdn_ttl, ttls: CDN_TTLS, purgedAt: x.cdn_purged_at, kind: x.git_runtime === "node" || x.git_runtime === "python" ? "app" : x.app === "wordpress" ? "wordpress" : "files" } })),
       databases: dbs.map((d) => d.name),
@@ -318,6 +318,31 @@ export default async function hostingRoutes(app, { ctx }) {
     const s = await own(req, reply, { active: false }); if (!s) return;
     const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
     await db.query("DELETE FROM hosting_env WHERE site_id = $1 AND key = $2", [site.id, String(req.params.key)]);
+    return view(s);
+  });
+
+  // "Change your free address": a website's <name>.<base domain> address (e.g. ewah.royalmancloud.com). The folder moves
+  // to the new name; the old address keeps working as a second name, so links already shared don't break.
+  const RESERVED_NAMES = new Set(["www", "cloud", "admin", "api", "mail", "status", "app", "apps", "db", "ssh", "ftp", "smtp", "imap", "pop", "ns1", "ns2", "cdn", "static", "assets", "help", "support", "billing", "pay", "login", "account", "portal", "dashboard", "royalman", "royalmancloud"]);
+  app.put("/api/account/hosting/:id/sites/:siteId/address", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "hosting-address", 5))) return;
+    const s = await own(req, reply); if (!s) return;
+    const site = await ownSite(s, reply, req.params.siteId); if (!site) return;
+    if (!site.temporary) return bad(reply, 400, "only the free address can be changed — this website uses your own domain");
+    if (s.job) return bad(reply, 409, "another task is running on this hosting — try again when it has finished");
+    const { name } = z.object({ name: z.string().trim().toLowerCase().max(40) }).parse(req.body);
+    if (!/^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$/.test(name) || name.includes("--")) return bad(reply, 400, "use 3–30 letters, numbers or single dashes, e.g. adafabrics");
+    if (RESERVED_NAMES.has(name) || /^h-h[a-z0-9]{6}$/.test(name)) return bad(reply, 400, "that name is kept for Royalman Cloud — choose another");
+    const to = `${name}.${base}`;
+    if (to === site.domain) return bad(reply, 400, "that's already this website's address");
+    const { rows: [taken] } = await db.query(`SELECT 1 FROM hosting_sites WHERE domain = $1 OR $1 = ANY(aliases)
+      UNION ALL SELECT 1 FROM apps WHERE id = $2 OR lower(domain) = $1 UNION ALL SELECT 1 FROM hosting_previews WHERE host = $1 LIMIT 1`, [to, name]).catch(() => ({ rows: [] }));
+    if (taken) return bad(reply, 409, `${to} is taken — choose another name`);
+    try { await queue.run({ action: "rename_site", user: s.account, from: site.domain, to }); }
+    catch (e) { return bad(reply, 502, `the address couldn't be changed: ${e.message}`); }
+    await db.query("UPDATE hosting_sites SET domain = $2, aliases = array_append(array_remove(aliases, $2), $3) WHERE id = $1", [site.id, to, site.domain]);
+    await db.query("UPDATE doctor_sites SET domain = $2 WHERE hosting_site_id = $1 AND NOT EXISTS (SELECT 1 FROM doctor_sites x WHERE x.customer_id = doctor_sites.customer_id AND x.domain = $2)", [site.id, to]).catch(() => {});
+    if (site.cdn) await cdn.sync().catch(() => {});
     return view(s);
   });
 

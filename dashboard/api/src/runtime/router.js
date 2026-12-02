@@ -25,7 +25,7 @@ export function createRouter(cfg, { db, runtime, log, mailer }) {
       if (a.domain) next.set(a.domain.toLowerCase(), a.id);
     }
     hosts = next;
-    const { rows: hs } = await db.query("SELECT h.domain FROM hosting_sites h JOIN hosting_services s ON s.id = h.service_id WHERE h.status = 'active' AND s.status IN ('active', 'suspended')").catch(() => ({ rows: [] }));
+    const { rows: hs } = await db.query("SELECT unnest(array_prepend(h.domain, h.aliases)) AS domain FROM hosting_sites h JOIN hosting_services s ON s.id = h.service_id WHERE h.status = 'active' AND s.status IN ('active', 'suspended')").catch(() => ({ rows: [] }));
     // Preview links of a branch (deploy from GitHub), once nginx has them.
     const { rows: pv } = await db.query("SELECT p.host AS domain FROM hosting_previews p JOIN hosting_sites h ON h.id = p.site_id JOIN hosting_services s ON s.id = h.service_id WHERE p.deployed_at IS NOT NULL AND s.status = 'active'").catch(() => ({ rows: [] }));
     hosting = new Set([...hs, ...pv].filter((r) => typeof r.domain === "string").map((r) => r.domain.toLowerCase()).filter((d) => !hosts.has(d)));

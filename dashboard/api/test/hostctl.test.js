@@ -509,3 +509,21 @@ test("Website Doctor on the server: inspect reads (logs locked first); switches 
   assert.equal(f.result.fixed, 1);
   assert.ok(fp.cmds.filter((x) => x.a.includes("chmod")).every((x) => x.c === "runuser" && x.a.includes("o-w")), "only the 'others may write' bit, as the customer");
 });
+
+test("change free address: the folder moves as the customer, the old name stays as a second address, an app is pointed at the new path", () => {
+  const sys = deployFake({ sites: [{ domain: "h-habc234.royalmancloud.com", aliases: [] }], over: { find: () => "" } });
+  const r = runJob(sys, { action: "rename_site", user: ACCT, from: "h-habc234.royalmancloud.com", to: "ewah.royalmancloud.com" });
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(r.result, { domain: "ewah.royalmancloud.com", aliases: ["h-habc234.royalmancloud.com"] });
+  const mv = sys.cmds.find((x) => x.a.includes("mv"));
+  assert.equal(mv.c, "runuser"); assert.deepEqual(mv.a.slice(-2), [`/srv/hosting/${ACCT}/sites/h-habc234.royalmancloud.com`, `/srv/hosting/${ACCT}/sites/ewah.royalmancloud.com`]);
+  const conf = sys.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`);
+  assert.match(conf, /server_name ewah\.royalmancloud\.com h-habc234\.royalmancloud\.com;/); assert.match(conf, /sites\/ewah\.royalmancloud\.com\/public_html/);
+  assert.equal(runJob(deployFake({ over: { find: () => "x" } }), { action: "rename_site", user: ACCT, from: DOM, to: "ewah.royalmancloud.com" }).ok, false, "never over an existing folder");
+  assert.equal(runJob(deployFake(), { action: "rename_site", user: ACCT, from: DOM, to: "../etc" }).ok, false);
+  const app = deployFake({ sites: [{ domain: DOM, proxy: 21001 }], over: { find: () => "" } });
+  app.files.set(`/etc/royalman/hostapps/hostapp-${ACCT}-21001.env`, `APP_DIR="${SITE}/.releases/r1"\n`);
+  assert.equal(runJob(app, { action: "rename_site", user: ACCT, from: DOM, to: "new.royalmancloud.com" }).ok, true);
+  assert.match(app.files.get(`/etc/royalman/hostapps/hostapp-${ACCT}-21001.env`), /sites\/new\.royalmancloud\.com\/\.releases\/r1/);
+  assert.ok(app.cmds.some((x) => x.c === "systemctl" && x.a.join(" ") === `try-restart hostapp-${ACCT}-21001.service`));
+});
