@@ -295,6 +295,16 @@ if (exists("postgresql-customers")) {
 
 // Security updates and firewall
 {
+  // Self-repair (owner, 2026-12-02: "let all this be auto fix"): the protections that only need switching back on —
+  // firewall, fail2ban, automatic security updates — are restarted and re-enabled. SSH settings and firewall ports
+  // are never changed by themselves (a wrong change could lock everyone out); those are reported instead.
+  if (auto("security")) {
+    for (const [unit, what] of [["firewalld", "the firewall"], ["fail2ban", "fail2ban (blocks password guessing)"], ["dnf-automatic.timer", "automatic security updates"]]) {
+      if (!exists(unit) || (unitActive(unit) && unitEnabled(unit))) continue;
+      const r = sh("systemctl", ["enable", "--now", unit]);
+      repairs.push({ at: now(), what: `Switched ${what} back on`, ok: r.ok && unitActive(unit), detail: r.ok ? undefined : r.out.slice(-300), by: "maintenance" });
+    }
+  }
   const updates = ["dnf-automatic.timer", "unattended-upgrades"].find((u) => exists(u) && unitActive(u));
   add("updates", "Security updates", updates ? "ok" : "warn", updates ? "Installed automatically" : "Automatic security updates are off");
   const fw = ["firewalld", "ufw"].find((u) => exists(u) && unitActive(u));
@@ -349,6 +359,31 @@ if (exists("postgresql-customers")) {
   add("security", "Security checks", problems.length ? (problems.some((p) => !/update/.test(p)) ? "bad" : "warn") : "ok",
     problems.length ? problems.join(" · ") : `SSH keys only · fail2ban on${banned ? ` (${banned} attackers blocked so far)` : ""} · only expected ports open · security updates applied`,
     !problems.length ? null : problems.every((p) => /kernel/.test(p)) ? (scheduled ? null : "Restart the server at a quiet time (about 2 minutes offline), or turn on the automatic 3am restart in Admin → Maintenance") : "Ask Claude to check the server's security settings");
+
+  // The Security screen's hardening checklist and open ports (it used to come from the old Docker-era host agent).
+  try {
+    const allowed = fw === "firewalld" ? new Set([...sh("firewall-cmd", ["--list-ports"]).out.split(/\s+/).filter(Boolean), ...(sh("firewall-cmd", ["--list-services"]).out.split(/\s+/).includes("ssh") ? ["22/tcp"] : [])]) : new Set();
+    const KNOWN = { "22/tcp": "SSH (keys only, fail2ban)", "5433/tcp": "Customer databases", "51820/udp": "Royal VPN (WireGuard)" };
+    const ports = [...new Set(sh("ss", ["-H", "-ltnu"]).out.split("\n").map((l) => l.trim().split(/\s+/)).filter((c) => c.length >= 5)
+      .filter((c) => !/^(127\.|\[::1\]|::1)/.test(c[4])).map((c) => `${c[4].split(":").pop()}/${c[0].startsWith("udp") ? "udp" : "tcp"}`))]
+      .sort((a, b) => parseInt(a) - parseInt(b))
+      .map((port) => ({ port, what: KNOWN[port] ?? "check this", state: allowed.has(port) ? (KNOWN[port] ? "Public" : "OPEN") : "Private" }));
+    const ok = (t, d, v) => ({ title: t, detail: d, ok: !!v });
+    const pw = /^passwordauthentication (\S+)$/m.exec(sshd)?.[1] ?? "?", root = /^permitrootlogin (\S+)$/m.exec(sshd)?.[1] ?? "?";
+    const hostChecks = [
+      ok("SSH keys only", `PasswordAuthentication ${pw}`, pw === "no"),
+      ok("Root can't log in with a password", `PermitRootLogin ${root}`, root !== "yes"),
+      ok("Firewall on", fw ? `${fw} active` : "no firewall running", fw),
+      ok("fail2ban active", banned ? `${banned} attackers blocked so far` : "sshd jail", exists("fail2ban") && unitActive("fail2ban")),
+      ok("Automatic security updates", updates ? `${updates} on` : "off", updates),
+      ok("Security updates installed", pending ? `${pending} waiting` : "none waiting", !pending),
+      ok("Running the newest kernel", rebootNeeded ? `restart pending for ${newestKernel}${scheduled ? " (3am, automatic)" : ""}` : runningKernel, !rebootNeeded),
+      ok("No unexpected open ports", ports.filter((x) => x.state === "OPEN").map((x) => x.port).join(", ") || "only SSH, customer databases and VPN", !ports.some((x) => x.state === "OPEN")),
+    ];
+    const f = /Currently failed:\s+(\d+)/.exec(sh("fail2ban-client", ["status", "sshd"]).out)?.[1];
+    await fetch(`${base}/host-report`, { method: "POST", headers, signal: AbortSignal.timeout(10000),
+      body: JSON.stringify({ checks: hostChecks, ports, fail2ban: { recentBans: f && Number(f) > 0 ? { attempts: Number(f), source: "various" } : null } }) });
+  } catch { /* the report is for the screen only; the checks above already went to Telegram */ }
 }
 
 // Alerts

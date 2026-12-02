@@ -31,7 +31,7 @@ export default async function controlRoutes(app, { ctx }) {
     const { rows: failedTasks } = await db.query("SELECT kind, result, finished_at FROM host_tasks WHERE status = 'failed' AND finished_at > now() - interval '24 hours'");
     for (const t of failedTasks) notices.push({ level: "bad", title: `Host task failed: ${t.kind}`, body: (t.result || "").slice(0, 200), link: { screen: "security" } });
     const { rows: [stuck] } = await db.query("SELECT count(*)::int AS n FROM host_tasks WHERE status = 'pending' AND created_at < now() - interval '5 minutes'");
-    if (stuck.n) notices.push({ level: "warn", title: `${stuck.n} host task(s) waiting over 5 minutes`, body: "Is the host agent timer running? systemctl status royalman-agent.timer", link: { screen: "security" } });
+    if (stuck.n) notices.push({ level: "warn", title: `${stuck.n} host task(s) waiting over 5 minutes`, body: "These were made for the old server setup and nothing runs them now — they can be ignored", link: { screen: "security" } });
     const { rows: failedDeps } = await db.query("SELECT a.name, d.error FROM deployments d JOIN apps a ON a.id = d.app_id WHERE d.status = 'failed' AND d.started_at > now() - interval '24 hours'");
     for (const d of failedDeps) notices.push({ level: "dim", title: `${d.name}: deploy failed and was rolled back automatically`, body: d.error ?? "", link: { screen: "apps" } });
 

@@ -15,9 +15,9 @@ export default function Security() {
   if (!data) return <Loading error={error} />;
   return (
     <div className="screen">
-      {!data.reportedAt && <div className="banner">The host agent hasn't reported yet. Enable it on the server: systemctl enable --now royalman-agent.timer</div>}
+      {!data.reportedAt && <div className="banner">Waiting for the first security report — the server's automatic maintenance check sends it within 10 minutes. Nothing to switch on.</div>}
       <div className="grid g340">
-        <Card title="Hardening checklist" note={data.reportedAt ? `reported by host agent ${ago(data.reportedAt)}` : undefined}>
+        <Card title="Hardening checklist" note={data.reportedAt ? `checked by the server ${ago(data.reportedAt)} · firewall, fail2ban and security updates switch themselves back on` : undefined}>
           {data.checks.map((c: any) => {
             const [bg, fg] = c.ok ? BADGE.ok : BADGE.warn;
             return (
