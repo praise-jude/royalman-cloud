@@ -94,7 +94,13 @@ export default async function maintenanceRoutes(app, { ctx }) {
     const { rows: [failed] } = await db.query("SELECT count(*)::int AS n FROM hosting_deploys WHERE status = 'failed' AND created_at > now() - interval '1 day'").catch(() => ({ rows: [{ n: 0 }] }));
     const enabled = (await db.query("SELECT value FROM settings WHERE key = 'hosting_cdn_enabled'").catch(() => ({ rows: [] }))).rows[0]?.value !== false;
     const status = (await db.query("SELECT value FROM settings WHERE key = 'hosting_cdn_status'").catch(() => ({ rows: [] }))).rows[0]?.value ?? null;
-    return { ...(await settings(db)), hosting: { cdn: { enabled, status }, stuckDeploys: stuck?.n ?? 0, failedDeploys24h: failed?.n ?? 0 } };
+    // The AI Website Doctor: when its worker last ran, and how its repairs went today.
+    const worker = (await db.query("SELECT value FROM settings WHERE key = 'doctor_worker'").catch(() => ({ rows: [] }))).rows[0]?.value ?? null;
+    const dset = (await db.query("SELECT value FROM settings WHERE key = 'doctor'").catch(() => ({ rows: [] }))).rows[0]?.value ?? {};
+    const { rows: [dr] } = await db.query(`SELECT count(*) FILTER (WHERE status = 'done')::int AS done, count(*) FILTER (WHERE status IN ('failed','rolled_back'))::int AS undone,
+      (SELECT count(*)::int FROM doctor_sites WHERE status = 'offline') AS offline FROM doctor_repairs WHERE created_at > now() - interval '1 day'`).catch(() => ({ rows: [{}] }));
+    return { ...(await settings(db)), hosting: { cdn: { enabled, status }, stuckDeploys: stuck?.n ?? 0, failedDeploys24h: failed?.n ?? 0 },
+      doctor: { enabled: dset.enabled !== false, workerAt: worker?.at ?? null, done24h: dr?.done ?? 0, undone24h: dr?.undone ?? 0, offline: dr?.offline ?? 0 } };
   });
 
   app.post("/api/internal/maintenance-report", { config: { internal: true } }, async (req) => {

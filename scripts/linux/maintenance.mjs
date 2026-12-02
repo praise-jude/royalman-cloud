@@ -150,6 +150,18 @@ const repair = (key, what, fn) => {
 }
 
 {
+  // AI Website Doctor: its worker runs every minute; repairs that keep failing need a look.
+  const d = settings.doctor;
+  if (d) {
+    const age = d.workerAt ? (Date.now() - new Date(d.workerAt).getTime()) / 60000 : null;
+    add("doctor", "AI Website Doctor", !d.enabled ? "off" : age === null || age > 15 ? "bad" : d.undone24h >= 3 ? "warn" : "ok",
+      !d.enabled ? "Paused in Admin → AI Website Doctor" : age === null ? "Its worker hasn't run yet" : age > 15 ? `Its worker last ran ${Math.round(age)} minutes ago — it should run every minute`
+        : `Running (last check ${Math.max(0, Math.round(age))} min ago) · today: ${d.done24h} repair${d.done24h === 1 ? "" : "s"} done, ${d.undone24h} undone or failed · ${d.offline} website${d.offline === 1 ? "" : "s"} offline`,
+      age === null || age > 15 ? "On the server: systemctl restart royalman-api (the Doctor runs inside it)" : d.undone24h >= 3 ? "Several repairs failed today — open Admin → AI Website Doctor → Repair jobs" : null);
+  }
+}
+
+{
   const still = phpNoSocket.filter((a) => !fs.existsSync(`/run/php-fpm/${a}.sock`));
   add("hostingphp", "Hosting websites (PHP)", still.length ? "bad" : "ok",
     still.length ? `PHP not reachable for: ${still.join(", ")}` : "Every hosting account's PHP is reachable",
