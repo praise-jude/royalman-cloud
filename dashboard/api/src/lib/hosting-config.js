@@ -193,6 +193,8 @@ export function nginxSites(user, sites, { suspended = false } = {}) {
     const names = [s.domain, ...(s.aliases ?? [])];
     names.forEach((n) => must(isDomain(n), "domain"));
     const root = docroot(user, s.domain);
+    // Website Doctor repairs (lib/doctor/repairs.js): security headers, and private files blocked by name.
+    const sec = s.headers ? SECURITY_HEADERS : "";
     const head = `server {
   listen 127.0.0.1:${NGINX_PORT};
   server_name ${names.join(" ")};
@@ -201,7 +203,7 @@ export function nginxSites(user, sites, { suspended = false } = {}) {
   error_log ${p.logs}/${s.domain}.error.log warn;
 ${suspended ? "  return 503;\n" : ""}  location = ${UPTIME_PATH} { access_log off; return 204; }
   location ~ /\\.(?!well-known) { deny all; }
-`;
+${s.blockSensitive ? BLOCK_SENSITIVE : ""}${sec ? `  ${sec}\n` : ""}`;
     // A Node or Python app from GitHub: everything goes to its process (WebSockets too).
     if (s.proxy != null) {
       must(isAppPort(s.proxy), "port");
@@ -214,7 +216,7 @@ ${suspended ? "  return 503;\n" : ""}  location = ${UPTIME_PATH} { access_log of
     proxy_set_header X-Forwarded-Proto https;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $royalman_connection;
-    proxy_read_timeout 120s;
+    proxy_read_timeout 120s;${sec ? `\n    ${sec}` : ""}
   }
 }
 ${previewServers(user, s)}`;
@@ -223,10 +225,10 @@ ${previewServers(user, s)}`;
     let front = s.spa ? "try_files $uri $uri.html $uri/ /index.html =404;" : "try_files $uri $uri/ /index.php?$args;";
     // Global CDN on (lib/cdn.js): Cloudflare keeps the site's plain pages for the chosen time. Only here — a page PHP
     // makes (WordPress, a shop) is handled in the .php location and never gets it.
-    if (s.cdn != null) { must(CDN_TTLS.includes(s.cdn), "cache time"); front += ` add_header Cloudflare-CDN-Cache-Control "max-age=${s.cdn}";`; }
+    if (s.cdn != null) { must(CDN_TTLS.includes(s.cdn), "cache time"); front += ` add_header Cloudflare-CDN-Cache-Control "max-age=${s.cdn}";${sec ? ` ${sec}` : ""}`; }
     return `${head}  root ${root};
   index index.php index.html index.htm;
-${STATIC_CACHE}  location / { ${front} }
+${staticCache(sec)}  location / { ${front} }
   location ~ ^/(wp-login|xmlrpc)\\.php$ {
     limit_req zone=royalman_login burst=5 nodelay;
     ${php}
@@ -242,9 +244,15 @@ ${previewServers(user, s)}`;
 // Files Cloudflare may keep at its edge, near the visitor. Names with a build hash (main.3f9a1c2b.js, /_next/static/)
 // never change, so they are kept a year; other files 5 minutes, so an update shows up quickly.
 const ASSET = "css|js|mjs|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico|mp4|webm|mp3|pdf";
-const STATIC_CACHE = `  location ^~ /_next/static/ { try_files $uri =404; add_header Cache-Control "public, max-age=31536000, immutable"; }
-  location ~* "[.-](?=[a-z_-]*[0-9])[a-z0-9_-]{8,}\\.(?:css|js|mjs|woff2?)$" { try_files $uri =404; add_header Cache-Control "public, max-age=31536000, immutable"; }
-  location ~* \\.(?:${ASSET})$ { try_files $uri =404; add_header Cache-Control "public, max-age=300"; }
+// A location with its own add_header drops the server's, so the security headers are repeated in each.
+const staticCache = (sec = "") => `  location ^~ /_next/static/ { try_files $uri =404; add_header Cache-Control "public, max-age=31536000, immutable";${sec ? ` ${sec}` : ""} }
+  location ~* "[.-](?=[a-z_-]*[0-9])[a-z0-9_-]{8,}\\.(?:css|js|mjs|woff2?)$" { try_files $uri =404; add_header Cache-Control "public, max-age=31536000, immutable";${sec ? ` ${sec}` : ""} }
+  location ~* \\.(?:${ASSET})$ { try_files $uri =404; add_header Cache-Control "public, max-age=300";${sec ? ` ${sec}` : ""} }
+`;
+// Headers that make browsers block clickjacking, content sniffing and HTTP downgrades (no CSP: it can break sites).
+export const SECURITY_HEADERS = 'add_header Strict-Transport-Security "max-age=31536000" always; add_header X-Content-Type-Options "nosniff" always; add_header X-Frame-Options "SAMEORIGIN" always; add_header Referrer-Policy "strict-origin-when-cross-origin" always; add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;';
+// Private files that should never be downloadable from a website folder.
+export const BLOCK_SENSITIVE = `  location ~* "(\\.(env|sql|bak|old|orig|save|swp|ini|log|sh)|~|/(backup|dump|db|database)[^/]*\\.(zip|tar|gz|tgz|7z|rar))$" { return 404; }
 `;
 
 // Preview links: one static copy per branch at <branch>--<key>.<base>, never indexed, no PHP.

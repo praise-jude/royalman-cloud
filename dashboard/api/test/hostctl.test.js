@@ -475,3 +475,37 @@ test("SSL proof file: put in the website as the customer; only a pki-validation 
   for (const path of ["/.well-known/pki-validation/../../x", "/etc/passwd", "/.well-known/pki-validation/a/b"]) assert.equal(runJob(deployFake(), { action: "place_dcv_file", user: ACCT, domain: DOM, path, content: "x" }).ok, false, path);
   assert.match(nginxSites(ACCT, [{ domain: DOM, proxy: 21001 }]), /location \^~ \/\.well-known\/pki-validation\/ \{ root \/srv\/hosting\/habc234\/sites\/ada\.com\.ng\/public_html;/);
 });
+
+test("Website Doctor on the server: inspect reads (logs locked first); switches add/remove headers and private-file blocking; files never overwritten, removed only if unchanged; permissions fixed as the customer", () => {
+  const sys = deployFake({ sites: [{ domain: DOM, proxy: 21001 }], over: { systemctl: (inner) => (inner[1] === "show" ? "ActiveState=failed\nNRestarts=12\n" : ""), journalctl: () => "Error: Cannot find module 'x'\n", find: (inner) => (inner.includes("-perm") ? (inner.includes("%P\n") ? "uploads\nuploads/a.php\n" : "xx") : inner.includes("-maxdepth") && inner.includes("x") ? "" : "ok") } });
+  sys.files.set(`/srv/hosting/${ACCT}/logs/${DOM}.access.log`, '1.1.1.1 - - [x] "GET / HTTP/1.1" 502 10 "-"\n1.1.1.1 - - [x] "GET /a HTTP/1.1" 200 10 "-"\n1.1.1.1 - - [x] "GET / HTTP/1.1" 500 10 "-"\n');
+  const r = runJob(sys, { action: "doctor_inspect", user: ACCT, domain: DOM });
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.result.errors5xx, 2); assert.deepEqual([r.result.app.active, r.result.app.restarts], [false, 12]); assert.match(r.result.app.lastLines[0], /Cannot find module/); assert.equal(r.result.worldWritable, 2);
+  assert.ok(sys.cmds.findIndex((x) => x.c === "setfacl") < sys.cmds.findIndex((x) => x.c === "systemctl" && x.a[0] === "show"), "logs locked down before reading");
+
+  const on = deployFake();
+  assert.equal(runJob(on, { action: "doctor_site_option", user: ACCT, domain: DOM, option: "headers", on: true }).ok, true);
+  assert.equal(runJob(on, { action: "doctor_site_option", user: ACCT, domain: DOM, option: "blockSensitive", on: true }).ok, true);
+  let conf = on.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`);
+  assert.match(conf, /X-Frame-Options "SAMEORIGIN"/); assert.match(conf, /\(env\|sql\|bak/);
+  assert.equal(runJob(on, { action: "doctor_site_option", user: ACCT, domain: DOM, option: "rm -rf", on: true }).ok, false);
+  runJob(on, { action: "doctor_site_option", user: ACCT, domain: DOM, option: "headers", on: false });
+  conf = on.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`);
+  assert.doesNotMatch(conf, /X-Frame-Options/); assert.match(conf, /\(env\|sql\|bak/, "the other switch stays");
+
+  const w = deployFake({ over: { find: () => "" } });
+  assert.equal(runJob(w, { action: "doctor_write_file", user: ACCT, domain: DOM, name: "robots.txt", content: "User-agent: *\nAllow: /\n" }).ok, true);
+  const tee = w.cmds.find((x) => x.a.includes("tee"));
+  assert.equal(tee.c, "runuser"); assert.equal(tee.a.at(-1), `${ROOT}/robots.txt`);
+  assert.match(runJob(deployFake({ over: { find: () => "x" } }), { action: "doctor_write_file", user: ACCT, domain: DOM, name: "robots.txt", content: "a" }).error, /never replaces/);
+  assert.equal(runJob(deployFake(), { action: "doctor_write_file", user: ACCT, domain: DOM, name: "../../etc/passwd", content: "a" }).ok, false);
+  assert.match(runJob(deployFake({ over: { cat: () => "changed by the customer" } }), { action: "doctor_remove_file", user: ACCT, domain: DOM, name: "robots.txt", content: "original" }).error, /left as it is/);
+  const rm = deployFake({ over: { cat: () => "original" } });
+  assert.equal(runJob(rm, { action: "doctor_remove_file", user: ACCT, domain: DOM, name: "robots.txt", content: "original" }).result.removed, true);
+
+  const fp = deployFake({ over: { find: (inner) => (inner.includes("%P\n") ? "uploads\n" : "") } });
+  const f = runJob(fp, { action: "doctor_fix_perms", user: ACCT, domain: DOM });
+  assert.equal(f.result.fixed, 1);
+  assert.ok(fp.cmds.filter((x) => x.a.includes("chmod")).every((x) => x.c === "runuser" && x.a.includes("o-w")), "only the 'others may write' bit, as the customer");
+});

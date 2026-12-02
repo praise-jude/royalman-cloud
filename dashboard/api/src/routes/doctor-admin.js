@@ -1,0 +1,55 @@
+// AI Website Doctor — the owner's control centre: every website, system-wide incidents, repair jobs (approve or
+// cancel), which repairs may run by themselves, quotas, the worker's health, the AI provider, and the audit trail.
+import { z } from "zod";
+import { audit } from "../lib/audit.js";
+import { REPAIRS, REPAIR_CODES } from "../lib/doctor/repairs.js";
+
+export default async function doctorAdminRoutes(app, { ctx }) {
+  const { db } = ctx;
+  const doc = () => ctx.doctor;
+  app.get("/api/doctor", { config: { perm: "read" } }, async () => {
+    const { rows: sites } = await db.query(`SELECT d.id, d.domain, d.status, d.health, d.response_ms, d.last_full_at, d.last_quick_at, d.interval_min, d.checks_ok, d.checks_total, d.hosting_site_id IS NOT NULL AS hosted, d.verified_at IS NOT NULL AS verified,
+        c.email AS customer, (SELECT count(*)::int FROM doctor_issues i WHERE i.site_id = d.id AND i.status = 'open') AS open_issues
+      FROM doctor_sites d JOIN customers c ON c.id = d.customer_id ORDER BY d.status = 'offline' DESC, d.health NULLS FIRST LIMIT 1000`);
+    const { rows: incidents } = await db.query(`SELECT i.id, i.code, i.severity, i.title, i.first_seen, i.last_seen, d.domain, c.email AS customer FROM doctor_issues i JOIN doctor_sites d ON d.id = i.site_id JOIN customers c ON c.id = d.customer_id
+      WHERE i.status = 'open' AND i.severity IN ('critical','high') ORDER BY i.severity, i.first_seen DESC LIMIT 200`);
+    const { rows: repairs } = await db.query(`SELECT r.id, r.code, r.status, r.stage, r.verified, r.error, r.approved_by, r.created_at, r.finished_at, r.steps, r.backup, d.domain, c.email AS customer
+      FROM doctor_repairs r JOIN doctor_sites d ON d.id = r.site_id JOIN customers c ON c.id = r.customer_id ORDER BY r.created_at DESC LIMIT 200`);
+    const { rows: [counts] } = await db.query(`SELECT (SELECT count(*)::int FROM doctor_scans WHERE started_at > now() - interval '1 day') AS scans_today,
+        (SELECT count(*)::int FROM doctor_scans WHERE status = 'failed' AND started_at > now() - interval '1 day') AS scans_failed,
+        (SELECT count(*)::int FROM doctor_repairs WHERE status = 'done') AS repaired, (SELECT count(*)::int FROM doctor_repairs WHERE status IN ('failed','rolled_back')) AS undone`);
+    const worker = (await db.query("SELECT value FROM settings WHERE key = 'doctor_worker'")).rows[0]?.value ?? null;
+    return { sites, incidents, repairs: repairs.map((r) => ({ ...r, title: REPAIRS[r.code]?.title ?? r.code })), counts, worker, aiProvider: doc().ai.provider ?? "none (built-in explanations)",
+      settings: await doc().settings(), catalog: Object.fromEntries(REPAIR_CODES.map((k) => [k, { title: REPAIRS[k].title, risk: REPAIRS[k].risk, plan: REPAIRS[k].plan, defaultMode: REPAIRS[k].mode }])) };
+  });
+  app.post("/api/doctor/settings", { config: { perm: "billing.manage" } }, async (req) => {
+    const b = z.object({ enabled: z.boolean().optional(), repairs: z.partialRecord(z.enum(REPAIR_CODES), z.enum(["auto", "approval", "off"])).optional(),
+      maxSites: z.number().int().min(1).max(500).optional(), scansPerDay: z.number().int().min(1).max(1000).optional(), defaultInterval: z.number().int().refine((n) => [5, 15, 30, 60, 1440].includes(n)).optional() }).parse(req.body);
+    const cur = await doc().settings();
+    const next = { ...cur, ...b, repairs: { ...cur.repairs, ...(b.repairs ?? {}) } };
+    await db.query("INSERT INTO settings (key, value) VALUES ('doctor', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(next)]);
+    await audit(db, req, "doctor.settings", "settings", b);
+    return next;
+  });
+  app.post("/api/doctor/repairs/:id/approve", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    try { await doc().approve(req.params.id, `owner ${req.user?.email ?? ""}`.trim()); } catch (e) { return reply.code(e.statusCode ?? 500).send({ error: e.message }); }
+    await audit(db, req, "doctor.repair_approve", "doctor_repair", { id: req.params.id });
+    doc().runRepairs().catch(() => {});
+    return { ok: true };
+  });
+  app.post("/api/doctor/repairs/:id/cancel", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const { rowCount } = await db.query("UPDATE doctor_repairs SET status = 'cancelled', stage = 'cancelled' WHERE id = $1 AND status IN ('needs_approval','queued')", [req.params.id]);
+    if (!rowCount) return reply.code(409).send({ error: "only a waiting repair can be cancelled" });
+    await audit(db, req, "doctor.repair_cancel", "doctor_repair", { id: req.params.id });
+    return { ok: true };
+  });
+  app.post("/api/doctor/repairs/:id/rollback", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    try { await doc().rollback(req.params.id, `owner ${req.user?.email ?? ""}`.trim()); } catch (e) { return reply.code(e.statusCode ?? 500).send({ error: e.message }); }
+    await audit(db, req, "doctor.repair_rollback", "doctor_repair", { id: req.params.id });
+    return { ok: true };
+  });
+  app.post("/api/doctor/sites/:id/scan", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    try { const r = await doc().scanSite(req.params.id, "full"); return { health: r.health, status: r.status, issues: r.issues.length }; }
+    catch (e) { return reply.code(400).send({ error: e.message }); }
+  });
+}

@@ -639,6 +639,73 @@ FLUSH PRIVILEGES;
     return { placed: j.path };
   },
 
+  // ---- AI Website Doctor (lib/doctor): what only the server can see, and the allow-listed repairs ----
+  // Facts for one website: server errors since the last log rotation, PHP fatal errors, its app's state and crash count,
+  // files anyone could change. Read-only. Logs are locked down first (as tail_log does), so nothing planted is read.
+  doctor_inspect(sys, j) {
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain");
+    const site = readSites(sys, j.user).find((s) => s.domain === j.domain);
+    if (!site) throw new Error("that website isn't on this account");
+    const p = paths(j.user);
+    secureLogs(sys, j.user);
+    const access = `${p.logs}/${j.domain}.access.log`, errLog = `${p.logs}/${j.domain}.error.log`, php = `${p.logs}/php-error.log`;
+    const errors5xx = sys.exists(access) ? (String(sys.read(access)).match(/" 5\d\d /g) ?? []).length : 0;
+    const phpTail = sys.exists(php) ? sys.run("tail", ["-n", "300", "--", php]) : "";
+    const phpLines = phpTail.split("\n").filter((l) => /PHP (Fatal|Parse) error/.test(l));
+    const errTail = sys.exists(errLog) ? sys.run("tail", ["-n", "100", "--", errLog]).split("\n").filter((l) => / \[(error|crit|alert|emerg)\] /.test(l)) : [];
+    let app = null;
+    if (isAppPort(site.proxy)) {
+      const unit = appUnit(j.user, site.proxy);
+      const show = sys.run("systemctl", ["show", `${unit}.service`, "-p", "ActiveState", "-p", "NRestarts"]);
+      app = { active: /ActiveState=active/.test(show), restarts: Number(/NRestarts=(\d+)/.exec(show)?.[1] ?? 0), lastLines: journal(sys, unit, 8).split("\n").filter(Boolean).map((l) => l.slice(0, 300)) };
+    }
+    const ww = asUser(sys, j.user, ["find", siteDir(j.user, j.domain), "-xdev", "-perm", "-0002", "!", "-type", "l", "-printf", "x"], undefined, { timeout: LONG });
+    const diskMb = Number(String(sys.run("du", ["-sm", p.home])).split(/\s/)[0]) || 0;
+    return { errors5xx, phpFatal: phpLines.length, errorSamples: [...phpLines.slice(-3), ...errTail.slice(-3)].map((l) => l.slice(0, 300)), app, worldWritable: ww.length, diskMb };
+  },
+
+  // Site options the Doctor can switch (and switch back): security headers, blocking private files by name.
+  doctor_site_option(sys, j) {
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain");
+    must(["headers", "blockSensitive"].includes(j.option), "option"); must(typeof j.on === "boolean", "value");
+    const all = readSites(sys, j.user);
+    if (!all.some((s) => s.domain === j.domain)) throw new Error("that website isn't on this account");
+    const sites = all.map((s) => { if (s.domain !== j.domain) return s; const { [j.option]: _, ...rest } = s; return j.on ? { ...rest, [j.option]: true } : rest; });
+    sys.write(sitesFile(j.user), JSON.stringify(sites), 0o600);
+    writeWeb(sys, j.user, sites, false);
+    return { [j.option]: j.on };
+  },
+
+  // robots.txt / sitemap.xml made by the Doctor — never over an existing file; removable again (only if unchanged).
+  doctor_write_file(sys, j) {
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(["robots.txt", "sitemap.xml"].includes(j.name), "file");
+    must(typeof j.content === "string" && j.content.length > 0 && j.content.length <= 500_000 && !j.content.includes(String.fromCharCode(0)), "content");
+    if (!readSites(sys, j.user).some((s) => s.domain === j.domain)) throw new Error("that website isn't on this account");
+    const file = `${docroot(j.user, j.domain)}/${j.name}`;
+    if (asUser(sys, j.user, ["find", file, "-maxdepth", "0", "-printf", "x"], undefined).trim()) throw new Error(`${j.name} already exists — the Doctor never replaces your files`);
+    asUser(sys, j.user, ["tee", file], j.content);
+    return { written: j.name };
+  },
+  doctor_remove_file(sys, j) {
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(["robots.txt", "sitemap.xml"].includes(j.name), "file");
+    must(typeof j.content === "string", "content");
+    const file = `${docroot(j.user, j.domain)}/${j.name}`;
+    let now = null; try { now = asUser(sys, j.user, ["cat", "--", file]); } catch { return { removed: false }; }
+    if (now !== j.content) throw new Error(`${j.name} was changed since the Doctor made it, so it's left as it is`);
+    asUser(sys, j.user, ["rm", "-f", "--", file]);
+    return { removed: true };
+  },
+
+  // Files and folders anyone on the server could change (777) lose that write bit — as the customer, inside their site.
+  doctor_fix_perms(sys, j) {
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain");
+    if (!readSites(sys, j.user).some((s) => s.domain === j.domain)) throw new Error("that website isn't on this account");
+    const dir = siteDir(j.user, j.domain);
+    const list = asUser(sys, j.user, ["find", dir, "-xdev", "-perm", "-0002", "!", "-type", "l", "-printf", "%P\n"], undefined, { timeout: LONG }).split("\n").filter(Boolean);
+    if (list.length) asUser(sys, j.user, ["find", dir, "-xdev", "-perm", "-0002", "!", "-type", "l", "-exec", "chmod", "o-w", "{}", "+"], undefined, { timeout: LONG });
+    return { fixed: list.length, files: list.slice(0, 200) };
+  },
+
   // A branch that is gone: its preview link goes too.
   preview_remove(sys, j) {
     must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(isPreviewSlug(j.slug), "preview");

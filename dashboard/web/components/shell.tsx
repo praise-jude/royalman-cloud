@@ -62,6 +62,7 @@ const NAV: { href: string; label: string; badge?: string; sep?: boolean }[] = [
   { href: "/client-services", label: "Client services", badge: "client_services" },
   { href: "/reviews", label: "Reviews", badge: "reviews" },
   { href: "/hosting", label: "Hosting" },
+  { href: "/doctor", label: "AI Website Doctor" },
   { href: "/customer-sites", label: "Customer websites" },
   { href: "/email-customers", label: "Email customers" },
   { href: "/pricing", label: "Pricing", sep: true },

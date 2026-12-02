@@ -929,3 +929,133 @@ test("SSL from GoGetSSL: paid → hosted domain proved by a file we place, outsi
   const other = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "ssl2@example.com", password: "correct-horse-battery", name: "Other", acceptTerms: true } });
   assert.equal((await portal.inject({ method: "GET", url: `/api/account/ssl/${dv.id}/download/key`, headers: { cookie: `rc_customer=${other.cookies.find((c) => c.name === "rc_customer").value}` } })).statusCode, 404, "never another customer's key");
 });
+
+// A controlled internet for the Website Doctor: sites with deliberate faults, and switches to "repair" them.
+function doctorNet(state) {
+  const page = (o = {}) => `<html lang="en"><head>${o.title ? "<title>Ada Shop</title>" : ""}${o.meta ? '<meta name="description" content="Fabrics in Lagos"><meta name="viewport" content="width=device-width">' : ""}</head>
+    <body><a href="/about">About</a> <a href="/gone">Old page</a> <img src="/img/logo.png"> <img src="/img/missing.png"> <script src="http://insecure.example.com/x.js"></script></body></html>`;
+  const secHeaders = { "strict-transport-security": "max-age=1", "x-content-type-options": "nosniff", "x-frame-options": "SAMEORIGIN", "referrer-policy": "no-referrer" };
+  return {
+    dns: { resolve4: async (d) => (d === "nowhere.example.com" ? [] : d === "inside.example.com" ? ["10.0.0.5"] : ["93.184.216.34"]), resolve6: async () => [], resolveCname: async () => [], resolveTxt: async () => [] },
+    tls: async (d) => (d === "broken.example.com" ? { validTo: new Date(Date.now() + 5 * 86400_000).toISOString(), issuer: "Some CA", error: null } : { validTo: new Date(Date.now() + 200 * 86400_000).toISOString(), issuer: "Google Trust Services", error: null }),
+    weigh: async () => ({ grade: "A", bytes: 300000, seconds: 2, tips: [], heaviest: [] }),
+    fetch: async (url) => {
+      const u = new URL(url);
+      state.hits?.push(url);
+      if (u.hostname === "down.example.com") throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
+      if (u.hostname === "loop.example.com") return new Response(null, { status: 301, headers: { location: u.pathname === "/" ? "https://loop.example.com/a" : "https://loop.example.com/" } });
+      const broken = u.hostname === "broken.example.com" || u.hostname.startsWith("h-hdoc");
+      const h = { "content-type": "text/html", ...(broken && !state.headers ? {} : secHeaders) };
+      if (u.pathname === "/") return new Response(page({ title: !broken, meta: !broken }), { headers: h });
+      if (u.pathname === "/about" || u.pathname === "/img/logo.png") return new Response("ok", { headers: { "content-type": "text/plain" } });
+      if (u.pathname === "/.env" && broken && !state.blocked) return new Response("DB_PASSWORD=secret\nAPI_KEY=x", { headers: { "content-type": "text/plain" } });
+      if (u.pathname === "/robots.txt" && !broken) return new Response("User-agent: *\nAllow: /\nSitemap: https://clean.example.com/sitemap.xml", { headers: { "content-type": "text/plain" } });
+      if (u.pathname === "/sitemap.xml" && !broken) return new Response("<urlset></urlset>", { headers: { "content-type": "application/xml" } });
+      return new Response("not found", { status: 404, headers: { "content-type": "text/html" } });
+    },
+  };
+}
+
+test("Website Doctor scanner: only what real checks confirm — broken site, down site, redirect loop, no DNS, clean site", async () => {
+  const { scan, healthOf, normaliseDomain } = await import("../src/lib/doctor/scan.js");
+  assert.equal(normaliseDomain("https://Ada.com.NG/about?x=1"), "ada.com.ng"); assert.equal(normaliseDomain("localhost"), null); assert.equal(normaliseDomain("1.2.3.4"), null);
+  const net = doctorNet({});
+  const b = await scan("broken.example.com", { full: true, allowPrivate: true, net });
+  const codes = b.issues.map((i) => i.code).sort();
+  assert.deepEqual(codes, ["broken_links", "headers_missing", "missing_assets", "mixed_content", "mobile_viewport_missing", "robots_missing", "sensitive_exposed", "seo_description_missing", "seo_title_missing", "sitemap_missing", "ssl_expiring"]);
+  const exposed = b.issues.find((i) => i.code === "sensitive_exposed");
+  assert.deepEqual(exposed.evidence.files, ["/.env"]); assert.equal(exposed.severity, "critical");
+  assert.deepEqual(b.issues.find((i) => i.code === "broken_links").evidence.broken, [{ url: "/gone", status: 404 }]);
+  assert.deepEqual(b.issues.find((i) => i.code === "missing_assets").evidence.missing.map((m) => m.url), ["/img/missing.png"]);
+  assert.equal(b.health, healthOf(b.issues)); assert.ok(b.health < 60);
+  // Without proof of ownership, private files aren't probed at all.
+  const hits = [];
+  const pub = await scan("broken.example.com", { full: true, allowPrivate: false, net: doctorNet({ hits }) });
+  assert.ok(!pub.issues.some((i) => i.code === "sensitive_exposed")); assert.ok(!hits.some((h) => h.includes("/.env")));
+  const d = await scan("down.example.com", { full: true, net });
+  assert.equal(d.status, "offline"); assert.equal(d.issues[0].code, "site_down"); assert.equal(d.issues[0].evidence.error, "timeout");
+  const l = await scan("loop.example.com", { full: true, net });
+  assert.equal(l.issues[0].code, "redirect_loop");
+  assert.equal((await scan("nowhere.example.com", { net })).issues[0].code, "dns_missing");
+  assert.equal((await scan("inside.example.com", { net })).issues[0].code, "dns_private", "never fetches private addresses");
+  const c = await scan("clean.example.com", { full: true, allowPrivate: true, net });
+  assert.deepEqual(c.issues.map((i) => i.code), ["broken_links", "missing_assets", "mixed_content"], "a clean site only shows the page's own real faults");
+});
+
+test("Website Doctor engine: hosted sites watched by themselves; auto repair verified; approval repair undone when its check fails; rollback; another customer sees nothing", async () => {
+  const { createDoctor } = await import("../src/lib/doctor/index.js");
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "doctor@example.com", password: "correct-horse-battery", name: "Doc", acceptTerms: true } });
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  const { rows: [cust] } = await db.query("SELECT id FROM customers WHERE email = 'doctor@example.com'");
+  const { rows: [svc] } = await db.query("INSERT INTO hosting_services (customer_id, plan_id, status, billing_cycle, account, paid_until, last_backup_at, disk_checked_at) VALUES ($1, 'starter', 'active', 'annual', 'hdocdoc', now() + interval '200 days', now(), now()) RETURNING id", [cust.id]);
+  await db.query("INSERT INTO hosting_sites (service_id, domain, temporary, status) VALUES ($1, 'h-hdocdoc.example.com', true, 'active')", [svc.id]);
+  const state = {}, jobs = [], notes = [];
+  const queue = { enabled: true, async run(j) { jobs.push(j);
+    if (j.action === "doctor_inspect") return { errors5xx: 0, phpFatal: 0, errorSamples: [], app: null, worldWritable: 0, diskMb: 100 };
+    if (j.action === "doctor_site_option") { if (j.option === "blockSensitive") state.blocked = j.on; if (j.option === "headers") state.headersOn = j.on; return {}; }
+    return {}; } };
+  const doctor = createDoctor({ db, cfg: { portalUrl: "http://portal.test" }, queue, cdn: { purge: async () => {} }, notify: async (...a) => notes.push(a), net: doctorNet(state), ai: { provider: null, explain: async (i) => ({ text: `About: ${i.title}`, by: "doctor" }) } });
+  doctor.verifyWaitMs = 1;
+  await doctor.syncHosted();
+  const { rows: [site] } = await db.query("SELECT * FROM doctor_sites WHERE customer_id = $1", [cust.id]);
+  assert.equal(site.domain, "h-hdocdoc.example.com"); assert.ok(site.verified_at, "hosted = owned");
+  await doctor.scanSite(site.id, "full");
+  const open = async () => (await db.query("SELECT code, repair, status FROM doctor_issues WHERE site_id = $1 AND status = 'open' ORDER BY code", [site.id])).rows;
+  let issues = await open();
+  assert.equal(issues.find((i) => i.code === "sensitive_exposed").repair, "block_sensitive_files");
+  assert.equal(issues.find((i) => i.code === "headers_missing").repair, "security_headers");
+  assert.ok(notes.some((n) => n[1] === "doctor_issue"), "a new critical issue is sent to the customer");
+  // block_sensitive_files is "auto": queued by itself, applied, verified by a real check.
+  const { rows: auto } = await db.query("SELECT * FROM doctor_repairs WHERE site_id = $1", [site.id]);
+  assert.deepEqual(auto.map((x) => [x.code, x.status]), [["block_sensitive_files", "queued"]]);
+  await doctor.runRepairs();
+  let rep = (await db.query("SELECT * FROM doctor_repairs WHERE code = 'block_sensitive_files' AND site_id = $1", [site.id])).rows[0];
+  assert.equal(rep.status, "done"); assert.equal(rep.verified, true);
+  assert.ok(["diagnosing", "generating solution", "preparing backup", "deploying", "verifying", "completed"].every((st) => rep.steps.some((x) => x.stage === st)), JSON.stringify(rep.steps));
+  assert.ok(jobs.some((j) => j.action === "doctor_site_option" && j.option === "blockSensitive" && j.on === true));
+  assert.ok(!(await open()).some((i) => i.code === "sensitive_exposed"), "the issue is resolved by the rescan");
+  // security_headers needs approval; the customer approves; the fake server never sends them → the check fails → undone.
+  const { rows: [hi] } = await db.query("SELECT id FROM doctor_issues WHERE site_id = $1 AND code = 'headers_missing' AND status = 'open'", [site.id]);
+  const rid = await doctor.request(hi.id, { by: "test" });
+  assert.equal((await db.query("SELECT status FROM doctor_repairs WHERE id = $1", [rid])).rows[0].status, "needs_approval");
+  await doctor.approve(rid, "customer");
+  await doctor.runRepairs();
+  rep = (await db.query("SELECT * FROM doctor_repairs WHERE id = $1", [rid])).rows[0];
+  assert.equal(rep.status, "rolled_back"); assert.equal(rep.verified, false);
+  assert.ok(jobs.some((j) => j.action === "doctor_site_option" && j.option === "headers" && j.on === false), "the change was undone");
+  // Now the server really sends them: approve again → verified.
+  state.headers = true;
+  const rid2 = await doctor.request(hi.id, { by: "test", approved: true });
+  await doctor.runRepairs();
+  assert.equal((await db.query("SELECT status FROM doctor_repairs WHERE id = $1", [rid2])).rows[0].status, "done");
+  // Roll back a finished repair from its restore point.
+  await doctor.rollback(rid2, "customer");
+  assert.equal((await db.query("SELECT status FROM doctor_repairs WHERE id = $1", [rid2])).rows[0].status, "rolled_back");
+  assert.ok(jobs.filter((j) => j.action === "doctor_site_option" && j.option === "headers" && j.on === false).length >= 2);
+
+  // The customer's own pages (portal), and another customer sees none of it.
+  const acfg = { ...admin.ctx.cfg, service: "portal", portalUrl: "http://portal.test" };
+  const gctx = await createContext(acfg, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
+  gctx.ownsDb = false; gctx.doctor = doctor;
+  const p = await buildPortalApp(acfg, { ctx: gctx });
+  try {
+    const call = (m, u, pl, c = cookie) => p.inject({ method: m, url: u, payload: pl, headers: { cookie: c } });
+    const ov = (await call("GET", "/api/account/doctor")).json();
+    assert.equal(ov.overview.total, 1); assert.equal(ov.sites[0].hosted, true); assert.equal(ov.overview.autoRepaired >= 1, true);
+    const detail = (await call("GET", `/api/account/doctor/sites/${site.id}`)).json();
+    assert.ok(detail.issues.length > 0); assert.ok(detail.repairs.some((x) => x.code === "block_sensitive_files" && x.verified));
+    const issueId = detail.issues.find((i) => i.status === "open").id;
+    assert.match((await call("POST", `/api/account/doctor/issues/${issueId}/explain`)).json().explanation, /About:/);
+    // An external site: public checks only, until verified.
+    const add = await call("POST", "/api/account/doctor/sites", { domain: "https://clean.example.com/" });
+    assert.equal(add.statusCode, 201);
+    assert.equal((await call("POST", "/api/account/doctor/sites", { domain: "not a site" })).statusCode, 400);
+    const other = await p.inject({ method: "POST", url: "/api/account/register", payload: { email: "doctor2@example.com", password: "correct-horse-battery", name: "Other", acceptTerms: true } });
+    const oc = `rc_customer=${other.cookies.find((c) => c.name === "rc_customer").value}`;
+    assert.equal((await call("GET", `/api/account/doctor/sites/${site.id}`, undefined, oc)).statusCode, 404);
+    assert.equal((await call("POST", `/api/account/doctor/issues/${issueId}/repair`, undefined, oc)).statusCode, 404);
+    assert.equal((await call("POST", `/api/account/doctor/repairs/${rid}/rollback`, undefined, oc)).statusCode, 404);
+    assert.equal((await call("GET", "/api/account/doctor", undefined, oc)).json().sites.length, 0);
+    assert.equal((await call("DELETE", `/api/account/doctor/sites/${site.id}`)).statusCode, 400, "hosted sites are always watched");
+  } finally { await p.close(); }
+});
