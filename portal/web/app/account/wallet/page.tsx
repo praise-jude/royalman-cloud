@@ -15,6 +15,7 @@ export default function WalletPage() {
   const { data, reload } = useApi<Wallet>("/api/account/wallet");
   const [amount, setAmount] = useState(5000);
   const [bvn, setBvn] = useState("");
+  const [bvnName, setBvnName] = useState("");
   const [busy, setBusy] = useState(false);
   if (!data) return <div className="card muted">Loading…</div>;
   const copy = (t: string) => navigator.clipboard?.writeText(t).then(() => toast("Copied")).catch(() => {});
@@ -37,13 +38,14 @@ export default function WalletPage() {
         </> : data.bank.available ? (
           <form className="stack" style={{ gap: 8 }} onSubmit={async (e) => {
             e.preventDefault(); setBusy(true);
-            try { await api("POST", "/api/account/wallet/bank-account", { bvn }); setBvn(""); toast("Your account number is ready"); reload(); }
+            try { await api("POST", "/api/account/wallet/bank-account", { bvn, name: bvnName.trim() }); setBvn(""); toast("Your account number is ready"); reload(); }
             catch (x: any) { toast(x.message); } finally { setBusy(false); }
           }}>
             <span className="small soft">Get a permanent bank account in your name. Money you send to it tops up your wallet by itself — no card needed. Banks need your BVN to open it (a CBN rule); we pass it straight to our payment partner Korapay and never keep it.</span>
+            <input className="input" value={bvnName} onChange={(e) => setBvnName(e.target.value)} maxLength={80} autoComplete="name" placeholder="Your full name exactly as on your BVN (e.g. Jude Omini Ewah)" aria-label="Full name as on your BVN" />
             <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
               <input className="input" style={{ flex: "1 1 200px", minWidth: 0 }} inputMode="numeric" autoComplete="off" value={bvn} onChange={(e) => setBvn(e.target.value.replace(/\D/g, "").slice(0, 11))} placeholder="Your BVN (11 digits — dial *565*0#)" aria-label="BVN" />
-              <button className="btn primary" disabled={busy || bvn.length !== 11}>{busy ? "Opening…" : "Get my account number"}</button>
+              <button className="btn primary" disabled={busy || bvn.length !== 11 || bvnName.trim().split(/\s+/).length < 2}>{busy ? "Opening…" : "Get my account number"}</button>
             </div>
           </form>
         ) : <span className="small soft">Coming soon: your own bank account number — transfer from any bank app and your wallet tops up by itself.</span>}

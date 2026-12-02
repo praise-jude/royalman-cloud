@@ -18,12 +18,18 @@ export default async function walletRoutes(app, { ctx }) {
     const r = await limiter.take(`va:${req.customer.id}`, cfg.env === "test" ? 100 : 3);
     if (!r.ok) return reply.code(429).send({ error: "too many tries — wait a little and try again" });
     if (!req.customer.email_verified_at) return reply.code(403).send({ error: "verify your email first (we sent you a link)" });
-    const { bvn } = z.object({ bvn: z.string().trim().max(20) }).parse(req.body);
-    try { await openAccount({ db, payments: ctx.payments, customer: req.customer, bvn: bvn.replace(/\s/g, "") }); }
+    const b = z.object({ bvn: z.string().trim().max(20), name: z.string().trim().max(80).optional() }).parse(req.body);
+    // The bank checks the name against the BVN record, so the customer can give it exactly as it is there.
+    const name = (b.name || req.customer.name || "").replace(/\s+/g, " ").trim();
+    if (name.split(" ").filter(Boolean).length < 2) return reply.code(400).send({ error: "enter your first and last name exactly as they are on your BVN" });
+    try { await openAccount({ db, payments: ctx.payments, customer: { ...req.customer, name }, bvn: b.bvn.replace(/\s/g, "") }); }
     catch (e) {
       if (e.statusCode && e.statusCode < 500) return reply.code(e.statusCode).send({ error: e.message });
       req.log.warn({ err: e.message }, "virtual account not created");
-      return reply.code(502).send({ error: "the bank couldn't open your account just now — check your BVN and name match, then try again" });
+      const why = String(e.message).replace(/^korapay:\s*/i, "");
+      if (/name/i.test(why) && /bvn/i.test(why)) return reply.code(422).send({ error: "The name doesn't match the name on your BVN. Type your first and last name exactly as the bank has them (check by dialling *565*0#), then try again." });
+      if (/bvn/i.test(why)) return reply.code(422).send({ error: `The bank couldn't verify that BVN: ${why}. Check the 11 digits and try again.` });
+      return reply.code(422).send({ error: `The bank couldn't open your account: ${why}. Please try again in a few minutes.` });
     }
     return view(req.customer.id);
   });
