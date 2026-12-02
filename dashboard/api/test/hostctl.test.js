@@ -527,3 +527,10 @@ test("change free address: the folder moves as the customer, the old name stays 
   assert.match(app.files.get(`/etc/royalman/hostapps/hostapp-${ACCT}-21001.env`), /sites\/new\.royalmancloud\.com\/\.releases\/r1/);
   assert.ok(app.cmds.some((x) => x.c === "systemctl" && x.a.join(" ") === `try-restart hostapp-${ACCT}-21001.service`));
 });
+
+test("a missing path is just 'not there' (find reports it as an error on the real server)", () => {
+  const missing = () => { throw Object.assign(new Error("Command failed"), { status: 1, stderr: Buffer.from("find: No such file or directory") }); };
+  const sys = deployFake({ sites: [{ domain: "h-habc234.royalmancloud.com" }], over: { find: missing } });
+  assert.equal(runJob(sys, { action: "rename_site", user: ACCT, from: "h-habc234.royalmancloud.com", to: "ewah.royalmancloud.com" }).ok, true);
+  assert.equal(runJob(deployFake({ over: { find: missing } }), { action: "doctor_write_file", user: ACCT, domain: DOM, name: "robots.txt", content: "User-agent: *" }).ok, true);
+});

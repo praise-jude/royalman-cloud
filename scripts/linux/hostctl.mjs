@@ -33,6 +33,8 @@ export function realSystem() {
 
 const sitesFile = (user) => `${paths(user).home}/.sites.json`; // root-owned record of the account's sites
 const readSites = (sys, user) => (sys.exists(sitesFile(user)) ? JSON.parse(sys.read(sitesFile(user))) : []);
+// Does a path exist, seen as the customer? (find reports a missing path as an error — that just means "no".)
+const existsAs = (sys, user, file) => { try { return sys.run("runuser", ["-u", user, "--", "find", file, "-maxdepth", "0", "-printf", "x"]).trim() === "x"; } catch { return false; } };
 const appPorts = (sys, user) => readSites(sys, user).map((s) => s.proxy).filter(isAppPort);
 
 // Anything inside the customer's own folders (sites/, tmp/) is done AS the customer: root must never create, chown
@@ -682,7 +684,7 @@ FLUSH PRIVILEGES;
     must(typeof j.content === "string" && j.content.length > 0 && j.content.length <= 500_000 && !j.content.includes(String.fromCharCode(0)), "content");
     if (!readSites(sys, j.user).some((s) => s.domain === j.domain)) throw new Error("that website isn't on this account");
     const file = `${docroot(j.user, j.domain)}/${j.name}`;
-    if (asUser(sys, j.user, ["find", file, "-maxdepth", "0", "-printf", "x"], undefined).trim()) throw new Error(`${j.name} already exists — the Doctor never replaces your files`);
+    if (existsAs(sys, j.user, file)) throw new Error(`${j.name} already exists — the Doctor never replaces your files`);
     asUser(sys, j.user, ["tee", file], j.content);
     return { written: j.name };
   },
@@ -715,7 +717,7 @@ FLUSH PRIVILEGES;
     if (!site) throw new Error("that website isn't on this account");
     if (all.some((s) => s.domain === j.to || (s.aliases ?? []).includes(j.to))) throw new Error("that address is already used by this account");
     const oldDir = siteDir(j.user, j.from), newDir = siteDir(j.user, j.to);
-    if (asUser(sys, j.user, ["find", newDir, "-maxdepth", "0", "-printf", "x"]).trim()) throw new Error("a folder with the new name already exists");
+    if (existsAs(sys, j.user, newDir)) throw new Error("a folder with the new name already exists");
     asUser(sys, j.user, ["mv", "-T", "--", oldDir, newDir]);
     const renamed = { ...site, domain: j.to, aliases: [...new Set([...(site.aliases ?? []).filter((a) => a !== j.to), j.from])] };
     const sites = all.map((s) => (s.domain === j.from ? renamed : s));
