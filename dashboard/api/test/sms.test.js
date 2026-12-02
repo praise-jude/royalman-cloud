@@ -5,6 +5,7 @@ import { makeApp } from "./helpers.js";
 import { buildPortalApp } from "../src/portal/app.js";
 import { createContext } from "../src/context.js";
 import { pages, readNumbers, senderProblem } from "../src/lib/sms.js";
+import { walletMove } from "../src/lib/vtu.js";
 
 let admin, portal;
 before(async () => {
@@ -13,6 +14,10 @@ before(async () => {
   const pctx = await createContext({ ...cfg, service: "portal", portalUrl: "http://portal.test" }, { db: admin.ctx.db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
   pctx.ownsDb = false;
   pctx.smsProvider = admin.ctx.smsProvider;
+  pctx.checkScan = async (domain, full) => { // the Website check API's scanner, faked (no network in tests)
+    if (domain.startsWith("down")) throw new Error("unreachable");
+    return { status: "up", health: 80, responseMs: 120, facts: { ssl: { validTo: "2027-01-01", daysLeft: 30, issuer: "R3" } }, issues: full ? [{ code: "no_sitemap", severity: "low", title: "No sitemap" }] : [] };
+  };
   portal = await buildPortalApp({ ...cfg, portalUrl: "http://portal.test" }, { ctx: pctx });
 });
 after(async () => { await portal.close(); await admin.close(); });
@@ -70,4 +75,70 @@ test("bulk sms: sender approval, quote, charge, refund what fails, no double sen
   assert.equal(s2.status, "partial");
   assert.equal(s2.balance, 99_000 - 150 * 500 + 50 * 500);
   assert.equal((await send({ sender: "GraceSch", message: msg, numbers: Array.from({ length: 300 }, (_, i) => `0803${String(2000001 + i)}`).join(",") })).statusCode, 402, "not enough in the wallet");
+});
+
+test("SMS API and Website check API: sandbox for test keys, closed until on sale, charged per use, refunded when a check can't run", async () => {
+  const { db } = admin.ctx;
+  await db.query("UPDATE dev_products SET on_sale = false WHERE id = 'domain_api'");
+  await db.query(`UPDATE settings SET value = '{"on_sale": false, "price_kobo_per_page": 500, "channel": "dnd"}' WHERE key = 'sms'`);
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "smsapi@example.com", password: "correct-horse-battery", name: "Dev Shop", acceptTerms: true } });
+  await db.query("UPDATE customers SET email_verified_at = now() WHERE email = 'smsapi@example.com'");
+  const cookie = r.cookies.find((c) => c.name === "rc_customer").value;
+  const me = (method, url, payload) => portal.inject({ method, url, payload, headers: { cookie: `rc_customer=${cookie}` } });
+  const call = (key, method, url, payload, headers = {}) => portal.inject({ method, url, payload, headers: { authorization: `Bearer ${key}`, ...headers } });
+  const { rows: [c] } = await db.query("SELECT id FROM customers WHERE email = 'smsapi@example.com'");
+
+  // Nothing on sale: no keys. The check API on sale alone opens them.
+  assert.match((await me("POST", "/api/account/api-keys", { name: "App" })).json().error, /isn't open/);
+  await db.query(`INSERT INTO settings (key, value) VALUES ('check_api', '{"on_sale": true, "price_full_kobo": 5000, "price_quick_kobo": 1000}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+  const test = (await me("POST", "/api/account/api-keys", { name: "Dev", mode: "test" })).json().key;
+  const live = (await me("POST", "/api/account/api-keys", { name: "Live" })).json().key;
+  assert.match(live, /^rc_live_/);
+
+  // SMS sandbox works while SMS is off; nothing is sent and the real wallet isn't touched.
+  const sentBefore = admin.ctx.smsProvider.sent.length;
+  assert.equal((await call(test, "POST", "/api/v1/sms", { to: ["08031234567"], from: "Other", message: "Hi" })).statusCode, 400);
+  const sb = await call(test, "POST", "/api/v1/sms", { to: ["08031234567", "08051234567"], from: "TestSender", message: "Your code is 1234" }, { "idempotency-key": "sbx-sms-01" });
+  assert.equal(sb.statusCode, 201, sb.body);
+  assert.equal(sb.json().wallet.balance, 100_000_000 - 1000);
+  assert.equal(admin.ctx.smsProvider.sent.length, sentBefore);
+  assert.deepEqual((await call(live, "POST", "/api/v1/sms/quote", { to: "08031234567, 0805", message: "a".repeat(161) })).json(), { recipients: 1, invalid: 1, pages: 2, cost: 1000, currency: "NGN", unit: "kobo" });
+  assert.equal((await call(live, "POST", "/api/v1/sms", { to: ["08031234567"], from: "DevShop", message: "Hi" }, { "idempotency-key": "live-sms-01" })).statusCode, 503);
+
+  // Live SMS: approved sender, Idempotency-Key, paid from the wallet once.
+  await db.query(`UPDATE settings SET value = '{"on_sale": true, "price_kobo_per_page": 500, "channel": "dnd"}' WHERE key = 'sms'`);
+  await db.query("INSERT INTO sms_senders (customer_id, sender_id, usecase, status) VALUES ($1, 'DevShop', 'Order updates', 'approved')", [c.id]);
+  await db.tx((t) => walletMove(t, c.id, 100_000, "adjust", "test credit"));
+  assert.deepEqual((await call(live, "GET", "/api/v1/sms/senders")).json().senders.filter((x) => x === "DevShop"), ["DevShop"]);
+  assert.equal((await call(live, "POST", "/api/v1/sms", { to: ["08031234567"], from: "NotMine", message: "Hi" }, { "idempotency-key": "live-sms-01" })).statusCode, 400);
+  assert.match((await call(live, "POST", "/api/v1/sms", { to: ["08031234567"], from: "DevShop", message: "Hi" })).json().error, /Idempotency-Key/);
+  const s1 = await call(live, "POST", "/api/v1/sms", { to: ["08031234567"], from: "DevShop", message: "Your order has shipped" }, { "idempotency-key": "live-sms-01" });
+  assert.equal(s1.statusCode, 201, s1.body);
+  assert.equal(s1.json().sent, 1);
+  assert.equal(s1.json().wallet.balance, 99_500);
+  assert.equal((await call(live, "POST", "/api/v1/sms", { to: ["08031234567"], from: "DevShop", message: "Your order has shipped" }, { "idempotency-key": "live-sms-01" })).json().wallet.balance, 99_500, "a retry isn't sent or charged again");
+  assert.equal(admin.ctx.smsProvider.sent.length, sentBefore + 1);
+  assert.equal((await call(live, "GET", `/api/v1/sms/${s1.json().id}`)).json().status, "sent");
+
+  // Website checks: sandbox from the test balance, live from the wallet, refunded when it can't run.
+  assert.deepEqual((await call(live, "GET", "/api/v1/checks/prices")).json(), { full: 5000, quick: 1000, currency: "NGN", unit: "kobo" });
+  assert.equal((await call(live, "POST", "/api/v1/checks", { domain: "not a domain" })).statusCode, 400);
+  const sc = (await call(test, "POST", "/api/v1/checks", { domain: "https://Example.com/page", type: "quick" })).json();
+  assert.equal(sc.domain, "example.com");
+  assert.equal(sc.sandbox, true);
+  assert.equal(sc.wallet.balance, 100_000_000 - 1000 - 1000);
+  const full = (await call(live, "POST", "/api/v1/checks", { domain: "example.com" })).json();
+  assert.equal(full.health, 80);
+  assert.equal(full.issues[0].code, "no_sitemap");
+  assert.equal(full.ssl.daysLeft, 30);
+  assert.equal(full.wallet.balance, 94_500);
+  const failed = await call(live, "POST", "/api/v1/checks", { domain: "down.example.com", type: "quick" });
+  assert.equal(failed.statusCode, 424);
+  assert.match(failed.json().error, /weren't charged/);
+  assert.equal((await call(live, "GET", "/api/v1/wallet")).json().balance, 94_500);
+
+  // Switched off: live refused, sandbox still works.
+  await db.query(`UPDATE settings SET value = value || '{"on_sale": false}' WHERE key = 'check_api'`);
+  assert.equal((await call(live, "POST", "/api/v1/checks", { domain: "example.com" })).statusCode, 503);
+  assert.equal((await call(test, "POST", "/api/v1/checks", { domain: "example.com" })).statusCode, 200);
 });

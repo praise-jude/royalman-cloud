@@ -10,6 +10,7 @@ import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
 import { parseDomain, promoActive } from "../lib/billing.js";
 import { balance, payOrderFromWallet } from "../lib/wallet.js";
+import { walletMove } from "../lib/vtu.js";
 
 const KEY_RE = /^rc_(live|test)_[A-Za-z0-9]{40}$/;
 const SANDBOX_START = 100_000_000; // ₦1,000,000 in kobo
@@ -17,7 +18,9 @@ const SANDBOX_START = 100_000_000; // ₦1,000,000 in kobo
 export default async function devApiRoutes(app, { ctx }) {
   const { db, cfg, limiter, billing } = ctx;
   const bad = (reply, code, error) => reply.code(code).send({ error });
-  const open = async () => (await db.query("SELECT on_sale FROM dev_products WHERE id = 'domain_api'")).rows[0]?.on_sale === true;
+  const domainOpen = async () => (await db.query("SELECT on_sale FROM dev_products WHERE id = 'domain_api'")).rows[0]?.on_sale === true;
+  // Keys (and the developer page) open when any API is on sale: domains, SMS or website checks.
+  const open = async () => (await domainOpen()) || (await db.query("SELECT 1 FROM settings WHERE key IN ('sms', 'check_api') AND (value->>'on_sale')::boolean IS TRUE LIMIT 1")).rows.length > 0;
   const limitBy = async (reply, key, perMin) => {
     const r = await limiter.take(key, cfg.env === "test" ? perMin * 100 : perMin);
     if (!r.ok) { reply.code(429).header("retry-after", String(r.retryAfterSec)).send({ error: "rate limit: too many requests, slow down" }); return false; }
@@ -60,7 +63,7 @@ export default async function devApiRoutes(app, { ctx }) {
     if (!(await limitBy(reply, `apikey:${req.customer.id}`, 5))) return;
     const { name, mode } = z.object({ name: z.string().trim().min(2).max(40), mode: z.enum(["live", "test"]).default("live") }).parse(req.body);
     const { rows: [had] } = await db.query("SELECT 1 FROM customer_api_keys WHERE customer_id = $1 LIMIT 1", [req.customer.id]);
-    if (!(await open()) && !had) return bad(reply, 400, "the Domain API isn't open yet");
+    if (!(await open()) && !had) return bad(reply, 400, "the developer API isn't open yet");
     if (!req.customer.email_verified_at) return bad(reply, 403, "confirm your email address first");
     const { rows: [n] } = await db.query("SELECT count(*)::int AS n FROM customer_api_keys WHERE customer_id = $1 AND revoked_at IS NULL", [req.customer.id]);
     if (n.n >= 5) return bad(reply, 400, "you can have up to 5 keys — revoke one first");
@@ -231,5 +234,104 @@ export default async function devApiRoutes(app, { ctx }) {
     }
     const { rows: tx } = await db.query("SELECT amount, kind, description, balance_after, created_at FROM wallet_tx WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 50", [req.customer.id]);
     return { balance: await balance(db, req.customer.id), currency: "NGN", unit: "kobo", transactions: tx.map((t) => ({ amount: Number(t.amount), kind: t.kind, description: t.description, balanceAfter: Number(t.balance_after), at: t.created_at })) };
+  });
+
+  // ---------- SMS API (lib/sms.js) ----------
+  // Same engine as Bulk SMS: paid per page from the wallet before sending, refused numbers refunded. Test keys get the
+  // same answers from a pretend send (test balance; nothing reaches a phone), so developers can build before going live.
+  const smsMod = await import("../lib/sms.js");
+  ctx.smsProvider = ctx.smsProvider ?? smsMod.createSmsProvider(cfg);
+  const smsOpen = async () => { const s = await smsMod.smsSettings(db); return { s, ok: !!s.on_sale && !!ctx.smsProvider }; };
+  const defaultSender = () => cfg.termii?.defaultSender || "";
+  const toList = (to) => (Array.isArray(to) ? to.join("\n") : String(to ?? ""));
+  const senders = async (cid) => [...(defaultSender() ? [defaultSender()] : []), ...(await db.query("SELECT sender_id FROM sms_senders WHERE customer_id = $1 AND status = 'approved' ORDER BY sender_id", [cid])).rows.map((r) => r.sender_id)];
+
+  app.get("/api/v1/sms/senders", v1, async (req) => ({ senders: test(req) ? ["TestSender", ...(await senders(req.customer.id))] : await senders(req.customer.id), ...(test(req) ? { sandbox: true } : {}) }));
+  app.post("/api/v1/sms/quote", v1, async (req, reply) => {
+    const b = z.object({ to: z.union([z.string(), z.array(z.string())]), message: z.string().min(1).max(1000) }).safeParse(req.body);
+    if (!b.success) return bad(reply, 400, "send { to: ['0803…', …], message: '…' }");
+    const { s } = await smsOpen();
+    const { numbers, invalid } = smsMod.readNumbers(toList(b.data.to));
+    const p = smsMod.pages(b.data.message);
+    return { recipients: numbers.length, invalid, pages: p, cost: p * numbers.length * Number(s.price_kobo_per_page), currency: "NGN", unit: "kobo" };
+  });
+  app.post("/api/v1/sms", v1, async (req, reply) => {
+    if (!(await limitBy(reply, `api-sms:${req.customer.id}`, 30))) return;
+    const b = z.object({ to: z.union([z.string().max(1_500_000), z.array(z.string()).max(10000)]), from: z.string().trim().max(11), message: z.string().trim().min(1).max(1000) }).safeParse(req.body);
+    if (!b.success) return bad(reply, 400, "send { to: ['08031234567', …], from: 'YourSender', message: 'Hello' }");
+    const { numbers, invalid } = smsMod.readNumbers(toList(b.data.to));
+    if (!numbers.length) return bad(reply, 400, "add at least one valid Nigerian phone number (e.g. 08031234567 or 2348031234567)");
+    if (numbers.length > 10000) return bad(reply, 400, "up to 10,000 numbers per request");
+    const p = smsMod.pages(b.data.message);
+    if (p > 6) return bad(reply, 400, "that message is too long — keep it under 6 pages (about 900 characters)");
+    if (test(req)) {
+      const { s } = await smsOpen();
+      if (b.data.from !== "TestSender" && !(await senders(req.customer.id)).includes(b.data.from)) return bad(reply, 400, "in the sandbox use from: 'TestSender' (or one of your approved sender names)");
+      return sbBuy(req, reply, async () => ({ amount: p * numbers.length * Number(s.price_kobo_per_page), description: `SMS to ${numbers.length} number${numbers.length === 1 ? "" : "s"} (${p} page${p === 1 ? "" : "s"})`,
+        apply: async () => {} }));
+    }
+    const { ok } = await smsOpen();
+    if (!ok) return bad(reply, 503, "the SMS API isn't open yet — build against your test key (rc_test_…) meanwhile");
+    if (!req.customer.email_verified_at) return bad(reply, 403, "confirm your account email first");
+    if (!(await senders(req.customer.id)).includes(b.data.from)) return bad(reply, 400, "use one of your approved sender names (GET /api/v1/sms/senders; request new ones in Account → Bulk SMS)");
+    const k = String(req.headers["idempotency-key"] || "");
+    if (!/^[\w-]{8,64}$/.test(k)) return bad(reply, 400, "send an Idempotency-Key header (8–64 letters, numbers, - or _) so a retried request can't send twice");
+    try {
+      const c = await smsMod.sendCampaign(ctx, req.customer.id, { sender: b.data.from, message: b.data.message, numbers, idemKey: `api-${k}` });
+      return reply.code(201).send({ id: c.id, status: c.status, recipients: c.recipients, sent: c.sent, failed: c.failed, pages: c.pages, cost: Number(c.cost), refunded: Number(c.refunded), invalid,
+        wallet: { balance: await balance(db, req.customer.id) } });
+    } catch (e) { return bad(reply, e.statusCode ?? 500, e.message); }
+  });
+  app.get("/api/v1/sms/:id", v1, async (req, reply) => {
+    if (test(req)) return bad(reply, 404, "sandbox sends aren't kept — the answer to POST /api/v1/sms is the whole result");
+    const { rows: [c] } = await db.query("SELECT * FROM sms_campaigns WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
+    if (!c) return bad(reply, 404, "SMS not found");
+    return { id: c.id, status: c.status, from: c.sender, recipients: c.recipients, sent: c.sent, failed: c.failed, pages: c.pages, cost: Number(c.cost), refunded: Number(c.refunded), createdAt: c.created_at };
+  });
+
+  // ---------- Website check API (lib/doctor/scan.js) ----------
+  // The AI Website Doctor's public checks for any domain, as data: availability, SSL, security headers, SEO, broken
+  // links, missing files, mixed content and the 3G page weight. quick = availability + SSL only. Paid per check from
+  // the wallet (settings.check_api); a check that can't run at all is refunded. Private-file probing is never done here.
+  const scanMod = await import("../lib/doctor/scan.js");
+  const checkSettings = async () => ({ on_sale: false, price_full_kobo: 5000, price_quick_kobo: 1000, ...((await db.query("SELECT value FROM settings WHERE key = 'check_api'")).rows[0]?.value ?? {}) });
+  const runCheck = ctx.checkScan ?? ((domain, full) => scanMod.scan(domain, { full, allowPrivate: false })); // ctx.checkScan: tests only
+  const checkOut = (domain, r, full) => ({ domain, checkedAt: new Date().toISOString(), type: full ? "full" : "quick", status: r.status, health: full ? r.health : undefined, responseMs: r.responseMs,
+    ssl: r.facts?.ssl ? { validTo: r.facts.ssl.validTo, daysLeft: r.facts.ssl.daysLeft ?? null, issuer: r.facts.ssl.issuer, error: r.facts.ssl.error ?? null } : null,
+    weight: r.facts?.weight ?? null,
+    issues: r.issues.map((i) => ({ code: i.code, severity: i.severity, title: i.title, description: i.description, cause: i.cause ?? null, advice: i.advice ?? null, evidence: i.evidence ?? {} })) });
+  app.get("/api/v1/checks/prices", v1, async () => { const s = await checkSettings(); return { full: s.price_full_kobo, quick: s.price_quick_kobo, currency: "NGN", unit: "kobo" }; });
+  app.post("/api/v1/checks", v1, async (req, reply) => {
+    if (!(await limitBy(reply, `api-check:${req.customer.id}`, test(req) ? 10 : 30))) return;
+    const b = z.object({ domain: z.string().max(300), type: z.enum(["full", "quick"]).default("full") }).safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, "send { domain: 'example.com', type: 'full' | 'quick' }");
+    const domain = scanMod.normaliseDomain(b.data.domain);
+    if (!domain) return bad(reply, 400, "send a website address like example.com");
+    const full = b.data.type === "full";
+    const s = await checkSettings();
+    const price = Number(full ? s.price_full_kobo : s.price_quick_kobo);
+    if (test(req)) {
+      // The sandbox runs a real check and charges the test balance.
+      const paid = await db.tx(async (t) => {
+        await t.query("INSERT INTO api_sandbox_wallets (customer_id) VALUES ($1) ON CONFLICT DO NOTHING", [req.customer.id]);
+        const { rows: [w] } = await t.query("SELECT balance FROM api_sandbox_wallets WHERE customer_id = $1 FOR UPDATE", [req.customer.id]);
+        if (Number(w.balance) < price) return false;
+        await t.query("UPDATE api_sandbox_wallets SET balance = balance - $2 WHERE customer_id = $1", [req.customer.id, price]);
+        return true;
+      });
+      if (!paid) return bad(reply, 402, "not enough in your test balance — POST /api/v1/sandbox/reset");
+      const r = await runCheck(domain, full).catch(() => null);
+      if (!r) return bad(reply, 424, `we couldn't check ${domain} just now`);
+      return { ...checkOut(domain, r, full), cost: price, sandbox: true, wallet: { balance: await sbBalance(req.customer.id) } };
+    }
+    if (!s.on_sale) return bad(reply, 503, "the Website check API isn't open yet — build against your test key (rc_test_…) meanwhile");
+    try { await db.tx((t) => walletMove(t, req.customer.id, -price, "charge", `Website check (${b.data.type}) of ${domain}`)); }
+    catch (e) { return bad(reply, e.statusCode ?? 402, e.message); }
+    const r = await runCheck(domain, full).catch(() => null);
+    if (!r) {
+      await db.tx((t) => walletMove(t, req.customer.id, price, "refund", `Refund: website check of ${domain} couldn't run`));
+      return bad(reply, 424, `we couldn't check ${domain} just now — you weren't charged`);
+    }
+    return { ...checkOut(domain, r, full), cost: price, wallet: { balance: await balance(db, req.customer.id) } };
   });
 }

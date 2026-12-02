@@ -1,8 +1,8 @@
 import Link from "next/link";
 
 export const metadata = {
-  title: "Domain & DNS API docs",
-  description: "REST API to check, register and renew .com, .com.ng, .ng and other domains and set nameservers, paid in naira from a wallet.",
+  title: "Developer API docs — domains, SMS, website checks",
+  description: "REST APIs paid in naira from a wallet: register and renew domains, send SMS to Nigerian numbers, and check any website for downtime, SSL, security and SEO problems.",
 };
 
 const BASE = "https://royalmancloud.com/api/v1";
@@ -20,6 +20,12 @@ const ENDPOINTS: [string, string, string][] = [
   ["POST", "/domains/{name}/renew", "Renew from your wallet. Body: { \"years\" }. Needs an Idempotency-Key header."],
   ["PUT", "/domains/{name}/nameservers", "Set 2–4 nameservers. Body: { \"nameservers\": [ … ] }."],
   ["GET", "/wallet", "Balance and the last 50 movements."],
+  ["GET", "/sms/senders", "Your approved sender names."],
+  ["POST", "/sms/quote", "What an SMS will cost before sending. Body: { \"to\", \"message\" }."],
+  ["POST", "/sms", "Send an SMS, paid from your wallet. Body: { \"to\": [ … ], \"from\", \"message\" }. Needs an Idempotency-Key header."],
+  ["GET", "/sms/{id}", "One SMS send: delivered, failed, refunded."],
+  ["GET", "/checks/prices", "The price of a full and a quick website check, in kobo."],
+  ["POST", "/checks", "Check a website now. Body: { \"domain\", \"type\": \"full\" | \"quick\" }."],
   ["POST", "/sandbox/reset", "Test keys only: clear test domains and restore the ₦1,000,000 test balance."],
 ];
 
@@ -27,8 +33,9 @@ export default function ApiDocs() {
   return (
     <div className="wrap section stack" style={{ gap: 18, maxWidth: 900 }}>
       <span className="tag gold" style={{ alignSelf: "flex-start" }}>Developers</span>
-      <h1 style={{ fontSize: 36 }}>Domain & DNS API</h1>
-      <p className="soft" style={{ fontSize: 17 }}>Check, register and renew domains and manage nameservers from your own app. Pay per domain from a naira wallet — no monthly fee, no dollar card.</p>
+      <h1 style={{ fontSize: 36 }}>Developer API</h1>
+      <p className="soft" style={{ fontSize: 17 }}>Register domains, send SMS and check websites from your own app. Pay per use from a naira wallet — no monthly fee, no dollar card. One key works for all three.</p>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}><a className="tag" href="#domains">Domains & DNS</a><a className="tag" href="#sms">SMS</a><a className="tag" href="#checks">Website checks</a><a className="tag" href="#sandbox">Sandbox</a></div>
 
       <h2 style={{ fontSize: 22 }}>1. Get a key</h2>
       <ol>
@@ -37,7 +44,7 @@ export default function ApiDocs() {
         <li>Open <Link href="/account/developer">Account → Developer</Link>, top up your wallet and create an API key. The key is shown once — keep it on your server, never in browser code.</li>
       </ol>
 
-      <h2 style={{ fontSize: 22 }}>2. Call the API</h2>
+      <h2 id="domains" style={{ fontSize: 22 }}>2. Domains & DNS</h2>
       <p>Base URL <code>{BASE}</code>. Send the key in every request: <code>Authorization: Bearer rc_live_…</code>. Amounts are in <b>kobo</b> (₦1 = 100). Up to 60 requests per minute per key.</p>
       <Code>{`curl ${BASE}/domains/check?domain=mybusiness.com.ng \\
   -H "Authorization: Bearer $ROYALMAN_KEY"
@@ -60,11 +67,38 @@ const res = await fetch("${BASE}/domains/mybusiness.com.ng", {
 });
 const domain = await res.json(); // { name, status: "active", expiresAt, nameservers }`}</Code>
 
-      <h2 style={{ fontSize: 22 }}>Sandbox (test mode)</h2>
+      <h2 id="sms" style={{ fontSize: 22 }}>3. SMS</h2>
+      <p>Send to any Nigerian number (<code>0803…</code> or <code>234803…</code>), up to 10,000 per request. Each 160 characters is one page; you pay per page per number before sending, and numbers the network refuses are refunded to your wallet. Use a sender name approved in <Link href="/account/sms">Account → Bulk SMS</Link> (<code>GET /sms/senders</code> lists them).</p>
+      <Code>{`curl -X POST ${BASE}/sms \\
+  -H "Authorization: Bearer $ROYALMAN_KEY" \\
+  -H "Idempotency-Key: otp-2026-0001" \\
+  -H "Content-Type: application/json" \\
+  -d '{"to": ["08031234567"], "from": "MyShop", "message": "Your code is 482913"}'
+
+{ "id": "8f0c…", "status": "sent", "recipients": 1, "sent": 1, "failed": 0,
+  "pages": 1, "cost": 500, "refunded": 0, "invalid": [], "wallet": { "balance": 2499500 } }`}</Code>
+      <p className="small muted">Ask <code>POST /sms/quote</code> first to see the cost. The same Idempotency-Key never sends twice.</p>
+
+      <h2 id="checks" style={{ fontSize: 22 }}>4. Website checks</h2>
+      <p>Check any website the way our AI Website Doctor does, and get the answer as data: is it online and how fast, the SSL certificate and its expiry, security headers, SEO basics, broken links, missing files, mixed content and how heavy the page is on 3G. A <b>quick</b> check is only online + SSL — cheap enough to run every few minutes. Pay per check; a check that can’t run at all isn’t charged.</p>
+      <Code>{`curl -X POST ${BASE}/checks \\
+  -H "Authorization: Bearer $ROYALMAN_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"domain": "clientsite.com.ng", "type": "full"}'
+
+{ "domain": "clientsite.com.ng", "type": "full", "status": "up", "health": 72, "responseMs": 640,
+  "ssl": { "validTo": "2027-01-04T…", "daysLeft": 33, "issuer": "Let's Encrypt", "error": null },
+  "weight": { "bytes": 2450000, "seconds3g": 8.2, … },
+  "issues": [{ "code": "missing_security_headers", "severity": "medium", "title": "…", "advice": "…" }],
+  "cost": 5000, "wallet": { "balance": 2445000 } }`}</Code>
+      <p className="small muted">Good for agencies: check every client’s website each morning and send them a report. Prices: <code>GET /checks/prices</code>.</p>
+
+      <h2 id="sandbox" style={{ fontSize: 22 }}>Sandbox (test mode)</h2>
       <p>Create a <b>test key</b> (<code>rc_test_…</code>) in Account → Developer and use it exactly like a live key — same URLs, same answers. Nothing is real: no domain is registered, no money moves, and you start with a <b>₦1,000,000 test balance</b>.</p>
       <ul>
         <li>Any name containing <code>taken</code> (e.g. <code>mytakenshop.com</code>) is unavailable; everything else is free — so you can test both paths.</li>
         <li>Test domains are active immediately and appear in <code>GET /domains</code> for your test keys only; live keys never see them.</li>
+        <li>SMS from a test key is not delivered to any phone — use <code>"from": "TestSender"</code>. Website checks from a test key are real checks paid from the test balance.</li>
         <li><code>POST /sandbox/reset</code> (test keys only) or the Reset button in your account clears test domains and restores the balance.</li>
         <li>Responses carry <code>"sandbox": true</code> and the header <code>x-royalman-mode: test</code>, so your code can tell.</li>
       </ul>

@@ -115,6 +115,23 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     if (g?.configured) { try { balance = (await g.balance()).usd; } catch (e) { error = e.message; } }
     return { configured: !!g?.configured, balance, error, orders: Object.fromEntries(rows.map((r) => [r.status, r.n])) };
   });
+  // APIs sold to customers (portal/devapi.js): Domain API, SMS API, Website check API — on/off and prices.
+  app.get("/api/customer-apis", { config: { perm: "read" } }, async () => {
+    const get = async (k, d) => ({ ...d, ...((await db.query("SELECT value FROM settings WHERE key = $1", [k])).rows[0]?.value ?? {}) });
+    const domain = (await db.query("SELECT on_sale FROM dev_products WHERE id = 'domain_api'")).rows[0]?.on_sale === true;
+    const sms = await get("sms", { on_sale: false, price_kobo_per_page: 500 });
+    const check = await get("check_api", { on_sale: false, price_full_kobo: 5000, price_quick_kobo: 1000 });
+    const { rows: [u] } = await db.query(`SELECT (SELECT count(*)::int FROM customer_api_keys WHERE revoked_at IS NULL) AS keys,
+      (SELECT count(*)::int FROM wallet_tx WHERE description LIKE 'Website check%' AND kind = 'charge' AND created_at > now() - interval '30 days') AS checks30,
+      (SELECT count(*)::int FROM sms_campaigns WHERE idem_key LIKE 'api-%' AND created_at > now() - interval '30 days') AS sms30`).catch(() => ({ rows: [{}] }));
+    return { domain: { on: domain }, sms: { on: !!sms.on_sale, pricePage: Number(sms.price_kobo_per_page), provider: !!cfg.termii?.apiKey }, check: { on: !!check.on_sale, full: Number(check.price_full_kobo), quick: Number(check.price_quick_kobo) }, usage: u };
+  });
+  app.post("/api/customer-apis/check", { config: { perm: "billing.manage" } }, async (req) => {
+    const b = z.object({ on_sale: z.boolean(), price_full_kobo: z.number().int().min(100).max(10_000_000), price_quick_kobo: z.number().int().min(100).max(10_000_000) }).parse(req.body);
+    await db.query("INSERT INTO settings (key, value) VALUES ('check_api', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(b)]);
+    await audit(db, req, "check_api.settings", "settings", b);
+    return b;
+  });
   app.post("/api/hosting/cdn/sync", { config: { perm: "billing.manage" } }, async () => ({ cdn: { ...(await cdn.status()), sync: await cdn.sync() } }));
 
   app.post("/api/hosting/:id/suspend", { config: { perm: "billing.manage" } }, async (req, reply) => {

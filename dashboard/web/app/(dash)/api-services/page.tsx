@@ -74,6 +74,7 @@ export default function ApiServices() {
         <div className="footnote">Keys are stored encrypted, injected only into the apps listed on each card, and never shown again after saving. Webhooks are verified by signature on the server.</div>
       </>}
 
+      {tab === "gw" && <CustomerApis />}
       {tab === "gw" && (!gw ? <Loading /> : <>
         {shown && (
           <div className="card gold">
@@ -111,5 +112,39 @@ export default function ApiServices() {
       </>)}
       {modalEl}
     </div>
+  );
+}
+
+// APIs customers buy with their own keys (rc_live_… / rc_test_…, docs at royalmancloud.com/developers/api).
+function CustomerApis() {
+  const can = useCan();
+  const { run } = useActions();
+  const { data, reload } = useApi<any>("/api/customer-apis");
+  const [full, setFull] = useState<string>(""), [quick, setQuick] = useState<string>("");
+  if (!data) return null;
+  const edit = can("billing.manage");
+  const n = (k: number) => `₦${(k / 100).toLocaleString("en-NG")}`;
+  const saveCheck = async (patch: Record<string, unknown>) => {
+    const body = { on_sale: data.check.on, price_full_kobo: Math.round(Number(full || data.check.full / 100) * 100), price_quick_kobo: Math.round(Number(quick || data.check.quick / 100) * 100), ...patch };
+    if (await run(() => api("POST", "/api/customer-apis/check", body), "Saved")) reload();
+  };
+  const row = (name: string, on: boolean, detail: string, extra?: React.ReactNode) => (
+    <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", padding: "10px 0", borderTop: "1px solid rgba(255,255,255,.06)" }}>
+      <span><b>{name}</b> <span className="small" style={{ color: C.dim }}>· {detail}</span></span>
+      <span style={{ display: "flex", gap: 8, alignItems: "center" }}>{extra}<span style={{ color: on ? C.ok : C.dim, fontWeight: 800 }}>{on ? "● ON SALE" : "○ OFF"}</span></span>
+    </div>
+  );
+  return (
+    <Card title="APIs you sell to customers" note={`Customers create keys in Account → Developer and pay from their wallet. Test keys work in a free sandbox even while an API is off. ${data.usage?.keys ?? 0} keys in use · last 30 days: ${data.usage?.checks30 ?? 0} website checks, ${data.usage?.sms30 ?? 0} API SMS sends.`}>
+      {row("Domain & DNS API", data.domain.on, "register, renew, nameservers — switch in Pricing → Developer products")}
+      {row("SMS API", data.sms.on, `${n(data.sms.pricePage)} per SMS page${data.sms.provider ? "" : " · needs the Termii keys first"} — same switch and price as Bulk SMS`)}
+      {row("Website check API", data.check.on, `full check ${n(data.check.full)} · quick (online + SSL) ${n(data.check.quick)}`,
+        edit && <>
+          <input className="input" style={{ width: 90 }} placeholder={`₦${data.check.full / 100}`} value={full} onChange={(e) => setFull(e.target.value.replace(/\D/g, ""))} aria-label="Full check price (naira)" />
+          <input className="input" style={{ width: 90 }} placeholder={`₦${data.check.quick / 100}`} value={quick} onChange={(e) => setQuick(e.target.value.replace(/\D/g, ""))} aria-label="Quick check price (naira)" />
+          {(full || quick) && <button className="btn sm" onClick={() => saveCheck({})}>Save prices</button>}
+          <button className={`btn sm ${data.check.on ? "" : "primary"}`} onClick={() => saveCheck({ on_sale: !data.check.on })}>{data.check.on ? "Turn off" : "Turn on"}</button>
+        </>)}
+    </Card>
   );
 }
