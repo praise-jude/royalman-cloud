@@ -1089,3 +1089,21 @@ test("change free address: valid, free names only; the old address keeps working
     assert.deepEqual(rows.map((x) => x.domain).sort(), ["ewah.example.com", "h-haddrad.example.com"]);
   } finally { await p.close(); }
 });
+
+test("bank transfers are also fetched from Korapay (the webhook may go elsewhere): credited once, pending skipped, no double with the webhook", async () => {
+  const { syncTransfers, creditTransfer } = await import("../src/lib/virtual-accounts.js");
+  await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "vapoll@example.com", password: "correct-horse-battery", name: "Va Poll", acceptTerms: true } });
+  const { rows: [c] } = await db.query("SELECT id FROM customers WHERE email = 'vapoll@example.com'");
+  await db.query("INSERT INTO virtual_accounts (customer_id, account_reference, account_number, account_name, bank_name) VALUES ($1, 'rcva-poll', '7650000001', 'VA POLL', 'Wema Bank')", [c.id]);
+  await db.query("INSERT INTO settings (key, value) VALUES ('virtual_accounts', '{\"enabled\":true}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const notes = [];
+  const payments = { virtualTransactions: async (n) => (n === "7650000001" ? [{ reference: "KPY-PAY-1", status: "success", amount: 100000, currency: "NGN", from: "VA POLL" }, { reference: "KPY-PAY-2", status: "processing", amount: 50000, currency: "NGN" }] : []),
+    verify: async () => ({ paid: true, amount: 100000, currency: "NGN", raw: {} }) };
+  assert.equal(await syncTransfers({ db, payments, notify: async (...a) => notes.push(a) }), 1);
+  assert.equal(await syncTransfers({ db, payments, notify: async (...a) => notes.push(a) }), 0, "never twice");
+  const w = await creditTransfer({ db, payments, data: { reference: "KPY-PAY-1", virtual_bank_account_details: { virtual_bank_account: { account_reference: "rcva-poll" } } } });
+  assert.equal(w.credited, false, "the webhook for the same transfer doesn't pay again");
+  assert.equal(Number((await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [c.id])).rows[0].balance), 100000);
+  assert.equal(notes.length, 1);
+  await db.query("DELETE FROM settings WHERE key = 'virtual_accounts'");
+});

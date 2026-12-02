@@ -51,6 +51,11 @@ export function korapay({ secretKey, notificationUrl }) {
       });
       return { accountNumber: String(d.account_number), accountName: String(d.account_name || name), bankName: String(d.bank_name || "Wema Bank") };
     },
+    // Transfers into one virtual account (newest first). Amounts come back in naira; returned in kobo.
+    async virtualTransactions(accountNumber) {
+      const d = await api("GET", `/virtual-bank-account/transactions?account_number=${encodeURIComponent(accountNumber)}`);
+      return (d?.transactions ?? []).map((t) => ({ reference: String(t.reference), status: String(t.status), amount: kobo(t.amount), currency: t.currency, at: t.transaction_date, from: t.payer_bank_account?.account_name ?? null }));
+    },
     // Korapay signs JSON.stringify(body.data) with HMAC-SHA256, not the raw body.
     verifyWebhook(_rawBody, signature, body) {
       const want = crypto.createHmac("sha256", secretKey).update(JSON.stringify(body?.data ?? null)).digest("hex");

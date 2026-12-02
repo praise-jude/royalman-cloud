@@ -45,7 +45,11 @@ if (cfg.service === "portal") {
   admin.ctx.automation.start(cfg.service === "all" ? 15_000 : cfg.automationIntervalMs);
   admin.ctx.uptime?.start(); // customers' website uptime checks, every minute (lib/uptime.js)
   admin.ctx.hosting?.start(); // sets up paid hosting orders (lib/hosting.js), when the server has hosting installed
-  admin.ctx.doctor?.start(); // AI Website Doctor: checks every minute, repairs (lib/doctor)
+  admin.ctx.doctor?.start();
+  { // Bank transfers into customers' own account numbers (lib/virtual-accounts.js), every 2 minutes.
+    const { syncTransfers, notifier } = await import("./lib/virtual-accounts.js");
+    const t = setInterval(() => syncTransfers({ db: admin.ctx.db, payments: admin.ctx.payments, notify: notifier(admin.ctx), log: admin.ctx.log }).catch(() => {}), 120_000); t.unref?.();
+  } // AI Website Doctor: checks every minute, repairs (lib/doctor)
   admin.ctx.ssl?.start(); // SSL certificates from GoGetSSL, every minute, once GOGETSSL_* is set (lib/ssl-orders.js)
   admin.ctx.whatsapp?.start(); // WhatsApp alerts, every 20 s, once WHATSAPP_* is set (lib/whatsapp.js)
   admin.ctx.cron?.start(); // customers' cron jobs + webhook forwarding, every 20 s (lib/cron.js)

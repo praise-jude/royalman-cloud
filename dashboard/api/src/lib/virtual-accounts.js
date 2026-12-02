@@ -45,3 +45,25 @@ export const notifier = (ctx) => async (customerId, kind, subject, body, key) =>
   const { rows } = await ctx.db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id", [customerId, kind, subject, body, key]);
   if (rows.length) await ctx.mailer?.deliver?.(rows[0].id).catch(() => {});
 };
+
+// The webhook for transfers goes to the address set in the Korapay dashboard (shared with another business), so we
+// also ask Korapay ourselves every couple of minutes. Same once-only key as the webhook (korapay:<reference>): a
+// transfer is credited exactly once whichever way it arrives.
+export async function syncTransfers({ db, payments, notify, log }) {
+  if (!payments?.virtualTransactions || !(await vaEnabled(db))) return 0;
+  const { rows } = await db.query("SELECT customer_id, account_number FROM virtual_accounts ORDER BY created_at");
+  let credited = 0;
+  for (const a of rows) {
+    let list = [];
+    try { list = await payments.virtualTransactions(a.account_number); } catch (e) { log?.warn({ err: e.message }, "virtual account transactions not read"); continue; }
+    for (const t of list) {
+      if (t.status !== "success" || t.currency !== "NGN" || !(t.amount > 0)) continue;
+      const after = await creditWallet(db, a.customer_id, t.amount, `Bank transfer received${t.from ? ` from ${t.from}` : ""} · ₦${(t.amount / 100).toLocaleString("en-NG")}`, { transferRef: `korapay:${t.reference}`, kind: "topup" });
+      if (after === null) continue;
+      credited++;
+      await notify?.(a.customer_id, "wallet_transfer", `₦${(t.amount / 100).toLocaleString("en-NG")} added to your wallet`,
+        `We received your bank transfer of ₦${(t.amount / 100).toLocaleString("en-NG")}. Your Royalman wallet balance is now ₦${(after / 100).toLocaleString("en-NG")}.`, `wallet_transfer:${t.reference}`);
+    }
+  }
+  return credited;
+}
