@@ -42,6 +42,12 @@ export function termii({ apiKey, baseUrl }) {
   };
   return {
     name: "termii",
+    async balance() {
+      const res = await fetch(`${baseUrl}/api/get-balance?api_key=${encodeURIComponent(apiKey)}`, { signal: AbortSignal.timeout(20000) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || j.balance === undefined) throw new Error(j.message || `Termii balance → ${res.status}`);
+      return { amount: Number(j.balance), currency: j.currency || "NGN" };
+    },
     async send({ to, from, sms, channel }) { const j = await post("/api/sms/send/bulk", { to, from, sms, type: "plain", channel }); return { id: j.message_id ?? null }; },
     // Termii v4 keeps a request without a country as a draft that is never reviewed, so name Nigeria.
     async requestSender({ senderId, usecase, company }) { await post("/api/sender-id/request", { sender_id: senderId, usecase, company, countries: ["NG"] }); },
@@ -66,7 +72,8 @@ export function termii({ apiKey, baseUrl }) {
 export function mockSms() {
   const senders = {};
   return {
-    name: "mock", sent: [],
+    name: "mock", sent: [], credit: 5000,
+    async balance() { return { amount: this.credit, currency: "NGN" }; },
     async send(o) { if (o.to.some((n) => n.endsWith("0000"))) throw new Error("test refusal"); this.sent.push(o); return { id: `M${this.sent.length}` }; },
     async requestSender({ senderId }) { senders[senderId.toLowerCase()] = "active"; },
     async senderStatuses() { return senders; },
@@ -171,6 +178,33 @@ export function createScheduledSmsWorker(ctx) {
       }
       if (c) await deliver(ctx, c, c.numbers ?? [], s);
     }
+    return [];
+  };
+}
+
+// Telegram alert when the Termii (SMS) credit runs low — sends stop at ₦0. Checked every 30 minutes; alerts once per
+// level (below ₦2,000, below ₦500) and resets after a top-up. The last reading is kept for the admin overview.
+export function createSmsBalanceAlert(ctx, { warn = 2000, critical = 500 } = {}) {
+  let last = 0;
+  return async () => {
+    const p = ctx.smsProvider;
+    if (!p?.balance || Date.now() - last < (ctx.cfg.env === "test" ? 0 : 1_800_000)) return [];
+    last = Date.now();
+    let b;
+    try { b = await p.balance(); } catch (e) { ctx.log?.warn?.({ err: e.message }, "sms balance"); return []; }
+    if (!Number.isFinite(b.amount)) return [];
+    const { db } = ctx;
+    const prev = (await db.query("SELECT value FROM settings WHERE key = 'sms_balance'")).rows[0]?.value ?? {};
+    const rank = { ok: 0, warn: 1, critical: 2 };
+    const level = b.amount < critical ? "critical" : b.amount < warn ? "warn" : "ok";
+    const before = prev.alerted ?? "ok";
+    if (rank[level] > rank[before]) {
+      const on = (await smsSettings(db)).on_sale;
+      if (on) await ctx.automation?.notify?.(`${level === "critical" ? "🔴" : "🟡"} Termii (SMS) credit is ₦${b.amount.toLocaleString("en-NG")} — customers' SMS stop at ₦0. Top up at app.termii.ai → Wallet.`);
+    }
+    const alerted = level === "ok" ? "ok" : rank[level] > rank[before] ? level : before;
+    await db.query("INSERT INTO settings (key, value) VALUES ('sms_balance', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+      [JSON.stringify({ amount: b.amount, currency: b.currency, checkedAt: new Date().toISOString(), alerted })]);
     return [];
   };
 }

@@ -115,6 +115,28 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     if (g?.configured) { try { balance = (await g.balance()).usd; } catch (e) { error = e.message; } }
     return { configured: !!g?.configured, balance, error, orders: Object.fromEntries(rows.map((r) => [r.status, r.n])) };
   });
+  // Money we keep at suppliers, read live (each answer is short-timed and independent): Telnyx (numbers, USD),
+  // Termii (SMS, NGN), GoGetSSL (SSL, USD). Falls back to the last reading the alert workers saved.
+  app.get("/api/supplier-balances", { config: { perm: "read" } }, async () => {
+    const saved = async (k) => (await db.query("SELECT value FROM settings WHERE key = $1", [k])).rows[0]?.value ?? null;
+    const read = async (on, fn, fallback) => {
+      if (!on) return { configured: false };
+      try { return { configured: true, ...(await fn()), live: true }; }
+      catch (e) { const f = await fallback?.(); return { configured: true, error: e.message.slice(0, 120), ...(f ?? {}) }; }
+    };
+    const np = ctx.numberProvider, sp = ctx.smsProvider, g = ctx.ssl?.gogetssl;
+    const [telnyx, termii, gogetssl] = await Promise.all([
+      read(np && np.name !== "mock" && np.balance, async () => ({ amount: await np.balance(), currency: "USD" }), async () => { const s = await saved("carrier_balance"); return s ? { amount: s.usd, currency: "USD", checkedAt: s.checkedAt } : null; }),
+      read(sp && sp.name !== "mock" && sp.balance, async () => sp.balance(), async () => { const s = await saved("sms_balance"); return s ? { amount: s.amount, currency: s.currency, checkedAt: s.checkedAt } : null; }),
+      read(g?.configured, async () => { const b = await g.balance(); return { amount: b.usd, currency: b.currency || "USD" }; }),
+    ]);
+    return {
+      telnyx: { ...telnyx, low: telnyx.amount !== undefined && telnyx.amount < 5, topUp: "https://portal.telnyx.com/#/app/account/billing" },
+      termii: { ...termii, low: termii.amount !== undefined && termii.amount < 2000, topUp: "https://app.termii.ai/wallet" },
+      gogetssl: { ...gogetssl, low: gogetssl.amount !== undefined && gogetssl.amount < 10, topUp: "https://my.gogetssl.com/en/finances/deposit" },
+    };
+  });
+
   // APIs sold to customers (portal/devapi.js): Domain API, SMS API, Website check API — on/off and prices.
   app.get("/api/customer-apis", { config: { perm: "read" } }, async () => {
     const get = async (k, d) => ({ ...d, ...((await db.query("SELECT value FROM settings WHERE key = $1", [k])).rows[0]?.value ?? {}) });

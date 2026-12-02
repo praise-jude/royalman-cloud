@@ -50,6 +50,7 @@ export default function Business() {
             <div key={l} className="card"><div className="label">{l}</div><div className="mono" style={{ fontSize: 24, fontWeight: 700, margin: "8px 0 4px", color: l === "Failed registrations" && Number(v) > 0 ? C.bad : undefined }}>{v}</div><div className="note">{n}</div></div>
           ))}
         </div>
+        <SupplierBalances />
         <Card title="Provisioning queue">
           <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>{["queued", "running", "uncertain", "done", "failed"].map((s) => <span key={s} className="small"><S s={s} /> <b className="mono">{ov.provisioning[s] ?? 0}</b></span>)}</div>
           <div className="note" style={{ marginTop: 10 }}>{ov.note}</div>
@@ -134,5 +135,28 @@ export default function Business() {
       </>)}
       {modalEl}
     </div>
+  );
+}
+
+// Prepaid money at our suppliers, read live: if one runs out, that service stops for customers.
+function SupplierBalances() {
+  type B = { configured: boolean; amount?: number; currency?: string; error?: string; low?: boolean; topUp: string; checkedAt?: string; live?: boolean };
+  const { data } = useApi<Record<"telnyx" | "termii" | "gogetssl", B>>("/api/supplier-balances", { interval: 300000 });
+  if (!data) return null;
+  const rows: [keyof typeof data, string, string][] = [["telnyx", "Telnyx", "US/UK numbers · calls and texts"], ["termii", "Termii", "Bulk SMS and SMS API"], ["gogetssl", "GoGetSSL", "paid SSL certificates"]];
+  const money = (b: B) => (b.currency === "NGN" ? "₦" : "$") + Number(b.amount).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (
+    <Card title="Supplier balances" note="Money we keep with each supplier. When one reaches zero, that service stops for customers — top up before it does. You also get a Telegram alert when Telnyx or Termii runs low.">
+      <div className="grid g200">
+        {rows.map(([k, name, what]) => { const b = data[k]; return (
+          <div key={k} className="card">
+            <div className="label">{name}</div>
+            <div className="mono" style={{ fontSize: 24, fontWeight: 700, margin: "8px 0 4px", color: !b.configured ? C.dim : b.low ? C.bad : C.ok }}>{!b.configured ? "not connected" : b.amount === undefined ? "unknown" : money(b)}</div>
+            <div className="note">{what}{b.low ? " · LOW — top up" : ""}{b.error ? ` · couldn't read now${b.checkedAt ? ` (last seen ${ago(b.checkedAt)})` : ""}` : ""}</div>
+            {b.configured && <a className="btn sm" style={{ marginTop: 8 }} href={b.topUp} target="_blank" rel="noreferrer">Top up</a>}
+          </div>
+        ); })}
+      </div>
+    </Card>
   );
 }

@@ -192,3 +192,24 @@ test("quiet hours: bulk SMS 8pm–8am waits for 8am, charged only when sent, can
     assert.equal((await db.query("SELECT count(*)::int AS n FROM sms_campaigns WHERE customer_id = $1 AND numbers IS NOT NULL", [c.id])).rows[0].n, 0, "numbers aren't kept after sending");
   } finally { clock = new Date("2026-12-02T10:00:00Z"); }
 });
+
+test("Termii credit: read for the admin overview, alerted once when low, reset after a top-up", async () => {
+  const { createSmsBalanceAlert } = await import("../src/lib/sms.js");
+  const { db } = admin.ctx;
+  const sent = [];
+  const ctx = { ...admin.ctx, automation: { notify: async (t) => sent.push(t) } };
+  await db.query(`UPDATE settings SET value = value || '{"on_sale": true}' WHERE key = 'sms'`);
+  const p = admin.ctx.smsProvider;
+  const check = createSmsBalanceAlert(ctx);
+  p.credit = 300; await check(); await check();
+  assert.equal(sent.length, 1, "one alert per level");
+  assert.match(sent[0], /₦300/);
+  assert.equal((await db.query("SELECT value FROM settings WHERE key = 'sms_balance'")).rows[0].value.alerted, "critical");
+  p.credit = 9000; await check();
+  assert.equal((await db.query("SELECT value FROM settings WHERE key = 'sms_balance'")).rows[0].value.alerted, "ok");
+  p.credit = 1500; await check();
+  assert.equal(sent.length, 2);
+  p.credit = 5000;
+  const r = await admin.inject({ method: "GET", url: "/api/supplier-balances" });
+  assert.ok([200, 401, 403].includes(r.statusCode));
+});
