@@ -321,11 +321,34 @@ if (exists("postgresql-customers")) {
   const newestKernel = sh("rpm", ["-q", "--last", "kernel-core"]).out.split("\n")[0]?.split(/\s+/)[0]?.replace(/^kernel-core-/, "");
   const runningKernel = sh("uname", ["-r"]).out.trim();
   const rebootNeeded = !!(newestKernel && runningKernel && newestKernel !== runningKernel);
-  if (rebootNeeded) problems.push(`a security update (new Linux kernel ${newestKernel}) is installed — it takes effect when the server restarts`);
+  // Owner, 2026-12-02: restart by itself for a new kernel — at the next 3:00am Lagos time, when traffic is lowest
+  // (about 2 minutes offline). A transient timer: it fires once, and the restart itself removes it. Telegram is told
+  // when it's scheduled and again once the server is back on the new kernel.
+  const KR = "/var/lib/royalman/kernel-reboot.json";
+  let kr = {}; try { kr = JSON.parse(fs.readFileSync(KR, "utf8")); } catch { /* first time */ }
+  let scheduled = false;
+  if (rebootNeeded && auto("kernel")) {
+    scheduled = sh("systemctl", ["is-active", "royalman-kernel-reboot.timer"]).out === "active";
+    if (!scheduled) {
+      sh("systemctl", ["reset-failed", "royalman-kernel-reboot.timer", "royalman-kernel-reboot.service"]);
+      const r = sh("systemd-run", ["--unit=royalman-kernel-reboot", "--on-calendar=*-*-* 03:00:00 Africa/Lagos", "/usr/bin/systemctl", "reboot"]);
+      scheduled = r.ok;
+      repairs.push({ at: now(), what: `Scheduled a restart at 3:00am (Lagos) for the new Linux kernel ${newestKernel}`, ok: r.ok, detail: r.ok ? undefined : r.out.slice(-300), by: "maintenance" });
+      if (r.ok && kr.for !== newestKernel) {
+        await telegram(`🔄 New Linux kernel ${newestKernel} installed. The server will restart by itself at 3:00am (Lagos) — about 2 minutes offline. Nothing to do.`);
+        fs.writeFileSync(KR, JSON.stringify({ for: newestKernel, scheduledAt: now() }));
+      }
+    }
+  }
+  if (!rebootNeeded && kr.for && kr.for === runningKernel && !kr.doneAt) {
+    await telegram(`✅ The server restarted and is now on Linux kernel ${runningKernel}. All services are back.`);
+    fs.writeFileSync(KR, JSON.stringify({ ...kr, doneAt: now() }));
+  }
+  if (rebootNeeded) problems.push(`a security update (new Linux kernel ${newestKernel}) is installed — it takes effect when the server restarts${scheduled ? " (restart scheduled automatically for 3:00am Lagos time)" : ""}`);
   const banned = /Total banned:\s+(\d+)/.exec(sh("fail2ban-client", ["status", "sshd"]).out)?.[1];
   add("security", "Security checks", problems.length ? (problems.some((p) => !/update/.test(p)) ? "bad" : "warn") : "ok",
     problems.length ? problems.join(" · ") : `SSH keys only · fail2ban on${banned ? ` (${banned} attackers blocked so far)` : ""} · only expected ports open · security updates applied`,
-    !problems.length ? null : problems.every((p) => /kernel/.test(p)) ? "Restart the server at a quiet time (about 2 minutes offline) — ask Claude to do it" : "Ask Claude to check the server's security settings");
+    !problems.length ? null : problems.every((p) => /kernel/.test(p)) ? (scheduled ? null : "Restart the server at a quiet time (about 2 minutes offline), or turn on the automatic 3am restart in Admin → Maintenance") : "Ask Claude to check the server's security settings");
 }
 
 // Alerts

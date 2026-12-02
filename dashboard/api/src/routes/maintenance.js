@@ -23,6 +23,7 @@ const LINUX_REPAIRS = {
   hostingphp: "Restart a hosting account's PHP when its websites answer 502 (checked every 2 minutes)",
   hostingapps: "Restart a customer's Node.js or Python app that has stopped (checked every 2 minutes)",
   buildtools: "Reinstall Git or Python 3.12 if a system update removed them (GitHub deploys need them)",
+  kernel: "Restart the server at 3:00am (Lagos) after a new Linux kernel is installed (about 2 minutes offline)",
 };
 const WINDOWS_REPAIRS = {
   supervisor: "Start the supervisor again if it stops (watchdog, every 5 minutes)",
