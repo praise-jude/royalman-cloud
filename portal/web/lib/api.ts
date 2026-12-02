@@ -21,16 +21,34 @@ export function authChanged() {
   if (typeof window !== "undefined") window.dispatchEvent(new Event("rc-auth"));
 }
 
+// While the server restarts (a deploy, about 10 seconds) Cloudflare answers 502/503/504 with its own HTML page.
+// Reads (GET) are tried again quietly; changes (POST/PUT/…) never are, so nothing is ever sent twice. An HTML error
+// page is never shown to the customer as a message.
+const BUSY = new Set([502, 503, 504, 520, 521, 522, 523, 524]);
+const UPDATING = "We're updating Royalman Cloud — please try again in a moment.";
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   if (method !== "GET") cache.clear();
-  const res = await fetch(path, {
-    method, credentials: "same-origin",
-    headers: body !== undefined ? { "content-type": "application/json" } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  let res: Response | null = null;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      res = await fetch(path, {
+        method, credentials: "same-origin",
+        headers: body !== undefined ? { "content-type": "application/json" } : undefined,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      if (method === "GET" && attempt < 3) { await wait(1500 * (attempt + 1)); continue; }
+      throw new ApiError(0, "No connection — check your internet and try again.");
+    }
+    if (method === "GET" && BUSY.has(res.status) && attempt < 3) { await wait(1500 * (attempt + 1)); continue; }
+    break;
+  }
   const text = await res.text();
   let data: any = null;
-  try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
+  const html = /^\s*</.test(text);
+  try { data = text ? JSON.parse(text) : null; } catch { data = { error: html || BUSY.has(res.status) ? UPDATING : text.slice(0, 300) }; }
   if (!res.ok) {
     // Only account pages bounce to sign-in; public pages just treat 401 as "not signed in".
     if (res.status === 401 && typeof window !== "undefined" && window.location.pathname.startsWith("/account") && !path.startsWith("/api/account/login")) {

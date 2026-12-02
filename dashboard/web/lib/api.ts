@@ -6,15 +6,30 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public body?: unknown) { super(message); }
 }
 
+// During a deploy the API restarts for a few seconds and Cloudflare answers 502/503/504 with an HTML page: reads are
+// tried again quietly (never changes), and an HTML page is never shown as a message.
+const BUSY = new Set([502, 503, 504, 520, 521, 522, 523, 524]);
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    credentials: "same-origin",
-    headers: body !== undefined ? { "content-type": "application/json" } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  let res: Response | null = null;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      res = await fetch(path, {
+        method,
+        credentials: "same-origin",
+        headers: body !== undefined ? { "content-type": "application/json" } : undefined,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      if (method === "GET" && attempt < 3) { await wait(1500 * (attempt + 1)); continue; }
+      throw new ApiError(0, "No connection to the server — try again in a moment");
+    }
+    if (method === "GET" && BUSY.has(res.status) && attempt < 3) { await wait(1500 * (attempt + 1)); continue; }
+    break;
+  }
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: any = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = { error: /^\s*</.test(text) || BUSY.has(res.status) ? "The server is restarting (an update) — try again in a moment" : text.slice(0, 300) }; }
   if (!res.ok) {
     const msg = data?.issues?.join("; ") || data?.error || `HTTP ${res.status}`;
     if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/api/auth/")) {
