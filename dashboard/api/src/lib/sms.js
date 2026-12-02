@@ -43,11 +43,21 @@ export function termii({ apiKey, baseUrl }) {
   return {
     name: "termii",
     async send({ to, from, sms, channel }) { const j = await post("/api/sms/send/bulk", { to, from, sms, type: "plain", channel }); return { id: j.message_id ?? null }; },
-    async requestSender({ senderId, usecase, company }) { await post("/api/sender-id/request", { sender_id: senderId, usecase, company }); },
+    // Termii v4 keeps a request without a country as a draft that is never reviewed, so name Nigeria.
+    async requestSender({ senderId, usecase, company }) { await post("/api/sender-id/request", { sender_id: senderId, usecase, company, countries: ["NG"] }); },
     async senderStatuses() {
-      const res = await fetch(`${baseUrl}/api/sender-id?api_key=${encodeURIComponent(apiKey)}`, { signal: AbortSignal.timeout(30000) });
-      const j = await res.json().catch(() => ({}));
-      return Object.fromEntries((j.data ?? []).map((s) => [String(s.sender_id).toLowerCase(), String(s.status).toLowerCase()]));
+      // v3 answered { data: [...] }; v4 answers a page { content: [...], last, totalPages } — read every page.
+      const out = {};
+      for (let page = 0; page < 50; page++) {
+        const res = await fetch(`${baseUrl}/api/sender-id?api_key=${encodeURIComponent(apiKey)}&page=${page}`, { signal: AbortSignal.timeout(30000) });
+        const j = await res.json().catch(() => ({}));
+        for (const s of j.content ?? j.data ?? []) {
+          const name = s.sender_id ?? s.senderId ?? s.sender_name ?? s.name;
+          if (name) out[String(name).toLowerCase()] = String(s.status ?? "").toLowerCase();
+        }
+        if (!j.content || j.last !== false) break;
+      }
+      return out;
     },
   };
 }
