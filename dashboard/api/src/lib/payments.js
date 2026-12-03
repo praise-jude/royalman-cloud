@@ -3,6 +3,17 @@
 import crypto from "node:crypto";
 import { safeEqual } from "./crypto.js";
 
+// Nigerian banks and fintechs for withdrawals. Every code was accepted by Korapay's /misc/banks/resolve (2026-12-03).
+export const NG_BANKS = [
+  ["044", "Access Bank"], ["063", "Access Bank (Diamond)"], ["023", "Citibank"], ["050", "Ecobank"], ["214", "FCMB"], ["070", "Fidelity Bank"],
+  ["011", "First Bank"], ["51318", "FairMoney"], ["058", "GTBank"], ["030", "Heritage Bank"], ["301", "Jaiz Bank"], ["082", "Keystone Bank"],
+  ["50211", "Kuda"], ["303", "Lotus Bank"], ["50515", "Moniepoint"], ["100004", "OPay"], ["100002", "Paga"], ["100033", "PalmPay"],
+  ["076", "Polaris Bank"], ["105", "PremiumTrust Bank"], ["101", "Providus Bank"], ["125", "Rubies"], ["221", "Stanbic IBTC"],
+  ["068", "Standard Chartered"], ["232", "Sterling Bank"], ["100", "SunTrust Bank"], ["302", "TAJ Bank"], ["102", "Titan Trust Bank"],
+  ["033", "UBA"], ["032", "Union Bank"], ["215", "Unity Bank"], ["566", "VFD Microfinance Bank"], ["035", "Wema Bank"], ["057", "Zenith Bank"],
+  ["120001", "9PSB"],
+].map(([code, name]) => ({ code, name })).sort((a, b) => a.name.localeCompare(b.name));
+
 // Korapay (https://developers.korapay.com). Its docs leave amount units ambiguous (verify shows "2000.00" naira,
 // webhook samples look like minor units), so we send whole naira and never trust a webhook amount: the webhook only
 // triggers verify(), and confirmPayment() compares the verified amount with the invoice. A unit mix-up therefore
@@ -58,9 +69,18 @@ export function korapay({ secretKey, notificationUrl }) {
     },
     // Withdrawals to a customer's own bank (lib/payment-links.js): the bank list, the account name the bank holds,
     // a payout (amount in kobo, whole naira) and its status.
+    // Korapay's bank list only takes the PUBLIC key; without one (or if it fails) we use NG_BANKS, whose codes were
+    // each checked against Korapay's account lookup (which works with the secret key).
     async banks() {
-      const d = await api("GET", "/misc/banks?countryCode=NG");
-      return (d ?? []).map((b) => ({ code: String(b.code), name: String(b.name) })).sort((a, b) => a.name.localeCompare(b.name));
+      const pub = process.env.KORAPAY_PUBLIC_KEY;
+      if (pub) {
+        try {
+          const r = await fetch("https://api.korapay.com/merchant/api/v1/misc/banks?countryCode=NG", { headers: { Authorization: `Bearer ${pub}` }, signal: AbortSignal.timeout(15000) });
+          const j = await r.json();
+          if (j.status && Array.isArray(j.data) && j.data.length) return j.data.map((b) => ({ code: String(b.code), name: String(b.name) })).sort((a, b) => a.name.localeCompare(b.name));
+        } catch { /* fall back */ }
+      }
+      return NG_BANKS;
     },
     async resolveAccount({ bankCode, accountNumber }) {
       const d = await api("POST", "/misc/banks/resolve", { bank: bankCode, account: accountNumber });
