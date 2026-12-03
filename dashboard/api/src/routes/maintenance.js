@@ -107,12 +107,15 @@ export default async function maintenanceRoutes(app, { ctx }) {
   });
 
   app.post("/api/internal/maintenance-report", { config: { internal: true } }, async (req) => {
+    // Over-long text is shortened, never refused: one long line must not throw away the whole report (and make the
+    // screen say "Not reporting" while every check is actually running).
+    const txt = (n) => z.string().transform((s) => (s.length > n ? `${s.slice(0, n - 1)}…` : s));
     const check = z.object({
-      key: z.string().max(40), title: z.string().max(120), status: z.enum(["ok", "warn", "bad", "off"]), detail: z.string().max(500),
-      needsYou: z.string().max(1000).nullable().optional(), autoFix: z.boolean().nullable().optional(),
+      key: z.string().max(40), title: txt(120), status: z.enum(["ok", "warn", "bad", "off"]).catch("warn"), detail: txt(500),
+      needsYou: txt(1000).nullable().optional(), autoFix: z.boolean().nullable().optional(),
     });
-    const repair = z.object({ at: z.string(), what: z.string().max(200), ok: z.boolean(), detail: z.string().max(500).optional(), by: z.string().max(40) });
-    const b = z.object({ checks: z.array(check).max(40), repairs: z.array(repair).max(100).default([]), host: z.string().max(80).optional() }).parse(req.body);
+    const repair = z.object({ at: z.string().max(40), what: txt(200), ok: z.boolean(), detail: txt(500).optional(), by: txt(40) });
+    const b = z.object({ checks: z.array(check).transform((a) => a.slice(0, 60)), repairs: z.array(repair).transform((a) => a.slice(-100)).default([]), host: txt(80).optional() }).parse(req.body);
     await setSetting(db, "maintenance_report", { checks: b.checks, host: b.host, at: new Date().toISOString() });
     if (b.repairs.length) {
       const old = await getSetting(db, "maintenance_history", []);

@@ -434,17 +434,30 @@ if (OWNER_APPS.includes("forex-ai")) {
   if (!on) add("deploys", "Updates to the site", "off", "Automatic deploys are off — updates are installed from the laptop with the setup kit");
   else if (!d) add("deploys", "Updates to the site", "ok", `Watching GitHub (${env.DEPLOY_BRANCH || "main"}) every minute — nothing deployed yet`);
   else if (d.ok === false) add("deploys", "Updates to the site", "warn", `Last deploy${d.failed ? ` of ${String(d.failed).slice(0, 7)}` : ""} failed (the site kept the previous version): ${d.error}`, "Push a fix, or on the server: node /srv/royalman/app/scripts/linux/deploy.mjs --force");
-  else add("deploys", "Updates to the site", "ok", `Live: ${String(d.live).slice(0, 7)} ${d.message ?? ""} — new commits on ${env.DEPLOY_BRANCH || "main"} deploy by themselves`);
+  else add("deploys", "Updates to the site", "ok", `Live: ${String(d.live).slice(0, 7)} ${String(d.message ?? "").split("\n")[0].slice(0, 120)} — new commits on ${env.DEPLOY_BRANCH || "main"} deploy by themselves`);
 }
 
 // Report, and tell the owner about anything that newly went wrong
-try {
-  await fetch(`${base}/maintenance-report`, { method: "POST", headers, body: JSON.stringify({ checks, repairs, host: os.hostname() }), signal: AbortSignal.timeout(10000) });
-} catch {}
+let reportFailing = null;
+// Every text is clipped to what the API accepts, so one long line (a commit message, an error) can never get the
+// whole report refused and the admin screen saying "Not reporting". If the API still refuses it, Telegram says why.
+{
+  const clip = (s, n) => (typeof s === "string" && s.length > n ? `${s.slice(0, n - 1)}…` : s);
+  const body = {
+    checks: checks.slice(0, 60).map((c) => ({ ...c, key: clip(c.key, 40), title: clip(c.title, 120), detail: clip(String(c.detail ?? ""), 500), needsYou: clip(c.needsYou, 1000) })),
+    repairs: repairs.slice(-100).map((r) => ({ ...r, what: clip(r.what, 200), detail: clip(r.detail, 500), by: clip(r.by, 40) })),
+    host: clip(os.hostname(), 80),
+  };
+  let err = null;
+  try { const r = await fetch(`${base}/maintenance-report`, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) }); if (!r.ok) err = `${r.status} ${(await r.text()).slice(0, 300)}`; }
+  catch (e) { err = String(e.message || e); }
+  if (err && !state.reportFailing) await telegram(`⚠️ Maintenance ran but the admin screen refused its report: ${err}`);
+  reportFailing = err;
+}
 const bad = checks.filter((c) => c.status === "bad").map((c) => c.key);
 const fresh = bad.filter((k) => !(state.bad ?? []).includes(k));
 const recovered = (state.bad ?? []).filter((k) => !bad.includes(k) && checks.some((c) => c.key === k));
 if (fresh.length) await telegram(`🔴 Royalman server problem\n${checks.filter((c) => fresh.includes(c.key)).map((c) => `• ${c.title}: ${c.detail}`).join("\n")}`);
 if (recovered.length) await telegram(`✅ Royalman back to normal\n${checks.filter((c) => recovered.includes(c.key)).map((c) => `• ${c.title}: ${c.detail}`).join("\n")}`);
 fs.mkdirSync("/var/lib/royalman", { recursive: true });
-fs.writeFileSync(STATE, JSON.stringify({ lastFull: now(), bad }));
+fs.writeFileSync(STATE, JSON.stringify({ lastFull: now(), bad, ...(reportFailing ? { reportFailing } : {}) }));

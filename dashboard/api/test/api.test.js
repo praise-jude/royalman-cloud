@@ -279,7 +279,14 @@ test("maintenance: host report shows on the dashboard; only admins change auto-f
   assert.equal(m.report.stale, false);
   assert.equal(m.history.length, 1);
   assert.equal(m.autoFix.database, true);
-  const ov = (await admin("GET", "/api/overview")).json();
+  // a too-long line (e.g. a long commit message) is shortened, not a reason to refuse the whole report
+  const long = [...checks, { key: "deploys", title: "Updates", status: "ok", detail: "x".repeat(900) }];
+  assert.equal((await app.inject({ method: "POST", url: "/api/internal/maintenance-report", headers: H, payload: { checks: long } })).statusCode, 200);
+  const m2 = (await ro("GET", "/api/maintenance")).json();
+  assert.equal(m2.report.checks.length, 3);
+  assert.equal(m2.report.checks[2].detail.length, 500);
+  await app.inject({ method: "POST", url: "/api/internal/maintenance-report", headers: H, payload: { checks, repairs } });
+  const ov =(await admin("GET", "/api/overview")).json();
   assert.ok(JSON.stringify(ov).includes("Maintenance: Starts at power-on"));
 
   assert.equal((await dev("PUT", "/api/maintenance/settings", { autoFix: { database: false } })).statusCode, 403);
