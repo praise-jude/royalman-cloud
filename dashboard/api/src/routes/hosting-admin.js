@@ -170,6 +170,9 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     payment_links: z.object({ on_sale: z.boolean(), fee_pct: z.number().min(2).max(15), fee_min_kobo: z.number().int().min(0).max(1_000_000),
       max_payment_kobo: z.number().int().min(100_000).max(500_000_000), withdraw_fee_kobo: z.number().int().min(5000).max(1_000_000), withdraw_min_kobo: z.number().int().min(10000).max(100_000_000) }),
     referrals: z.object({ on: z.boolean(), reward_kobo: z.number().int().min(0).max(5_000_000), min_order_kobo: z.number().int().min(100_000).max(100_000_000) }),
+    // Website marketplace (lib/marketplace.js): our fee comes off the seller's side and must cover Korapay's (≈1.5%).
+    site_market: z.object({ on_sale: z.boolean(), fee_pct: z.number().min(2).max(20), fee_min_kobo: z.number().int().min(0).max(10_000_000), min_price_kobo: z.number().int().min(100_000).max(100_000_000),
+      max_price_kobo: z.number().int().min(1_000_000).max(10_000_000_000), inspect_days: z.number().int().min(1).max(14) }),
   };
   app.post("/api/customer-apis/settings/:key", { config: { perm: "billing.manage" } }, async (req, reply) => {
     const schema = PRODUCT_SETTINGS[req.params.key];

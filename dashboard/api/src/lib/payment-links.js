@@ -69,11 +69,13 @@ export function createLinkPoller(ctx) {
   };
 }
 
-// What can be withdrawn: money that came in through payment links, less what was already withdrawn (or is waiting),
+// What can be withdrawn: money that came in through payment links and website sales (and marketplace refunds), less what was already withdrawn (or is waiting),
 // and never more than the wallet holds.
 export async function withdrawable(db, customerId) {
   const { rows: [r] } = await db.query(`SELECT
       COALESCE((SELECT sum(amount - fee) FROM payment_link_payments WHERE customer_id = $1 AND status = 'paid'), 0)
+    + COALESCE((SELECT sum(amount - fee) FROM site_deals WHERE seller_id = $1 AND status = 'completed'), 0)
+    + COALESCE((SELECT sum(amount) FROM site_deals WHERE buyer_id = $1 AND status = 'refunded'), 0)
     - COALESCE((SELECT sum(amount + fee) FROM wallet_withdrawals WHERE customer_id = $1 AND status IN ('pending', 'sending', 'paid')), 0) AS earned,
       COALESCE((SELECT balance FROM wallets WHERE customer_id = $1), 0) AS balance`, [customerId]);
   return Math.max(0, Math.min(Number(r.earned), Number(r.balance)));
@@ -82,7 +84,8 @@ export async function withdrawable(db, customerId) {
 export async function requestWithdrawal(ctx, customer, { bankCode, accountNumber, amount }) {
   const { db } = ctx;
   const s = await linkSettings(db);
-  if (!s.on_sale) throw bad("withdrawals aren't open", 503);
+  const market = (await db.query("SELECT value FROM settings WHERE key = 'site_market'")).rows[0]?.value;
+  if (!s.on_sale && !market?.on_sale) throw bad("withdrawals aren't open", 503);
   if (!customer.email_verified_at) throw bad("confirm your account email first", 403);
   if (!Number.isInteger(amount) || amount % 100 !== 0) throw bad("enter whole naira");
   if (amount < Number(s.withdraw_min_kobo)) throw bad(`the smallest withdrawal is ${ngn(s.withdraw_min_kobo)}`);
@@ -90,7 +93,7 @@ export async function requestWithdrawal(ctx, customer, { bankCode, accountNumber
   if (open.n >= 3) throw bad("you already have withdrawals waiting — wait for them first", 409);
   const fee = Number(s.withdraw_fee_kobo);
   const can = await withdrawable(db, customer.id);
-  if (amount + fee > can) throw bad(`you can withdraw up to ${ngn(Math.max(0, can - fee))} (money received through payment links, less the ${ngn(fee)} withdrawal fee)`);
+  if (amount + fee > can) throw bad(`you can withdraw up to ${ngn(Math.max(0, can - fee))} (money received through payment links and website sales, less the ${ngn(fee)} withdrawal fee)`);
   let acct;
   try { acct = await ctx.payments.resolveAccount({ bankCode, accountNumber }); } catch { throw bad("that bank account couldn't be found — check the number and bank"); }
   const banks = await ctx.payments.banks().catch(() => []);

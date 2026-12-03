@@ -76,6 +76,7 @@ export default function ApiServices() {
 
       {tab === "gw" && <CustomerApis />}
       {tab === "gw" && <PaymentLinksAdmin />}
+      {tab === "gw" && <MarketplaceAdmin />}
       {tab === "gw" && (!gw ? <Loading /> : <>
         {shown && (
           <div className="card gold">
@@ -221,6 +222,65 @@ function PaymentLinksAdmin() {
             {w.status === "pending" && edit
               ? <span style={{ display: "flex", gap: 6 }}><button className="btn sm primary" onClick={() => decide(w, true)}>Approve & send</button><button className="btn sm" onClick={() => decide(w, false)}>Reject</button></span>
               : <span style={{ fontWeight: 800, fontSize: 12, color: w.status === "paid" ? C.ok : w.status === "pending" || w.status === "sending" ? C.warn : C.bad }}>{w.status.toUpperCase()}</span>}
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+// Website marketplace: switch and fee, listings to check before they show, money held, disputes to decide.
+function MarketplaceAdmin() {
+  const can = useCan();
+  const { run } = useActions();
+  const { data, reload } = useApi<any>("/api/market/admin", { interval: 60000 });
+  if (!data) return null;
+  const edit = can("billing.manage");
+  const n = (k: number) => `₦${(k / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+  const S = data.settings;
+  const review = async (l: any, approve: boolean) => {
+    const note = approve ? undefined : prompt("Why not? (the seller sees this)") ?? undefined;
+    if (!approve && note === undefined) return;
+    if (await run(() => api("POST", `/api/market/listings/${l.id}/review`, { approve, note }), approve ? "Listed" : "Rejected")) reload();
+  };
+  const resolve = async (d: any, outcome: "release" | "refund") => {
+    const note = prompt(outcome === "release" ? `Pay the seller ${n(d.amount - d.fee)}? Write the reason (both sides see it):` : `Refund the buyer ${n(d.amount)} to their wallet? Write the reason (both sides see it):`);
+    if (!note || note.trim().length < 3) return;
+    if (await run(() => api("POST", `/api/market/deals/${d.id}/resolve`, { outcome, note }), outcome === "release" ? "Seller paid" : "Buyer refunded")) reload();
+  };
+  const STC: Record<string, string> = { paid: C.warn, delivered: C.warn, disputed: C.bad, completed: C.ok, refunded: C.dim };
+  return (
+    <Card title="Website marketplace" note={`${data.kpis.live} websites on sale · ${n(data.kpis.held)} held for buyers right now · last 30 days: ${n(data.kpis.sold30)} sold, ${n(data.kpis.fees30)} earned in fees.`}>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", padding: "10px 0" }}>
+        <span><b>Marketplace</b> <span className="small" style={{ color: C.dim }}>· seller pays {S.fee_pct}% (min {n(S.fee_min_kobo)}) when the sale completes · prices {n(S.min_price_kobo)} to {n(S.max_price_kobo)} · buyer has {S.inspect_days} days after handover to check</span></span>
+        <span style={{ color: S.on_sale ? C.ok : C.dim, fontWeight: 800 }}>{S.on_sale ? "● OPEN" : "○ OFF"}</span>
+      </div>
+      {edit && <ProductSettings k="site_market" on={!!S.on_sale} reload={reload} values={{ fee_pct: S.fee_pct, fee_min_kobo: S.fee_min_kobo, min_price_kobo: S.min_price_kobo, max_price_kobo: S.max_price_kobo, inspect_days: S.inspect_days }}
+        fields={[["fee_pct", "Fee %", "pct"], ["fee_min_kobo", "Min fee ₦", "naira"], ["min_price_kobo", "Lowest price ₦", "naira"], ["max_price_kobo", "Highest price ₦", "naira"], ["inspect_days", "Days to check", "int"]]} />}
+      <div style={{ borderTop: "1px solid rgba(255,255,255,.06)", paddingTop: 10 }}>
+        <b>Listings to check {data.review.length ? <span style={{ color: C.warn }}>· {data.review.length} waiting</span> : ""}</b>
+        {!data.review.length && <div className="small" style={{ color: C.dim, padding: "6px 0" }}>None waiting.</div>}
+        {data.review.map((l: any) => (
+          <div key={l.id} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", padding: "8px 0", borderTop: "1px solid rgba(255,255,255,.04)" }}>
+            <span className="small" style={{ flex: "1 1 360px", minWidth: 0, overflowWrap: "anywhere" }}><b>{l.title}</b> · {n(l.price)} · {l.category} · <a href={l.url} target="_blank" rel="noopener noreferrer">{l.url}</a>
+              <span style={{ display: "block", color: C.dim }}>{l.summary}</span>
+              <span style={{ display: "block", color: C.dim, whiteSpace: "pre-wrap" }}>{l.description}</span>
+              <span style={{ display: "block", color: C.dim }}>Income {l.monthlyRevenue ? `${n(l.monthlyRevenue)}/mo` : "none"} · visitors {l.monthlyVisitors ?? "—"} · includes {l.includes.join(", ") || "—"} · {l.seller} ({l.email}), customer since {new Date(l.sellerSince).toLocaleDateString("en-GB")}</span></span>
+            {edit && <span style={{ display: "flex", gap: 6 }}><button className="btn sm primary" onClick={() => review(l, true)}>Approve</button><button className="btn sm" onClick={() => review(l, false)}>Reject</button></span>}
+          </div>
+        ))}
+      </div>
+      <div style={{ borderTop: "1px solid rgba(255,255,255,.06)", paddingTop: 10, marginTop: 6 }}>
+        <b>Sales {data.deals.some((d: any) => d.status === "disputed") ? <span style={{ color: C.bad }}>· dispute waiting for you</span> : ""}</b>
+        {!data.deals.length && <div className="small" style={{ color: C.dim, padding: "6px 0" }}>None yet.</div>}
+        {data.deals.map((d: any) => (
+          <div key={d.id} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", padding: "8px 0", borderTop: "1px solid rgba(255,255,255,.04)" }}>
+            <span className="small" style={{ flex: "1 1 360px", minWidth: 0 }}><b>{d.title}</b> · {n(d.amount)} (fee {n(d.fee)})
+              <span style={{ display: "block", color: C.dim }}>Buyer {d.buyer} · seller {d.seller}{d.deliveryNote ? ` · handover: "${d.deliveryNote}"` : ""}{d.disputeReason ? ` · dispute (${d.disputeBy}): "${d.disputeReason}"` : ""}{d.resolution ? ` · ${d.resolution}` : ""}</span></span>
+            <span style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <span style={{ fontWeight: 800, fontSize: 12, color: STC[d.status] ?? C.dim }}>{d.status.toUpperCase()}</span>
+              {edit && ["paid", "delivered", "disputed"].includes(d.status) && <><button className="btn sm" onClick={() => resolve(d, "release")}>Pay seller</button><button className="btn sm" onClick={() => resolve(d, "refund")}>Refund buyer</button></>}
+            </span>
           </div>
         ))}
       </div>
