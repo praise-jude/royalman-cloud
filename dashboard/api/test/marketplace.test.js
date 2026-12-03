@@ -153,3 +153,32 @@ test("website marketplace: dispute refunded to the buyer's wallet; silent buyer 
   assert.equal(await status(other, r2), "refunded");
   assert.equal(await bal(other.id), before2 + 10_000_000);
 });
+
+test("website marketplace: the owner lists a website from the admin with a picture; it shows at once; edit, hide", async () => {
+  await customer("house@example.com", "Royalman Digital");
+  const body = listing("Wealthora Bet", 10_000_000, { sellerEmail: "House@Example.com", category: "Betting / gaming", includes: ["domain", "code", "app"] });
+  assert.equal((await staff("POST", "/api/market/listings", { ...body, sellerEmail: "nobody@example.com" })).statusCode, 400, "the seller needs an account");
+  const r = await staff("POST", "/api/market/listings", body);
+  assert.equal(r.statusCode, 201, r.body);
+  const { id, slug } = r.json();
+  let pubL = (await pub(`/api/public/market/${slug}`)).json();
+  assert.equal(pubL.status, "live", "no check needed for the owner's own listing");
+  assert.equal(pubL.image, null);
+
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
+  assert.equal((await staff("POST", `/api/market/listings/${id}/image`, { data: Buffer.from("<svg onload=alert(1)>").toString("base64") })).statusCode, 400, "only real pictures");
+  assert.equal((await staff("POST", `/api/market/listings/${id}/image`, { data: `data:image/png;base64,${png.toString("base64")}` })).statusCode, 200);
+  pubL = (await pub(`/api/public/market/${slug}`)).json();
+  assert.ok(pubL.image.startsWith(`/api/public/market/${slug}/image?v=`), pubL.image);
+  const img = await pub(`/api/public/market/${slug}/image`);
+  assert.equal(img.statusCode, 200); assert.equal(img.headers["content-type"], "image/png"); assert.equal(img.rawPayload.length, png.length);
+  assert.ok((await pub("/api/public/market")).json().listings.some((l) => l.slug === slug && l.image));
+
+  assert.equal((await staff("PATCH", `/api/market/listings/${id}`, { priceNaira: 8_000_000 })).statusCode, 200);
+  assert.equal((await pub(`/api/public/market/${slug}`)).json().price, 800_000_000);
+  assert.equal((await staff("PATCH", `/api/market/listings/${id}`, { status: "hidden" })).statusCode, 200);
+  assert.equal((await pub(`/api/public/market/${slug}`)).statusCode, 404);
+  assert.equal((await pub(`/api/public/market/${slug}/image`)).statusCode, 404, "a hidden listing's picture isn't served");
+  const adm = (await staff("GET", "/api/market/admin")).json();
+  assert.ok(adm.listings.some((l) => l.id === id && l.status === "hidden" && l.seller === "house@example.com"));
+});

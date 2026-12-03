@@ -1,7 +1,7 @@
 // Website marketplace: the public listings (royalmancloud.com/marketplace) and Account → Marketplace for sellers and
 // buyers (lib/marketplace.js).
 import { z } from "zod";
-import { CATEGORIES, INCLUDES, confirmDealPayment, confirmReceived, decideOffer, makeOffer, markDelivered, marketFee, marketSettings, newListingSlug, openDispute, startDeal } from "../lib/marketplace.js";
+import { CATEGORIES, INCLUDES, LCOLS, confirmDealPayment, confirmReceived, decideOffer, makeOffer, markDelivered, marketFee, marketSettings, newListingSlug, openDispute, startDeal } from "../lib/marketplace.js";
 import { withdrawable } from "../lib/payment-links.js";
 
 export default async function marketplaceRoutes(app, { ctx }) {
@@ -10,14 +10,14 @@ export default async function marketplaceRoutes(app, { ctx }) {
   const take = async (reply, key, n) => { const r = await limiter.take(key, cfg.env === "test" ? n * 100 : n); if (!r.ok) { reply.code(429).send({ error: "too many tries — wait a minute" }); return false; } return true; };
   const run = async (reply, fn) => { try { return await fn(); } catch (e) { return bad(reply, e.statusCode ?? 500, e.message); } };
   const first = (name) => String(name || "").trim().split(/\s+/)[0] || "Seller";
-  const card = (l) => ({ slug: l.slug, title: l.title, category: l.category, summary: l.summary, price: Number(l.price), monthlyRevenue: l.monthly_revenue == null ? null : Number(l.monthly_revenue),
+  const card = (l) => ({ slug: l.slug, image: l.image_at ? `/api/public/market/${l.slug}/image?v=${new Date(l.image_at).getTime()}` : null, title: l.title, category: l.category, summary: l.summary, price: Number(l.price), monthlyRevenue: l.monthly_revenue == null ? null : Number(l.monthly_revenue),
     monthlyVisitors: l.monthly_visitors, includes: l.includes, acceptsOffers: l.accepts_offers, status: l.status, listedAt: l.created_at });
 
   // ---------- public ----------
   app.get("/api/public/market", { config: { public: true } }, async (req) => {
     const s = await marketSettings(db);
     const q = z.object({ category: z.string().max(40).optional(), q: z.string().trim().max(60).optional() }).parse(req.query ?? {});
-    const { rows } = await db.query(`SELECT l.* FROM site_listings l JOIN customers c ON c.id = l.customer_id
+    const { rows } = await db.query(`SELECT ${LCOLS("l.")} FROM site_listings l JOIN customers c ON c.id = l.customer_id
       WHERE l.status IN ('live', 'under_offer') AND c.status NOT IN ('closed', 'suspended')
         AND ($1::text IS NULL OR l.category = $1) AND ($2::text IS NULL OR l.title ILIKE '%' || $2 || '%' OR l.summary ILIKE '%' || $2 || '%')
       ORDER BY (l.status = 'live') DESC, l.created_at DESC LIMIT 100`, [q.category ?? null, q.q || null]);
@@ -25,7 +25,7 @@ export default async function marketplaceRoutes(app, { ctx }) {
   });
   app.get("/api/public/market/:slug", { config: { public: true } }, async (req, reply) => {
     if (!/^[a-z0-9-]{3,60}$/.test(req.params.slug)) return bad(reply, 404, "not found");
-    const { rows: [l] } = await db.query(`SELECT l.*, c.name AS seller, c.created_at AS seller_since FROM site_listings l JOIN customers c ON c.id = l.customer_id
+    const { rows: [l] } = await db.query(`SELECT ${LCOLS("l.")}, c.name AS seller, c.created_at AS seller_since FROM site_listings l JOIN customers c ON c.id = l.customer_id
       WHERE l.slug = $1 AND l.status IN ('live', 'under_offer', 'sold') AND c.status NOT IN ('closed', 'suspended')`, [req.params.slug]);
     if (!l) return bad(reply, 404, "this website isn't listed");
     const s = await marketSettings(db);
@@ -34,11 +34,18 @@ export default async function marketplaceRoutes(app, { ctx }) {
       open: !!s.on_sale, inspectDays: Number(s.inspect_days), minOffer: Number(s.min_price_kobo) };
   });
 
+  app.get("/api/public/market/:slug/image", { config: { public: true } }, async (req, reply) => {
+    if (!/^[a-z0-9-]{3,60}$/.test(req.params.slug)) return bad(reply, 404, "not found");
+    const { rows: [i] } = await db.query("SELECT image, image_type FROM site_listings WHERE slug = $1 AND image IS NOT NULL AND status IN ('live', 'under_offer', 'sold')", [req.params.slug]);
+    if (!i) return bad(reply, 404, "no picture");
+    return reply.header("cache-control", "public, max-age=86400").header("x-content-type-options", "nosniff").type(i.image_type).send(Buffer.from(i.image));
+  });
+
   // ---------- Account → Marketplace ----------
   app.get("/api/account/market", { config: { customer: true } }, async (req) => {
     const s = await marketSettings(db);
     const cid = req.customer.id;
-    const { rows: mine } = await db.query("SELECT * FROM site_listings WHERE customer_id = $1 ORDER BY created_at DESC", [cid]);
+    const { rows: mine } = await db.query(`SELECT ${LCOLS()} FROM site_listings WHERE customer_id = $1 ORDER BY created_at DESC`, [cid]);
     const { rows: received } = await db.query(`SELECT o.*, l.title, l.slug, b.name AS buyer FROM site_offers o JOIN site_listings l ON l.id = o.listing_id JOIN customers b ON b.id = o.buyer_id
       WHERE l.customer_id = $1 AND o.status IN ('open', 'accepted') ORDER BY o.created_at DESC LIMIT 50`, [cid]);
     const { rows: sent } = await db.query(`SELECT o.*, l.title, l.slug, l.status AS lstatus FROM site_offers o JOIN site_listings l ON l.id = o.listing_id
@@ -94,7 +101,7 @@ export default async function marketplaceRoutes(app, { ctx }) {
   // Edit (goes back to the team to check), hide, or put back on sale.
   app.patch("/api/account/market/listings/:id", { config: { customer: true } }, async (req, reply) => {
     const s = await marketSettings(db);
-    const { rows: [l] } = await db.query("SELECT * FROM site_listings WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
+    const { rows: [l] } = await db.query(`SELECT ${LCOLS()} FROM site_listings WHERE id = $1 AND customer_id = $2`, [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
     if (!l) return bad(reply, 404, "listing not found");
     const action = req.body?.action;
     if (action === "hide") {

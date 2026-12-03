@@ -13,6 +13,9 @@ export const MARKET_DEFAULTS = { on_sale: false, fee_pct: 5, fee_min_kobo: 50000
 export async function marketSettings(db) {
   return { ...MARKET_DEFAULTS, ...((await db.query("SELECT value FROM settings WHERE key = 'site_market'")).rows[0]?.value ?? {}) };
 }
+// Every listing column except the picture's bytes (served on their own by /api/public/market/:slug/image).
+export const LCOLS = (a = "") => ["id", "customer_id", "slug", "title", "url", "category", "summary", "description", "price", "monthly_revenue", "monthly_visitors", "includes", "tech",
+  "accepts_offers", "status", "review_note", "created_at", "updated_at", "image_at"].map((c) => `${a}${c}`).join(", ");
 export const CATEGORIES = ["Online shop", "Blog / content", "Business website", "SaaS / web app", "Betting / gaming", "Fintech / payments", "Education", "Directory / classifieds", "Other"];
 export const INCLUDES = ["domain", "code", "hosting", "content", "social", "app", "customers"];
 const bad = (msg, code = 400) => Object.assign(new Error(msg), { statusCode: code });
@@ -20,7 +23,7 @@ const bad = (msg, code = 400) => Object.assign(new Error(msg), { statusCode: cod
 export const marketFee = (amount, s) => Math.min(amount, Math.max(Number(s.fee_min_kobo), Math.ceil((amount * Number(s.fee_pct)) / 100 / 100) * 100));
 export const newListingSlug = (title) => `${String(title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "site"}-${crypto.randomBytes(3).toString("hex")}`;
 
-const listingOf = async (db, id) => (await db.query("SELECT * FROM site_listings WHERE id = $1", [id])).rows[0];
+const listingOf = async (db, id) => (await db.query(`SELECT ${LCOLS()} FROM site_listings WHERE id = $1`, [id])).rows[0];
 const who = async (db, id) => (await db.query("SELECT id, name, email FROM customers WHERE id = $1", [id])).rows[0];
 
 // ---------- offers ----------

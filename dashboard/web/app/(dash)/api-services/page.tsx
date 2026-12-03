@@ -270,6 +270,7 @@ function MarketplaceAdmin() {
           </div>
         ))}
       </div>
+      <MarketListings data={data} reload={reload} edit={edit} />
       <div style={{ borderTop: "1px solid rgba(255,255,255,.06)", paddingTop: 10, marginTop: 6 }}>
         <b>Sales {data.deals.some((d: any) => d.status === "disputed") ? <span style={{ color: C.bad }}>· dispute waiting for you</span> : ""}</b>
         {!data.deals.length && <div className="small" style={{ color: C.dim, padding: "6px 0" }}>None yet.</div>}
@@ -285,5 +286,87 @@ function MarketplaceAdmin() {
         ))}
       </div>
     </Card>
+  );
+}
+
+// Websites for sale that the owner lists from the admin: they show on royalmancloud.com/marketplace at once.
+const INC_LABEL: Record<string, string> = { domain: "Domain", code: "Code", hosting: "Hosting", content: "Content", social: "Social pages", app: "Mobile app", customers: "Customer list" };
+const readPicture = (file: File) => new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = () => reject(new Error("couldn't read the picture")); r.readAsDataURL(file); });
+
+function MarketListings({ data, reload, edit }: { data: any; reload: () => void; edit: boolean }) {
+  const { run } = useActions();
+  const [form, setForm] = useState<any | null>(null);
+  const n = (k: number) => `₦${(k / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+  const status = (l: any, s: "live" | "hidden") => run(() => api("PATCH", `/api/market/listings/${l.id}`, { status: s }), s === "live" ? "Back on sale" : "Hidden").then((ok) => ok && reload());
+  return (
+    <div style={{ borderTop: "1px solid rgba(255,255,255,.06)", paddingTop: 10, marginTop: 6 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <b>Websites for sale</b>
+        {edit && !form && <button className="btn sm primary" onClick={() => setForm({})}>+ Add a website for sale</button>}
+      </div>
+      {form && <ListingEditor data={data} start={form} done={() => { setForm(null); reload(); }} />}
+      {!data.listings.length && !form && <div className="small" style={{ color: C.dim, padding: "6px 0" }}>None yet.</div>}
+      {data.listings.map((l: any) => (
+        <div key={l.id} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", padding: "8px 0", borderTop: "1px solid rgba(255,255,255,.04)" }}>
+          {l.image ? <img src={l.image} alt="" style={{ width: 64, height: 40, objectFit: "cover", borderRadius: 6 }} /> : <span style={{ width: 64, height: 40, borderRadius: 6, background: "rgba(255,255,255,.05)" }} />}
+          <span className="small" style={{ flex: "1 1 280px", minWidth: 0 }}><b>{l.title}</b> · {n(l.price)} · {l.category}
+            <span style={{ display: "block", color: C.dim, overflowWrap: "anywhere" }}><a href={l.link} target="_blank" rel="noopener noreferrer">{l.link}</a> · seller {l.seller}</span></span>
+          <span style={{ fontWeight: 800, fontSize: 12, color: l.status === "live" ? C.ok : l.status === "hidden" || l.status === "rejected" ? C.dim : C.warn }}>{l.status.replace("_", " ").toUpperCase()}</span>
+          {edit && ["live", "hidden", "rejected"].includes(l.status) && <span style={{ display: "flex", gap: 6 }}>
+            <button className="btn sm" onClick={() => setForm(l)}>Edit</button>
+            {l.status === "live" ? <button className="btn sm" onClick={() => status(l, "hidden")}>Hide</button> : <button className="btn sm" onClick={() => status(l, "live")}>Put on sale</button>}
+          </span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ListingEditor({ data, start, done }: { data: any; start: any; done: () => void }) {
+  const { run } = useActions();
+  const isNew = !start.id;
+  const [f, setF] = useState({
+    sellerEmail: (() => { try { return localStorage.getItem("rc_market_seller") ?? ""; } catch { return ""; } })(),
+    title: start.title ?? "", url: start.url ?? "https://", category: start.category ?? "", summary: start.summary ?? "", description: start.description ?? "",
+    price: start.price ? String(start.price / 100) : "", revenue: start.monthlyRevenue != null ? String(start.monthlyRevenue / 100) : "", visitors: start.monthlyVisitors != null ? String(start.monthlyVisitors) : "",
+    tech: start.tech ?? "", includes: (start.includes ?? []) as string[], acceptsOffers: start.acceptsOffers ?? true,
+  });
+  const [pic, setPic] = useState<File | null>(null), [busy, setBusy] = useState(false);
+  const num = (s: string) => (s.trim() === "" ? null : Number(s));
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pic && pic.size > 2.5 * 1024 * 1024) { alert("The picture is too big — up to 2.5 MB."); return; }
+    setBusy(true);
+    const body = { title: f.title, url: f.url, category: f.category, summary: f.summary, description: f.description, priceNaira: Number(f.price), monthlyRevenueNaira: num(f.revenue),
+      monthlyVisitors: num(f.visitors), tech: f.tech || null, includes: f.includes, acceptsOffers: f.acceptsOffers };
+    const ok = await run(async () => {
+      const id = isNew ? (await api<{ id: string }>("POST", "/api/market/listings", { ...body, sellerEmail: f.sellerEmail })).id : (await api("PATCH", `/api/market/listings/${start.id}`, body), start.id);
+      if (pic) await api("POST", `/api/market/listings/${id}/image`, { data: await readPicture(pic) });
+    }, isNew ? "On sale now — it shows on the marketplace" : "Saved");
+    setBusy(false);
+    if (ok) { try { if (isNew) localStorage.setItem("rc_market_seller", f.sellerEmail); } catch { /* fine */ } done(); }
+  };
+  const lab = { display: "grid", gap: 2 } as const;
+  return (
+    <form onSubmit={save} style={{ display: "grid", gap: 10, padding: "12px 0" }}>
+      <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+        {isNew && <label className="small" style={lab}>Seller&apos;s account email (the money goes to this wallet)<input className="input" type="email" required value={f.sellerEmail} onChange={(e) => setF({ ...f, sellerEmail: e.target.value })} /></label>}
+        <label className="small" style={lab}>Name of the website<input className="input" required minLength={3} maxLength={80} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
+        <label className="small" style={lab}>Website address<input className="input" type="url" required value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} /></label>
+        <label className="small" style={lab}>Category<select className="input" required value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}><option value="">Choose…</option>{data.categories.map((c: string) => <option key={c}>{c}</option>)}</select></label>
+        <label className="small" style={lab}>Asking price ₦<input className="input" inputMode="numeric" required value={f.price} onChange={(e) => setF({ ...f, price: e.target.value.replace(/\D/g, "") })} /></label>
+        <label className="small" style={lab}>Income per month ₦ (optional)<input className="input" inputMode="numeric" value={f.revenue} onChange={(e) => setF({ ...f, revenue: e.target.value.replace(/\D/g, "") })} /></label>
+        <label className="small" style={lab}>Visitors per month (optional)<input className="input" inputMode="numeric" value={f.visitors} onChange={(e) => setF({ ...f, visitors: e.target.value.replace(/\D/g, "") })} /></label>
+        <label className="small" style={lab}>Built with (optional)<input className="input" maxLength={120} value={f.tech} onChange={(e) => setF({ ...f, tech: e.target.value })} placeholder="WordPress, Next.js…" /></label>
+        <label className="small" style={lab}>Picture (PNG, JPG or WebP, up to 2.5 MB){!isNew && start.image ? " — leave empty to keep the current one" : ""}<input className="input" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => setPic(e.target.files?.[0] ?? null)} /></label>
+      </div>
+      <label className="small" style={lab}>One-line summary (shown on the card)<input className="input" required minLength={10} maxLength={160} value={f.summary} onChange={(e) => setF({ ...f, summary: e.target.value })} /></label>
+      <label className="small" style={lab}>Full description<textarea className="input" required minLength={40} maxLength={5000} rows={6} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></label>
+      <div className="small" style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>What the buyer gets:
+        {data.includes.map((i: string) => <label key={i} style={{ display: "flex", gap: 4, alignItems: "center" }}><input type="checkbox" checked={f.includes.includes(i)} onChange={(e) => setF({ ...f, includes: e.target.checked ? [...f.includes, i] : f.includes.filter((x) => x !== i) })} />{INC_LABEL[i] ?? i}</label>)}
+      </div>
+      <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={f.acceptsOffers} onChange={(e) => setF({ ...f, acceptsOffers: e.target.checked })} />Buyers can make offers below the price</label>
+      <div style={{ display: "flex", gap: 8 }}><button className="btn sm primary" disabled={busy}>{busy ? "Saving…" : isNew ? "Put on sale" : "Save changes"}</button><button type="button" className="btn sm" onClick={done}>Cancel</button></div>
+    </form>
   );
 }

@@ -30,6 +30,7 @@ export default function ListingPage() {
     <div className="wrap section" style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
       <div className="card stack" style={{ gap: 12, flex: "999 1 480px", minWidth: 0 }}>
         <Link href="/marketplace" className="small">← All websites</Link>
+        {l.image && <img src={l.image} alt={l.title} style={{ width: "100%", maxHeight: 520, objectFit: "contain", borderRadius: 12, background: "var(--surface-2)" }} />}
         <span className="xs muted">{l.category}</span>
         <h1 style={{ margin: 0, fontSize: 28 }}>{l.title}</h1>
         <p className="soft" style={{ margin: 0 }}>{l.summary}</p>
