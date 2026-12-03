@@ -39,7 +39,7 @@ export default function Apps() {
         <div className="thead" style={{ display: "grid", gridTemplateColumns: COLS, gap: 12 }}><span>Application</span><span>Domain</span><span>CPU</span><span>RAM</span><span>Status</span></div>
         {!data && <Loading error={error} />}
         {data?.map((a) => (
-          <Link key={a.id} href={`/apps/${a.id}`} className="trow collapse" style={{ gridTemplateColumns: COLS, color: "var(--text)" }}>
+          <Link key={a.id} href={a.href ?? `/apps/${a.id}`} className="trow collapse" style={{ gridTemplateColumns: COLS, color: "var(--text)" }}>
             <span style={{ minWidth: 0 }}><span style={{ display: "block", fontSize: 13, fontWeight: 600 }}>{a.name}</span><span className="mono note">{a.stack} · {a.branch}</span></span>
             <span style={{ fontSize: 12, color: "rgba(236,237,239,.7)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.domain ?? "—"}</span>
             <span className="mono" style={{ fontSize: 12 }}>{fmtPct(a.cpuPct)}</span>

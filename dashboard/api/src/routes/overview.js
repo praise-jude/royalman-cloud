@@ -2,18 +2,7 @@ import { hostMetrics } from "../adapters/metrics.js";
 import { localHostMetrics, startLocalSampler } from "../adapters/localhost.js";
 import { appStats } from "./apps.js";
 import { maintenanceAlerts } from "./maintenance.js";
-import { execFile } from "node:child_process";
-
-// [systemd unit, name shown, app row it stands for]
-const OWNER_UNITS = [["forex-ai", "Forex AI", "forex", "/forex"], ["wealthora", "Wealthora", null, "/maintenance"], ["royal-vpn-agent", "Royal VPN agent", null, "/vpn"]];
-const unitMemory = (unit) => new Promise((resolve) => {
-  execFile("systemctl", ["show", unit, "-p", "ActiveState", "-p", "MemoryCurrent", "-p", "MemoryMax"], { timeout: 4000 }, (err, out) => {
-    if (err) return resolve(null);
-    const v = Object.fromEntries(String(out).trim().split("\n").map((l) => l.split("=")));
-    const mem = Number(v.MemoryCurrent), max = Number(v.MemoryMax);
-    resolve(v.ActiveState === "active" && Number.isFinite(mem) ? { running: 1, memBytes: mem, memLimit: Number.isFinite(max) ? max : 0, cpuPct: 0 } : null);
-  });
-});
+import { OWNER_UNITS, unitMemory } from "../lib/owner-units.js";
 
 export async function getSetting(db, key, fallback = null) {
   const { rows: [r] } = await db.query("SELECT value FROM settings WHERE key = $1", [key]);

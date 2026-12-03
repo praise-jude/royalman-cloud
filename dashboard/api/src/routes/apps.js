@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { z } from "zod";
+import { OWNER_UNITS, unitMemory } from "../lib/owner-units.js";
 import { audit } from "../lib/audit.js";
 import { safeEqual } from "../lib/crypto.js";
 import { LABEL_APP } from "../docker/index.js";
@@ -44,9 +45,15 @@ export default async function appRoutes(app, { ctx }) {
   app.get("/api/apps", { config: { perm: "read" } }, async () => {
     const { rows } = await db.query("SELECT * FROM apps ORDER BY created_at, id");
     return Promise.all(rows.map(async (a) => {
-      const s = await appStats(docker, a.id);
+      let s = await appStats(docker, a.id);
+      // one of the owner's apps that runs as a systemd service: show the service, not the empty container plan
+      const unit = !cfg.demo && !s.running ? OWNER_UNITS.find(([, , appId]) => appId === a.id) : null;
+      const live = unit ? await unitMemory(unit[0]) : null;
+      if (live) s = live;
       const memPct = s.memLimit ? Math.round((s.memBytes / s.memLimit) * 100) : 0;
-      return { id: a.id, name: a.name, stack: a.stack, branch: a.branch, domain: a.domain, repo: a.repo, status: a.status, statusLabel: STATUS_LABEL[a.status], cpuPct: s.cpuPct, memBytes: s.memBytes, memLimit: s.memLimit, memPct };
+      const status = live ? "running" : a.status;
+      return { id: a.id, name: a.name, stack: live ? `${a.stack} · server service` : a.stack, branch: a.branch, domain: a.domain || (live ? unit[4] : null), repo: a.repo, status,
+        statusLabel: STATUS_LABEL[status], cpuPct: s.cpuPct, memBytes: s.memBytes, memLimit: s.memLimit, memPct, href: live ? unit[3] : undefined };
     }));
   });
 
