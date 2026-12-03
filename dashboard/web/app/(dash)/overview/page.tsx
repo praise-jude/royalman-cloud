@@ -95,7 +95,7 @@ export default function Overview() {
           {data.appUsage.map((u: any) => {
             const pct = u.memLimit ? (u.memBytes / u.memLimit) * 100 : 0;
             return (
-              <Link key={u.id} href={`/apps/${u.id}`} style={{ display: "grid", gridTemplateColumns: "120px 1fr 64px", gap: 10, alignItems: "center", padding: "7px 0", fontSize: 12, color: "var(--text)" }}>
+              <Link key={u.id} href={u.href ?? `/apps/${u.id}`} style={{ display: "grid", gridTemplateColumns: "120px 1fr 64px", gap: 10, alignItems: "center", padding: "7px 0", fontSize: 12, color: "var(--text)" }}>
                 <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontWeight: 600 }}>{u.name}</span>
                 <Bar pct={pct} height={6} color={pct > 85 ? C.warn : C.goldDim} />
                 <span className="mono" style={{ fontSize: 11, color: "rgba(236,237,239,.55)", textAlign: "right" }}>{fmtBytes(u.memBytes)}</span>

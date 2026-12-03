@@ -2,6 +2,18 @@ import { hostMetrics } from "../adapters/metrics.js";
 import { localHostMetrics, startLocalSampler } from "../adapters/localhost.js";
 import { appStats } from "./apps.js";
 import { maintenanceAlerts } from "./maintenance.js";
+import { execFile } from "node:child_process";
+
+// [systemd unit, name shown, app row it stands for]
+const OWNER_UNITS = [["forex-ai", "Forex AI", "forex", "/forex"], ["wealthora", "Wealthora", null, "/maintenance"], ["royal-vpn-agent", "Royal VPN agent", null, "/vpn"]];
+const unitMemory = (unit) => new Promise((resolve) => {
+  execFile("systemctl", ["show", unit, "-p", "ActiveState", "-p", "MemoryCurrent", "-p", "MemoryMax"], { timeout: 4000 }, (err, out) => {
+    if (err) return resolve(null);
+    const v = Object.fromEntries(String(out).trim().split("\n").map((l) => l.split("=")));
+    const mem = Number(v.MemoryCurrent), max = Number(v.MemoryMax);
+    resolve(v.ActiveState === "active" && Number.isFinite(mem) ? { running: 1, memBytes: mem, memLimit: Number.isFinite(max) ? max : 0, cpuPct: 0 } : null);
+  });
+});
 
 export async function getSetting(db, key, fallback = null) {
   const { rows: [r] } = await db.query("SELECT value FROM settings WHERE key = $1", [key]);
@@ -77,6 +89,17 @@ export default async function overviewRoutes(app, { ctx }) {
     const services = cfg.demo ? null : await servicesStatus();
     const { rows: apps } = await db.query("SELECT id, name FROM apps ORDER BY created_at, id");
     const withStats = await Promise.all(apps.map(async (a) => ({ ...a, ...(await appStats(docker, a.id)) })));
+    // The owner's own apps run as systemd services, not containers: take their memory from systemd (an app row from
+    // the old container plan with no container, e.g. Forex AI, would otherwise read 0 KB).
+    if (!cfg.demo) {
+      for (const [unit, name, appId, href] of OWNER_UNITS) {
+        const s = await unitMemory(unit);
+        if (!s) continue;
+        const row = withStats.find((a) => a.id === appId);
+        if (row && !row.running) Object.assign(row, s, { href });
+        else if (!row) withStats.push({ id: unit, name, href, ...s });
+      }
+    }
     const { rows: recent } = await db.query(
       `SELECT d.sha, d.status, d.kind, d.started_at, a.name AS app FROM deployments d JOIN apps a ON a.id = d.app_id
        ORDER BY d.started_at DESC LIMIT 5`);
@@ -85,7 +108,7 @@ export default async function overviewRoutes(app, { ctx }) {
       server: { name: cfg.server.name, description: cfg.server.description, os: cfg.server.os },
       alerts: await computeAlerts(ctx, withStats),
       recentDeploys: recent,
-      appUsage: withStats.map((a) => ({ id: a.id, name: a.name, memBytes: a.memBytes, memLimit: a.memLimit, cpuPct: a.cpuPct })),
+      appUsage: withStats.map((a) => ({ id: a.id, name: a.name, href: a.href, memBytes: a.memBytes, memLimit: a.memLimit, cpuPct: a.cpuPct })),
     };
   });
 
