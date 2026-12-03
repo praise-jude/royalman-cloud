@@ -16,8 +16,10 @@ const base = `http://127.0.0.1:${env.PORT || 8080}/api/internal`;
 const headers = { "content-type": "application/json", "x-internal-token": env.INTERNAL_TOKEN || "" };
 const PG_SERVICE = fs.existsSync("/usr/pgsql-16/bin") ? "postgresql-16" : "postgresql";
 const PG_BIN = fs.existsSync("/usr/pgsql-16/bin") ? "/usr/pgsql-16/bin" : "/usr/lib/postgresql/16/bin";
-// Forex AI (moved from Railway 2026-12-03, /srv/forex-ai) is watched too once its service exists.
-const SERVICES = ["royalman-api", "royalman-storefront", "royalman-dashboard", "royalman-tunnel", ...(fs.existsSync("/etc/systemd/system/forex-ai.service") ? ["forex-ai"] : [])];
+// The owner's other apps on this server are watched the same way once their service exists: Forex AI (moved from
+// Railway 2026-12-03, /srv/forex-ai), Wealthora (/opt/wealthora) and the Royal VPN agent.
+const OWNER_APPS = ["forex-ai", "wealthora", "royal-vpn-agent"].filter((u) => fs.existsSync(`/etc/systemd/system/${u}.service`));
+const SERVICES = ["royalman-api", "royalman-storefront", "royalman-dashboard", "royalman-tunnel", ...OWNER_APPS];
 
 const sh = (cmd, args) => { try { return { ok: true, out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000 }).trim() }; } catch (e) { return { ok: false, out: String(e.stdout || e.stderr || e.message).trim() }; } };
 const unitActive = (u) => sh("systemctl", ["is-active", u]).out === "active";
@@ -46,6 +48,8 @@ const PROBES = [
   ["royalman-api", `http://127.0.0.1:${env.PORTAL_PORT || 8090}/api/health`, "customer API"],
   ["royalman-storefront", "http://127.0.0.1:3100/", "shop website"],
   ["royalman-dashboard", "http://127.0.0.1:3000/", "admin control center"],
+  ["wealthora", "http://127.0.0.1:3200/", "Wealthora website"],
+  ["forex-ai", "http://127.0.0.1:3400/", "Forex AI"],
 ];
 const frozen = [];
 for (const [unit, url, label] of PROBES) {
@@ -385,6 +389,33 @@ if (exists("postgresql-customers")) {
     await fetch(`${base}/host-report`, { method: "POST", headers, signal: AbortSignal.timeout(10000),
       body: JSON.stringify({ checks: hostChecks, ports, fail2ban: { recentBans: f && Number(f) > 0 ? { attempts: Number(f), source: "various" } : null } }) });
   } catch { /* the report is for the screen only; the checks above already went to Telegram */ }
+}
+
+// Forex AI's broker link (MetaAPI → EBC). The app pauses trading by itself while it's down; this tells the owner and,
+// after 15 minutes down, restarts MetaAPI's connection once an hour (auto-fix "forex"). A wrong broker password
+// can't be fixed here — the owner re-enters it in the MetaAPI dashboard.
+if (OWNER_APPS.includes("forex-ai")) {
+  const fx = Object.fromEntries((() => { try { return fs.readFileSync("/srv/forex-ai/.env.base", "utf8"); } catch { return ""; } })().split(/\r?\n/).map((l) => /^([A-Z0-9_]+)=(.*)$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]));
+  const FX = "/var/lib/royalman/forex-broker.json";
+  let fs0 = {}; try { fs0 = JSON.parse(fs.readFileSync(FX, "utf8")); } catch { /* first run */ }
+  if (fx.METAAPI_TOKEN && fx.METAAPI_ACCOUNT_ID) {
+    const api = `https://mt-provisioning-api-v1.agiliumtrade.agiliumtrade.ai/users/current/accounts/${fx.METAAPI_ACCOUNT_ID}`;
+    let st = null;
+    try { const r = await fetch(api, { headers: { "auth-token": fx.METAAPI_TOKEN }, signal: AbortSignal.timeout(15000) }); if (r.ok) st = await r.json(); } catch { /* MetaAPI unreachable: say so below */ }
+    const connected = st?.state === "DEPLOYED" && st?.connectionStatus === "CONNECTED";
+    const downSince = connected ? null : (fs0.downSince ?? now());
+    let note = "";
+    if (!connected && st && auto("forex") && Date.now() - new Date(downSince).getTime() > 15 * 60_000 && (!fs0.redeployAt || Date.now() - new Date(fs0.redeployAt).getTime() > 60 * 60_000)) {
+      let ok = false;
+      try { ok = (await fetch(`${api}/${st.state === "DEPLOYED" ? "redeploy" : "deploy"}`, { method: "POST", headers: { "auth-token": fx.METAAPI_TOKEN }, signal: AbortSignal.timeout(15000) })).status < 300; } catch { /* reported */ }
+      repairs.push({ at: now(), what: "Restarted Forex AI's MetaAPI connection to the broker (it had been down over 15 minutes)", ok, by: "maintenance" });
+      fs0.redeployAt = now(); note = " · connection restarted";
+    }
+    fs.writeFileSync(FX, JSON.stringify({ ...fs0, downSince }));
+    add("forex", "Forex AI broker link", connected ? "ok" : st ? "bad" : "warn",
+      connected ? `Connected to the broker (${st.server}) — trading can run` : st ? `MetaAPI can't reach the broker (${st.connectionStatus ?? st.state}) since ${new Date(downSince).toLocaleString("en-GB", { timeZone: "Africa/Lagos", hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" })} — Forex AI has paused trading${note}` : "Couldn't ask MetaAPI right now",
+      connected || !st ? null : "If it stays down: re-enter the MT5 master password at app.metaapi.cloud (pencil icon on the account) and check MetaAPI billing");
+  }
 }
 
 // Alerts

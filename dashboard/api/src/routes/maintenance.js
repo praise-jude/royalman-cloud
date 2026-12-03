@@ -24,6 +24,7 @@ const LINUX_REPAIRS = {
   hostingapps: "Restart a customer's Node.js or Python app that has stopped (checked every 2 minutes)",
   buildtools: "Reinstall Git or Python 3.12 if a system update removed them (GitHub deploys need them)",
   security: "Switch the firewall, fail2ban and automatic security updates back on if they stop",
+  forex: "Restart Forex AI's MetaAPI connection to the broker if it has been down over 15 minutes (at most once an hour)",
   kernel: "Restart the server at 3:00am (Lagos) after a new Linux kernel is installed (about 2 minutes offline)",
 };
 const WINDOWS_REPAIRS = {
