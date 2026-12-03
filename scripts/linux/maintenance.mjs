@@ -330,7 +330,22 @@ if (exists("postgresql-customers")) {
   }
   // Only security updates not installed yet (`updateinfo list` also names advisories for older kernels that are
   // kept installed next to the new one, so it keeps reporting an update that is already in).
-  const pending = sh("dnf", ["-q", "check-update", "--security"]).out.split("\n").filter((l) => /^\S+\.(x86_64|noarch|i686|aarch64)\s+\S+\s+\S+/.test(l)).length;
+  const countPending = () => sh("dnf", ["-q", "check-update", "--security"]).out.split("\n").filter((l) => /^\S+\.(x86_64|noarch|i686|aarch64)\s+\S+\s+\S+/.test(l)).length;
+  let pending = countPending();
+  // Owner, 2026-12-03 (away for long stretches): don't wait for dnf-automatic's once-a-day run — a security update
+  // published during the day is installed within the hour. A new kernel then gets the 3am restart below.
+  const SU = "/var/lib/royalman/security-updates.json";
+  let su = {}; try { su = JSON.parse(fs.readFileSync(SU, "utf8")); } catch { /* first time */ }
+  if (pending > 0 && auto("security") && (!su.at || Date.now() - new Date(su.at).getTime() > 55 * 60 * 1000)) {
+    let ok = true, out = "";
+    try { out = execFileSync("dnf", ["-y", "-q", "upgrade", "--security"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 20 * 60 * 1000 }); }
+    catch (e) { ok = false; out = String(e.stderr || e.stdout || e.message); }
+    const before = pending;
+    pending = countPending();
+    repairs.push({ at: now(), what: `Installed ${before - pending} of ${before} waiting security update${before === 1 ? "" : "s"}`, ok: ok && pending === 0, detail: ok && pending === 0 ? undefined : out.trim().slice(-300), by: "maintenance" });
+    fs.writeFileSync(SU, JSON.stringify({ at: now(), ok: ok && pending === 0, installed: before - pending }));
+    if (!(ok && pending === 0)) await telegram(`⚠️ ${pending} security update${pending === 1 ? "" : "s"} couldn't be installed by themselves: ${out.trim().slice(-200)}. Maintenance tries again in an hour.`);
+  }
   if (pending > 0) problems.push(`${pending} security update${pending === 1 ? "" : "s"} waiting to install`);
   // A new kernel is installed by the automatic updates but only used after a restart.
   const newestKernel = sh("rpm", ["-q", "--last", "kernel-core"]).out.split("\n")[0]?.split(/\s+/)[0]?.replace(/^kernel-core-/, "");
@@ -361,7 +376,9 @@ if (exists("postgresql-customers")) {
   }
   if (rebootNeeded) problems.push(`a security update (new Linux kernel ${newestKernel}) is installed — it takes effect when the server restarts${scheduled ? " (restart scheduled automatically for 3:00am Lagos time)" : ""}`);
   const banned = /Total banned:\s+(\d+)/.exec(sh("fail2ban-client", ["status", "sshd"]).out)?.[1];
-  add("security", "Security checks", problems.length ? (problems.some((p) => !/update/.test(p)) ? "bad" : "warn") : "ok",
+  // only a new kernel waiting for its already-scheduled 3am restart: nothing for anyone to do, so not a warning
+  const handled = problems.length > 0 && scheduled && problems.every((p) => /kernel/.test(p));
+  add("security", "Security checks", problems.length && !handled ? (problems.some((p) => !/update/.test(p)) ? "bad" : "warn") : "ok",
     problems.length ? problems.join(" · ") : `SSH keys only · fail2ban on${banned ? ` (${banned} attackers blocked so far)` : ""} · only expected ports open · security updates applied`,
     !problems.length ? null : problems.every((p) => /kernel/.test(p)) ? (scheduled ? null : "Restart the server at a quiet time (about 2 minutes offline), or turn on the automatic 3am restart in Admin → Maintenance") : "Ask Claude to check the server's security settings");
 

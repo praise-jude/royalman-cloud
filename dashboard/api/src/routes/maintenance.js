@@ -23,7 +23,7 @@ const LINUX_REPAIRS = {
   hostingphp: "Restart a hosting account's PHP when its websites answer 502 (checked every 2 minutes)",
   hostingapps: "Restart a customer's Node.js or Python app that has stopped (checked every 2 minutes)",
   buildtools: "Reinstall Git or Python 3.12 if a system update removed them (GitHub deploys need them)",
-  security: "Switch the firewall, fail2ban and automatic security updates back on if they stop",
+  security: "Install security updates within the hour of their release, and switch the firewall, fail2ban and automatic updates back on if they stop",
   forex: "Restart Forex AI's MetaAPI connection to the broker if it has been down over 15 minutes (at most once an hour)",
   kernel: "Restart the server at 3:00am (Lagos) after a new Linux kernel is installed (about 2 minutes offline)",
 };
