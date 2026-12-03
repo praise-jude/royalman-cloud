@@ -166,6 +166,10 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     wa_api: z.object({ on_sale: z.boolean(), price_kobo: kobo, daily_cap: z.number().int().min(1).max(100_000), lang: z.string().regex(/^[a-z]{2}(_[A-Z]{2})?$/).default("en"),
       templates: z.object({ notice: z.string().regex(/^[a-z0-9_]{0,512}$/).default(""), otp: z.string().regex(/^[a-z0-9_]{0,512}$/).default("") }) }),
     agency_reports: z.object({ on_sale: z.boolean(), price_kobo: kobo }),
+    // Payment links (lib/payment-links.js): our fee must stay above Korapay's (≈1.6% card, 1.5% transfer).
+    payment_links: z.object({ on_sale: z.boolean(), fee_pct: z.number().min(2).max(15), fee_min_kobo: z.number().int().min(0).max(1_000_000),
+      max_payment_kobo: z.number().int().min(100_000).max(500_000_000), withdraw_fee_kobo: z.number().int().min(5000).max(1_000_000), withdraw_min_kobo: z.number().int().min(10000).max(100_000_000) }),
+    referrals: z.object({ on: z.boolean(), reward_kobo: z.number().int().min(0).max(5_000_000), min_order_kobo: z.number().int().min(100_000).max(100_000_000) }),
   };
   app.post("/api/customer-apis/settings/:key", { config: { perm: "billing.manage" } }, async (req, reply) => {
     const schema = PRODUCT_SETTINGS[req.params.key];

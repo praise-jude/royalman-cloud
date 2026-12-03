@@ -1,6 +1,7 @@
 // Public portal API: catalogue + domain search (public), customer accounts, orders, invoices, payments,
 // domains, hosting services, support tickets. Every /api/account/* query is scoped to req.customer.id.
 import { z } from "zod";
+import { attachReferrer } from "../lib/referrals.js";
 import { findDiscount } from "../lib/discounts.js";
 import { burnPasswordCheck, hashPassword, newTotpSecret, otpauthUrl, randomToken, sha256, verifyPassword, verifyTotp } from "../lib/crypto.js";
 import { isDomainItem, parseDomain, promoActive } from "../lib/billing.js";
@@ -109,7 +110,7 @@ export default async function portalRoutes(app, { ctx }) {
   // ---------------- account: auth ----------------
   app.post("/api/account/register", { config: { public: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "register", 5))) return;
-    const b = z.object({ email, password, name: z.string().min(2).max(100), phone: z.string().max(30).optional(), acceptTerms: z.literal(true, { message: "you must accept the terms" }), agency: z.string().max(40).optional() }).parse(req.body);
+    const b = z.object({ email, password, name: z.string().min(2).max(100), phone: z.string().max(30).optional(), acceptTerms: z.literal(true, { message: "you must accept the terms" }), agency: z.string().max(40).optional(), ref: z.string().max(12).optional() }).parse(req.body);
     const { rows: [ex] } = await db.query("SELECT * FROM customers WHERE email = $1", [b.email]);
     if (ex?.password_hash) return reply.code(409).send({ error: "an account with this email exists — sign in or reset your password" });
     const hash = await hashPassword(b.password);
@@ -121,6 +122,8 @@ export default async function portalRoutes(app, { ctx }) {
       const { rows: [ag] } = await db.query("SELECT id FROM agencies WHERE slug = $1 AND status = 'active' AND customer_id <> $2", [b.agency.toLowerCase(), c.id]);
       if (ag) await db.query("UPDATE customers SET agency_id = $2 WHERE id = $1", [c.id, ag.id]);
     }
+    // Came through a friend's referral link (lib/referrals.js): remembered for the reward on their first order.
+    if (b.ref && !ex) await attachReferrer(db, c.id, b.ref).catch(() => false);
     // Without an email provider (local development only) the address is treated as verified so testing works.
     if (!ctx.mailer.configured && cfg.env !== "production") await db.query("UPDATE customers SET email_verified_at = now() WHERE id = $1", [c.id]);
     else {

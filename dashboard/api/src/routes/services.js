@@ -1,4 +1,6 @@
 // Forex · MetaAPI, AI services and Home server screens.
+import fs from "node:fs";
+import { execFile } from "node:child_process";
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { LABEL_APP, LABEL_ROLE } from "../docker/index.js";
@@ -42,13 +44,29 @@ export default async function serviceRoutes(app, { ctx }) {
   app.get("/api/forex", { config: { perm: "read" } }, async () => {
     const mode = await getSetting(db, "forex_mode", "metaapi");
     const { rows: accounts } = await db.query("SELECT * FROM forex_accounts WHERE mode = $1 ORDER BY live, name", [mode]);
-    const containers = await docker.listContainers({ [LABEL_APP]: "forex" });
-    const state = Object.fromEntries(containers.map((c) => [c.Labels?.[LABEL_ROLE] || (c.Names?.[0] || "").replace(/^\//, "").replace(/-[0-9a-f]{7}.*$/, ""), (c.State || "").toLowerCase()]));
-    const services = Object.entries(FOREX_SERVICES).map(([name, what]) => {
-      const st = state[name];
-      const status = name === "forex-executor" && !cfg.forexExecutionEnabled ? "PAUSED" : st === "running" ? "RUNNING" : st ? st.toUpperCase() : cfg.demo ? "RUNNING" : "NOT DEPLOYED";
-      return { name, what: typeof what === "string" ? what : what[mode], status };
-    });
+    // Forex AI is one app on this server since 2026-12-03 (forex-ai.service, /srv/forex-ai — moved from Railway). The
+    // old four-container plan (FOREX_SERVICES) only shows where those containers really exist.
+    let services;
+    if (fs.existsSync("/etc/systemd/system/forex-ai.service")) {
+      const active = await new Promise((r) => execFile("systemctl", ["is-active", "forex-ai"], { timeout: 5000 }, (_e, out) => r(String(out || "").trim())));
+      let answers = false;
+      try { answers = (await fetch("http://127.0.0.1:3400/", { redirect: "manual", signal: AbortSignal.timeout(5000) })).status < 500; } catch { /* not answering */ }
+      const report = (await getSetting(db, "maintenance_report", null))?.checks?.find((c) => c.key === "forex");
+      let dep = null; try { dep = JSON.parse(fs.readFileSync("/var/lib/royalman/forex-deploy.json", "utf8")); } catch { /* not set up */ }
+      services = [
+        { name: "forex-ai", what: "The whole app — dashboard, AI analysis, autopilot and trading · forex.royalmancloud.com", status: active === "active" && answers ? "RUNNING" : active === "active" ? "NOT ANSWERING" : "STOPPED" },
+        { name: "broker link", what: report ? report.detail : "MetaAPI → EBC (checked every 10 minutes)", status: !report ? "CHECKING" : report.status === "ok" ? "CONNECTED" : report.status === "bad" ? "DISCONNECTED" : "UNKNOWN" },
+        { name: "auto-updates", what: dep?.live ? `Live: ${dep.live.slice(0, 7)} · ${dep.message ?? ""}${dep.failed && dep.failed !== dep.live ? ` · last update ${dep.failed.slice(0, 7)} failed (old version kept)` : ""}` : "New commits on GitHub main install by themselves", status: dep?.live ? "ON" : "OFF" },
+      ];
+    } else {
+      const containers = await docker.listContainers({ [LABEL_APP]: "forex" });
+      const state = Object.fromEntries(containers.map((c) => [c.Labels?.[LABEL_ROLE] || (c.Names?.[0] || "").replace(/^\//, "").replace(/-[0-9a-f]{7}.*$/, ""), (c.State || "").toLowerCase()]));
+      services = Object.entries(FOREX_SERVICES).map(([name, what]) => {
+        const st = state[name];
+        const status = name === "forex-executor" && !cfg.forexExecutionEnabled ? "PAUSED" : st === "running" ? "RUNNING" : st ? st.toUpperCase() : cfg.demo ? "RUNNING" : "NOT DEPLOYED";
+        return { name, what: typeof what === "string" ? what : what[mode], status };
+      });
+    }
     return {
       mode, accounts: accounts.map((a) => ({ id: a.id, name: a.name, meta: a.meta, region: a.region, status: a.status, live: a.live, executorEnabled: a.executor_enabled, maxLot: a.max_lot, dailyLossLimit: a.daily_loss_limit })),
       services, rules: FOREX_RULES, executionEnabledGlobally: cfg.forexExecutionEnabled,

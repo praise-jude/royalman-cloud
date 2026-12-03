@@ -18,6 +18,8 @@ export function VisitTracker() {
   // An ad link like /numbers?code=FIRST10 remembers the discount code for the cart.
   useEffect(() => {
     try { const c = new URLSearchParams(location.search).get("code"); if (c && /^[A-Za-z0-9]{3,20}$/.test(c)) localStorage.setItem("rc_discount", c.toUpperCase()); } catch { /* none */ }
+    // A friend's referral link (/?ref=CODE) is remembered for sign-up (Refer & earn).
+    try { const r = new URLSearchParams(location.search).get("ref"); if (r && /^[A-Za-z2-9]{6,8}$/.test(r)) localStorage.setItem("rc_ref", r.toUpperCase()); } catch { /* none */ }
   }, [path]);
   useEffect(() => {
     const id = setInterval(() => { if (document.visibilityState === "visible") send({ path: location.pathname, hb: true }); }, 60000);

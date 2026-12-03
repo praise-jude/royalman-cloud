@@ -56,6 +56,25 @@ export function korapay({ secretKey, notificationUrl }) {
       const d = await api("GET", `/virtual-bank-account/transactions?account_number=${encodeURIComponent(accountNumber)}`);
       return (d?.transactions ?? []).map((t) => ({ reference: String(t.reference), status: String(t.status), amount: kobo(t.amount), fee: t.fee == null ? 0 : kobo(t.fee), currency: t.currency, at: t.transaction_date, from: t.payer_bank_account?.account_name ?? null }));
     },
+    // Withdrawals to a customer's own bank (lib/payment-links.js): the bank list, the account name the bank holds,
+    // a payout (amount in kobo, whole naira) and its status.
+    async banks() {
+      const d = await api("GET", "/misc/banks?countryCode=NG");
+      return (d ?? []).map((b) => ({ code: String(b.code), name: String(b.name) })).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    async resolveAccount({ bankCode, accountNumber }) {
+      const d = await api("POST", "/misc/banks/resolve", { bank: bankCode, account: accountNumber });
+      return { accountName: String(d.account_name ?? ""), bankName: String(d.bank_name ?? "") };
+    },
+    async payout({ reference, amount, bankCode, accountNumber, name, email, narration }) {
+      const d = await api("POST", "/transactions/disburse", { reference, destination: { type: "bank_account", amount: naira(amount), currency: "NGN", narration: String(narration).slice(0, 80),
+        bank_account: { bank: bankCode, account: accountNumber }, customer: { name: String(name).slice(0, 60), email } } });
+      return { status: String(d?.status ?? "processing") };
+    },
+    async payoutStatus(reference) {
+      const d = await api("GET", `/transactions/${encodeURIComponent(reference)}`);
+      return { status: String(d?.status ?? "processing") };
+    },
     // Korapay signs JSON.stringify(body.data) with HMAC-SHA256, not the raw body.
     verifyWebhook(_rawBody, signature, body) {
       const want = crypto.createHmac("sha256", secretKey).update(JSON.stringify(body?.data ?? null)).digest("hex");
@@ -77,6 +96,11 @@ export function paymentSimulator(cfg) {
     async refund({ reference }) { return { providerRef: `sim-refund-${reference}`, status: "processed" }; },
     verifyWebhook() { return false; },
     markPaid(reference, amount) { paid.set(reference, Number(amount)); },
+    payouts: [],
+    async banks() { return [{ code: "058", name: "GTBank" }, { code: "044", name: "Access Bank" }]; },
+    async resolveAccount({ accountNumber }) { if (accountNumber.endsWith("0000")) throw Object.assign(new Error("korapay: account not found"), { statusCode: 502 }); return { accountName: "ADA OBI", bankName: "GTBank" }; },
+    async payout(p) { if (p.accountNumber.endsWith("9999")) throw Object.assign(new Error("korapay: insufficient balance"), { statusCode: 502 }); this.payouts.push(p); return { status: "success" }; },
+    async payoutStatus() { return { status: "success" }; },
   };
 }
 

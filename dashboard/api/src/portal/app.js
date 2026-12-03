@@ -13,6 +13,7 @@ import walletRoutes from "./wallet.js";
 import whatsappRoutes from "./whatsapp.js";
 import agencyRoutes from "./agency.js";
 import agencyReportRoutes from "./agency-reports.js";
+import paymentLinkRoutes from "./payment-links.js";
 import sslRoutes from "./ssl.js";
 import doctorRoutes from "./doctor.js";
 import chatRoutes from "./chat.js";
@@ -89,6 +90,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(whatsappRoutes, { ctx });
   await app.register(agencyRoutes, { ctx });
   await app.register(agencyReportRoutes, { ctx });
+  await app.register(paymentLinkRoutes, { ctx });
   await app.register(sslRoutes, { ctx });
   await app.register(doctorRoutes, { ctx });
   await app.register(korapayWebhook, { ctx });

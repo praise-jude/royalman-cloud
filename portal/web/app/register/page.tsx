@@ -15,8 +15,8 @@ function Register() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setErr(null);
     // Came through an agency's page (/a/<slug>)? The new account is that agency's client.
-    let agency: string | undefined; try { agency = localStorage.getItem("rc_agency") || undefined; } catch { /* private mode */ }
-    try { await api("POST", "/api/account/register", { ...f, phone: f.phone || undefined, agency }); authChanged(); router.replace(next); }
+    let agency: string | undefined, ref: string | undefined; try { agency = localStorage.getItem("rc_agency") || undefined; ref = localStorage.getItem("rc_ref") || undefined; } catch { /* private mode */ }
+    try { await api("POST", "/api/account/register", { ...f, phone: f.phone || undefined, agency, ref }); authChanged(); router.replace(next); }
     catch (x: any) { setErr(x.message); setBusy(false); }
   };
   return (

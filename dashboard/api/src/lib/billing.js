@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { applyDiscount, findDiscount } from "./discounts.js";
 import { boxSettings, isBox } from "./business-box.js";
 import { agencyOf, applyMarkup, payCommission } from "./agency.js";
+import { payReferral } from "./referrals.js";
 import { VPS_OSES, VPS_LOCATIONS, SSH_KEY_RE, vpsName } from "./vps-sale.js";
 import { AREA_CODE_RE, prettyNumber } from "./numbers.js";
 import { makePins } from "./results.js";
@@ -316,6 +317,7 @@ export function createBilling(ctx) {
       if (inv.order_id) {
         await t.query("UPDATE orders SET status = 'paid', paid_at = now() WHERE id = $1 AND status = 'pending_payment'", [inv.order_id]);
         await payCommission(t, inv.order_id);
+        await payReferral(t, inv.order_id);
         const { rows: items } = await t.query("SELECT i.*, o.customer_id FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.order_id = $1", [inv.order_id]);
         for (const it of items) {
           if (it.kind === "domain_register" || it.kind === "domain_transfer") {

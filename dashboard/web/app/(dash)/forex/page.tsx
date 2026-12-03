@@ -3,7 +3,7 @@ import { api, useApi } from "@/lib/api";
 import { C, Card, Loading, Rules, Status, useActions } from "@/components/ui";
 import { useCan } from "@/components/shell";
 
-const SVC_C: Record<string, string> = { RUNNING: C.ok, PAUSED: C.warn, DEPLOYED: C.ok };
+const SVC_C: Record<string, string> = { RUNNING: C.ok, PAUSED: C.warn, DEPLOYED: C.ok, CONNECTED: C.ok, ON: C.ok, DISCONNECTED: C.bad, STOPPED: C.bad, "NOT ANSWERING": C.bad, CHECKING: C.warn };
 const MODES = [
   { key: "metaapi", name: "A · MetaAPI cloud", tag: "RECOMMENDED", desc: "Your Forex AI workers connect to MetaAPI with an API token. MetaAPI hosts the MT4/MT5 terminals. Nothing Windows-related to run yourself.", flow: "forex-worker → MetaAPI (WebSocket) → broker" },
   { key: "mt5", name: "B · Self-hosted MT5", tag: "NO THIRD PARTY", desc: "Run MetaTrader 5 terminals on a Windows VPS near your broker. Forex AI talks to them over the private network. More work to maintain.", flow: "forex-worker → WireGuard → Windows VPS (MT5) → broker" },
@@ -52,7 +52,7 @@ export default function Forex() {
             </div>
           ))}
         </Card>
-        <Card title="Forex AI services on this server">
+        <Card title="Forex AI on this server" note="Running here since 3 Dec 2026 (moved from Railway). Open it at forex.royalmancloud.com · restarted by itself if it stops · alerts on Telegram">
           {data.services.map((s: any) => (
             <div key={s.name} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "9px 0", borderTop: "1px solid var(--line)", fontSize: 12 }}>
               <span><span className="mono" style={{ display: "block", fontWeight: 600 }}>{s.name}</span><span className="note" style={{ color: "rgba(236,237,239,.5)" }}>{s.what}</span></span>

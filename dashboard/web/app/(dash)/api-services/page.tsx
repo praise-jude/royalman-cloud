@@ -75,6 +75,7 @@ export default function ApiServices() {
       </>}
 
       {tab === "gw" && <CustomerApis />}
+      {tab === "gw" && <PaymentLinksAdmin />}
       {tab === "gw" && (!gw ? <Loading /> : <>
         {shown && (
           <div className="card gold">
@@ -159,13 +160,13 @@ function CustomerApis() {
 }
 
 // Prices and settings for one product, with its on/off switch (POST /api/customer-apis/settings/:key).
-function ProductSettings({ k, on, values, fields, reload, shape }: { k: string; on: boolean; values: Record<string, any>; fields: [string, string, "naira" | "int" | "text"][]; reload: () => void; shape?: (v: Record<string, any>) => Record<string, unknown> }) {
+function ProductSettings({ k, on, values, fields, reload, shape, onKey = "on_sale" }: { k: string; on: boolean; values: Record<string, any>; fields: [string, string, "naira" | "int" | "text" | "pct"][]; reload: () => void; shape?: (v: Record<string, any>) => Record<string, unknown>; onKey?: string }) {
   const { run } = useActions();
   const [v, setV] = useState<Record<string, string>>({});
-  const val = (f: string, kind: string) => (v[f] !== undefined ? (kind === "naira" ? Math.round(Number(v[f]) * 100) : kind === "int" ? Number(v[f]) : v[f]) : values[f]);
+  const val = (f: string, kind: string) => (v[f] !== undefined ? (kind === "naira" ? Math.round(Number(v[f]) * 100) : kind === "int" || kind === "pct" ? Number(v[f]) : v[f]) : values[f]);
   const save = async (onSale: boolean) => {
     const all = Object.fromEntries(fields.map(([f, , kind]) => [f, val(f, kind)]));
-    const body = { on_sale: onSale, ...(shape ? shape({ ...values, ...all }) : all) };
+    const body = { [onKey]: onSale, ...(shape ? shape({ ...values, ...all }) : all) };
     if (await run(() => api("POST", `/api/customer-apis/settings/${k}`, body), "Saved")) { setV({}); reload(); }
   };
   return (
@@ -179,5 +180,50 @@ function ProductSettings({ k, on, values, fields, reload, shape }: { k: string; 
       {Object.keys(v).length > 0 && <button className="btn sm" onClick={() => save(on)}>Save</button>}
       <button className={`btn sm ${on ? "" : "primary"}`} onClick={() => save(!on)}>{on ? "Turn off" : "Turn on"}</button>
     </div>
+  );
+}
+
+// Payment links + Refer & earn: switches and prices, money in, and withdrawals waiting for approval.
+function PaymentLinksAdmin() {
+  const can = useCan();
+  const { run } = useActions();
+  const { data, reload } = useApi<any>("/api/payment-links/admin", { interval: 60000 });
+  if (!data) return null;
+  const edit = can("billing.manage");
+  const n = (k: number) => `₦${(k / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+  const L = data.links, R = data.referrals;
+  const decide = async (w: any, approve: boolean) => {
+    const note = approve ? undefined : prompt("Why not? (the customer sees this)") ?? undefined;
+    if (approve && !confirm(`Send ${n(w.amount)} to ${w.bank} ${w.accountNumber} (${w.accountName}) now?`)) return;
+    if (await run(() => api("POST", `/api/payment-links/withdrawals/${w.id}`, { approve, note }), approve ? "Sent to Korapay" : "Rejected — money returned to the wallet")) reload();
+  };
+  const pending = data.withdrawals.filter((w: any) => w.status === "pending");
+  return (
+    <Card title="Payment links & Refer and earn" note={`Last 30 days: ${n(data.kpis.volume30)} paid through ${data.kpis.links} links · ${n(data.kpis.fees30)} earned in fees · ${data.kpis.rewards30} referral rewards.`}>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", padding: "10px 0" }}>
+        <span><b>Payment links</b> <span className="small" style={{ color: C.dim }}>· {L.fee_pct}% per payment (min {n(L.fee_min_kobo)}) · Korapay takes ≈1.6% of it · max {n(L.max_payment_kobo)} a payment · withdrawal fee {n(L.withdraw_fee_kobo)}, min {n(L.withdraw_min_kobo)}</span></span>
+        <span style={{ color: L.on_sale ? C.ok : C.dim, fontWeight: 800 }}>{L.on_sale ? "● ON SALE" : "○ OFF"}</span>
+      </div>
+      {edit && <ProductSettings k="payment_links" on={!!L.on_sale} reload={reload} values={{ fee_pct: L.fee_pct, fee_min_kobo: L.fee_min_kobo, max_payment_kobo: L.max_payment_kobo, withdraw_fee_kobo: L.withdraw_fee_kobo, withdraw_min_kobo: L.withdraw_min_kobo }}
+        fields={[["fee_pct", "Fee %", "pct"], ["fee_min_kobo", "Min fee ₦", "naira"], ["max_payment_kobo", "Max payment ₦", "naira"], ["withdraw_fee_kobo", "Withdrawal fee ₦", "naira"], ["withdraw_min_kobo", "Min withdrawal ₦", "naira"]]} />}
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", padding: "10px 0", borderTop: "1px solid rgba(255,255,255,.06)" }}>
+        <span><b>Refer & earn</b> <span className="small" style={{ color: C.dim }}>· {n(R.reward_kobo)} to the customer and to their friend when the friend&apos;s first order is {n(R.min_order_kobo)}+ (top-ups don&apos;t count)</span></span>
+        <span style={{ color: R.on ? C.ok : C.dim, fontWeight: 800 }}>{R.on ? "● ON" : "○ OFF"}</span>
+      </div>
+      {edit && <ProductSettings k="referrals" onKey="on" on={!!R.on} reload={reload} values={{ reward_kobo: R.reward_kobo, min_order_kobo: R.min_order_kobo }} fields={[["reward_kobo", "Reward each ₦", "naira"], ["min_order_kobo", "Friend's first order ≥ ₦", "naira"]]} />}
+      <div style={{ borderTop: "1px solid rgba(255,255,255,.06)", paddingTop: 10 }}>
+        <b>Withdrawals {pending.length ? <span style={{ color: C.warn }}>· {pending.length} waiting for you</span> : ""}</b>
+        {!data.withdrawals.length && <div className="small" style={{ color: C.dim, padding: "6px 0" }}>None yet.</div>}
+        {data.withdrawals.map((w: any) => (
+          <div key={w.id} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", padding: "8px 0", borderTop: "1px solid rgba(255,255,255,.04)" }}>
+            <span className="small"><b>{n(w.amount)}</b> → {w.bank} {w.accountNumber} · <b>{w.accountName}</b>
+              <span style={{ display: "block", color: C.dim }}>{w.customer} ({w.email}) · customer since {new Date(w.customerSince).toLocaleDateString("en-GB")}{w.stillWithdrawable !== null ? ` · can still withdraw ${n(w.stillWithdrawable)}` : ""}{w.note ? ` · ${w.note}` : ""}</span></span>
+            {w.status === "pending" && edit
+              ? <span style={{ display: "flex", gap: 6 }}><button className="btn sm primary" onClick={() => decide(w, true)}>Approve & send</button><button className="btn sm" onClick={() => decide(w, false)}>Reject</button></span>
+              : <span style={{ fontWeight: 800, fontSize: 12, color: w.status === "paid" ? C.ok : w.status === "pending" || w.status === "sending" ? C.warn : C.bad }}>{w.status.toUpperCase()}</span>}
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }
