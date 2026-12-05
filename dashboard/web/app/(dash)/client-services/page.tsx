@@ -9,7 +9,7 @@ import { MessageCustomer } from "@/components/message-customer";
 // by hand and moves it along. Changing the status emails the customer with the note written for them.
 type Req = { id: string; customer_id: string; package_id: string; package: string; billing: string; status: string; domain_name: string | null; details: { business?: string; whatsapp?: string; notes?: string; cac?: string; address?: string; csr?: string }; customer_note: string | null; internal_note: string | null;
   customer_name: string; customer_email: string; customer_phone: string | null; order_number: string | null; amount: number | null; renews_at: string | null; created_at: string; updated_at: string };
-type Pkg = { id: string; name: string; tagline: string; description: string; features: string[]; price: number; billing: "once" | "yearly"; needs_domain: boolean; delivery_days: number; active: boolean; sort: number };
+type Pkg = { id: string; name: string; tagline: string; description: string; features: string[]; price: number; billing: "once" | "monthly" | "yearly"; needs_domain: boolean; delivery_days: number; active: boolean; sort: number };
 type Partner = { name: string; url: string; note: string };
 type Data = { requests: Req[]; packages: Pkg[]; renewals: { id: string; package: string; domain_name: string | null; renews_at: string; customer_name: string; customer_email: string }[]; partners: Partner[] };
 
@@ -143,7 +143,7 @@ function PackageRow({ p, mayEdit, onSaved }: { p: Pkg; mayEdit: boolean; onSaved
     <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--line)" }}>
       <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
         <div style={{ flex: "1 1 220px", minWidth: 0 }}><b>{p.name}</b><div className="note">{p.tagline}</div></div>
-        <span style={{ fontWeight: 700 }}>{naira(p.price)}<span className="note" style={{ display: "inline" }}> {p.billing === "yearly" ? "/ year" : "one-off"}</span></span>
+        <span style={{ fontWeight: 700 }}>{naira(p.price)}<span className="note" style={{ display: "inline" }}> {p.billing === "yearly" ? "/ year" : p.billing === "monthly" ? "/ month" : "one-off"}</span></span>
         <span className="small" style={{ color: p.active ? C.ok : C.dim }}>{p.active ? "On the site" : "Hidden"}</span>
         {mayEdit && <Toggle on={p.active} label={`Show ${p.name} on the site`} onClick={() => put({ ...p, active: !p.active }, p.active ? "Hidden from the site" : "Now on the site")} />}
         {mayEdit && <button className="btn sm" onClick={() => setEdit(!edit)}>{edit ? "Cancel" : "Edit"}</button>}
@@ -157,7 +157,7 @@ function PackageRow({ p, mayEdit, onSaved }: { p: Pkg; mayEdit: boolean; onSaved
           <textarea className="input" rows={5} value={f.featuresText} onChange={(e) => setF({ ...f, featuresText: e.target.value })} aria-label="Features, one per line" style={input} />
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <label className="small">Price ₦ <input className="input" style={{ width: 130 }} inputMode="decimal" value={f.naira} onChange={(e) => setF({ ...f, naira: e.target.value })} /></label>
-            <select className="input" style={{ width: 130 }} value={f.billing} onChange={(e) => setF({ ...f, billing: e.target.value as Pkg["billing"] })} aria-label="Billing"><option value="once">One-off</option><option value="yearly">Yearly</option></select>
+            <select className="input" style={{ width: 130 }} value={f.billing} onChange={(e) => setF({ ...f, billing: e.target.value as Pkg["billing"] })} aria-label="Billing"><option value="once">One-off</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>
             <label className="small">Ready in <input className="input" style={{ width: 70 }} inputMode="numeric" value={f.delivery_days} onChange={(e) => setF({ ...f, delivery_days: Number(e.target.value) || 1 })} /> days</label>
             <label className="small"><input type="checkbox" checked={f.needs_domain} onChange={(e) => setF({ ...f, needs_domain: e.target.checked })} /> Needs a domain</label>
           </div>

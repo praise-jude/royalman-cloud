@@ -4,12 +4,14 @@ import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { getSetting } from "./overview.js";
 import { DEFAULT_SITES, PAGES, addKeywords, checkAllSites, createSeoAI, createSeoWorker, indexNow, publicPaths, runAudit, saveSeoSettings, seedKeywords, seoSettings, suggestKeywords, writeArticle } from "../lib/seo-engine.js";
+import { checkClient, clientReport, createSeoClientWorker, normaliseUrl, sendClientReport, syncClients, writeClientArticle } from "../lib/seo-clients.js";
 
 const CHECKLIST = ["google", "bing", "business"];
 
 export default async function seoAdminRoutes(app, { ctx }) {
   const { db } = ctx;
   ctx.automation?.addCheck?.(createSeoWorker(ctx));
+  ctx.automation?.addCheck?.(createSeoClientWorker(ctx));
   const OWNER = { config: { perm: "ai.manage" } };
 
   app.get("/api/seo", OWNER, async () => {
@@ -17,11 +19,11 @@ export default async function seoAdminRoutes(app, { ctx }) {
     const s = await seoSettings(db);
     const ai = ctx.seoAi ?? createSeoAI(ctx.cfg);
     const { rows: [k] } = await db.query(`SELECT
-        (SELECT count(*)::int FROM seo_articles WHERE status = 'published') AS published,
-        (SELECT count(*)::int FROM seo_articles WHERE status = 'draft') AS drafts,
+        (SELECT count(*)::int FROM seo_articles WHERE client_id IS NULL AND status = 'published') AS published,
+        (SELECT count(*)::int FROM seo_articles WHERE client_id IS NULL AND status = 'draft') AS drafts,
         (SELECT count(*)::int FROM seo_keywords WHERE status = 'waiting') AS waiting,
-        (SELECT count(*)::int FROM seo_articles WHERE created_at > now() - interval '7 days') AS week`);
-    const { rows: articles } = await db.query("SELECT id, slug, keyword, title, description, body, faq, page, status, note, written_by, created_at, published_at FROM seo_articles ORDER BY created_at DESC LIMIT 200");
+        (SELECT count(*)::int FROM seo_articles WHERE client_id IS NULL AND created_at > now() - interval '7 days') AS week`);
+    const { rows: articles } = await db.query("SELECT id, slug, keyword, title, description, body, faq, page, status, note, written_by, created_at, published_at FROM seo_articles WHERE client_id IS NULL ORDER BY created_at DESC LIMIT 200");
     const { rows: keywords } = await db.query("SELECT id, keyword, page, source, status, created_at FROM seo_keywords ORDER BY (status = 'waiting') DESC, created_at DESC LIMIT 300");
     const { rows: pings } = await db.query("SELECT urls, engine, ok, detail, at FROM seo_pings ORDER BY at DESC LIMIT 15");
     const sitesChecked = await getSetting(db, "seo_sites", null);
@@ -29,7 +31,13 @@ export default async function seoAdminRoutes(app, { ctx }) {
       ORDER BY (lead_at IS NOT NULL AND NOT contacted) DESC, created_at DESC LIMIT 100`);
     const { rows: [sk] } = await db.query("SELECT count(*)::int AS scans, count(lead_at)::int AS leads FROM seo_scans WHERE created_at > now() - interval '30 days'");
     const base = String(ctx.cfg.portalUrl).replace(/\/$/, "");
+    await syncClients(ctx).catch(() => {});
+    const { rows: clients } = await db.query(`SELECT s.*, c.name AS customer_name, c.email AS customer_email, r.renews_at, r.package_id
+      FROM seo_clients s LEFT JOIN customers c ON c.id = s.customer_id LEFT JOIN service_requests r ON r.id = s.request_id ORDER BY (s.status = 'active') DESC, s.created_at DESC`);
+    const { rows: clientArticles } = await db.query("SELECT id, slug, client_id, keyword, title, description, body, faq, status, note, created_at, published_at FROM seo_articles WHERE client_id IS NOT NULL ORDER BY created_at DESC LIMIT 300");
+    const packages = (await db.query("SELECT id, name, price, billing, active FROM service_packages WHERE id IN ('seo-setup', 'seo-monthly') ORDER BY sort")).rows.map((p) => ({ ...p, price: Number(p.price) }));
     return {
+      clients: clients.map((c) => ({ ...c, articles: clientArticles.filter((a) => a.client_id === c.id) })), packages,
       settings: { on: s.on, perWeek: s.perWeek, autoPublish: s.autoPublish, checklist: s.checklist ?? {}, failures: s.failures ?? 0, lastError: s.lastError ?? null },
       ai: ai.provider, base, kpis: k, pages: PAGES.map(([p]) => p),
       articles: articles.map((a) => ({ ...a, link: `${base}/blog/${a.slug}` })),
@@ -83,9 +91,9 @@ export default async function seoAdminRoutes(app, { ctx }) {
     const { rows: [a] } = await db.query(`UPDATE seo_articles SET title = COALESCE($2, title), description = COALESCE($3, description), body = COALESCE($4, body),
         status = COALESCE($5, status), note = CASE WHEN $5 = 'published' THEN NULL ELSE note END,
         published_at = CASE WHEN $5 = 'published' THEN COALESCE(published_at, now()) ELSE published_at END, updated_at = now()
-      WHERE id = $1 RETURNING id, slug, status`, [id, b.title ?? null, b.description ?? null, b.body ?? null, b.status ?? null]);
+      WHERE id = $1 RETURNING id, slug, status, client_id`, [id, b.title ?? null, b.description ?? null, b.body ?? null, b.status ?? null]);
     if (!a) return reply.code(404).send({ error: "Article not found" });
-    if (a.status === "published") await indexNow(ctx, [`/blog/${a.slug}`, "/blog"]).catch(() => {});
+    if (a.status === "published" && !a.client_id) await indexNow(ctx, [`/blog/${a.slug}`, "/blog"]).catch(() => {});
     await audit(db, req, "seo.article", String(id), { status: b.status, edited: Boolean(b.title || b.description || b.body) });
     return a;
   });
@@ -113,4 +121,63 @@ export default async function seoAdminRoutes(app, { ctx }) {
 
   app.post("/api/seo/ping", OWNER, async () => indexNow(ctx, await publicPaths(db)));
   app.post("/api/seo/audit", OWNER, async (req, reply) => (await runAudit(ctx)) ?? reply.code(400).send({ error: "The website address isn't set" }));
+
+  // ---- Paying SEO clients ----
+  const findClient = async (id) => (await db.query("SELECT * FROM seo_clients WHERE id = $1", [z.string().uuid().parse(id)])).rows[0];
+  app.post("/api/seo/clients", OWNER, async (req, reply) => {
+    const b = z.object({ name: z.string().trim().min(2).max(80), url: z.string().trim().min(4).max(200), facts: z.string().max(4000).default(""),
+      plan: z.enum(["setup", "monthly"]).default("monthly"), customerEmail: z.string().trim().email().optional().or(z.literal("")) }).parse(req.body ?? {});
+    let url;
+    try { url = normaliseUrl(b.url); } catch (e) { return reply.code(400).send({ error: e.message }); }
+    const cust = b.customerEmail ? (await db.query("SELECT id FROM customers WHERE lower(email) = lower($1)", [b.customerEmail])).rows[0] : null;
+    if (b.customerEmail && !cust) return reply.code(400).send({ error: "No customer account with that email — they can sign up first, or leave it empty" });
+    const { rows: [c] } = await db.query("INSERT INTO seo_clients (customer_id, name, url, facts, plan) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING *",
+      [cust?.id ?? null, b.name, url, b.facts, b.plan]);
+    if (!c) return reply.code(409).send({ error: "That website is already a client" });
+    await audit(db, req, "seo.client.add", c.id, { url });
+    return c;
+  });
+  app.patch("/api/seo/clients/:id", OWNER, async (req, reply) => {
+    const c = await findClient(req.params.id);
+    if (!c) return reply.code(404).send({ error: "Client not found" });
+    const b = z.object({ name: z.string().trim().min(2).max(80).optional(), facts: z.string().max(4000).optional(), status: z.enum(["active", "paused"]).optional(),
+      plan: z.enum(["setup", "monthly"]).optional(), reports: z.boolean().optional() }).parse(req.body ?? {});
+    await db.query(`UPDATE seo_clients SET name = COALESCE($2, name), facts = COALESCE($3, facts), status = COALESCE($4, status), plan = COALESCE($5, plan),
+      reports = COALESCE($6, reports), auto_paused = CASE WHEN $4 IS NULL THEN auto_paused ELSE false END WHERE id = $1`,
+    [c.id, b.name ?? null, b.facts ?? null, b.status ?? null, b.plan ?? null, b.reports ?? null]);
+    await audit(db, req, "seo.client", c.id, { ...b, facts: b.facts === undefined ? undefined : "edited" });
+    return { ok: true };
+  });
+  app.delete("/api/seo/clients/:id", OWNER, async (req, reply) => {
+    const c = await findClient(req.params.id);
+    if (!c) return reply.code(404).send({ error: "Client not found" });
+    await db.query("DELETE FROM seo_clients WHERE id = $1", [c.id]);
+    await audit(db, req, "seo.client.delete", c.id, { url: c.url });
+    return { ok: true };
+  });
+  app.post("/api/seo/clients/:id/check", OWNER, async (req, reply) => {
+    const c = await findClient(req.params.id);
+    if (!c) return reply.code(404).send({ error: "Client not found" });
+    return checkClient(ctx, c, { ping: Boolean(req.body?.ping) });
+  });
+  app.post("/api/seo/clients/:id/write", OWNER, async (req, reply) => {
+    const c = await findClient(req.params.id);
+    if (!c) return reply.code(404).send({ error: "Client not found" });
+    const b = z.object({ topic: z.string().trim().min(4).max(120).optional() }).parse(req.body ?? {});
+    try {
+      const a = await writeClientArticle(ctx, c, b.topic);
+      await audit(db, req, "seo.client.write", c.id, { article: a.id });
+      return { id: a.id, title: a.title, note: a.note };
+    } catch (e) { return reply.code(e.name === "ZodError" ? 502 : 400).send({ error: e.name === "ZodError" ? "The AI's article was too short or incomplete — try again" : e.message }); }
+  });
+  app.get("/api/seo/clients/:id/report", OWNER, async (req, reply) => {
+    const c = await findClient(req.params.id);
+    return c ? clientReport(ctx, c) : reply.code(404).send({ error: "Client not found" });
+  });
+  app.post("/api/seo/clients/:id/report", OWNER, async (req, reply) => {
+    const c = await findClient(req.params.id);
+    if (!c) return reply.code(404).send({ error: "Client not found" });
+    try { const r = await sendClientReport(ctx, c); await audit(db, req, "seo.client.report", c.id, null); return r; }
+    catch (e) { return reply.code(400).send({ error: e.message }); }
+  });
 }

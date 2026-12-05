@@ -153,3 +153,88 @@ test("free SEO scan: score out of 100 with Critical / Important / Minor; never r
   assert.ok(!googleChecks('<img src="a" alt=""><img src="b" alt=""><img src="c" alt="">').some((i) => i.code === "seo_img_alt"), "decorative pictures are fine");
   assert.deepEqual(googleChecks('<html lang="en"><head><meta name="robots" content="noindex"></head></html>').map((i) => i.code).slice(0, 1), ["seo_noindex"]);
 });
+
+test("SEO clients: a paid order becomes a client; daily check, drafts from the client's facts only, monthly report; lapsed plans pause", async () => {
+  const { db } = admin.ctx;
+  const { createSeoClientWorker, pricesIn, syncClients } = await import("../src/lib/seo-clients.js");
+  assert.deepEqual([...pricesIn("Cakes from ₦15,000, small chops N5k")].sort(), [15000, 5000]);
+  const pkgs = (await db.query("SELECT id, billing, active FROM service_packages WHERE id LIKE 'seo-%' ORDER BY id")).rows;
+  assert.deepEqual(pkgs, [{ id: "seo-monthly", billing: "monthly", active: false }, { id: "seo-setup", billing: "once", active: false }], "created switched off");
+
+  const { rows: [c] } = await db.query("INSERT INTO customers (email, name) VALUES ('bakery@example.com', 'Ada Bakes') RETURNING id");
+  const { rows: [r] } = await db.query(`INSERT INTO service_requests (customer_id, package_id, domain_name, details, renews_at, status) VALUES ($1, 'seo-monthly', 'adabakes.com.ng', $2, now() + interval '1 month', 'in_progress') RETURNING id`,
+    [c.id, JSON.stringify({ business: "Ada Bakes", about: "Birthday and wedding cakes in Ikeja, Lagos. Cakes from ₦15,000. Delivery across Lagos. Order on WhatsApp 0803 000 0000." })]);
+  const page = `<html lang="en"><head><title>Ada Bakes — cakes in Ikeja</title><meta name="description" content="Birthday and wedding cakes in Ikeja, Lagos, delivered across Lagos. Order on WhatsApp today."></head><body><h1>Cakes</h1><p>${"Fresh cakes baked to order in Ikeja for birthdays and weddings. ".repeat(30)}</p></body></html>`;
+  const sent = [];
+  admin.ctx.seoClientNet = {
+    dns: { resolve4: async () => ["93.184.216.34"], resolve6: async () => [], resolveCname: async () => [] },
+    tls: async () => ({ validTo: new Date(Date.now() + 60 * 86400_000).toISOString(), issuer: "x", error: null }),
+    weigh: async () => ({ grade: "A", bytes: 300000, seconds: 2 }),
+    fetch: async (url) => {
+      const u = new URL(url);
+      const h = new Headers({ "content-type": "text/html", "strict-transport-security": "x", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "x" });
+      if (u.pathname === "/sitemap.xml") return { status: 200, headers: h, text: async () => "<urlset><url><loc>https://adabakes.com.ng/</loc></url></urlset>" };
+      if (u.pathname === "/indexnow-key.txt") return { status: 200, headers: h, text: async () => (await db.query("SELECT value->>'key' AS k FROM settings WHERE key = 'seo_engine'")).rows[0].k };
+      if (u.pathname === "/robots.txt") return { status: 200, headers: h, text: async () => "User-agent: *\nAllow: /\nSitemap: https://adabakes.com.ng/sitemap.xml" };
+      return { status: u.pathname === "/" ? 200 : 404, headers: h, text: async () => (u.pathname === "/" ? page : "") };
+    },
+  };
+  admin.ctx.seoFetch = async (url, opts) => { sent.push(JSON.parse(opts.body)); return { status: 202 }; };
+  const before = admin.ctx.seoAi;
+  admin.ctx.seoAi = { provider: "test", async json(system, user) {
+    calls.push(user);
+    return { topic: "how much is a birthday cake in lagos", title: "How much is a birthday cake in Lagos?", description: "What a birthday cake costs in Ikeja, Lagos, what changes the price, and how to order one for delivery across Lagos from Ada Bakes.",
+      body: `Birthday cakes at Ada Bakes start from ₦15,000, and some bakers charge ₦9,000. [Order](https://adabakes.com.ng) today.\n\n${"Bigger cakes and more layers cost more, so plan ahead for the date. ".repeat(40)}`, faq: [{ q: "Do you deliver?", a: "Yes, across Lagos." }] };
+  } };
+
+  await createSeoClientWorker(admin.ctx)();
+  const { rows: [cl] } = await db.query("SELECT * FROM seo_clients WHERE request_id = $1", [r.id]);
+  assert.equal(cl.url, "https://adabakes.com.ng");
+  assert.equal(cl.plan, "monthly");
+  assert.ok(cl.score >= 80, `score ${cl.score}`);
+  assert.equal(cl.first_score, cl.score);
+  assert.equal(cl.last_check.pages, 1);
+  assert.ok(cl.last_ping_at, "sent to IndexNow: the client's site serves our key");
+  assert.equal(sent.at(-1).host, "adabakes.com.ng");
+
+  const { rows: arts } = await db.query("SELECT * FROM seo_articles WHERE client_id = $1", [cl.id]);
+  assert.equal(arts.length, 1);
+  assert.equal(arts[0].status, "draft", "the owner approves every client article");
+  assert.match(arts[0].note, /₦9,000/, "a price not in the client's facts is flagged");
+  assert.ok(!arts[0].body.includes("]("), "no links");
+  assert.match(calls.at(-1), /Cakes from ₦15,000/);
+  assert.equal((await portal.inject({ method: "GET", url: `/api/public/blog/${arts[0].slug}` })).statusCode, 404, "never on our own blog");
+  await staff("PATCH", `/api/seo/articles/${arts[0].id}`, { status: "published" });
+  assert.equal((await portal.inject({ method: "GET", url: `/api/public/blog/${arts[0].slug}` })).statusCode, 404, "approved, still not on our blog");
+
+  const g = (await staff("GET", "/api/seo")).json();
+  const mine = g.clients.find((x) => x.id === cl.id);
+  assert.equal(mine.articles.length, 1);
+  assert.ok(!g.articles.some((a) => a.id === arts[0].id), "not in our own list");
+
+  const rep = await staff("POST", `/api/seo/clients/${cl.id}/report`);
+  assert.equal(rep.statusCode, 200, rep.body);
+  assert.match(rep.json().body, /Website score: \d+\/100/);
+  assert.match(rep.json().body, /New articles for your website this month: 1/);
+  const { rows: [nt] } = await db.query("SELECT subject FROM notifications WHERE customer_id = $1 AND kind = 'seo_report'", [c.id]);
+  assert.equal(nt.subject, "Your SEO report for adabakes.com.ng");
+
+  // Owner adds a client by hand; bad address refused; same site twice refused.
+  assert.equal((await staff("POST", "/api/seo/clients", { name: "X", url: "not a site" })).statusCode, 400);
+  assert.equal((await staff("POST", "/api/seo/clients", { name: "Shop", url: "shop2.example.com", plan: "setup" })).statusCode, 200);
+  assert.equal((await staff("POST", "/api/seo/clients", { name: "Shop", url: "https://SHOP2.example.com/" })).statusCode, 409);
+  const w = await staff("POST", `/api/seo/clients/${(await db.query("SELECT id FROM seo_clients WHERE url = 'https://shop2.example.com'")).rows[0].id}/write`, {});
+  assert.equal(w.statusCode, 400, "no facts, no article");
+
+  // The month runs out: a reminder 5 days before, paused 7 days after, back on when renewed.
+  await db.query("UPDATE service_requests SET renews_at = now() + interval '3 days' WHERE id = $1", [r.id]);
+  await createSeoClientWorker(admin.ctx)();
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM notifications WHERE customer_id = $1 AND kind = 'service_renewal'", [c.id])).rows[0].n, 1);
+  await db.query("UPDATE service_requests SET renews_at = now() - interval '8 days' WHERE id = $1", [r.id]);
+  await syncClients(admin.ctx);
+  assert.equal((await db.query("SELECT status FROM seo_clients WHERE id = $1", [cl.id])).rows[0].status, "paused");
+  await db.query("UPDATE service_requests SET renews_at = now() + interval '20 days' WHERE id = $1", [r.id]);
+  await syncClients(admin.ctx);
+  assert.equal((await db.query("SELECT status FROM seo_clients WHERE id = $1", [cl.id])).rows[0].status, "active");
+  admin.ctx.seoAi = before;
+});

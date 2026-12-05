@@ -153,7 +153,7 @@ export function createBilling(ctx) {
         let renewOf = null;
         if (it.renewOf) {
           const { rows: [r] } = await db.query("SELECT * FROM service_requests WHERE id = $1 AND customer_id = $2", [it.renewOf, customer.id]).catch(() => ({ rows: [] }));
-          if (!r || r.package_id !== pkg.id || pkg.billing !== "yearly") throw bad("you can only renew your own yearly service");
+          if (!r || r.package_id !== pkg.id || !["yearly", "monthly"].includes(pkg.billing)) throw bad("you can only renew your own yearly or monthly service");
           renewOf = r;
         }
         const d = renewOf ? parseDomain(renewOf.domain_name) : it.domain ? parseDomain(it.domain) : null;
@@ -162,7 +162,7 @@ export function createBilling(ctx) {
         const details = renewOf ? {} : serviceDetails(it.details);
         // Business-validated certificates: the certificate authority checks the company, so we need its CAC details.
         if (!renewOf && (pkg.id === "ssl-ov" || pkg.id === "ssl-ev") && (!details.cac || !details.address)) throw bad("OV and EV certificates need your CAC registration number and registered address");
-        lines.push({ kind: "service", description: `${renewOf ? "Renew " : ""}${pkg.name}${pkg.billing === "yearly" ? " · 1 year" : ""}${d ? ` · ${d.domain}` : ""}`,
+        lines.push({ kind: "service", description: `${renewOf ? "Renew " : ""}${pkg.name}${pkg.billing === "yearly" ? " · 1 year" : pkg.billing === "monthly" ? " · 1 month" : ""}${d ? ` · ${d.domain}` : ""}`,
           ref: { packageId: pkg.id, domain: d?.domain ?? null, details, ...(renewOf ? { renewOf: renewOf.id } : {}) }, amount: Number(pkg.price), wholesale: null, tax: 0 });
       } else if (it.kind === "site_pro") {
         // Website Pro for one of the customer's own Site Builder sites; a renewal is just another purchase.
@@ -413,11 +413,12 @@ export function createBilling(ctx) {
           if (it.kind === "service") {
             services = true;
             if (it.ref.renewOf) {
-              await t.query("UPDATE service_requests SET renews_at = GREATEST(COALESCE(renews_at, now()), now()) + interval '1 year', updated_at = now() WHERE id = $1 AND customer_id = $2", [it.ref.renewOf, it.customer_id]);
+              const { rows: [rp] } = await t.query("SELECT p.billing FROM service_requests r JOIN service_packages p ON p.id = r.package_id WHERE r.id = $1", [it.ref.renewOf]);
+              await t.query(`UPDATE service_requests SET renews_at = GREATEST(COALESCE(renews_at, now()), now()) + interval '${rp?.billing === "monthly" ? "1 month" : "1 year"}', updated_at = now() WHERE id = $1 AND customer_id = $2`, [it.ref.renewOf, it.customer_id]);
               await t.query("UPDATE order_items SET status = 'done' WHERE id = $1", [it.id]);
             } else {
               const { rows: [pkg] } = await t.query("SELECT billing, hosting_plan FROM service_packages WHERE id = $1", [it.ref.packageId]);
-              const { rows: [req] } = await t.query(`INSERT INTO service_requests (customer_id, package_id, order_item_id, domain_name, details, renews_at) VALUES ($1,$2,$3,$4,$5, ${pkg?.billing === "yearly" ? "now() + interval '1 year'" : "NULL"}) ON CONFLICT (order_item_id) DO NOTHING RETURNING id`,
+              const { rows: [req] } = await t.query(`INSERT INTO service_requests (customer_id, package_id, order_item_id, domain_name, details, renews_at) VALUES ($1,$2,$3,$4,$5, ${pkg?.billing === "yearly" ? "now() + interval '1 year'" : pkg?.billing === "monthly" ? "now() + interval '1 month'" : "NULL"}) ON CONFLICT (order_item_id) DO NOTHING RETURNING id`,
                 [it.customer_id, it.ref.packageId, it.id, it.ref.domain, JSON.stringify(it.ref.details ?? {})]);
               // A package with hosting also opens a monthly hosting account (first month included); the hosting worker
               // sets it up like any paid hosting, and from then on it renews, reminds and pauses like any other.

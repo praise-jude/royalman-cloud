@@ -4,7 +4,7 @@ import { date, daysUntil, ngn, useApi } from "@/lib/api";
 import { cart } from "@/lib/cart";
 import { Status, useToast } from "@/components/site";
 
-type Req = { id: string; package_id: string; name: string; billing: "once" | "yearly"; price: number; renewable: boolean; domain_name: string | null; status: string; customer_note: string | null; renews_at: string | null; created_at: string; completed_at: string | null };
+type Req = { id: string; package_id: string; name: string; billing: "once" | "monthly" | "yearly"; price: number; renewable: boolean; domain_name: string | null; status: string; customer_note: string | null; renews_at: string | null; created_at: string; completed_at: string | null };
 
 export default function Services() {
   const { data: reqs, error: reqErr } = useApi<Req[]>("/api/account/service-requests");
@@ -25,7 +25,7 @@ export default function Services() {
               return (
                 <tr key={r.id}>
                   <td><b>{r.name}</b><div className="muted xs">{r.domain_name ?? ""}</div>
-                    {r.billing === "yearly" && r.renews_at && <div className="muted xs">Renews {date(r.renews_at)}{left !== null && left <= 30 && r.renewable && <> · <button className="btn sm ghost" style={{ height: 26, padding: "0 8px" }} onClick={() => renew(r)}>Renew {ngn(r.price)}</button></>}</div>}
+                    {r.billing !== "once" && r.renews_at && <div className="muted xs">Renews {date(r.renews_at)}{left !== null && left <= (r.billing === "monthly" ? 7 : 30) && r.renewable && <> · <button className="btn sm ghost" style={{ height: 26, padding: "0 8px" }} onClick={() => renew(r)}>Renew {ngn(r.price)}</button></>}</div>}
                   </td>
                   <td><Status s={r.status} /></td>
                   <td className="small" style={{ whiteSpace: "pre-wrap", maxWidth: 360 }}>{r.customer_note ?? <span className="muted">—</span>}</td>

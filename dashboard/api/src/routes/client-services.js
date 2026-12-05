@@ -62,7 +62,7 @@ export default async function clientServiceRoutes(app, { ctx }) {
 
   app.put("/api/client-services/packages/:id", { config: { perm: "billing.manage" } }, async (req, reply) => {
     const b = z.object({ name: z.string().trim().min(2).max(60), tagline: z.string().max(140), description: z.string().max(600), features: z.array(z.string().trim().min(1).max(120)).max(12),
-      price: z.number().int().min(0).max(1e11), billing: z.enum(["once", "yearly"]), needs_domain: z.boolean(), delivery_days: z.number().int().min(1).max(90), active: z.boolean(), sort: z.number().int().default(100),
+      price: z.number().int().min(0).max(1e11), billing: z.enum(["once", "monthly", "yearly"]), needs_domain: z.boolean(), delivery_days: z.number().int().min(1).max(90), active: z.boolean(), sort: z.number().int().default(100),
       hosting_plan: z.string().max(40).nullable().optional() }).parse(req.body);
     const id = z.string().regex(/^[a-z0-9-]{2,40}$/).parse(req.params.id);
     // hosting_plan: left out = keep what the package has; null = no hosting; a plan id = paying also opens that hosting.

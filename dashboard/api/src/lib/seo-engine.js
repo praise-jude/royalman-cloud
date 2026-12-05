@@ -147,7 +147,7 @@ const KEYWORD_SYSTEM = `You help Royalman Cloud, a Nigerian company (domains, ho
 Suggest search phrases that real people in Nigeria type into Google or ask ChatGPT, where one of Royalman's pages genuinely helps. Prefer questions and "how to / how much / best" phrases with clear intent, not single words.
 Reply with JSON only: {"keywords": [{"keyword": "the phrase, lower case", "page": "one path from PAGES"}]}`;
 
-function parseJson(text) {
+export function parseJson(text) {
   const s = String(text ?? "").replace(/^```(?:json)?/m, "").replace(/```\s*$/m, "");
   const a = s.indexOf("{"), b = s.lastIndexOf("}");
   if (a < 0 || b < a) throw new Error("The AI did not answer in the expected format");
@@ -179,9 +179,9 @@ export function createSeoAI(cfg, { fetchImpl = fetch } = {}) {
     },
   };
 }
-const aiOf = (ctx) => (ctx.seoAi ??= createSeoAI(ctx.cfg));
+export const aiOf = (ctx) => (ctx.seoAi ??= createSeoAI(ctx.cfg));
 
-const clip = (s, n) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1).replace(/\s+\S*$/, "")}…` : t; };
+export const clip = (s, n) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1).replace(/\s+\S*$/, "")}…` : t; };
 const ArticleOut = z.object({
   title: z.string().min(10).transform((s) => clip(s, 70)),
   description: z.string().min(40).transform((s) => clip(s, 160)),
@@ -261,7 +261,7 @@ export async function writeArticle(ctx, keyword) {
   }
   if (!kw) throw new Error("No search phrase is waiting — add some, or let the AI suggest them");
   const facts = await siteFacts(ctx);
-  const { rows: older } = await db.query("SELECT slug, title FROM seo_articles WHERE status = 'published' ORDER BY published_at DESC LIMIT 15");
+  const { rows: older } = await db.query("SELECT slug, title FROM seo_articles WHERE client_id IS NULL AND status = 'published' ORDER BY published_at DESC LIMIT 15");
   const user = `FACTS:\n${facts.text}\n\nEarlier articles you may link to: ${older.map((a) => `/blog/${a.slug} (${a.title})`).join("; ") || "none"}\n\nSearch phrase to answer: "${kw.keyword}"${kw.page ? `\nThe Royalman page that best helps the reader: ${kw.page}` : ""}`;
   const a = ArticleOut.parse(await aiOf(ctx).json(ARTICLE_SYSTEM, user));
   const body = cleanLinks(a.body.replace(/^#\s.*\n+/, ""), facts.base);
@@ -361,7 +361,7 @@ export async function checkAllSites(ctx, { ping = false } = {}) {
 }
 
 export async function publicPaths(db) {
-  const { rows } = await db.query("SELECT slug FROM seo_articles WHERE status = 'published' ORDER BY published_at DESC LIMIT 2000");
+  const { rows } = await db.query("SELECT slug FROM seo_articles WHERE client_id IS NULL AND status = 'published' ORDER BY published_at DESC LIMIT 2000");
   return [...PAGES.map(([p]) => p), "/blog", ...rows.map((r) => `/blog/${r.slug}`)];
 }
 
@@ -389,7 +389,7 @@ export async function runAudit(ctx) {
   const { db, cfg } = ctx;
   const base = String(cfg.portalUrl ?? "").replace(/\/$/, "");
   if (!/^https?:\/\//.test(base)) return null;
-  const { rows } = await db.query("SELECT slug FROM seo_articles WHERE status = 'published' ORDER BY published_at DESC LIMIT 10");
+  const { rows } = await db.query("SELECT slug FROM seo_articles WHERE client_id IS NULL AND status = 'published' ORDER BY published_at DESC LIMIT 10");
   const paths = [...PAGES.map(([p]) => p), "/blog", ...rows.map((r) => `/blog/${r.slug}`)];
   const pages = [];
   for (const path of paths) {
@@ -411,7 +411,7 @@ export async function runAudit(ctx) {
 export async function llmsTxt(ctx) {
   const facts = await siteFacts(ctx);
   const base = String(facts.base).replace(/\/$/, "");
-  const { rows } = await ctx.db.query("SELECT slug, title, description FROM seo_articles WHERE status = 'published' ORDER BY published_at DESC LIMIT 100");
+  const { rows } = await ctx.db.query("SELECT slug, title, description FROM seo_articles WHERE client_id IS NULL AND status = 'published' ORDER BY published_at DESC LIMIT 100");
   const factLines = facts.text.split("\n").filter((l) => !l.startsWith("Pages"));
   return [
     "# Royalman Cloud",
@@ -454,7 +454,7 @@ export function createSeoWorker(ctx) {
         s = await saveSeoSettings(db, { lastSuggestAt: new Date().toISOString() });
         await suggestKeywords(ctx).catch((e) => ctx.log?.warn?.({ err: e.message }, "seo keywords"));
       }
-      const { rows: [r] } = await db.query("SELECT count(*)::int AS n, max(created_at) AS latest FROM seo_articles WHERE written_by = 'ai' AND created_at > now() - interval '7 days'");
+      const { rows: [r] } = await db.query("SELECT count(*)::int AS n, max(created_at) AS latest FROM seo_articles WHERE client_id IS NULL AND written_by = 'ai' AND created_at > now() - interval '7 days'");
       const gap = (7 * DAY) / Math.max(1, s.perWeek);
       if (r.n < s.perWeek && ago(r.latest) > gap * 0.9 && ago(s.lastTryAt) > 3 * 3_600_000) {
         s = await saveSeoSettings(db, { lastTryAt: new Date().toISOString() });

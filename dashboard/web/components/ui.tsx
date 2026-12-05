@@ -94,7 +94,7 @@ export function ConfirmModal({ spec, onClose }: { spec: ConfirmSpec | null; onCl
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={spec.title}>
         <h2>{spec.title}</h2>
-        <div className="body">{spec.body}</div>
+        <div className="body" style={{ whiteSpace: "pre-line" }}>{spec.body}</div>
         {spec.fields?.map((f) => (
           <label key={f.key} className="field" style={{ marginBottom: 12 }}>{f.label}
             {f.options

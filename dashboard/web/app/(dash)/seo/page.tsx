@@ -105,6 +105,8 @@ export default function Seo() {
         </div>
       </Card>
 
+      <Clients data={data} reload={reload} />
+
       <Card title="Get found: three one-time steps for you" note="Only you can sign in to these. Tick each one when done.">
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {STEPS.map(([key, title, href, text], i) => (
@@ -220,5 +222,102 @@ export default function Seo() {
         "Results take weeks: Google and Bing usually show new guides within 1–4 weeks, and they climb as people read them.",
       ]} />
     </div>
+  );
+}
+
+// ---- Paying SEO clients ----
+const naira = (k: number) => `₦${(k / 100).toLocaleString("en-NG")}`;
+function Clients({ data, reload }: { data: any; reload: () => void }) {
+  const { setModal, modalEl, toast, run } = useActions();
+  const [open, setOpen] = useState<string | null>(null);
+  const [facts, setFacts] = useState<Record<string, string>>({});
+  const [read, setRead] = useState<number | null>(null);
+  const [busy, setBusy] = useState("");
+  const act = async (key: string, fn: () => Promise<any>, done: string) => { setBusy(key); await run(fn, done); setBusy(""); reload(); };
+  const clients: any[] = data.clients ?? [];
+  const add = () => setModal({
+    title: "Add an SEO client", cta: "Add",
+    body: "For a client who paid you directly. Clients who buy an SEO package on the website are added by themselves.",
+    fields: [{ key: "name", label: "Business name" }, { key: "url", label: "Website", placeholder: "theirbusiness.com.ng" },
+      { key: "plan", label: "Plan", options: ["monthly", "setup"] }, { key: "customerEmail", label: "Their customer account email (optional, for the monthly report)", type: "email" }],
+    run: async (v) => { await api("POST", "/api/seo/clients", { name: v.name, url: v.url, plan: v.plan || "monthly", customerEmail: v.customerEmail || undefined }); toast("Client added — it's checked within 10 minutes"); reload(); },
+  });
+  const copy = (a: any) => { navigator.clipboard?.writeText(`# ${a.title}\n\n${a.body}${a.faq?.length ? `\n\n## Questions people ask\n\n${a.faq.map((f: any) => `### ${f.q}\n\n${f.a}`).join("\n\n")}` : ""}`); toast("Copied — paste it on the client's website"); };
+  return (
+    <Card title={`SEO clients (${clients.filter((c) => c.status === "active").length} active)`}
+      note="Websites you look after for pay. Checked daily (alerts if down or the score drops), sent to Bing weekly once their key file is up; monthly plan: 2 article drafts a month for your approval and a report emailed to the client."
+      action={<button className="btn sm primary" onClick={add}>Add client</button>}>
+      {modalEl}
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="small" style={{ color: C.dim }}>
+          Packages on your Services page: {(data.packages ?? []).map((p: any) => <span key={p.id}><b>{p.name}</b> {naira(p.price)}{p.billing === "monthly" ? " a month" : " one-time"} <Tag kind={p.active ? "ok" : "warn"}>{p.active ? "on sale" : "switched off"}</Tag>{" "}</span>)}
+          {(data.packages ?? []).some((p: any) => !p.active) && <> — set the price and switch on in Client services → Packages.</>}
+        </div>
+        {clients.length === 0 && <span className="small">No clients yet. When someone buys an SEO package, or you add one, it shows here.</span>}
+        {clients.map((c) => {
+          const k = c.last_check, drafts = c.articles.filter((a: any) => a.status === "draft").length;
+          return (
+            <div key={c.id} style={{ display: "flex", flexDirection: "column", gap: 6, paddingBottom: 12, borderBottom: "1px solid rgba(255,255,255,.06)" }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <b>{c.name}</b><a className="small mono" href={c.url} target="_blank" rel="noreferrer">{c.url.replace(/^https:\/\//, "")}</a>
+                <Tag kind={c.status === "active" ? "ok" : "dim"}>{c.status === "active" ? (c.plan === "monthly" ? "monthly" : "setup") : "paused"}</Tag>
+                {c.score != null && <Tag kind={c.score >= 80 ? "ok" : c.score >= 50 ? "warn" : "bad"}>{c.score}/100{c.first_score != null && c.first_score !== c.score ? ` (was ${c.first_score})` : ""}</Tag>}
+                {k && <Tag kind={k.keyOk ? "ok" : "warn"}>{k.keyOk ? "Bing connected" : "key file missing"}</Tag>}
+                {drafts > 0 && <Tag kind="warn">{drafts} draft{drafts > 1 ? "s" : ""} to approve</Tag>}
+                <span className="xs" style={{ color: C.dim }}>{c.customer_email ?? "no customer account"}{c.renews_at ? ` · paid until ${new Date(c.renews_at).toLocaleDateString("en-NG")}` : ""}{k ? ` · checked ${ago(k.at)}` : ""}</span>
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <button className="btn sm" onClick={() => setOpen(open === c.id ? null : c.id)}>{open === c.id ? "Close" : "Open"}</button>
+                <button className="btn sm" disabled={busy === `c${c.id}`} onClick={() => act(`c${c.id}`, () => api("POST", `/api/seo/clients/${c.id}/check`, { ping: true }), "Checked")}>{busy === `c${c.id}` ? "Checking…" : "Check now"}</button>
+                <button className="btn sm" disabled={!data.ai || busy === `w${c.id}`} onClick={() => setModal({ title: `Write an article for ${c.name}`, cta: "Write it", body: "Written only from the facts you saved for this client; kept as a draft for you.",
+                  fields: [{ key: "topic", label: "Search question (optional)", placeholder: "e.g. how much is a wedding cake in Lagos" }],
+                  run: async (v) => { const r = await api("POST", `/api/seo/clients/${c.id}/write`, v.topic?.trim() ? { topic: v.topic.trim() } : {}); toast(r.note ?? `Draft ready: ${r.title}`); reload(); } })}>Write article</button>
+                {c.customer_id && <button className="btn sm" onClick={async () => { const r = await api("GET", `/api/seo/clients/${c.id}/report`); setModal({ title: r.subject, cta: "Email it to the client", body: r.body, run: async () => { await api("POST", `/api/seo/clients/${c.id}/report`); toast("Report sent"); reload(); } }); }}>Report</button>}
+                <button className="btn sm" onClick={() => act(`s${c.id}`, () => api("PATCH", `/api/seo/clients/${c.id}`, { status: c.status === "active" ? "paused" : "active" }), "Saved")}>{c.status === "active" ? "Pause" : "Resume"}</button>
+                <button className="btn sm red" onClick={() => setModal({ title: `Remove ${c.name}?`, danger: true, cta: "Remove", body: "Its checks and article drafts are deleted. A paid order is not affected.", run: async () => { await api("DELETE", `/api/seo/clients/${c.id}`); reload(); } })}>Remove</button>
+              </div>
+              {open === c.id && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 4 }}>
+                  <label className="small" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <b>Facts about the business</b>
+                    <span className="xs" style={{ color: C.dim }}>What they sell, where, prices, how to order, opening hours. Articles use only these facts (at least a few lines).</span>
+                    <textarea className="input" rows={5} value={facts[c.id] ?? c.facts} onChange={(e) => setFacts({ ...facts, [c.id]: e.target.value })} />
+                  </label>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <button className="btn sm primary" disabled={facts[c.id] === undefined} onClick={() => act(`f${c.id}`, () => api("PATCH", `/api/seo/clients/${c.id}`, { facts: facts[c.id] }), "Facts saved")}>Save facts</button>
+                    {c.customer_id && <label className="small"><input type="checkbox" checked={c.reports} onChange={(e) => act(`r${c.id}`, () => api("PATCH", `/api/seo/clients/${c.id}`, { reports: e.target.checked }), "Saved")} /> Email the monthly report by itself</label>}
+                  </div>
+                  {k?.error && <span className="small" style={{ color: C.warn }}>{k.error}</span>}
+                  {k?.issues?.length > 0 && <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                    <b className="small">Problems to fix ({k.issues.length})</b>
+                    {k.issues.slice(0, 12).map((i: any) => <span key={i.code} className="small"><Tag kind={i.level === "critical" ? "bad" : i.level === "important" ? "warn" : "dim"}>{i.level}</Tag> {i.title}{i.advice ? <span style={{ color: C.dim }}> — {i.advice}</span> : null}</span>)}
+                  </div>}
+                  {k?.pageProblems?.length > 0 && <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                    <b className="small">Pages to improve ({k.pageProblems.length} of {k.pages})</b>
+                    {k.pageProblems.slice(0, 10).map((p: any) => <span key={p.path} className="small"><span className="mono">{p.path}</span> <span style={{ color: C.warn }}>{p.issues.join(" · ")}</span></span>)}
+                  </div>}
+                  {k && !k.keyOk && <span className="xs" style={{ color: C.dim }}>To connect this site to Bing/ChatGPT: put a file at {c.url}/indexnow-key.txt containing <span className="mono">{data.indexnowKey}</span>.</span>}
+                  <b className="small">Articles ({c.articles.length})</b>
+                  {c.articles.map((a: any) => (
+                    <div key={a.id} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                        <Tag kind={a.status === "published" ? "ok" : a.status === "draft" ? "warn" : "dim"}>{a.status === "published" ? "approved" : a.status}</Tag>
+                        <span className="small">{a.title}</span><span className="xs" style={{ color: C.dim }}>{ago(a.created_at)}</span>
+                        <button className="btn sm" onClick={() => setRead(read === a.id ? null : a.id)}>{read === a.id ? "Close" : "Read"}</button>
+                        {a.status === "draft" && <button className="btn sm primary" onClick={() => act(`a${a.id}`, () => api("PATCH", `/api/seo/articles/${a.id}`, { status: "published" }), "Approved")}>Approve</button>}
+                        <button className="btn sm" onClick={() => copy(a)}>Copy</button>
+                        <button className="btn sm red" onClick={() => act(`d${a.id}`, () => api("DELETE", `/api/seo/articles/${a.id}`), "Deleted")}>Delete</button>
+                      </div>
+                      {a.note && <span className="small" style={{ color: C.warn }}>{a.note}</span>}
+                      {read === a.id && <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.55, maxHeight: 380, overflow: "auto", fontSize: 13.5 }}><i>{a.description}</i>{"\n\n"}{a.body}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </Card>
   );
 }

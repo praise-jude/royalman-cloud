@@ -94,7 +94,7 @@ export function createSupportAI(cfg, { db, registrar, log } = {}) {
           virtualNumbers: nums.length ? nums.map((x) => ({ product: x.name, what: x.description, perMonth: naira(x.price_ngn * 100), note: callNote, page: "royalmancloud.com/numbers" })) : "virtual phone numbers are not on sale yet",
           readyMadeWebsites: { page: "royalmancloud.com/templates", standard: "₦35,000 one-time (restaurant, church, salon, school, law firm, events designs)", advanced: "₦50,000 one-time (shop, real estate, logistics, clinic designs)", hosting: "first month included, then the Starter hosting plan monthly" },
           schoolWebsites: { page: "royalmancloud.com/school-websites", price: "₦150,000 one-time, plus hosting monthly and a domain yearly", ready: "within 3 days of receiving the school's details and photos" },
-          doneForYouServices: services.map((p) => ({ name: p.name, what: p.tagline, price: naira(p.price), billing: p.billing === "yearly" ? "per year" : "one-off", readyInDays: p.delivery_days })),
+          doneForYouServices: services.map((p) => ({ name: p.name, what: p.tagline, price: naira(p.price), billing: p.billing === "yearly" ? "per year" : p.billing === "monthly" ? "per month" : "one-off", readyInDays: p.delivery_days })),
           developerPlans: dev.map((d) => d.kind === "usage" ? { name: d.name, price: "pay per domain from a naira wallet, no monthly fee", page: "royalmancloud.com/developers" } : { name: d.name, perMonth: naira(d.price_monthly), perYear: naira(d.price_annual), page: "royalmancloud.com/developers" }),
         });
       },
