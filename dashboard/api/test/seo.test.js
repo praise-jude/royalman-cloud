@@ -97,3 +97,51 @@ test("SEO engine runs by itself when switched on: checks the pages, tops up phra
   await worker();
   assert.equal((await db.query("SELECT count(*)::int AS n FROM seo_articles WHERE created_at > now() - interval '1 hour'")).rows[0].n, 1, "one a day at 7 a week");
 });
+
+test("free SEO scan: score out of 100 with Critical / Important / Minor; never reaches private addresses; visitor details become a lead", async () => {
+  const { publicNet, googleChecks } = await import("../src/lib/seo-scan.js");
+  const page = `<html><head><title>Hi</title></head><body><img src="/a.png"><img src="/b.png"><img src="/c.png"><p>Welcome to our shop.</p></body></html>`;
+  const headers = (h) => new Headers({ "content-type": "text/html", ...h });
+  const fakeNet = {
+    dns: { resolve4: async () => ["93.184.216.34"], resolve6: async () => [], resolveCname: async () => [] },
+    tls: async () => ({ validTo: new Date(Date.now() + 60 * 86400_000).toISOString(), issuer: "Let's Encrypt", error: null }),
+    weigh: async () => ({ grade: "A", bytes: 300000, seconds: 2 }),
+    fetch: async (url) => {
+      const u = new URL(url);
+      if (u.pathname === "/") return { status: 200, headers: headers({ "strict-transport-security": "x", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "x" }), text: async () => page };
+      if (u.pathname === "/robots.txt") return { status: 200, headers: headers({ "content-type": "text/plain" }), text: async () => "User-agent: *\nAllow: /" };
+      return { status: u.pathname.endsWith(".png") ? 200 : 404, headers: headers({ "content-type": "image/png" }), text: async () => "" };
+    },
+  };
+  portal.ctx.seoScanNet = fakeNet;
+
+  assert.equal((await portal.inject({ method: "POST", url: "/api/public/seo-scan", payload: { url: "not a website" } })).statusCode, 400);
+  const r = await portal.inject({ method: "POST", url: "/api/public/seo-scan", payload: { url: "https://www.Shop-Example.com.ng/about" } });
+  assert.equal(r.statusCode, 202, r.body);
+  await portal.ctx.seoScanJob;
+  const s = (await portal.inject({ method: "GET", url: `/api/public/seo-scan/${r.json().id}` })).json();
+  assert.equal(s.status, "done", s.error);
+  assert.equal(s.domain, "www.shop-example.com.ng");
+  const codes = s.result.issues.map((i) => i.code);
+  for (const c of ["seo_description_missing", "seo_h1_missing", "seo_thin", "seo_title_short", "seo_img_alt", "sitemap_missing"]) assert.ok(codes.includes(c), `${c} in ${codes}`);
+  assert.ok(s.score > 0 && s.score < 100);
+  assert.equal(s.result.counts.important + s.result.counts.minor + s.result.counts.critical, s.result.issues.length);
+  assert.equal((await portal.inject({ method: "POST", url: "/api/public/seo-scan", payload: { url: "shop-example.com.ng" } })).statusCode, 202);
+  assert.equal((await portal.inject({ method: "POST", url: "/api/public/seo-scan", payload: { url: "www.shop-example.com.ng" } })).json().id, r.json().id, "same site within 30 minutes: the same result");
+
+  assert.equal((await portal.inject({ method: "POST", url: `/api/public/seo-scan/${r.json().id}/lead`, payload: { name: "Funke", email: "funke@example.com", phone: "0803" } })).statusCode, 200);
+  assert.equal((await portal.inject({ method: "POST", url: `/api/public/seo-scan/${r.json().id}/lead`, payload: { name: "Funke", email: "funke@example.com" } })).statusCode, 404, "once");
+  const g = (await staff("GET", "/api/seo")).json();
+  const lead = g.scans.find((x) => x.email === "funke@example.com");
+  assert.equal(lead.domain, "www.shop-example.com.ng");
+  assert.equal(g.scans[0].id, lead.id, "uncontacted leads first");
+
+  // Redirects or links to private addresses are refused, hop by hop.
+  const hits = [];
+  const net = publicNet({ fetch: async (url) => { hits.push(url); return { status: 302, headers: new Headers({ location: "http://127.0.0.1:8080/api/x" }) }; } }, async (h) => [{ address: h === "evil.example" ? "93.184.216.34" : "10.0.0.5" }]);
+  await assert.rejects(net.fetch("https://evil.example/"), /blocked address/);
+  assert.deepEqual(hits, ["https://evil.example/"]);
+  await assert.rejects(net.fetch("https://internal.example/"), /blocked address/);
+  await assert.rejects(net.fetch("http://169.254.169.254/latest"), /blocked address/);
+  assert.deepEqual(googleChecks('<html lang="en"><head><meta name="robots" content="noindex"></head></html>').map((i) => i.code).slice(0, 1), ["seo_noindex"]);
+});

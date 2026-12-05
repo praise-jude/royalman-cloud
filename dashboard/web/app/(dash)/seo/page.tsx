@@ -153,6 +153,22 @@ export default function Seo() {
         </div>
       </Card>
 
+      <Card title={`Free scans (${data.scans30.scans} in 30 days · ${data.scans30.leads} asked for help)`} note="From royalmancloud.com/seo-scan. People who asked for help come first: contact them.">
+        {data.scans.length === 0 ? <span className="small">No scans yet. Share royalmancloud.com/seo-scan on WhatsApp, LinkedIn and in ads.</span> : (
+          <div className="stack" style={{ gap: 6, maxHeight: 420, overflow: "auto" }}>
+            {data.scans.map((x: any) => (
+              <div key={x.id} className="row small" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <b style={{ color: x.score == null ? C.dim : x.score >= 80 ? C.ok : x.score >= 50 ? C.warn : C.bad, minWidth: 34 }}>{x.score ?? "—"}</b>
+                <a href={x.link} target="_blank" rel="noreferrer" className="mono">{x.domain}</a>
+                {x.email ? <span>· <b>{x.name}</b> {x.email}{x.phone ? ` · ${x.phone}` : ""}</span> : <span style={{ color: C.dim }}>· no details left</span>}
+                <span className="xs" style={{ color: C.dim }}>{ago(x.created_at)}</span>
+                {x.email && <button className="btn sm" onClick={() => act(`c${x.id}`, () => api("POST", `/api/seo/scans/${x.id}/contacted`), "Saved")}>{x.contacted ? "Contacted ✓" : "Mark contacted"}</button>}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
       <Card title="Page check" note={data.audit ? `Checked ${ago(data.audit.at)} · ${data.audit.pages.length} pages` : "Runs daily once the engine is on"}>
         {!data.audit ? <span className="small">Not checked yet.</span> : issues.length === 0 ? <span className="small" style={{ color: C.ok }}>Every page answers, with a title, a description and one main heading.</span> : (
           <div className="stack" style={{ gap: 6 }}>

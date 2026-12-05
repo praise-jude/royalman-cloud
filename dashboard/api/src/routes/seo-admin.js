@@ -24,11 +24,15 @@ export default async function seoAdminRoutes(app, { ctx }) {
     const { rows: articles } = await db.query("SELECT id, slug, keyword, title, description, body, faq, page, status, note, written_by, created_at, published_at FROM seo_articles ORDER BY created_at DESC LIMIT 200");
     const { rows: keywords } = await db.query("SELECT id, keyword, page, source, status, created_at FROM seo_keywords ORDER BY (status = 'waiting') DESC, created_at DESC LIMIT 300");
     const { rows: pings } = await db.query("SELECT urls, engine, ok, detail, at FROM seo_pings ORDER BY at DESC LIMIT 15");
+    const { rows: scans } = await db.query(`SELECT id, domain, status, score, name, email, phone, lead_at, contacted, created_at FROM seo_scans
+      ORDER BY (lead_at IS NOT NULL AND NOT contacted) DESC, created_at DESC LIMIT 100`);
+    const { rows: [sk] } = await db.query("SELECT count(*)::int AS scans, count(lead_at)::int AS leads FROM seo_scans WHERE created_at > now() - interval '30 days'");
     const base = String(ctx.cfg.portalUrl).replace(/\/$/, "");
     return {
       settings: { on: s.on, perWeek: s.perWeek, autoPublish: s.autoPublish, checklist: s.checklist ?? {}, failures: s.failures ?? 0, lastError: s.lastError ?? null },
       ai: ai.provider, base, kpis: k, pages: PAGES.map(([p]) => p),
       articles: articles.map((a) => ({ ...a, link: `${base}/blog/${a.slug}` })),
+      scans: scans.map((x) => ({ ...x, link: `${base}/seo-scan?id=${x.id}` })), scans30: sk,
       keywords, pings, audit: await getSetting(db, "seo_audit", null),
       links: { sitemap: `${base}/sitemap.xml`, llms: `${base}/llms.txt`, blog: `${base}/blog` },
     };
@@ -87,6 +91,12 @@ export default async function seoAdminRoutes(app, { ctx }) {
     const id = z.coerce.number().int().parse(req.params.id);
     await db.query("DELETE FROM seo_articles WHERE id = $1", [id]);
     await audit(db, req, "seo.article.delete", String(id), null);
+    return { ok: true };
+  });
+
+  app.post("/api/seo/scans/:id/contacted", OWNER, async (req) => {
+    const id = z.string().uuid().parse(req.params.id);
+    await db.query("UPDATE seo_scans SET contacted = NOT contacted WHERE id = $1", [id]);
     return { ok: true };
   });
 

@@ -72,7 +72,7 @@ const meta = (html, name) => new RegExp(`<meta[^>]+name=["']${name}["'][^>]*cont
  * scan(domain, { full, private: may probe for exposed files (hosted or verified), hosted: { inspect() } server-side facts })
  * → { status, responseMs, issues: [...], facts }
  */
-export async function scan(domain, { full = true, allowPrivate = false, hosted = null, extra = {}, net = defaultNet() } = {}) {
+export async function scan(domain, { full = true, allowPrivate = false, hosted = null, extra = {}, net = defaultNet(), keepHtml = false } = {}) {
   const issues = [], facts = { domain };
   const add = (i) => issues.push(i);
   const dnsInfo = await publicOnly(net, domain);
@@ -188,5 +188,5 @@ export async function scan(domain, { full = true, allowPrivate = false, hosted =
     }
     if (hosted.deployFailed) add({ code: "deploy_failed", severity: "medium", title: "The last deploy from GitHub failed", description: `The newest commit didn't go live: ${hosted.deployFailed}. The website still shows the last version that worked.`, evidence: { error: hosted.deployFailed }, advice: "Open the deploy log in Hosting → Deploys, fix the error and push again." });
   }
-  return { status, responseMs: home.ms ?? null, issues, facts, health: healthOf(issues) };
+  return { status, responseMs: home.ms ?? null, issues, facts, health: healthOf(issues), ...(keepHtml ? { html, pageUrl } : {}) };
 }

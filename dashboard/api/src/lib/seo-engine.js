@@ -29,6 +29,7 @@ export const PAGES = [
   ["/result-portal", "School result checker portal"],
   ["/email", "Business email with your own domain"],
   ["/ssl", "SSL certificates (padlock / https)"],
+  ["/seo-scan", "Free website SEO scan: a score out of 100 and what to fix to show up on Google"],
   ["/website-doctor", "AI Website Doctor: watches a website and repairs common problems"],
   ["/monitoring", "Website uptime monitoring with alerts"],
   ["/migration", "Move a website to Royalman Cloud"],
@@ -85,6 +86,8 @@ export const STARTER_KEYWORDS = [
   ["how to know when my website goes down", "/monitoring"],
   ["how to start an online business in Nigeria: domain, website and email", "/business-in-a-box"],
   ["how to set up WhatsApp Business for my shop", "/services"],
+  ["why is my website not showing on Google", "/seo-scan"],
+  ["free website SEO check", "/seo-scan"],
 ];
 
 export const SEO_DEFAULTS = { on: false, perWeek: 3, autoPublish: true };

@@ -2,6 +2,8 @@
 // IndexNow key file. The storefront renders these on the server so search engines see the full text.
 import { z } from "zod";
 import { llmsTxt, seoSettings } from "../lib/seo-engine.js";
+import { normaliseDomain, runSeoScan } from "../lib/seo-scan.js";
+import { sha256 } from "../lib/crypto.js";
 
 export default async function seoRoutes(app, { ctx }) {
   const { db } = ctx;
@@ -31,5 +33,50 @@ export default async function seoRoutes(app, { ctx }) {
   app.get("/api/public/indexnow-key", { config: { public: true } }, async (req, reply) => {
     reply.type("text/plain; charset=utf-8");
     return (await seoSettings(db)).key;
+  });
+
+  // ---- Free website SEO scan (royalmancloud.com/seo-scan) ----
+  const test = ctx.cfg.env === "test";
+  app.post("/api/public/seo-scan", { config: { public: true } }, async (req, reply) => {
+    const { url } = z.object({ url: z.string().min(3).max(300) }).parse(req.body ?? {});
+    const domain = normaliseDomain(url);
+    if (!domain) return reply.code(400).send({ error: "Enter a website address, like mybusiness.com.ng" });
+    const ip = sha256(`seo-scan:${req.ip}`);
+    const { rows: [fresh] } = await db.query("SELECT id FROM seo_scans WHERE domain = $1 AND status IN ('running', 'done') AND created_at > now() - interval '30 minutes' ORDER BY created_at DESC LIMIT 1", [domain]);
+    if (fresh) return { id: fresh.id };
+    const { rows: [n] } = await db.query("SELECT count(*) FILTER (WHERE ip_hash = $1 AND created_at > now() - interval '1 hour')::int AS mine, count(*) FILTER (WHERE status = 'running' AND created_at > now() - interval '5 minutes')::int AS running FROM seo_scans", [ip]);
+    if (n.mine >= (test ? 1000 : 6)) return reply.code(429).send({ error: "You've run a lot of scans in the last hour. Please try again a little later." });
+    if (n.running >= (test ? 1000 : 4)) return reply.code(503).send({ error: "Our scanner is busy right now. Please try again in a minute." });
+    const { rows: [row] } = await db.query("INSERT INTO seo_scans (domain, ip_hash) VALUES ($1, $2) RETURNING id", [domain, ip]);
+    const job = (async () => {
+      try {
+        const r = await Promise.race([runSeoScan(domain, { net: ctx.seoScanNet }), new Promise((_, no) => setTimeout(() => no(new Error("The website took too long to check")), 150_000).unref?.())]);
+        await db.query("UPDATE seo_scans SET status = 'done', score = $2, result = $3, finished_at = now() WHERE id = $1", [row.id, r.score, JSON.stringify(r)]);
+      } catch (e) {
+        await db.query("UPDATE seo_scans SET status = 'failed', error = $2, finished_at = now() WHERE id = $1", [row.id, String(e.message).slice(0, 300)]).catch(() => {});
+      }
+    })();
+    if (test) ctx.seoScanJob = job;
+    return reply.code(202).send({ id: row.id });
+  });
+
+  app.get("/api/public/seo-scan/:id", { config: { public: true } }, async (req, reply) => {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) return reply.code(404).send({ error: "Scan not found" });
+    const { rows: [s] } = await db.query("SELECT id, domain, status, score, result, error, lead_at, created_at FROM seo_scans WHERE id = $1", [id.data]);
+    if (!s) return reply.code(404).send({ error: "Scan not found" });
+    return { id: s.id, domain: s.domain, status: s.status, score: s.score, result: s.result, error: s.error, lead: Boolean(s.lead_at), createdAt: s.created_at };
+  });
+
+  // "Help me fix it": the visitor's details reach the team (Admin → SEO engine → Free scans).
+  app.post("/api/public/seo-scan/:id/lead", { config: { public: true } }, async (req, reply) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const b = z.object({ name: z.string().trim().min(2).max(80), email: z.string().trim().email().max(200), phone: z.string().trim().max(30).optional() }).parse(req.body ?? {});
+    const { rows: [s] } = await db.query("UPDATE seo_scans SET name = $2, email = lower($3), phone = $4, lead_at = now() WHERE id = $1 AND status = 'done' AND lead_at IS NULL RETURNING domain, score", [id, b.name, b.email, b.phone || null]);
+    if (!s) return reply.code(404).send({ error: "Scan not found, or details already sent" });
+    await db.query("INSERT INTO notifications (kind, subject, body, channel) VALUES ('seo_lead', $1, $2, 'staff')",
+      [`SEO scan lead: ${s.domain} (${s.score}/100)`, `${b.name} <${b.email}>${b.phone ? `, ${b.phone}` : ""} wants help with ${s.domain}, which scored ${s.score}/100. See Admin → SEO engine → Free scans.`]);
+    await ctx.automation?.notify?.(`🟢 New lead from the free SEO scan: ${b.name}, ${b.email}${b.phone ? `, ${b.phone}` : ""} — ${s.domain} scored ${s.score}/100. Admin → SEO engine.`)?.catch?.(() => {});
+    return { ok: true };
   });
 }
