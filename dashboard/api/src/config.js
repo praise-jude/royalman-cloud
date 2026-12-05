@@ -124,6 +124,8 @@ export function loadConfig(overrides = {}) {
 
     // Approval and alert notifications (optional).
     telegram: { token: env.TELEGRAM_BOT_TOKEN || "", chatId: env.TELEGRAM_CHAT_ID || "" },
+    // Customers' Telegram bot (lib/telegram-bot.js), separate from the owner's alert bot above.
+    telegramBot: { token: env.TELEGRAM_CUSTOMER_BOT_TOKEN || "", username: env.TELEGRAM_CUSTOMER_BOT_USERNAME || "" },
     // Customer support chat assistant. Without a key the chat goes straight to the team.
     // Claude when ANTHROPIC_API_KEY is set, otherwise Groq's free plan with GROQ_API_KEY.
     supportAi: { apiKey: env.ANTHROPIC_API_KEY || "", model: env.SUPPORT_AI_MODEL || "claude-opus-5-5", groqKey: env.GROQ_API_KEY || "", groqModel: env.GROQ_MODEL || "openai/gpt-oss-120b", perHour: int(env.SUPPORT_AI_PER_HOUR, 30), name: env.SUPPORT_AI_NAME || "Ada from Royalman" },

@@ -52,6 +52,7 @@ if (cfg.service === "portal") {
   } // AI Website Doctor: checks every minute, repairs (lib/doctor)
   admin.ctx.ssl?.start(); // SSL certificates from GoGetSSL, every minute, once GOGETSSL_* is set (lib/ssl-orders.js)
   admin.ctx.whatsapp?.start(); // WhatsApp alerts, every 20 s, once WHATSAPP_* is set (lib/whatsapp.js)
+  admin.ctx.telegramBot?.start(); // Telegram alerts + webhook self-repair, once TELEGRAM_CUSTOMER_BOT_TOKEN is set (lib/telegram-bot.js)
   admin.ctx.cron?.start(); // customers' cron jobs + webhook forwarding, every 20 s (lib/cron.js)
   admin.ctx.devPlans?.start(); // developer plans: renewal reminders, back to free limits (lib/dev-plans.js)
   admin.ctx.sitePro?.start(); // Website Pro reminders + own-domain checks, every 10 minutes (lib/site-pro.js)

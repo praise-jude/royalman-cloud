@@ -818,6 +818,65 @@ test("WhatsApp: link by sending LINK <code>; commands answer at once; alerts go 
   } finally { await p.close(); }
 });
 
+test("Telegram: link with t.me/<bot>?start=<code>; commands answer at once; alerts go out once; the secret header is checked; the webhook sets itself", async () => {
+  const { createTelegramBot, toHtml } = await import("../src/lib/telegram-bot.js");
+  const { whatsappActions } = await import("../src/lib/whatsapp.js");
+  assert.equal(toHtml("*Hi* <b> & co"), "<b>Hi</b> &lt;b&gt; &amp; co");
+  const sent = [], calls = [];
+  let hook = "";
+  const fetchImpl = async (url, opts) => {
+    const method = url.split("/").pop(), body = JSON.parse(opts.body);
+    calls.push(method);
+    if (method === "sendMessage") { if (body.chat_id === 666) return Response.json({ ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" }); sent.push(body); }
+    if (method === "getMe") return Response.json({ ok: true, result: { username: "RoyalmanCloudBot" } });
+    if (method === "getWebhookInfo") return Response.json({ ok: true, result: { url: hook } });
+    if (method === "setWebhook") hook = body.url;
+    return Response.json({ ok: true, result: true });
+  };
+  const tcfg = { portalUrl: "https://portal.test", telegramBot: { token: "123:abc" } };
+  const tg = createTelegramBot(tcfg, { db, fetchImpl });
+  assert.equal(await tg.ensureWebhook(), true); assert.equal(hook, "https://portal.test/api/hooks/telegram");
+  assert.equal(await tg.ensureWebhook(), false, "already set: nothing to do");
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "tg@example.com", password: "correct-horse-battery", name: "Bola Ade", acceptTerms: true } });
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  const { rows: [cust] } = await db.query("SELECT id FROM customers WHERE email = 'tg@example.com'");
+  const acfg = { ...admin.ctx.cfg, service: "portal", portalUrl: "https://portal.test", ...tcfg };
+  const gctx = await createContext(acfg, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true, telegramBot: tg });
+  gctx.ownsDb = false;
+  gctx.whatsappActions = whatsappActions({ db, cfg: acfg, hostQueue: { enabled: false }, cdn: { configured: false } });
+  const p = await buildPortalApp(acfg, { ctx: gctx });
+  try {
+    const link = (await p.inject({ method: "POST", url: "/api/account/telegram/link", headers: { cookie } })).json();
+    assert.equal(link.url, `https://t.me/RoyalmanCloudBot?start=${link.code}`);
+    let id = 1;
+    const deliver = (chatId, text, secret = tg.secret) => p.inject({ method: "POST", url: "/api/hooks/telegram", headers: { "x-telegram-bot-api-secret-token": secret },
+      payload: { update_id: id++, message: { message_id: 1, chat: { id: chatId, type: "private" }, from: { id: chatId, username: "bola" }, text } } });
+    assert.equal((await deliver(555, "/status", "wrong")).statusCode, 401);
+    await deliver(555, "/status"); assert.match(sent.at(-1).text, /Link Telegram/, "not linked yet: told how");
+    await deliver(555, `/start ${link.code}`); assert.match(sent.at(-1).text, /linked/);
+    const v = (await p.inject({ method: "GET", url: "/api/account/telegram", headers: { cookie } })).json();
+    assert.equal(v.linked, true); assert.equal(v.username, "bola"); assert.equal(v.bot, "@RoyalmanCloudBot");
+    await deliver(555, "/status@RoyalmanCloudBot"); assert.match(sent.at(-1).text, /Wallet: ₦/);
+    await deliver(555, "/renew"); assert.match(sent.at(-1).text, /Nothing is due|Renew in one tap/);
+    await deliver(555, "hello"); assert.match(sent.at(-1).text, /\/status/);
+    // Alerts once, in bold.
+    await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1, 'service_update', 'Your website is ready', 'Good news.', 'tg-test-1')", [cust.id]);
+    await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1, 'auth_code', 'Your code', '123456', 'tg-test-2')", [cust.id]);
+    assert.equal(await tg.flush(), 1); assert.match(sent.at(-1).text, /<b>Your website is ready<\/b>/);
+    assert.equal(await tg.flush(), 0, "once; sign-in codes never go to Telegram");
+    // /stop and /start.
+    await deliver(555, "/stop");
+    assert.equal((await p.inject({ method: "GET", url: "/api/account/telegram", headers: { cookie } })).json().alerts, false);
+    await deliver(555, "/start");
+    assert.equal((await p.inject({ method: "GET", url: "/api/account/telegram", headers: { cookie } })).json().alerts, true);
+    // Blocked the bot: the chat is dropped instead of retried forever.
+    await db.query("UPDATE customer_telegram SET chat_id = 666 WHERE customer_id = $1", [cust.id]);
+    await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1, 'hosting_down', 'down', 'x', 'tg-test-3')", [cust.id]);
+    await tg.flush();
+    assert.equal((await db.query("SELECT chat_id FROM customer_telegram WHERE customer_id = $1", [cust.id])).rows[0].chat_id, null);
+  } finally { await p.close(); }
+});
+
 test("agency mode: approved agency's page; clients who sign up there pay the agency's price; once paid, the markup goes to the agency's wallet once", async () => {
   const reg = async (email, extra = {}) => {
     const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email, password: "correct-horse-battery", name: "Agency Test", acceptTerms: true, ...extra } });

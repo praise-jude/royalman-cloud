@@ -24,6 +24,7 @@ export default function Settings() {
     <>
       <h1 style={{ fontSize: 30 }}>Settings</h1>
       {err && <div className="err" role="alert">{err}</div>}
+      <TelegramLink />
       <WhatsAppLink />
       <form className="card stack" onSubmit={(e) => { e.preventDefault(); act(() => api("PATCH", "/api/account/profile", profile), "Profile saved"); }}>
         <h3>Profile</h3>
@@ -108,6 +109,38 @@ function WhatsAppLink() {
           <span className="xs muted">Or send <b>LINK {link.code}</b> to {data.business} on WhatsApp.</span>
         </div>
       ) : <div><button className="btn" onClick={async () => { const r = await go(() => api("POST", "/api/account/whatsapp/link")); if (r?.code) setLink({ code: r.code, url: r.url }); }}>Link WhatsApp</button></div>}
+    </div>
+  );
+}
+
+// Manage everything from Telegram: tap the link, press Start, done (the link carries a one-time code).
+type Tg = { available: boolean; linked: boolean; username: string | null; alerts: boolean; bot: string | null; chatUrl: string | null };
+function TelegramLink() {
+  const toast = useToast();
+  const { data, reload } = useApi<Tg>("/api/account/telegram");
+  const [link, setLink] = useState<string | null>(null);
+  if (!data?.available) return null;
+  const go = async (fn: () => Promise<any>) => { try { return await fn(); } catch (x: any) { toast(x.message); } };
+  return (
+    <div className="card stack" style={{ gap: 8 }}>
+      <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <h3 style={{ margin: 0 }}>Telegram</h3>
+        {data.linked ? <span className="tag ok">Linked{data.username ? ` · @${data.username}` : ""}</span> : <span className="tag">Not linked</span>}
+      </div>
+      <span className="small soft">Free instant alerts on Telegram (website down, renewals, money received, service updates) and manage your account by sending <b>/status</b>, <b>/renew</b>, <b>/restart</b> or <b>/clearcache</b>.</span>
+      {data.linked ? (
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={data.alerts} onChange={async (e) => { await go(() => api("PUT", "/api/account/telegram", { alerts: e.target.checked })); reload(); }} /> Send me alerts on Telegram</label>
+          {data.chatUrl && <a className="btn sm" href={data.chatUrl} target="_blank" rel="noopener noreferrer">Open the chat</a>}
+          <button className="btn sm ghost" onClick={async () => { if (confirm("Unlink Telegram? You'll get alerts by email only.")) { await go(() => api("DELETE", "/api/account/telegram")); reload(); } }}>Unlink</button>
+        </div>
+      ) : link ? (
+        <div className="stack" style={{ gap: 6 }}>
+          <span className="small">Press the button, then press <b>Start</b> in Telegram (the link works for 30 minutes):</span>
+          <div className="row" style={{ gap: 8 }}><a className="btn primary" href={link} target="_blank" rel="noopener noreferrer" onClick={() => setTimeout(reload, 10000)}>Open Telegram</a><button className="btn sm ghost" onClick={reload}>I pressed Start</button></div>
+          <span className="xs muted">No Telegram yet? Install it free from the Play Store or App Store, then come back.</span>
+        </div>
+      ) : <div><button className="btn" onClick={async () => { const r = await go(() => api("POST", "/api/account/telegram/link")); if (r?.url) setLink(r.url); }}>Link Telegram</button></div>}
     </div>
   );
 }

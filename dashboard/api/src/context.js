@@ -24,6 +24,7 @@ import { createJobRunner } from "./lib/app-jobs.js";
 import { createSupportAI } from "./lib/support-ai.js";
 import { createSupportChat } from "./lib/support-chat.js";
 import { createWhatsApp, whatsappActions } from "./lib/whatsapp.js";
+import { createTelegramBot } from "./lib/telegram-bot.js";
 import { createCdn } from "./lib/cdn.js";
 import { createHostQueue as hostQueueFor } from "./lib/hosting.js";
 import { createSslOrders } from "./lib/ssl-orders.js";
@@ -100,6 +101,7 @@ export async function createContext(cfg, deps = {}, log) {
     const queue = deps.hostQueue ?? hostQueueFor(cfg.hostingJobsDir), cdn = createCdn(cfg, { db, log });
     ctx.whatsapp = createWhatsApp(cfg, { db, log });
     ctx.whatsappActions = whatsappActions({ db, cfg, hostQueue: queue, cdn });
+    ctx.telegramBot = deps.telegramBot ?? createTelegramBot(cfg, { db, log });
     // SSL certificates from GoGetSSL (lib/ssl-orders.js); the admin worker runs it (index.js), once GOGETSSL_* is set.
     // AI Website Doctor (lib/doctor): scans, issues and allow-listed repairs; the admin worker runs it (index.js).
     ctx.doctor = createDoctor({ db, cfg, log, queue, cdn, notify: notifier(ctx), jobs: createHostingJobs({ db, queue, log, sealer, cdn }) });
