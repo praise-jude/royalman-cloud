@@ -320,11 +320,15 @@ export async function sitemapUrls(ctx, base, max = 500) {
 }
 
 export async function checkSite(ctx, site) {
-  const base = site.url.replace(/\/$/, "");
-  const host = new URL(base).host;
+  let base = site.url.replace(/\/$/, "");
+  const bare = new URL(base).host.replace(/^www\./, "");
   const s = await seoSettings(ctx.db);
   const f = ctx.seoFetch ?? fetch;
-  const urls = (await sitemapUrls(ctx, base)).filter((u) => { try { return new URL(u).host === host; } catch { return false; } });
+  // The sitemap may list pages on www. or without it; follow whichever the site itself uses.
+  const all = (await sitemapUrls(ctx, base)).filter((u) => { try { return new URL(u).host.replace(/^www\./, "") === bare; } catch { return false; } });
+  if (all.length) base = new URL(all[0]).origin;
+  const host = new URL(base).host;
+  const urls = all.filter((u) => new URL(u).host === host);
   const pages = [];
   for (const u of (urls.length ? urls : [`${base}/`]).slice(0, 40)) {
     const path = new URL(u).pathname;
@@ -349,8 +353,8 @@ export async function checkAllSites(ctx, { ping = false } = {}) {
       const r = await checkSite(ctx, site);
       if (ping && r.keyOk && r.urls.length) await indexNow(ctx, r.urls, { base: r.url });
       const { urls: _u, ...keep } = r;
-      out[r.url] = keep;
-    } catch (e) { out[site.url] = { name: site.name, url: site.url, at: new Date().toISOString(), error: clip(e.message, 200), pages: [] }; }
+      out[site.url.replace(/\/$/, "")] = keep;
+    } catch (e) { out[site.url.replace(/\/$/, "")] = { name: site.name, url: site.url, at: new Date().toISOString(), error: clip(e.message, 200), pages: [] }; }
   }
   await setSetting(db, "seo_sites", out);
   return out;
