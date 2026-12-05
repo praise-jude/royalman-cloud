@@ -15,7 +15,9 @@ export function resources(html, pageUrl) {
   const base = new URL(pageUrl), out = new Set();
   const add = (raw) => {
     if (!raw || /^(data|blob|javascript|mailto|tel):/i.test(raw.trim())) return;
-    try { const u = new URL(raw.trim(), base); if (u.host === base.host && /^https?:$/.test(u.protocol)) { u.hash = ""; out.add(u.href); } } catch { /* not a URL */ }
+    // Addresses inside HTML attributes are entity-encoded (Next.js writes /_next/image?url=…&amp;w=…).
+    const decoded = raw.trim().replace(/&amp;/gi, "&").replace(/&#0*38;/g, "&").replace(/&#x0*26;/gi, "&");
+    try { const u = new URL(decoded, base); if (u.host === base.host && /^https?:$/.test(u.protocol)) { u.hash = ""; out.add(u.href); } } catch { /* not a URL */ }
   };
   for (const m of html.matchAll(/<(?:img|script|source|video|audio|iframe)\b[^>]*?\s(?:src|poster)\s*=\s*["']([^"']+)["']/gi)) add(m[1]);
   for (const m of html.matchAll(/\ssrcset\s*=\s*["']([^"']+)["']/gi)) add(m[1].split(",")[0].trim().split(/\s+/)[0]);

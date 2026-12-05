@@ -147,7 +147,7 @@ export async function scan(domain, { full = true, allowPrivate = false, hosted =
   if (sm.status !== 200 || !/<(urlset|sitemapindex)/i.test(sm.text || "")) add({ code: "sitemap_missing", severity: "low", title: "No sitemap", description: "A sitemap lists your pages so Google finds them all quickly.", evidence: { url: sitemapUrl || `https://${domain}/sitemap.xml`, status: sm.status ?? sm.error }, repair: hosted?.static ? "create_sitemap" : null });
 
   // Broken links and missing files on the page.
-  const links = [...new Set([...html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["']/gi)].map((m) => { try { const u = new URL(m[1], pageUrl); return u.host === new URL(pageUrl).host && /^https?:$/.test(u.protocol) ? (u.hash = "", u.href) : null; } catch { return null; } }).filter(Boolean))].slice(0, 40);
+  const links = [...new Set([...html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["']/gi)].map((m) => { try { const u = new URL(m[1].replace(/&amp;/gi, "&"), pageUrl); return u.host === new URL(pageUrl).host && /^https?:$/.test(u.protocol) ? (u.hash = "", u.href) : null; } catch { return null; } }).filter(Boolean))].slice(0, 40);
   const broken = [];
   for (const u of links) { const r = await get(net, u, { max: 4, timeout: 10000 }); if (r.status >= 400 || r.error || r.loop) broken.push({ url: new URL(u).pathname, status: r.status ?? r.error ?? "loop" }); }
   facts.links = { checked: links.length, internal: links.map((u) => new URL(u).pathname) };
