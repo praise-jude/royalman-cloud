@@ -150,5 +150,6 @@ test("free SEO scan: score out of 100 with Critical / Important / Minor; never r
   assert.deepEqual(hits, ["https://evil.example/"]);
   await assert.rejects(net.fetch("https://internal.example/"), /blocked address/);
   await assert.rejects(net.fetch("http://169.254.169.254/latest"), /blocked address/);
+  assert.ok(!googleChecks('<img src="a" alt=""><img src="b" alt=""><img src="c" alt="">').some((i) => i.code === "seo_img_alt"), "decorative pictures are fine");
   assert.deepEqual(googleChecks('<html lang="en"><head><meta name="robots" content="noindex"></head></html>').map((i) => i.code).slice(0, 1), ["seo_noindex"]);
 });

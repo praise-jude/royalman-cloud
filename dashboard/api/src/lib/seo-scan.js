@@ -73,7 +73,8 @@ export function googleChecks(html) {
   if (!/application\/ld\+json/i.test(html)) add("seo_schema_missing", "low", "Google doesn't know your business details", "There's no structured data (schema), which tells Google your business name, address, phone and opening hours.", "Add LocalBusiness or Organization structured data, and claim your Google Business Profile.");
   if (!metaOf(html, "property", "og:title") || !metaOf(html, "property", "og:image")) add("seo_og_missing", "low", "Links shared on WhatsApp and Facebook look bare", "No Open Graph title or image, so shared links show no picture or proper title.", "Add og:title, og:description and og:image tags.");
   const imgs = html.match(/<img\b[^>]*>/gi) ?? [];
-  const noAlt = imgs.filter((i) => !/\balt\s*=\s*["'][^"']+["']/i.test(i)).length;
+  // alt="" is right for decorative pictures (backgrounds, a logo next to its name), so only pictures with no alt at all count.
+  const noAlt = imgs.filter((i) => !/\balt\s*=/i.test(i)).length;
   if (noAlt >= 3) add("seo_img_alt", "low", `${noAlt} pictures have no description`, "Pictures without alt text can't show in Google Images and are invisible to screen readers.", "Give each picture a short alt description of what it shows.");
   if (!/<html[^>]+lang\s*=/i.test(html)) add("seo_lang_missing", "low", "The page doesn't say its language", "Without a lang attribute, search engines guess the language and region.", "Add lang=\"en\" (or en-NG) to the <html> tag.");
   return out;
