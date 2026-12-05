@@ -1,0 +1,387 @@
+// SEO engine — helps people find Royalman Cloud on Google and in AI answers (ChatGPT, Copilot, Perplexity, Claude).
+//  1. Search phrases people type (seo_keywords): a starter list, the owner's own, and new ones the AI suggests.
+//  2. The AI writes one helpful article per phrase from Royalman's real prices and pages (never invented ones), shown
+//     at royalmancloud.com/blog with FAQ and article data for Google. An article quoting a price that isn't on today's
+//     price list is kept as a draft for the owner to check.
+//  3. Every new or changed page is sent to IndexNow (Bing, which ChatGPT search uses, plus Yandex, Seznam and Naver);
+//     Google reads the sitemap. All public pages are re-sent weekly.
+//  4. A daily check of the public pages: answers, title, description, one main heading, not blocked from search.
+//  5. /llms.txt: a plain summary of what Royalman sells, its prices and guides, for AI assistants.
+// The worker runs by itself (createSeoWorker); the owner only switches it on and can read or edit anything it writes.
+import { randomBytes } from "node:crypto";
+import Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+import { getSetting, setSetting } from "../routes/overview.js";
+
+// Public pages: [path, what it is]. Kept in step with portal/web/app/sitemap.ts.
+export const PAGES = [
+  ["/", "Home: search and register domain names"],
+  ["/domains", "Register .com, .com.ng, .ng, .net and .org domains, paid in naira"],
+  ["/domains/pricing", "Domain prices: register, renew and transfer"],
+  ["/hosting", "Web hosting plans for websites"],
+  ["/hosting/wordpress", "WordPress hosting"],
+  ["/hosting/github", "Deploy a website or app from GitHub (React, Vue, Next.js, Node.js, Python)"],
+  ["/business-in-a-box", "Business in a box: domain, website, business email and more in one bundle"],
+  ["/services", "Done-for-you services: websites, business email setup, logo, WhatsApp Business, Google Maps listing, CAC registration"],
+  ["/website-builder", "Free website builder"],
+  ["/templates", "Website templates"],
+  ["/school-websites", "Websites for schools"],
+  ["/result-portal", "School result checker portal"],
+  ["/email", "Business email with your own domain"],
+  ["/ssl", "SSL certificates (padlock / https)"],
+  ["/website-doctor", "AI Website Doctor: watches a website and repairs common problems"],
+  ["/monitoring", "Website uptime monitoring with alerts"],
+  ["/migration", "Move a website to Royalman Cloud"],
+  ["/vps", "VPS servers"],
+  ["/numbers", "Virtual phone numbers"],
+  ["/bulk-sms", "Bulk SMS with your own sender name"],
+  ["/cac-registration", "CAC business name and company registration"],
+  ["/marketplace", "Buy and sell websites safely: the money is held until the buyer has the website"],
+  ["/price-calculator", "Website cost calculator"],
+  ["/royal-vpn", "Royal VPN app"],
+  ["/developers", "Developer API"],
+  ["/kb", "Help: answers to common questions"],
+  ["/contact", "Contact Royalman Cloud"],
+  ["/about", "About Royalman Cloud"],
+];
+const PATHS = new Set(PAGES.map(([p]) => p));
+
+export const STARTER_KEYWORDS = [
+  ["how to register a .ng domain name", "/domains"],
+  [".com vs .com.ng: which domain is better for a Nigerian business", "/domains"],
+  ["how much is a .com.ng domain in Nigeria", "/domains/pricing"],
+  ["how to transfer my domain name to another registrar", "/domains"],
+  ["how much does a website cost in Nigeria", "/price-calculator"],
+  ["best web hosting for a small business in Nigeria", "/hosting"],
+  ["how to host a WordPress website in Nigeria", "/hosting/wordpress"],
+  ["how to deploy a website from GitHub", "/hosting/github"],
+  ["how to create a business email with my own domain", "/email"],
+  ["how to register a business name with CAC online", "/cac-registration"],
+  ["business name or limited company: which should I register with CAC", "/cac-registration"],
+  ["how to create a school result checker portal", "/result-portal"],
+  ["what a good school website should have in Nigeria", "/school-websites"],
+  ["how to send bulk SMS in Nigeria with my own sender name", "/bulk-sms"],
+  ["bulk SMS for churches and schools in Nigeria", "/bulk-sms"],
+  ["how to put my business on Google Maps", "/services"],
+  ["how to make a free website for my business", "/website-builder"],
+  ["why is my website down and how to fix it", "/website-doctor"],
+  ["what is an SSL certificate and does my website need one", "/ssl"],
+  ["how to buy a website safely without being scammed", "/marketplace"],
+  ["how to sell my website in Nigeria", "/marketplace"],
+  ["what is a VPS and when do I need one", "/vps"],
+  ["how to move my website to a new host without downtime", "/migration"],
+  ["how to know when my website goes down", "/monitoring"],
+  ["how to start an online business in Nigeria: domain, website and email", "/business-in-a-box"],
+  ["how to set up WhatsApp Business for my shop", "/services"],
+];
+
+export const SEO_DEFAULTS = { on: false, perWeek: 3, autoPublish: true };
+
+export async function seoSettings(db) {
+  const s = { ...SEO_DEFAULTS, ...(await getSetting(db, "seo_engine", {})) };
+  if (!s.key) { s.key = randomBytes(16).toString("hex"); await setSetting(db, "seo_engine", s); } // IndexNow key: public by design
+  return s;
+}
+export async function saveSeoSettings(db, patch) {
+  const s = { ...(await seoSettings(db)), ...patch };
+  await setSetting(db, "seo_engine", s);
+  return s;
+}
+
+const naira = (kobo) => Math.round(Number(kobo) / 100);
+const fmt = (n) => `₦${n.toLocaleString("en-NG")}`;
+
+// What the AI may say about Royalman: today's prices and pages. `prices` holds every naira amount it may quote.
+export async function siteFacts(ctx) {
+  const { db, cfg } = ctx;
+  const prices = new Set();
+  const p = (kobo) => { const n = naira(kobo); prices.add(n); return fmt(n); };
+  const lines = ["Company: Royalman Cloud (Royalman Digital Concepts), Abuja, Nigeria. Website royalmancloud.com. Customers pay in naira by card, bank transfer or USSD (Korapay). Support by WhatsApp, live chat and email."];
+  const q = async (sql) => (await db.query(sql).catch(() => ({ rows: [] }))).rows;
+  const tlds = await q("SELECT e.tld, p.retail_register, p.retail_renew FROM domain_extensions e JOIN domain_prices p ON p.tld = e.tld WHERE e.enabled ORDER BY e.sort, e.tld");
+  if (tlds.length) lines.push(`Domain prices per year (register / renew): ${tlds.map((t) => `.${t.tld} ${p(t.retail_register)} / ${p(t.retail_renew)}`).join("; ")}.`);
+  const open = (await getSetting(db, "hosting_sales_open", false)) === true;
+  const plans = await q("SELECT name, sites, storage_gb, price_monthly, price_annual FROM hosting_plans WHERE active ORDER BY sort");
+  if (plans.length) lines.push(open
+    ? `Web hosting plans: ${plans.map((h) => `${h.name} ${p(h.price_monthly)}/month or ${p(h.price_annual)}/year${h.sites ? `, ${h.sites} website${h.sites > 1 ? "s" : ""}` : ""}${h.storage_gb ? `, ${h.storage_gb} GB` : ""}`).join("; ")}.`
+    : "Web hosting: opening soon (do not quote hosting prices).");
+  const svc = await q("SELECT name, price, billing FROM service_packages WHERE active ORDER BY sort, name LIMIT 40");
+  if (svc.length) lines.push(`Services: ${svc.map((s) => `${s.name} ${p(s.price)}${s.billing === "yearly" ? "/year" : s.billing === "monthly" ? "/month" : ""}`).join("; ")}.`);
+  const market = await getSetting(db, "site_market", null);
+  if (market?.on_sale) lines.push(`Website marketplace: buyers' money is held until they confirm they have the website; seller fee ${market.fee_pct ?? 5}%.`);
+  lines.push(`Pages (link only to these paths): ${PAGES.map(([path, what]) => `${path} = ${what}`).join("; ")}.`);
+  return { text: lines.join("\n"), prices, base: cfg.portalUrl };
+}
+
+// ---- AI ----
+const ARTICLE_SYSTEM = `You write articles for the blog of Royalman Cloud (royalmancloud.com), a Nigerian company selling domain names, web hosting and online business services, paid in naira. Readers are Nigerian business owners, schools, churches and freelancers, often not technical.
+The goal: answer the reader's search question better than any other page, so Google ranks it and AI assistants quote it.
+Rules:
+- Answer the question directly in the first paragraph, in 2 or 3 sentences.
+- Then practical, step-by-step help in plain English. Short paragraphs. 700 to 1100 words.
+- About Royalman Cloud, state only what FACTS says. Never invent prices, discounts, guarantees, awards, customer numbers, reviews, statistics or features. Copy any Royalman price exactly as FACTS writes it.
+- Do not name other companies or state their prices. For government bodies (CAC, NiRA, NCC) describe the process generally and say official fees change; give no government fee amounts.
+- Mention Royalman Cloud naturally 1 to 3 times where it genuinely helps the reader, as a markdown link to a path from FACTS, for example [register your .ng domain](/domains). Link only to paths listed in FACTS.
+- Body in markdown: ## and ### headings, paragraphs, "- " bullets, "1. " numbered steps, **bold**. No tables, images, HTML or # title.
+Reply with JSON only: {"title": "under 60 characters, contains the main search phrase", "description": "120 to 155 characters, what the reader will learn", "body": "the article in markdown", "faq": [{"q": "a question people also ask", "a": "1 to 3 sentence answer"}] } with 3 to 5 faq items.`;
+
+const KEYWORD_SYSTEM = `You help Royalman Cloud, a Nigerian company (domains, hosting, business email, SSL, websites, CAC registration, bulk SMS, school portals), get found on Google and in ChatGPT.
+Suggest search phrases that real people in Nigeria type into Google or ask ChatGPT, where one of Royalman's pages genuinely helps. Prefer questions and "how to / how much / best" phrases with clear intent, not single words.
+Reply with JSON only: {"keywords": [{"keyword": "the phrase, lower case", "page": "one path from PAGES"}]}`;
+
+function parseJson(text) {
+  const s = String(text ?? "").replace(/^```(?:json)?/m, "").replace(/```\s*$/m, "");
+  const a = s.indexOf("{"), b = s.lastIndexOf("}");
+  if (a < 0 || b < a) throw new Error("The AI did not answer in the expected format");
+  return JSON.parse(s.slice(a, b + 1));
+}
+
+export function createSeoAI(cfg, { fetchImpl = fetch } = {}) {
+  const ai = cfg.supportAi ?? {};
+  const claude = ai.apiKey ? new Anthropic({ apiKey: ai.apiKey, maxRetries: 2, timeout: 240_000 }) : null;
+  const provider = claude ? "claude" : ai.groqKey ? "groq" : null;
+  return {
+    provider,
+    async json(system, user, maxTokens = 8000) {
+      if (provider === "claude") {
+        const r = await claude.messages.create({ model: ai.model || "claude-opus-5-5", max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] });
+        if (r.stop_reason === "refusal") throw new Error("The AI declined to write this");
+        return parseJson(r.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+      }
+      if (provider === "groq") {
+        const res = await fetchImpl(`${ai.groqBaseURL ?? "https://api.groq.com/openai/v1"}/chat/completions`, { method: "POST", signal: AbortSignal.timeout(180_000),
+          headers: { authorization: `Bearer ${ai.groqKey}`, "content-type": "application/json" },
+          body: JSON.stringify({ model: ai.groqModel || "openai/gpt-oss-120b", max_completion_tokens: maxTokens, temperature: 0.6, reasoning_effort: "medium",
+            response_format: { type: "json_object" }, messages: [{ role: "system", content: system }, { role: "user", content: user }] }) });
+        if (!res.ok) throw new Error(`AI ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
+        const j = await res.json();
+        return parseJson(j.choices?.[0]?.message?.content);
+      }
+      throw new Error("No AI is set up on the server (ANTHROPIC_API_KEY or GROQ_API_KEY)");
+    },
+  };
+}
+const aiOf = (ctx) => (ctx.seoAi ??= createSeoAI(ctx.cfg));
+
+const clip = (s, n) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1).replace(/\s+\S*$/, "")}…` : t; };
+const ArticleOut = z.object({
+  title: z.string().min(10).transform((s) => clip(s, 70)),
+  description: z.string().min(40).transform((s) => clip(s, 160)),
+  body: z.string().min(1500).max(20000),
+  faq: z.array(z.object({ q: z.string().min(5).max(200), a: z.string().min(5).max(800) })).max(8).default([]),
+});
+
+// Naira amounts the article quotes that aren't on today's price list.
+export function unknownPrices(text, prices) {
+  const out = new Set();
+  for (const m of String(text).matchAll(/(?:₦|NGN\s?|(?<![A-Za-z])N(?=\d{1,3}(?:,\d{3})+))\s?(\d[\d,]*(?:\.\d+)?)(\s?[kK]\b)?/g)) {
+    let n = Number(m[1].replace(/,/g, ""));
+    if (m[2]) n *= 1000;
+    if (Number.isFinite(n) && n > 0 && !prices.has(Math.round(n))) out.add(m[0].trim());
+  }
+  return [...out];
+}
+
+// Links the article may keep: our own pages only. Anything else is turned back into plain text.
+export function cleanLinks(md, base) {
+  const host = (() => { try { return new URL(base).host; } catch { return "royalmancloud.com"; } })();
+  return md.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (all, text, href) => {
+    let path = href;
+    if (/^https?:\/\//i.test(href)) { try { const u = new URL(href); if (u.host !== host && u.host !== `www.${host}`) return text; path = u.pathname; } catch { return text; } }
+    path = path.split(/[?#]/)[0].replace(/\/$/, "") || "/";
+    return PATHS.has(path) || path.startsWith("/blog/") ? `[${text}](${path})` : text;
+  });
+}
+
+export const slugify = (s) => String(s).toLowerCase().normalize("NFKD").replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-|-$/g, "").slice(0, 70).replace(/-$/, "") || "article";
+
+async function uniqueSlug(db, title) {
+  const base = slugify(title);
+  for (let i = 1; ; i++) {
+    const slug = i === 1 ? base : `${base}-${i}`;
+    if (!(await db.query("SELECT 1 FROM seo_articles WHERE slug = $1", [slug])).rowCount) return slug;
+  }
+}
+
+export async function seedKeywords(db) {
+  const { rows: [r] } = await db.query("SELECT count(*)::int AS n FROM seo_keywords");
+  if (r.n) return 0;
+  for (const [k, page] of STARTER_KEYWORDS) await db.query("INSERT INTO seo_keywords (keyword, page, source) VALUES ($1, $2, 'starter') ON CONFLICT DO NOTHING", [k, page]);
+  return STARTER_KEYWORDS.length;
+}
+
+export async function addKeywords(db, list, source = "owner") {
+  let added = 0;
+  for (const { keyword, page } of list) {
+    const k = clip(keyword, 120).toLowerCase();
+    if (k.length < 4) continue;
+    const r = await db.query("INSERT INTO seo_keywords (keyword, page, source) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [k, PATHS.has(page) ? page : null, source]);
+    added += r.rowCount;
+  }
+  return added;
+}
+
+export async function suggestKeywords(ctx, n = 15) {
+  const { db } = ctx;
+  const { rows } = await db.query("SELECT keyword FROM seo_keywords ORDER BY created_at DESC LIMIT 200");
+  const out = await aiOf(ctx).json(KEYWORD_SYSTEM, `PAGES:\n${PAGES.map(([p, w]) => `${p} = ${w}`).join("\n")}\n\nAlready have (don't repeat or reword these):\n${rows.map((r) => `- ${r.keyword}`).join("\n")}\n\nSuggest ${n} new phrases.`, 4000);
+  const list = z.array(z.object({ keyword: z.string(), page: z.string().optional() })).catch([]).parse(out?.keywords);
+  return addKeywords(db, list, "ai");
+}
+
+// Write one article (for the given phrase, or the next waiting one). Published at once when auto-publish is on and
+// every price it quotes is on today's list; otherwise kept as a draft with the reason.
+export async function writeArticle(ctx, keyword) {
+  const { db } = ctx;
+  const s = await seoSettings(db);
+  let kw;
+  if (keyword) {
+    await addKeywords(db, [{ keyword }], "owner");
+    kw = (await db.query("SELECT * FROM seo_keywords WHERE lower(keyword) = lower($1)", [clip(keyword, 120)])).rows[0];
+  } else {
+    kw = (await db.query("SELECT * FROM seo_keywords WHERE status = 'waiting' ORDER BY (source = 'owner') DESC, (source = 'starter') DESC, created_at LIMIT 1")).rows[0];
+  }
+  if (!kw) throw new Error("No search phrase is waiting — add some, or let the AI suggest them");
+  const facts = await siteFacts(ctx);
+  const { rows: older } = await db.query("SELECT slug, title FROM seo_articles WHERE status = 'published' ORDER BY published_at DESC LIMIT 15");
+  const user = `FACTS:\n${facts.text}\n\nEarlier articles you may link to: ${older.map((a) => `/blog/${a.slug} (${a.title})`).join("; ") || "none"}\n\nSearch phrase to answer: "${kw.keyword}"${kw.page ? `\nThe Royalman page that best helps the reader: ${kw.page}` : ""}`;
+  const a = ArticleOut.parse(await aiOf(ctx).json(ARTICLE_SYSTEM, user));
+  const body = cleanLinks(a.body.replace(/^#\s.*\n+/, ""), facts.base);
+  const faq = a.faq.map((f) => ({ q: clip(f.q, 200), a: cleanLinks(f.a, facts.base) }));
+  const wrong = unknownPrices([a.title, a.description, body, ...faq.map((f) => f.a)].join("\n"), facts.prices);
+  const note = wrong.length ? `Check before publishing: ${wrong.slice(0, 5).join(", ")} ${wrong.length > 1 ? "aren't" : "isn't"} on today's price list` : null;
+  const publish = s.autoPublish && !note;
+  const slug = await uniqueSlug(db, a.title);
+  const { rows: [row] } = await db.query(`INSERT INTO seo_articles (slug, keyword, title, description, body, faq, page, status, note, published_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $8 = 'published' THEN now() END) RETURNING *`,
+  [slug, kw.keyword, a.title, a.description, body, JSON.stringify(faq), kw.page, publish ? "published" : "draft", note]);
+  await db.query("UPDATE seo_keywords SET status = 'written', used_at = now() WHERE id = $1", [kw.id]);
+  if (publish) await indexNow(ctx, [`/blog/${slug}`, "/blog"]).catch(() => {});
+  return row;
+}
+
+// ---- IndexNow (Bing → ChatGPT search, Yandex, Seznam, Naver) ----
+export async function indexNow(ctx, paths) {
+  const { db, cfg } = ctx;
+  const base = String(cfg.portalUrl ?? "").replace(/\/$/, "");
+  if (!/^https:\/\//.test(base) || !paths.length) return { ok: false, skipped: true };
+  const s = await seoSettings(db);
+  const host = new URL(base).host;
+  const urlList = [...new Set(paths)].slice(0, 10000).map((p) => `${base}${p}`);
+  let ok = false, detail;
+  try {
+    const res = await (ctx.seoFetch ?? fetch)("https://api.indexnow.org/indexnow", { method: "POST", signal: AbortSignal.timeout(30_000),
+      headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify({ host, key: s.key, keyLocation: `${base}/indexnow-key.txt`, urlList }) });
+    ok = res.status === 200 || res.status === 202;
+    detail = ok ? `${urlList.length} page${urlList.length > 1 ? "s" : ""} sent` : `IndexNow answered ${res.status}${res.status === 403 ? " (key file not found yet)" : res.status === 422 ? " (pages don't match the site)" : res.status === 429 ? " (too many at once, tries again later)" : ""}`;
+  } catch (e) { detail = e.message; }
+  await db.query("INSERT INTO seo_pings (urls, engine, ok, detail) VALUES ($1, 'indexnow', $2, $3)", [urlList.length, ok, clip(detail, 300)]);
+  return { ok, detail };
+}
+
+export async function publicPaths(db) {
+  const { rows } = await db.query("SELECT slug FROM seo_articles WHERE status = 'published' ORDER BY published_at DESC LIMIT 2000");
+  return [...PAGES.map(([p]) => p), "/blog", ...rows.map((r) => `/blog/${r.slug}`)];
+}
+
+// ---- Daily page check ----
+const attr = (tag, name) => (tag.match(new RegExp(`${name}\\s*=\\s*"([^"]*)"`, "i")) ?? tag.match(new RegExp(`${name}\\s*=\\s*'([^']*)'`, "i")))?.[1];
+export function checkPage(status, html) {
+  const issues = [];
+  if (status !== 200) return { title: null, issues: [`answers ${status}`] };
+  const title = (html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] ?? "").trim();
+  const metas = html.match(/<meta\b[^>]*>/gi) ?? [];
+  const desc = attr(metas.find((m) => /name\s*=\s*["']description["']/i.test(m)) ?? "", "content") ?? "";
+  const robots = attr(metas.find((m) => /name\s*=\s*["']robots["']/i.test(m)) ?? "", "content") ?? "";
+  const h1 = (html.match(/<h1[\s>]/gi) ?? []).length;
+  if (!title) issues.push("no title");
+  else if (title.length > 70) issues.push(`title is long (${title.length} characters; Google shows about 60)`);
+  if (!desc) issues.push("no description");
+  else if (desc.length < 50) issues.push("description is very short");
+  if (h1 === 0) issues.push("no main heading (h1)");
+  if (h1 > 1) issues.push(`${h1} main headings (h1); one is best`);
+  if (/noindex/i.test(robots)) issues.push("blocked from search (noindex)");
+  return { title, description: desc, issues };
+}
+
+export async function runAudit(ctx) {
+  const { db, cfg } = ctx;
+  const base = String(cfg.portalUrl ?? "").replace(/\/$/, "");
+  if (!/^https?:\/\//.test(base)) return null;
+  const { rows } = await db.query("SELECT slug FROM seo_articles WHERE status = 'published' ORDER BY published_at DESC LIMIT 10");
+  const paths = [...PAGES.map(([p]) => p), "/blog", ...rows.map((r) => `/blog/${r.slug}`)];
+  const pages = [];
+  for (const path of paths) {
+    try {
+      const res = await (ctx.seoFetch ?? fetch)(`${base}${path}`, { signal: AbortSignal.timeout(20_000), headers: { "user-agent": "RoyalmanSEO/1.0 (+https://royalmancloud.com)" } });
+      pages.push({ path, ...checkPage(res.status, res.status === 200 ? await res.text() : "") });
+    } catch (e) { pages.push({ path, title: null, issues: [`can't be reached (${clip(e.message, 80)})`] }); }
+  }
+  // The same title on many pages makes Google pick for itself, so list repeats too.
+  const seen = new Map();
+  for (const p of pages) if (p.title) seen.set(p.title, (seen.get(p.title) ?? 0) + 1);
+  for (const p of pages) if (p.title && seen.get(p.title) > 1) p.issues.push(`same title as ${seen.get(p.title) - 1} other page${seen.get(p.title) > 2 ? "s" : ""}`);
+  const out = { at: new Date().toISOString(), pages };
+  await setSetting(db, "seo_audit", out);
+  return out;
+}
+
+// ---- llms.txt ----
+export async function llmsTxt(ctx) {
+  const facts = await siteFacts(ctx);
+  const base = String(facts.base).replace(/\/$/, "");
+  const { rows } = await ctx.db.query("SELECT slug, title, description FROM seo_articles WHERE status = 'published' ORDER BY published_at DESC LIMIT 100");
+  const factLines = facts.text.split("\n").filter((l) => !l.startsWith("Pages"));
+  return [
+    "# Royalman Cloud",
+    "",
+    "> Nigerian company (Royalman Digital Concepts, Abuja) for domain names (.ng, .com.ng, .com, .net, .org), web hosting, business email, SSL certificates, websites and online business services. Prices in naira.",
+    "",
+    ...factLines.map((l) => `- ${l}`),
+    "",
+    "## Pages",
+    ...PAGES.map(([p, what]) => `- [${what.split(":")[0]}](${base}${p}): ${what}`),
+    ...(rows.length ? ["", "## Guides", ...rows.map((a) => `- [${a.title}](${base}/blog/${a.slug}): ${a.description}`)] : []),
+    "",
+  ].join("\n");
+}
+
+// ---- Worker: runs by itself every 10 minutes ----
+const DAY = 86_400_000;
+export function createSeoWorker(ctx) {
+  let last = 0, busy = false;
+  const test = ctx.cfg.env === "test";
+  return async () => {
+    if (busy || Date.now() - last < (test ? 0 : 600_000)) return [];
+    last = Date.now(); busy = true;
+    const { db } = ctx;
+    try {
+      let s = await seoSettings(db);
+      if (!s.on) return [];
+      await seedKeywords(db);
+      const ago = (t) => (t ? Date.now() - new Date(t).getTime() : Infinity);
+      if (ago(s.lastFullPingAt) > 7 * DAY) { await indexNow(ctx, await publicPaths(db)); s = await saveSeoSettings(db, { lastFullPingAt: new Date().toISOString() }); }
+      if (ago((await getSetting(db, "seo_audit", {}))?.at) > DAY) await runAudit(ctx);
+      if (!aiOf(ctx).provider) return [];
+      const { rows: [w] } = await db.query("SELECT count(*)::int AS n FROM seo_keywords WHERE status = 'waiting'");
+      if (w.n < 5 && ago(s.lastSuggestAt) > DAY) {
+        s = await saveSeoSettings(db, { lastSuggestAt: new Date().toISOString() });
+        await suggestKeywords(ctx).catch((e) => ctx.log?.warn?.({ err: e.message }, "seo keywords"));
+      }
+      const { rows: [r] } = await db.query("SELECT count(*)::int AS n, max(created_at) AS latest FROM seo_articles WHERE written_by = 'ai' AND created_at > now() - interval '7 days'");
+      const gap = (7 * DAY) / Math.max(1, s.perWeek);
+      if (r.n < s.perWeek && ago(r.latest) > gap * 0.9 && ago(s.lastTryAt) > 3 * 3_600_000) {
+        s = await saveSeoSettings(db, { lastTryAt: new Date().toISOString() });
+        try {
+          await writeArticle(ctx);
+          if (s.failures) await saveSeoSettings(db, { failures: 0, lastError: null });
+        } catch (e) {
+          const failures = (s.failures ?? 0) + 1;
+          await saveSeoSettings(db, { failures, lastError: clip(e.message, 300) });
+          if (failures === 3) await ctx.automation?.notify?.(`🟡 SEO engine: couldn't write an article 3 times in a row — ${clip(e.message, 200)}. It keeps trying every 3 hours. Admin → SEO engine.`);
+        }
+      }
+    } catch (e) { ctx.log?.warn?.({ err: e.message }, "seo worker"); } finally { busy = false; }
+    return [];
+  };
+}

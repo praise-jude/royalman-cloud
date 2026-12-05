@@ -1,0 +1,61 @@
+import Link from "next/link";
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { serverGet } from "@/lib/server-api";
+import { Markdown } from "@/components/md";
+
+export const revalidate = 300;
+const BASE = "https://royalmancloud.com";
+
+type Article = { slug: string; title: string; description: string; body: string; faq: { q: string; a: string }[]; page: string | null; keyword: string | null;
+  published_at: string; updated_at: string; related: { slug: string; title: string }[] };
+const get = (slug: string) => serverGet<Article>(`/api/public/blog/${encodeURIComponent(slug)}`);
+const date = (s: string) => new Date(s).toLocaleDateString("en-NG", { day: "numeric", month: "long", year: "numeric" });
+const plain = (s: string) => s.replace(/\*\*|\*/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const a = await get((await params).slug);
+  if (!a) return { title: "Guide not found" };
+  return {
+    title: a.title, description: a.description, alternates: { canonical: `/blog/${a.slug}` },
+    openGraph: { type: "article", title: a.title, description: a.description, url: `${BASE}/blog/${a.slug}`, publishedTime: a.published_at, modifiedTime: a.updated_at, images: [{ url: "/icon.png", width: 512, height: 512 }] },
+  };
+}
+
+export default async function ArticlePage({ params }: { params: Promise<{ slug: string }> }) {
+  const a = await get((await params).slug);
+  if (!a) notFound();
+  const url = `${BASE}/blog/${a.slug}`;
+  const org = { "@type": "Organization", name: "Royalman Cloud", url: BASE, logo: `${BASE}/icon.png` };
+  const ld = [
+    { "@context": "https://schema.org", "@type": "Article", headline: a.title, description: a.description, datePublished: a.published_at, dateModified: a.updated_at,
+      mainEntityOfPage: url, url, author: org, publisher: org, image: `${BASE}/icon.png`, inLanguage: "en-NG" },
+    { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: BASE }, { "@type": "ListItem", position: 2, name: "Guides", item: `${BASE}/blog` }, { "@type": "ListItem", position: 3, name: a.title, item: url }] },
+    ...(a.faq.length ? [{ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: a.faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: plain(f.a) } })) }] : []),
+  ];
+  return (
+    <div className="wrap section">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld).replace(/</g, "\\u003c") }} />
+      <article className="prose">
+        <nav className="small" style={{ marginBottom: 14 }}><Link href="/blog">← All guides</Link></nav>
+        <h1 style={{ fontSize: 34, lineHeight: 1.2 }}>{a.title}</h1>
+        <p className="xs muted" style={{ margin: "8px 0 22px" }}>Royalman Cloud · {date(a.published_at)}</p>
+        <Markdown source={a.body} />
+        {a.faq.length > 0 && <section style={{ marginTop: 30 }}>
+          <h2>Questions people ask</h2>
+          {a.faq.map((f, i) => <div key={i} style={{ marginBottom: 14 }}><h3 style={{ fontSize: 17, margin: "0 0 4px" }}>{f.q}</h3><Markdown source={f.a} /></div>)}
+        </section>}
+        {a.page && <div className="card stack" style={{ gap: 8, marginTop: 26 }}>
+          <b>Ready when you are</b>
+          <span className="soft small">Royalman Cloud: domains, hosting and online business services in Nigeria, paid in naira.</span>
+          <Link className="btn primary" href={a.page} style={{ alignSelf: "flex-start" }}>See how we can help</Link>
+        </div>}
+        {a.related.length > 0 && <section style={{ marginTop: 30 }}>
+          <h2>More guides</h2>
+          <ul>{a.related.map((r) => <li key={r.slug}><Link href={`/blog/${r.slug}`}>{r.title}</Link></li>)}</ul>
+        </section>}
+      </article>
+    </div>
+  );
+}
