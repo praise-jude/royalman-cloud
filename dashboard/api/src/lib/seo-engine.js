@@ -46,6 +46,18 @@ export const PAGES = [
 ];
 const PATHS = new Set(PAGES.map(([p]) => p));
 
+// How things really work at Royalman (from the help pages). The AI may describe our steps only from these.
+const HOW = [
+  "Buying a domain: search on the home page, add the name to the cart, create an account, add the registrant (owner) details and pay with Korapay. The domain shows \"Registration pending\" until the registrar confirms it, usually within minutes, then \"Active\".",
+  "Pointing a domain to a website: My account → Domains → the domain → Nameservers; enter at least two nameservers from the host. Changes can take up to 24 hours to spread.",
+  "Renewals: reminder emails 30, 14, 7 and 1 day before expiry with a link to pay. Royalman never charges a card automatically without a saved authorisation the customer agreed to.",
+  "Transfers: unlock the domain at the current registrar, get the transfer code and use \"Transfer a domain\". To move away, unlock it in the account and request the code, which is emailed.",
+  ".ng domains (.ng, .com.ng) are run by NiRA. Registrant details must be accurate; NiRA may suspend domains with false information.",
+  "Payments: an invoice is marked paid only after Korapay confirms it, usually seconds, sometimes a few minutes. If still unpaid after 30 minutes, open a support ticket with the payment reference.",
+  "GitHub deploys: My account → Hosting → Deploy from GitHub, enter the repository and branch; every push goes live by itself, with deploy logs, one-click rollback and preview links.",
+  "Done-for-you services are ordered on /services and carried out by the Royalman team after payment.",
+];
+
 export const STARTER_KEYWORDS = [
   ["how to register a .ng domain name", "/domains"],
   [".com vs .com.ng: which domain is better for a Nigerian business", "/domains"],
@@ -105,10 +117,11 @@ export async function siteFacts(ctx) {
   if (plans.length) lines.push(open
     ? `Web hosting plans: ${plans.map((h) => `${h.name} ${p(h.price_monthly)}/month or ${p(h.price_annual)}/year${h.sites ? `, ${h.sites} website${h.sites > 1 ? "s" : ""}` : ""}${h.storage_gb ? `, ${h.storage_gb} GB` : ""}`).join("; ")}.`
     : "Web hosting: opening soon (do not quote hosting prices).");
-  const svc = await q("SELECT name, price, billing FROM service_packages WHERE active ORDER BY sort, name LIMIT 40");
-  if (svc.length) lines.push(`Services: ${svc.map((s) => `${s.name} ${p(s.price)}${s.billing === "yearly" ? "/year" : s.billing === "monthly" ? "/month" : ""}`).join("; ")}.`);
+  const svc = await q("SELECT name, price, billing, delivery_days FROM service_packages WHERE active ORDER BY sort, name LIMIT 40");
+  if (svc.length) lines.push(`Done-for-you services: ${svc.map((s) => `${s.name} ${p(s.price)}${s.billing === "yearly" ? " per year" : s.billing === "monthly" ? " per month" : " one-time"}${s.delivery_days ? ` (ready in about ${s.delivery_days} day${s.delivery_days > 1 ? "s" : ""})` : ""}`).join("; ")}.`);
   const market = await getSetting(db, "site_market", null);
   if (market?.on_sale) lines.push(`Website marketplace: buyers' money is held until they confirm they have the website; seller fee ${market.fee_pct ?? 5}%.`);
+  lines.push(`How it works:\n${HOW.map((h) => `- ${h}`).join("\n")}`);
   lines.push(`Pages (link only to these paths): ${PAGES.map(([path, what]) => `${path} = ${what}`).join("; ")}.`);
   return { text: lines.join("\n"), prices, base: cfg.portalUrl };
 }
@@ -119,10 +132,12 @@ The goal: answer the reader's search question better than any other page, so Goo
 Rules:
 - Answer the question directly in the first paragraph, in 2 or 3 sentences.
 - Then practical, step-by-step help in plain English. Short paragraphs. 700 to 1100 words.
-- About Royalman Cloud, state only what FACTS says. Never invent prices, discounts, guarantees, awards, customer numbers, reviews, statistics or features. Copy any Royalman price exactly as FACTS writes it.
+- About Royalman Cloud, state only what FACTS says. Never invent prices, discounts, guarantees, awards, customer numbers, reviews, statistics or features. Copy any Royalman price exactly as FACTS writes it, with its "one-time", "per year" or "per month".
+- Describe Royalman's own screens, buttons, emails, messages and timings only as "How it works" in FACTS says. Never invent menus, SMS messages, DNS screens, verification steps or delivery times. Where FACTS is silent, keep the step general (for example "follow the checkout").
+- No legal or eligibility claims (who may register what, tax, trademarks) beyond FACTS; say "check the current rules with NiRA" or "with CAC" instead.
 - Do not name other companies or state their prices. For government bodies (CAC, NiRA, NCC) describe the process generally and say official fees change; give no government fee amounts.
 - Mention Royalman Cloud naturally 1 to 3 times where it genuinely helps the reader, as a markdown link to a path from FACTS, for example [register your .ng domain](/domains). Link only to paths listed in FACTS.
-- Body in markdown: ## and ### headings, paragraphs, "- " bullets, "1. " numbered steps, **bold**. No tables, images, HTML or # title.
+- Body in markdown: ## and ### headings, paragraphs, "- " bullets, "1. " numbered steps, **bold**. No tables, images, HTML, horizontal rules (---) or # title. Write about Royalman Cloud as "we" only in the last section; elsewhere call it Royalman Cloud.
 Reply with JSON only: {"title": "under 60 characters, contains the main search phrase", "description": "120 to 155 characters, what the reader will learn", "body": "the article in markdown", "faq": [{"q": "a question people also ask", "a": "1 to 3 sentence answer"}] } with 3 to 5 faq items.`;
 
 const KEYWORD_SYSTEM = `You help Royalman Cloud, a Nigerian company (domains, hosting, business email, SSL, websites, CAC registration, bulk SMS, school portals), get found on Google and in ChatGPT.

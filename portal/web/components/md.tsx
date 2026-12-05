@@ -33,7 +33,7 @@ export function Markdown({ source }: { source: string }) {
   };
   for (const raw of lines) {
     const line = raw.trim();
-    if (!line) { flush(); continue; }
+    if (!line || /^(-{3,}|\*{3,}|_{3,})$/.test(line)) { flush(); continue; }
     const h = line.match(/^(#{2,4})\s+(.*)$/);
     if (h) { flush(); const k = `h${blocks.length}`; blocks.push(h[1].length === 2 ? <h2 key={k}>{inline(h[2], k)}</h2> : <h3 key={k}>{inline(h[2], k)}</h3>); continue; }
     const b = line.match(/^[-*•]\s+(.*)$/), n = line.match(/^\d+[.)]\s+(.*)$/);
