@@ -20,4 +20,5 @@ function Domains() {
     </>
   );
 }
-export default function Page() { return <Suspense><Domains /></Suspense>; }
+// The heading is in the fallback too, so the page Google reads (rendered before the search box loads) has it.
+export default function Page() { return <Suspense fallback={<div className="wrap section"><h1 style={{ fontSize: 36 }}>Find a domain</h1><p className="soft" style={{ marginTop: 8 }}>Live availability from the registrar. Prices in naira, renewal shown up front.</p></div>}><Domains /></Suspense>; }

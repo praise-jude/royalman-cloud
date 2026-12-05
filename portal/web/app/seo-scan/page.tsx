@@ -163,5 +163,5 @@ function Scanner() {
 }
 
 export default function Page() {
-  return <Suspense fallback={<div className="wrap section"><div className="card muted">Loading…</div></div>}><Scanner /></Suspense>;
+  return <Suspense fallback={<div className="wrap section stack" style={{ gap: 12 }}><h1 style={{ fontSize: "clamp(32px, 6vw, 52px)", lineHeight: 1.05, margin: 0 }}>Is your website showing up on Google?</h1><p className="soft" style={{ fontSize: 18, margin: 0 }}>Scan your website free and see what&apos;s holding you back from getting more customers: a score out of 100, and every problem sorted by how serious it is, with how to fix it.</p></div>}><Scanner /></Suspense>;
 }

@@ -42,4 +42,5 @@ function Contact() {
     </div>
   );
 }
-export default function Page() { return <Suspense><Contact /></Suspense>; }
+// The heading is in the fallback too, so the page Google reads (rendered before the form loads) has it.
+export default function Page() { return <Suspense fallback={<div className="wrap section"><h1 style={{ fontSize: 36 }}>Contact & support</h1></div>}><Contact /></Suspense>; }

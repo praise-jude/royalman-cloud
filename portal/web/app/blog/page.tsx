@@ -4,7 +4,7 @@ import { serverGet } from "@/lib/server-api";
 
 export const revalidate = 300;
 export const metadata: Metadata = {
-  title: "Guides: domains, websites and online business in Nigeria",
+  title: "Guides for Nigerian businesses online",
   description: "Plain-English guides for Nigerian businesses, schools and churches: domain names, websites, hosting, business email, SSL, CAC registration and bulk SMS.",
   alternates: { canonical: "/blog" },
 };
