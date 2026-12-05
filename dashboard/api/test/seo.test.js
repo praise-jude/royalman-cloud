@@ -94,8 +94,15 @@ test("SEO engine runs by itself when switched on: checks the pages, tops up phra
   assert.equal(rows[0].status, "published");
   const g = (await staff("GET", "/api/seo")).json();
   assert.ok(g.audit.pages.length > 20 && g.audit.pages.every((p) => p.issues.length === 0), JSON.stringify(g.audit.pages[0]));
+  assert.equal(g.sites.length, 3, "the owner's other websites");
+  assert.ok(g.sites.every((x) => x.check && x.check.pages.length === 1 && x.check.keyOk === false), JSON.stringify(g.sites[0]));
   await worker();
   assert.equal((await db.query("SELECT count(*)::int AS n FROM seo_articles WHERE created_at > now() - interval '1 hour'")).rows[0].n, 1, "one a day at 7 a week");
+  const put = await staff("PUT", "/api/seo/sites", { sites: [{ name: "Shop", url: "https://shop.example.com/" }] });
+  assert.equal(put.statusCode, 200);
+  assert.equal((await staff("PUT", "/api/seo/sites", { sites: [{ name: "Bad", url: "http://plain.example.com" }] })).statusCode, 400);
+  const chk = (await staff("POST", "/api/seo/sites/check", {})).json();
+  assert.deepEqual(Object.keys(chk), ["https://shop.example.com"]);
 });
 
 test("free SEO scan: score out of 100 with Critical / Important / Minor; never reaches private addresses; visitor details become a lead", async () => {

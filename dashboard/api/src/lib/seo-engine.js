@@ -279,13 +279,14 @@ export async function writeArticle(ctx, keyword) {
 }
 
 // ---- IndexNow (Bing → ChatGPT search, Yandex, Seznam, Naver) ----
-export async function indexNow(ctx, paths) {
+// paths are on royalmancloud.com, or full URLs on one of the owner's other websites (opts.base).
+export async function indexNow(ctx, paths, { base: siteBase } = {}) {
   const { db, cfg } = ctx;
-  const base = String(cfg.portalUrl ?? "").replace(/\/$/, "");
+  const base = String(siteBase ?? cfg.portalUrl ?? "").replace(/\/$/, "");
   if (!/^https:\/\//.test(base) || !paths.length) return { ok: false, skipped: true };
   const s = await seoSettings(db);
   const host = new URL(base).host;
-  const urlList = [...new Set(paths)].slice(0, 10000).map((p) => `${base}${p}`);
+  const urlList = [...new Set(paths)].slice(0, 10000).map((p) => (/^https?:\/\//.test(p) ? p : `${base}${p}`)).filter((u) => new URL(u).host === host);
   let ok = false, detail;
   try {
     const res = await (ctx.seoFetch ?? fetch)("https://api.indexnow.org/indexnow", { method: "POST", signal: AbortSignal.timeout(30_000),
@@ -293,8 +294,66 @@ export async function indexNow(ctx, paths) {
     ok = res.status === 200 || res.status === 202;
     detail = ok ? `${urlList.length} page${urlList.length > 1 ? "s" : ""} sent` : `IndexNow answered ${res.status}${res.status === 403 ? " (key file not found yet)" : res.status === 422 ? " (pages don't match the site)" : res.status === 429 ? " (too many at once, tries again later)" : ""}`;
   } catch (e) { detail = e.message; }
-  await db.query("INSERT INTO seo_pings (urls, engine, ok, detail) VALUES ($1, 'indexnow', $2, $3)", [urlList.length, ok, clip(detail, 300)]);
+  await db.query("INSERT INTO seo_pings (urls, engine, ok, detail) VALUES ($1, 'indexnow', $2, $3)", [urlList.length, ok, clip(`${host.replace(/^www\./, "")}: ${detail}`, 300)]);
   return { ok, detail };
+}
+
+// ---- The owner's other websites: page check from their sitemap, and IndexNow once their key file is up ----
+export const DEFAULT_SITES = [
+  { name: "Inventra", url: "https://www.royalinventra.com.ng" },
+  { name: "Wealthora Bet", url: "https://wealthorabet.com" },
+  { name: "Ominet Digital", url: "https://www.ominetdigital.com.ng" },
+];
+const UA = { "user-agent": "RoyalmanSEO/1.0 (+https://royalmancloud.com)" };
+
+export async function sitemapUrls(ctx, base, max = 500) {
+  const get = async (u) => { const r = await (ctx.seoFetch ?? fetch)(u, { signal: AbortSignal.timeout(20_000), headers: UA }); return r.status === 200 ? r.text() : ""; };
+  const locs = (xml) => [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1].replace(/&amp;/g, "&"));
+  const xml = await get(`${base}/sitemap.xml`).catch(() => "");
+  let urls = locs(xml);
+  if (/<sitemapindex/i.test(xml)) {
+    const inner = [];
+    for (const sm of urls.slice(0, 10)) inner.push(...locs(await get(sm).catch(() => "")));
+    urls = inner;
+  }
+  return [...new Set(urls)].slice(0, max);
+}
+
+export async function checkSite(ctx, site) {
+  const base = site.url.replace(/\/$/, "");
+  const host = new URL(base).host;
+  const s = await seoSettings(ctx.db);
+  const f = ctx.seoFetch ?? fetch;
+  const urls = (await sitemapUrls(ctx, base)).filter((u) => { try { return new URL(u).host === host; } catch { return false; } });
+  const pages = [];
+  for (const u of (urls.length ? urls : [`${base}/`]).slice(0, 40)) {
+    const path = new URL(u).pathname;
+    try { const r = await f(u, { signal: AbortSignal.timeout(20_000), headers: UA }); pages.push({ path, ...checkPage(r.status, r.status === 200 ? await r.text() : "") }); }
+    catch (e) { pages.push({ path, title: null, issues: [`can't be reached (${clip(e.message, 80)})`] }); }
+  }
+  const seen = new Map();
+  for (const p of pages) if (p.title) seen.set(p.title, (seen.get(p.title) ?? 0) + 1);
+  for (const p of pages) if (p.title && seen.get(p.title) > 1) p.issues.push(`same title as ${seen.get(p.title) - 1} other page${seen.get(p.title) > 2 ? "s" : ""}`);
+  const has = async (p) => { try { const r = await f(`${base}${p}`, { signal: AbortSignal.timeout(15_000), headers: UA }); return r.status === 200 ? (await r.text()).trim() : null; } catch { return null; } };
+  const keyOk = (await has("/indexnow-key.txt")) === s.key;
+  const llms = Boolean(await has("/llms.txt"));
+  return { name: site.name, url: base, at: new Date().toISOString(), sitemap: urls.length, keyOk, llms, pages, urls };
+}
+
+export async function checkAllSites(ctx, { ping = false } = {}) {
+  const { db } = ctx;
+  const s = await seoSettings(db);
+  const out = {};
+  for (const site of s.sites ?? DEFAULT_SITES) {
+    try {
+      const r = await checkSite(ctx, site);
+      if (ping && r.keyOk && r.urls.length) await indexNow(ctx, r.urls, { base: r.url });
+      const { urls: _u, ...keep } = r;
+      out[r.url] = keep;
+    } catch (e) { out[site.url] = { name: site.name, url: site.url, at: new Date().toISOString(), error: clip(e.message, 200), pages: [] }; }
+  }
+  await setSetting(db, "seo_sites", out);
+  return out;
 }
 
 export async function publicPaths(db) {
@@ -378,8 +437,13 @@ export function createSeoWorker(ctx) {
       if (!s.on) return [];
       await seedKeywords(db);
       const ago = (t) => (t ? Date.now() - new Date(t).getTime() : Infinity);
-      if (ago(s.lastFullPingAt) > 7 * DAY) { await indexNow(ctx, await publicPaths(db)); s = await saveSeoSettings(db, { lastFullPingAt: new Date().toISOString() }); }
+      const weekly = ago(s.lastFullPingAt) > 7 * DAY;
+      if (weekly) { await indexNow(ctx, await publicPaths(db)); s = await saveSeoSettings(db, { lastFullPingAt: new Date().toISOString() }); }
       if (ago((await getSetting(db, "seo_audit", {}))?.at) > DAY) await runAudit(ctx);
+      if (weekly || ago(s.sitesCheckedAt) > DAY) {
+        s = await saveSeoSettings(db, { sitesCheckedAt: new Date().toISOString() });
+        await checkAllSites(ctx, { ping: weekly }).catch((e) => ctx.log?.warn?.({ err: e.message }, "seo sites"));
+      }
       if (!aiOf(ctx).provider) return [];
       const { rows: [w] } = await db.query("SELECT count(*)::int AS n FROM seo_keywords WHERE status = 'waiting'");
       if (w.n < 5 && ago(s.lastSuggestAt) > DAY) {

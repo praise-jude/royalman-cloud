@@ -54,11 +54,11 @@ export default function Seo() {
 
       <Card title="Engine" note={data.ai ? `AI: ${data.ai === "claude" ? "Claude" : "Groq (free plan)"}` : "No AI key on the server"}
         action={<Toggle on={s.on} label={s.on ? "On" : "Off"} onClick={() => save({ on: !s.on }, s.on ? "SEO engine off" : "SEO engine on")} />}>
-        <div className="stack" style={{ gap: 12 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <span className="small" style={{ color: C.dim }}>
             When on, it runs by itself: writes {s.perWeek} guide{s.perWeek > 1 ? "s" : ""} a week for the phrases below (and finds new phrases when they run low), tells Bing/ChatGPT about every new page, re-sends all pages weekly and checks the website's pages daily.
           </span>
-          <div className="row" style={{ gap: 14, flexWrap: "wrap", alignItems: "center" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
             <label className="small">Guides a week{" "}
               <select className="input" style={{ width: 80, display: "inline-block" }} value={s.perWeek} onChange={(e) => save({ perWeek: Number(e.target.value) }, "Saved")}>
                 {[1, 2, 3, 4, 5, 7, 10, 14].map((n) => <option key={n} value={n}>{n}</option>)}
@@ -68,7 +68,7 @@ export default function Seo() {
           </div>
           <span className="xs" style={{ color: C.dim }}>A guide that quotes a price that isn't on today's price list is always kept as a draft for you to check.</span>
           {s.failures > 0 && s.lastError && <div className="small" style={{ color: C.warn }}>Last try failed: {s.lastError}</div>}
-          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <button className="btn primary" disabled={!data.ai} onClick={writeNow}>Write a guide now</button>
             <button className="btn" disabled={busy === "ping"} onClick={() => act("ping", () => api("POST", "/api/seo/ping"), "All pages sent to Bing and others")}>{busy === "ping" ? "Sending…" : "Send all pages to search engines"}</button>
             <button className="btn" disabled={busy === "audit"} onClick={() => act("audit", () => api("POST", "/api/seo/audit"), "Pages checked")}>{busy === "audit" ? "Checking…" : "Check pages now"}</button>
@@ -77,12 +77,40 @@ export default function Seo() {
         </div>
       </Card>
 
+      <Card title="Your websites" note="Each one checked daily from its sitemap; sent to Bing and ChatGPT weekly once its key file is up."
+        action={<div style={{ display: "flex", gap: 6 }}>
+          <button className="btn sm" disabled={busy === "sites"} onClick={() => act("sites", () => api("POST", "/api/seo/sites/check", {}), "Websites checked")}>{busy === "sites" ? "Checking…" : "Check now"}</button>
+          <button className="btn sm" disabled={busy === "sitesping"} onClick={() => act("sitesping", () => api("POST", "/api/seo/sites/check", { ping: true }), "Checked and sent")}>{busy === "sitesping" ? "Sending…" : "Check and send to Bing"}</button>
+        </div>}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {[{ name: "Royalman Cloud", url: data.base, check: data.audit ? { at: data.audit.at, pages: data.audit.pages, keyOk: true, llms: true, sitemap: data.audit.pages.length } : null, own: true }, ...data.sites].map((w: any) => {
+            const c = w.check, bad = c ? c.pages.filter((p: any) => p.issues.length) : [];
+            return (
+              <div key={w.url} style={{ display: "flex", flexDirection: "column", gap: 4, paddingBottom: 10, borderBottom: "1px solid rgba(255,255,255,.06)" }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <b>{w.name}</b><a className="small mono" href={w.url} target="_blank" rel="noreferrer">{w.url.replace(/^https:\/\//, "")}</a>
+                  {!c ? <Tag>not checked yet</Tag> : c.error ? <Tag kind="bad">{c.error}</Tag> : <>
+                    <Tag kind={bad.length ? "warn" : "ok"}>{c.pages.length} pages · {bad.length ? `${bad.length} to improve` : "all good"}</Tag>
+                    <Tag kind={c.keyOk ? "ok" : "warn"}>{c.keyOk ? "Bing/ChatGPT connected" : "Bing key file missing"}</Tag>
+                    <Tag kind={c.llms ? "ok" : "dim"}>{c.llms ? "llms.txt" : "no llms.txt"}</Tag>
+                    <span className="xs" style={{ color: C.dim }}>{ago(c.at)}</span>
+                  </>}
+                </div>
+                {bad.slice(0, 8).map((p: any) => <div key={p.path} className="small"><span className="mono">{p.path}</span> <span style={{ color: C.warn }}>{p.issues.join(" · ")}</span></div>)}
+                {bad.length > 8 && <span className="xs" style={{ color: C.dim }}>…and {bad.length - 8} more pages</span>}
+              </div>
+            );
+          })}
+          <span className="xs" style={{ color: C.dim }}>To connect a website to Bing/ChatGPT: serve a file at /indexnow-key.txt containing <span className="mono">{data.indexnowKey}</span>.</span>
+        </div>
+      </Card>
+
       <Card title="Get found: three one-time steps for you" note="Only you can sign in to these. Tick each one when done.">
-        <div className="stack" style={{ gap: 12 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {STEPS.map(([key, title, href, text], i) => (
-            <div key={key} className="row" style={{ gap: 10, alignItems: "flex-start" }}>
+            <div key={key} style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
               <input type="checkbox" checked={!!s.checklist[key]} onChange={(e) => save({ checklist: { [key]: e.target.checked } }, "Saved")} style={{ marginTop: 4 }} />
-              <div className="stack" style={{ gap: 2 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                 <b className="small">{i + 1}. <a href={href} target="_blank" rel="noreferrer">{title}</a></b>
                 <span className="small" style={{ color: C.dim }}>{text}</span>
               </div>
@@ -97,13 +125,13 @@ export default function Seo() {
           <div>
             {articles.map((a) => (
               <div key={a.id} style={{ padding: "12px 16px", borderTop: "1px solid rgba(255,255,255,.06)" }}>
-                <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   <Tag kind={ST[a.status]}>{a.status}</Tag>
                   <b>{a.status === "published" ? <a href={a.link} target="_blank" rel="noreferrer">{a.title}</a> : a.title}</b>
                   <span className="xs" style={{ color: C.dim }}>{a.keyword} · {ago(a.created_at)}</span>
                 </div>
                 {a.note && <div className="small" style={{ color: C.warn, marginTop: 4 }}>{a.note}</div>}
-                <div className="row" style={{ gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
                   <button className="btn sm" onClick={() => { setOpen(open === a.id ? null : a.id); setEdit(null); }}>{open === a.id ? "Close" : "Read"}</button>
                   <button className="btn sm" onClick={() => { setOpen(a.id); setEdit({ title: a.title, description: a.description, body: a.body }); }}>Edit</button>
                   {a.status !== "published" && <button className="btn sm primary" onClick={() => act(`p${a.id}`, () => api("PATCH", `/api/seo/articles/${a.id}`, { status: "published" }), "Published")}>Publish</button>}
@@ -111,11 +139,11 @@ export default function Seo() {
                   <button className="btn sm red" onClick={() => setModal({ title: "Delete this guide?", danger: true, cta: "Delete", body: a.title, run: async () => { await api("DELETE", `/api/seo/articles/${a.id}`); reload(); } })}>Delete</button>
                 </div>
                 {open === a.id && (edit ? (
-                  <div className="stack" style={{ gap: 8, marginTop: 10 }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
                     <input className="input" value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} />
                     <textarea className="input" rows={2} value={edit.description} onChange={(e) => setEdit({ ...edit, description: e.target.value })} />
                     <textarea className="input mono" rows={18} value={edit.body} onChange={(e) => setEdit({ ...edit, body: e.target.value })} />
-                    <div className="row" style={{ gap: 6 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       <button className="btn primary sm" onClick={() => act(`e${a.id}`, async () => { const r = await api("PATCH", `/api/seo/articles/${a.id}`, edit); setEdit(null); return r; }, "Saved")}>Save</button>
                       <button className="btn sm" onClick={() => setEdit(null)}>Cancel</button>
                     </div>
@@ -132,17 +160,17 @@ export default function Seo() {
       </Card>
 
       <Card title={`Search phrases (${waiting.length} waiting)`} note="What people type into Google or ask ChatGPT. One guide is written for each.">
-        <div className="stack" style={{ gap: 10 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <textarea className="input" rows={3} placeholder={"One per line, e.g.\nhow to register a .com.ng domain\nschool result portal in Abuja"} value={phrases} onChange={(e) => setPhrases(e.target.value)} />
-          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <button className="btn primary sm" disabled={!phrases.trim()} onClick={() => act("add", async () => {
               const r = await api("POST", "/api/seo/keywords", { keywords: phrases.split("\n").map((x) => x.trim()).filter((x) => x.length >= 4).slice(0, 50) }); setPhrases(""); return r;
             }, "Added")}>Add phrases</button>
             <button className="btn sm" disabled={!data.ai || busy === "suggest"} onClick={() => act("suggest", () => api("POST", "/api/seo/keywords/suggest"), "New phrases added by the AI")}>{busy === "suggest" ? "Thinking…" : "Let the AI suggest 15 more"}</button>
           </div>
-          <div className="stack" style={{ gap: 4, maxHeight: 360, overflow: "auto" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 360, overflow: "auto" }}>
             {(data.keywords as Keyword[]).map((k) => (
-              <div key={k.id} className="row small" style={{ gap: 8, alignItems: "center", opacity: k.status === "waiting" ? 1 : 0.55 }}>
+              <div key={k.id} className="small" style={{ display: "flex", gap: 8, alignItems: "center", opacity: k.status === "waiting" ? 1 : 0.55 }}>
                 <span style={{ flex: 1 }}>{k.keyword}{k.page && <span style={{ color: C.dim }}> → {k.page}</span>}</span>
                 <span className="xs" style={{ color: C.dim }}>{k.status === "written" ? "written" : k.status === "skipped" ? "skipped" : k.source === "ai" ? "AI idea" : k.source === "owner" ? "yours" : "starter"}</span>
                 {k.status === "waiting" && <button className="btn sm" onClick={() => act(`k${k.id}`, () => api("POST", `/api/seo/keywords/${k.id}/skip`), "Skipped")}>Skip</button>}
@@ -155,9 +183,9 @@ export default function Seo() {
 
       <Card title={`Free scans (${data.scans30.scans} in 30 days · ${data.scans30.leads} asked for help)`} note="From royalmancloud.com/seo-scan. People who asked for help come first: contact them.">
         {data.scans.length === 0 ? <span className="small">No scans yet. Share royalmancloud.com/seo-scan on WhatsApp, LinkedIn and in ads.</span> : (
-          <div className="stack" style={{ gap: 6, maxHeight: 420, overflow: "auto" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 420, overflow: "auto" }}>
             {data.scans.map((x: any) => (
-              <div key={x.id} className="row small" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <div key={x.id} className="small" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <b style={{ color: x.score == null ? C.dim : x.score >= 80 ? C.ok : x.score >= 50 ? C.warn : C.bad, minWidth: 34 }}>{x.score ?? "—"}</b>
                 <a href={x.link} target="_blank" rel="noreferrer" className="mono">{x.domain}</a>
                 {x.email ? <span>· <b>{x.name}</b> {x.email}{x.phone ? ` · ${x.phone}` : ""}</span> : <span style={{ color: C.dim }}>· no details left</span>}
@@ -171,7 +199,7 @@ export default function Seo() {
 
       <Card title="Page check" note={data.audit ? `Checked ${ago(data.audit.at)} · ${data.audit.pages.length} pages` : "Runs daily once the engine is on"}>
         {!data.audit ? <span className="small">Not checked yet.</span> : issues.length === 0 ? <span className="small" style={{ color: C.ok }}>Every page answers, with a title, a description and one main heading.</span> : (
-          <div className="stack" style={{ gap: 6 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             {issues.map((p: any) => <div key={p.path} className="small"><b className="mono">{p.path}</b> <span style={{ color: C.warn }}>{p.issues.join(" · ")}</span></div>)}
           </div>
         )}
@@ -179,7 +207,7 @@ export default function Seo() {
 
       <Card title="Sent to search engines">
         {data.pings.length === 0 ? <span className="small">Nothing sent yet.</span> : (
-          <div className="stack" style={{ gap: 4 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             {data.pings.map((p: any, i: number) => <div key={i} className="small"><span style={{ color: p.ok ? C.ok : C.warn }}>{p.ok ? "✓" : "!"}</span> {ago(p.at)} · IndexNow (Bing, ChatGPT, Yandex) · {p.detail}</div>)}
           </div>
         )}

@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { getSetting } from "./overview.js";
-import { PAGES, addKeywords, createSeoAI, createSeoWorker, indexNow, publicPaths, runAudit, saveSeoSettings, seedKeywords, seoSettings, suggestKeywords, writeArticle } from "../lib/seo-engine.js";
+import { DEFAULT_SITES, PAGES, addKeywords, checkAllSites, createSeoAI, createSeoWorker, indexNow, publicPaths, runAudit, saveSeoSettings, seedKeywords, seoSettings, suggestKeywords, writeArticle } from "../lib/seo-engine.js";
 
 const CHECKLIST = ["google", "bing", "business"];
 
@@ -24,6 +24,7 @@ export default async function seoAdminRoutes(app, { ctx }) {
     const { rows: articles } = await db.query("SELECT id, slug, keyword, title, description, body, faq, page, status, note, written_by, created_at, published_at FROM seo_articles ORDER BY created_at DESC LIMIT 200");
     const { rows: keywords } = await db.query("SELECT id, keyword, page, source, status, created_at FROM seo_keywords ORDER BY (status = 'waiting') DESC, created_at DESC LIMIT 300");
     const { rows: pings } = await db.query("SELECT urls, engine, ok, detail, at FROM seo_pings ORDER BY at DESC LIMIT 15");
+    const sitesChecked = await getSetting(db, "seo_sites", null);
     const { rows: scans } = await db.query(`SELECT id, domain, status, score, name, email, phone, lead_at, contacted, created_at FROM seo_scans
       ORDER BY (lead_at IS NOT NULL AND NOT contacted) DESC, created_at DESC LIMIT 100`);
     const { rows: [sk] } = await db.query("SELECT count(*)::int AS scans, count(lead_at)::int AS leads FROM seo_scans WHERE created_at > now() - interval '30 days'");
@@ -33,6 +34,7 @@ export default async function seoAdminRoutes(app, { ctx }) {
       ai: ai.provider, base, kpis: k, pages: PAGES.map(([p]) => p),
       articles: articles.map((a) => ({ ...a, link: `${base}/blog/${a.slug}` })),
       scans: scans.map((x) => ({ ...x, link: `${base}/seo-scan?id=${x.id}` })), scans30: sk,
+      sites: (s.sites ?? DEFAULT_SITES).map((x) => ({ ...x, check: (sitesChecked ?? {})[x.url.replace(/\/$/, "")] ?? null })), indexnowKey: s.key,
       keywords, pings, audit: await getSetting(db, "seo_audit", null),
       links: { sitemap: `${base}/sitemap.xml`, llms: `${base}/llms.txt`, blog: `${base}/blog` },
     };
@@ -99,6 +101,15 @@ export default async function seoAdminRoutes(app, { ctx }) {
     await db.query("UPDATE seo_scans SET contacted = NOT contacted WHERE id = $1", [id]);
     return { ok: true };
   });
+
+  app.put("/api/seo/sites", OWNER, async (req) => {
+    const b = z.object({ sites: z.array(z.object({ name: z.string().trim().min(2).max(60), url: z.string().trim().url().regex(/^https:\/\//).max(200) })).max(20) }).parse(req.body ?? {});
+    const sites = b.sites.map((x) => ({ name: x.name, url: x.url.replace(/\/$/, "") }));
+    await saveSeoSettings(db, { sites });
+    await audit(db, req, "seo.sites", null, { sites: sites.map((x) => x.url) });
+    return { sites };
+  });
+  app.post("/api/seo/sites/check", OWNER, async (req) => checkAllSites(ctx, { ping: Boolean(req.body?.ping) }));
 
   app.post("/api/seo/ping", OWNER, async () => indexNow(ctx, await publicPaths(db)));
   app.post("/api/seo/audit", OWNER, async (req, reply) => (await runAudit(ctx)) ?? reply.code(400).send({ error: "The website address isn't set" }));
