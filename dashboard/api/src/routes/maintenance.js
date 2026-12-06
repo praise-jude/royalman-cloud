@@ -102,8 +102,25 @@ export default async function maintenanceRoutes(app, { ctx }) {
     const dset = (await db.query("SELECT value FROM settings WHERE key = 'doctor'").catch(() => ({ rows: [] }))).rows[0]?.value ?? {};
     const { rows: [dr] } = await db.query(`SELECT count(*) FILTER (WHERE status = 'done')::int AS done, count(*) FILTER (WHERE status IN ('failed','rolled_back'))::int AS undone,
       (SELECT count(*)::int FROM doctor_sites WHERE status = 'offline') AS offline FROM doctor_repairs WHERE created_at > now() - interval '1 day'`).catch(() => ({ rows: [{}] }));
+    // SEO engine, client SEO, search-engine visits and the customers' Telegram bot (checked by scripts/linux/maintenance.mjs).
+    const val = async (k) => (await db.query("SELECT value FROM settings WHERE key = $1", [k]).catch(() => ({ rows: [] }))).rows[0]?.value ?? null;
+    const seoS = (await val("seo_engine")) ?? {};
+    const search = (await val("seo_search_status")) ?? {};
+    const { rows: [sq] } = await db.query(`SELECT (SELECT count(*)::int FROM seo_clients WHERE status = 'active' AND created_at < now() - interval '1 day'
+        AND (last_check_at IS NULL OR last_check_at < now() - interval '2 days')) AS stale_clients,
+      (SELECT count(*)::int FROM seo_clients WHERE status = 'active') AS clients,
+      (SELECT coalesce(sum(hits), 0)::int FROM seo_crawls WHERE day > current_date - 3) AS crawls3d,
+      (SELECT min(day)::text FROM seo_crawls) AS crawl_since`).catch(() => ({ rows: [{}] }));
+    const host = (u) => String(u).replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+    const searchErrors = [["royalmancloud.com", search], ...Object.entries(search.sites ?? {})]
+      .flatMap(([site, v]) => ["google", "bing"].map((e) => (v?.[e]?.error ? `${e === "google" ? "Google" : "Bing"} (${host(site)}): ${v[e].error}` : null))).filter(Boolean);
+    const seo = { on: Boolean(seoS.on), workerAt: (await val("seo_worker"))?.at ?? null, clientWorkerAt: (await val("seo_client_worker"))?.at ?? null,
+      failures: seoS.failures ?? 0, lastError: seoS.lastError ?? null, searchAt: search.google?.at ?? search.bing?.at ?? null, searchErrors,
+      clients: sq?.clients ?? 0, staleClients: sq?.stale_clients ?? 0, crawls3d: sq?.crawls3d ?? 0, crawlSince: sq?.crawl_since ?? null };
+    const telegramBot = { configured: Boolean(ctx.cfg?.telegramBot?.token), status: await val("telegram_bot_status") };
     return { ...(await settings(db)), hosting: { cdn: { enabled, status }, stuckDeploys: stuck?.n ?? 0, failedDeploys24h: failed?.n ?? 0 },
-      doctor: { enabled: dset.enabled !== false, workerAt: worker?.at ?? null, done24h: dr?.done ?? 0, undone24h: dr?.undone ?? 0, offline: dr?.offline ?? 0 } };
+      doctor: { enabled: dset.enabled !== false, workerAt: worker?.at ?? null, done24h: dr?.done ?? 0, undone24h: dr?.undone ?? 0, offline: dr?.offline ?? 0 },
+      seo, telegramBot };
   });
 
   app.post("/api/internal/maintenance-report", { config: { internal: true } }, async (req) => {

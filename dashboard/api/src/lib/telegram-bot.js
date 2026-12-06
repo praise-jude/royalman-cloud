@@ -33,9 +33,15 @@ export function createTelegramBot(cfg, { db, log, fetchImpl = fetch } = {}) {
   async function username() { if (!me && configured) me = await call("getMe").catch(() => null); return me?.username ?? null; }
 
   // Points Telegram at our webhook when it isn't already (first start, new token, or Telegram dropped it).
+  // Health for the maintenance check: webhook in place, nothing piling up, Telegram's last delivery error.
+  const saveStatus = (v) => db?.query("INSERT INTO settings (key, value) VALUES ('telegram_bot_status', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ at: new Date().toISOString(), ...v })]).catch(() => {});
   async function ensureWebhook() {
     if (!configured || !/^https:\/\//.test(hookUrl)) return false;
-    const info = await call("getWebhookInfo");
+    let info;
+    try { info = await call("getWebhookInfo"); }
+    catch (e) { await saveStatus({ ok: false, error: e.message, tokenBad: e.code === 401 || e.code === 404 }); throw e; }
+    const recentError = info.last_error_date && Date.now() / 1000 - info.last_error_date < 3600 ? info.last_error_message : null;
+    await saveStatus({ ok: !recentError && (info.pending_update_count ?? 0) < 50, pending: info.pending_update_count ?? 0, error: recentError, urlOk: info.url === hookUrl });
     if (info.url === hookUrl) return false;
     await call("setWebhook", { url: hookUrl, secret_token: secret, allowed_updates: ["message"], drop_pending_updates: false });
     await call("setMyCommands", { commands: [["status", "Your websites, wallet and what's due"], ["renew", "Pay what's due"], ["restart", "Restart your websites' apps"], ["clearcache", "Show visitors your newest version"], ["stop", "No more alerts"], ["help", "What I can do"]].map(([command, description]) => ({ command, description })) }).catch(() => {});
@@ -98,8 +104,8 @@ export function createTelegramBot(cfg, { db, log, fetchImpl = fetch } = {}) {
       if (!configured) return;
       let n = 0;
       const tick = async () => {
-        // The webhook is checked at start and then every 30 minutes, so it repairs itself.
-        if (n++ % 90 === 0) await ensureWebhook().catch((e) => log?.warn?.({ err: e.message }, "Telegram webhook check failed"));
+        // The webhook is checked at start and then every 10 minutes, so it repairs itself.
+        if (n++ % 30 === 0) await ensureWebhook().catch((e) => log?.warn?.({ err: e.message }, "Telegram webhook check failed"));
         await flush().catch((e) => log?.warn?.({ err: e.message }, "Telegram alerts failed"));
       };
       tick(); timer = setInterval(tick, ms); timer.unref?.();

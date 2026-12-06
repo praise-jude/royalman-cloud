@@ -443,6 +443,7 @@ export function createSeoWorker(ctx) {
     last = Date.now(); busy = true;
     const { db } = ctx;
     try {
+      await setSetting(db, "seo_worker", { at: new Date().toISOString() }); // heartbeat for the maintenance check
       let s = await seoSettings(db);
       if (!s.on) return [];
       await seedKeywords(db);

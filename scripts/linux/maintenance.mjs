@@ -166,6 +166,78 @@ const repair = (key, what, fn) => {
   }
 }
 
+// Workers that live inside royalman-api (AI Website Doctor, SEO engine, client SEO, customers' Telegram bot): one that
+// stops ticking is fixed by restarting the API — at most once every 2 hours, so a real fault can't cause a restart loop.
+const minsAgo = (t) => (t ? (Date.now() - new Date(t).getTime()) / 60000 : null);
+let apiRestartAt = state.apiRestartAt ?? null;
+const restartApiFor = (key, why) => {
+  if (apiRestartAt && minsAgo(apiRestartAt) < 120) return false;
+  const ok = repair(key, `Restarted royalman-api — ${why}`, () => sh("systemctl", ["restart", "royalman-api"]));
+  if (ok) apiRestartAt = now();
+  return ok;
+};
+{
+  const d = settings.doctor;
+  const age = minsAgo(d?.workerAt);
+  if (d?.enabled && age !== null && age > 15) restartApiFor("doctor", `the AI Website Doctor's worker had stopped (last ran ${Math.round(age)} min before)`);
+}
+
+{
+  // SEO engine (Admin → SEO engine): its worker ticks every 10 minutes; writes articles, checks pages, fetches Google/Bing data.
+  const s = settings.seo;
+  if (s) {
+    const age = minsAgo(s.workerAt), cAge = minsAgo(s.clientWorkerAt);
+    const stale = age === null || age > 60, cStale = cAge === null || cAge > 60;
+    if (stale || cStale) restartApiFor("seo", `the SEO ${stale ? "engine" : "client"} worker had stopped`);
+    add("seo", "SEO engine", stale || cStale ? "bad" : s.on && s.failures >= 3 ? "warn" : !s.on ? "off" : "ok",
+      stale ? `Its worker last ran ${age === null ? "never" : `${Math.round(age)} min ago`} — it should run every 10 minutes`
+        : cStale ? `The client SEO worker last ran ${cAge === null ? "never" : `${Math.round(cAge)} min ago`}`
+        : !s.on ? "Switched off in Admin → SEO engine (client websites are still checked)"
+        : s.failures >= 3 ? `Couldn't write an article ${s.failures} times in a row: ${s.lastError ?? "unknown error"} (it keeps retrying)`
+        : `Running · ${s.clients} client website${s.clients === 1 ? "" : "s"}`,
+      stale || cStale ? "On the server: systemctl restart royalman-api (the SEO engine runs inside it)" : s.on && s.failures >= 3 ? "Usually the AI key (Groq) is out of credit or refused — check Admin → Settings → AI" : null);
+
+    // The files search engines and AI assistants read first must answer on the shop website.
+    const files = ["/sitemap.xml", "/robots.txt", "/llms.txt", "/indexnow-key.txt"];
+    const missingFiles = async () => { const out = []; for (const f of files) { try { if ((await fetch(`http://127.0.0.1:3100${f}`, { headers: { host: "royalmancloud.com" }, signal: AbortSignal.timeout(15000) })).status !== 200) out.push(f); } catch { out.push(f); } } return out; };
+    let gone = exists("royalman-storefront") ? await missingFiles() : [];
+    if (gone.length && repair("seofiles", `Restarted royalman-storefront — ${gone.join(", ")} weren't answering`, () => sh("systemctl", ["restart", "royalman-storefront"]))) { await sleep(20000); gone = await missingFiles(); }
+    add("seofiles", "Files for search engines", gone.length ? "bad" : "ok", gone.length ? `Not answering: ${gone.join(", ")}` : "sitemap.xml, robots.txt, llms.txt and the IndexNow key answer",
+      gone.length ? "On the server: journalctl -u royalman-storefront -n 50" : null);
+
+    // Client websites must each be checked daily.
+    if (s.staleClients) add("seoclients", "SEO clients' websites", "warn", `${s.staleClients} client website(s) not checked for over 2 days`, "Admin → SEO engine → SEO clients → Check now");
+    else if (s.clients) add("seoclients", "SEO clients' websites", "ok", `${s.clients} checked daily`);
+
+    // Search data from Google Search Console and Bing Webmaster (daily, only while the engine is on).
+    if (s.on) {
+      const sAge = minsAgo(s.searchAt);
+      add("seosearch", "Google & Bing search data", s.searchErrors.length ? "bad" : sAge !== null && sAge > 3 * 1440 ? "warn" : "ok",
+        s.searchErrors.length ? s.searchErrors.join(" · ") : sAge === null ? "Not fetched yet" : sAge > 3 * 1440 ? `Last fetched ${Math.round(sAge / 1440)} days ago — it should be daily` : `Fetched ${Math.round(sAge / 60)} h ago`,
+        s.searchErrors.length ? "If Google says the key is invalid: make a new key for the service account in Google Cloud and give it to Claude. If Bing refuses the API key: make a new one in Bing Webmaster → Settings → API access." : null);
+      // Visits from search engines are counted by the shop website (portal/web/proxy.ts) — none for 3 days means that broke.
+      const counting = s.crawlSince && Date.now() - new Date(s.crawlSince).getTime() > 3 * 86400_000;
+      if (counting) add("seocrawls", "Search engine visits counted", s.crawls3d ? "ok" : "warn",
+        s.crawls3d ? `${s.crawls3d} visits from search engines and AI assistants in 3 days` : "No visits counted in 3 days — the shop website has stopped reporting them",
+        s.crawls3d ? null : "On the server: systemctl restart royalman-storefront royalman-api");
+    }
+  }
+}
+
+{
+  // Customers' Telegram bot (@RoyalmanCloudNGBot): the API re-checks the webhook every 10 minutes and repairs it.
+  const t = settings.telegramBot;
+  if (t?.configured) {
+    const st = t.status ?? {}, age = minsAgo(st.at);
+    const stale = age === null || age > 40;
+    if (stale || (st.ok === false && !st.tokenBad)) restartApiFor("telegrambot", stale ? "the customers' Telegram bot had stopped checking in" : `Telegram couldn't deliver messages to us (${st.error ?? `${st.pending} waiting`})`);
+    add("telegrambot", "Customers' Telegram bot", st.tokenBad ? "bad" : stale || st.ok === false ? "warn" : "ok",
+      st.tokenBad ? "Telegram refuses the bot's token" : stale ? `Last check ${age === null ? "never" : `${Math.round(age)} min ago`}`
+        : st.ok === false ? `Telegram: ${st.error ?? `${st.pending} messages waiting`}` : `Connected${st.urlOk ? "" : " (webhook was just re-set)"}`,
+      st.tokenBad ? "In Telegram, @BotFather → /mybots → the bot → API Token, then give the new token to Claude (TELEGRAM_CUSTOMER_BOT_TOKEN)" : null);
+  }
+}
+
 {
   const still = phpNoSocket.filter((a) => !fs.existsSync(`/run/php-fpm/${a}.sock`));
   add("hostingphp", "Hosting websites (PHP)", still.length ? "bad" : "ok",
@@ -477,4 +549,4 @@ const recovered = (state.bad ?? []).filter((k) => !bad.includes(k) && checks.som
 if (fresh.length) await telegram(`🔴 Royalman server problem\n${checks.filter((c) => fresh.includes(c.key)).map((c) => `• ${c.title}: ${c.detail}`).join("\n")}`);
 if (recovered.length) await telegram(`✅ Royalman back to normal\n${checks.filter((c) => recovered.includes(c.key)).map((c) => `• ${c.title}: ${c.detail}`).join("\n")}`);
 fs.mkdirSync("/var/lib/royalman", { recursive: true });
-fs.writeFileSync(STATE, JSON.stringify({ lastFull: now(), bad, ...(reportFailing ? { reportFailing } : {}) }));
+fs.writeFileSync(STATE, JSON.stringify({ lastFull: now(), bad, ...(reportFailing ? { reportFailing } : {}), ...(apiRestartAt ? { apiRestartAt } : {}) }));

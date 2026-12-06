@@ -203,6 +203,7 @@ export function createSeoClientWorker(ctx) {
     last = Date.now(); busy = true;
     const { db } = ctx;
     try {
+      await db.query("INSERT INTO settings (key, value) VALUES ('seo_client_worker', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ at: new Date().toISOString() })]);
       await syncClients(ctx);
       await remindMonthly(ctx).catch((e) => ctx.log?.warn?.({ err: e.message }, "seo renew reminders"));
       const { rows: clients } = await db.query("SELECT * FROM seo_clients WHERE status = 'active' ORDER BY last_check_at NULLS FIRST LIMIT 50");
