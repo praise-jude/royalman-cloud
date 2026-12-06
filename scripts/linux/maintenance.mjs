@@ -230,7 +230,7 @@ const restartApiFor = (key, why) => {
   if (t?.configured) {
     const st = t.status ?? {}, age = minsAgo(st.at);
     const stale = age === null || age > 40;
-    if (stale || (st.ok === false && !st.tokenBad)) restartApiFor("telegrambot", stale ? "the customers' Telegram bot had stopped checking in" : `Telegram couldn't deliver messages to us (${st.error ?? `${st.pending} waiting`})`);
+    if (stale || (st.ok === false && !st.tokenBad && !st.network)) restartApiFor("telegrambot", stale ? "the customers' Telegram bot had stopped checking in" : `Telegram couldn't deliver messages to us (${st.error ?? `${st.pending} waiting`})`);
     add("telegrambot", "Customers' Telegram bot", st.tokenBad ? "bad" : stale || st.ok === false ? "warn" : "ok",
       st.tokenBad ? "Telegram refuses the bot's token" : stale ? `Last check ${age === null ? "never" : `${Math.round(age)} min ago`}`
         : st.ok === false ? `Telegram: ${st.error ?? `${st.pending} messages waiting`}` : `Connected${st.urlOk ? "" : " (webhook was just re-set)"}`,

@@ -24,7 +24,9 @@ export function createTelegramBot(cfg, { db, log, fetchImpl = fetch } = {}) {
   let me = cfg.telegramBot?.username ? { username: cfg.telegramBot.username } : null;
 
   async function call(method, body) {
-    const res = await fetchImpl(`https://api.telegram.org/bot${token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}), signal: AbortSignal.timeout(20000) });
+    let res;
+    try { res = await fetchImpl(`https://api.telegram.org/bot${token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}), signal: AbortSignal.timeout(20000) }); }
+    catch (e) { const err = new Error(`Telegram unreachable: ${e.cause?.code || e.message}`); err.network = true; throw err; }
     const j = await res.json().catch(() => ({}));
     if (!j.ok) { const e = new Error(`Telegram: ${j.description || res.status}`); e.code = j.error_code; throw e; }
     return j.result;
@@ -39,7 +41,7 @@ export function createTelegramBot(cfg, { db, log, fetchImpl = fetch } = {}) {
     if (!configured || !/^https:\/\//.test(hookUrl)) return false;
     let info;
     try { info = await call("getWebhookInfo"); }
-    catch (e) { await saveStatus({ ok: false, error: e.message, tokenBad: e.code === 401 || e.code === 404 }); throw e; }
+    catch (e) { await saveStatus({ ok: false, error: e.message, network: Boolean(e.network), tokenBad: e.code === 401 || e.code === 404 }); throw e; }
     const recentError = info.last_error_date && Date.now() / 1000 - info.last_error_date < 3600 ? info.last_error_message : null;
     await saveStatus({ ok: !recentError && (info.pending_update_count ?? 0) < 50, pending: info.pending_update_count ?? 0, error: recentError, urlOk: info.url === hookUrl });
     if (info.url === hookUrl) return false;
@@ -102,10 +104,13 @@ export function createTelegramBot(cfg, { db, log, fetchImpl = fetch } = {}) {
   return { configured, secret, hookUrl, username, ensureWebhook, flush, verifySecret, handle, send,
     start(ms = 20_000) {
       if (!configured) return;
-      let n = 0;
+      let n = 0, retry = false;
       const tick = async () => {
-        // The webhook is checked at start and then every 10 minutes, so it repairs itself.
-        if (n++ % 30 === 0) await ensureWebhook().catch((e) => log?.warn?.({ err: e.message }, "Telegram webhook check failed"));
+        // The webhook is checked at start and then every 10 minutes, so it repairs itself; a failed check is retried
+        // on the next tick (the first one right after a restart sometimes can't reach Telegram yet).
+        if (n++ % 30 === 0 || retry) {
+          retry = await ensureWebhook().then(() => false, (e) => { if (n > 3) log?.warn?.({ err: e.message }, "Telegram webhook check failed"); return n < 60; });
+        }
         await flush().catch((e) => log?.warn?.({ err: e.message }, "Telegram alerts failed"));
       };
       tick(); timer = setInterval(tick, ms); timer.unref?.();
