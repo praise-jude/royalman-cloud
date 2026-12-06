@@ -8,7 +8,8 @@
 //     by itself (kept as it is, with a note and a Telegram message, if the rewrite still isn't right).
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
-import { addKeywords, clip, composeArticle, indexNow, siteFacts, unknownPrices } from "./seo-engine.js";
+import { z } from "zod";
+import { addKeywords, aiOf, clip, composeArticle, indexNow, siteFacts, unknownPrices } from "./seo-engine.js";
 
 // [pattern, name, what it powers]. First match wins, so the specific ones come first.
 export const BOTS = [
@@ -214,4 +215,60 @@ export async function priceGuard(ctx) {
     }
   }
   return out;
+}
+
+// ---- Title doctor: shown on page 1 of Google but rarely clicked → a better title and description ----
+const TITLE_SYSTEM = `You improve the Google title and description of a helpful guide so more people click it. Keep it truthful: say only what the guide already says, no new prices, promises, numbers or claims. The title must contain the main search phrase, be under 60 characters, and make the benefit clear. The description is 120 to 155 characters and says what the reader gets.
+Reply with JSON only: {"title": "...", "description": "..."}`;
+export async function tuneTitles(ctx, { max = 2 } = {}) {
+  const { db } = ctx;
+  const { rows } = await db.query(`SELECT a.id, a.slug, a.title, a.description, sum(s.impressions)::int AS shown, sum(s.clicks)::int AS clicks,
+      (array_agg(s.query ORDER BY s.impressions DESC))[1:5] AS queries
+    FROM seo_articles a JOIN seo_search s ON s.engine = 'google' AND s.page = '/blog/' || a.slug
+    WHERE a.client_id IS NULL AND a.status = 'published' AND (a.title_tuned_at IS NULL OR a.title_tuned_at < now() - interval '30 days')
+    GROUP BY a.id HAVING sum(s.impressions) >= 100 AND sum(s.clicks)::float / sum(s.impressions) < 0.01
+      AND sum(s.position * s.impressions) / sum(s.impressions) <= 10
+    ORDER BY sum(s.impressions) DESC LIMIT $1`, [max]);
+  const done = [];
+  for (const a of rows) {
+    const out = z.object({ title: z.string().min(10).max(90), description: z.string().min(60).max(220) }).parse(
+      await aiOf(ctx).json(TITLE_SYSTEM, `Guide title: ${a.title}\nGuide description: ${a.description}\nShown ${a.shown} times on Google, clicked ${a.clicks} times.\nWhat people searched: ${a.queries.join("; ")}`, 1500));
+    await db.query("UPDATE seo_articles SET old_title = COALESCE(old_title, title), title = $2, description = $3, title_tuned_at = now(), updated_at = now() WHERE id = $1",
+      [a.id, clip(out.title, 70), clip(out.description, 160)]);
+    await indexNow(ctx, [`/blog/${a.slug}`]).catch(() => {});
+    done.push({ slug: a.slug, from: a.title, to: clip(out.title, 70) });
+  }
+  return done;
+}
+
+// ---- Weekly report to the owner on Telegram ----
+export async function weeklyReport(ctx) {
+  const { db } = ctx;
+  const q = async (sql, p = []) => (await db.query(sql, p)).rows;
+  const crawls = await q("SELECT bot, sum(hits)::int AS n FROM seo_crawls WHERE day > current_date - 7 GROUP BY bot ORDER BY n DESC");
+  const totalCrawls = crawls.reduce((n, c) => n + c.n, 0);
+  const search = await q("SELECT engine, sum(clicks)::int AS clicks, sum(impressions)::int AS shown FROM seo_search GROUP BY engine ORDER BY engine DESC");
+  const [g] = await q(`SELECT count(*) FILTER (WHERE client_id IS NULL AND status = 'published' AND published_at > now() - interval '7 days')::int AS guides,
+      count(*) FILTER (WHERE client_id IS NULL AND status = 'draft')::int AS drafts,
+      count(*) FILTER (WHERE client_id IS NOT NULL AND status = 'draft')::int AS client_drafts,
+      count(*) FILTER (WHERE title_tuned_at > now() - interval '7 days')::int AS tuned FROM seo_articles`);
+  const titles = await q("SELECT title FROM seo_articles WHERE client_id IS NULL AND status = 'published' AND published_at > now() - interval '7 days' ORDER BY published_at DESC LIMIT 3");
+  const [sc] = await q("SELECT count(*)::int AS scans, count(lead_at)::int AS leads, count(*) FILTER (WHERE lead_at IS NOT NULL AND NOT contacted)::int AS waiting FROM seo_scans WHERE created_at > now() - interval '7 days'");
+  const [cl] = await q("SELECT count(*) FILTER (WHERE status = 'active')::int AS active FROM seo_clients");
+  const [close] = await q("SELECT query, round(position, 1) AS position FROM seo_search WHERE position BETWEEN 4 AND 30 ORDER BY impressions DESC LIMIT 1");
+  const lines = [
+    "📊 SEO weekly report",
+    "",
+    `🔎 Search engines and AI read your website ${totalCrawls} times this week${crawls.length ? `: ${crawls.slice(0, 6).map((c) => `${c.bot} ${c.n}`).join(", ")}` : ""}.`,
+    ...search.map((s) => `${s.engine === "google" ? "🟢 Google" : "🔵 Bing"} (28 days): ${s.clicks} clicks, shown ${s.shown} times.`),
+    `📝 New guides: ${g.guides}${titles.length ? ` (${titles.map((t) => `"${t.title}"`).join(", ")})` : ""}${g.drafts ? ` · ${g.drafts} draft${g.drafts > 1 ? "s" : ""} waiting for you` : ""}${g.tuned ? ` · ${g.tuned} title${g.tuned > 1 ? "s" : ""} improved` : ""}.`,
+    `🧪 Free scans: ${sc.scans} · asked for help: ${sc.leads}${sc.waiting ? ` (${sc.waiting} not contacted yet!)` : ""}.`,
+    `💼 SEO clients: ${cl.active} active${g.client_drafts ? ` · ${g.client_drafts} client article${g.client_drafts > 1 ? "s" : ""} to approve` : ""}.`,
+    close ? `🎯 Closest to page 1: "${close.query}" (position ${close.position}).` : null,
+    "",
+    "Admin → SEO engine",
+  ].filter((x) => x !== null);
+  const text = lines.join("\n");
+  await ctx.automation?.notify?.(text);
+  return text;
 }

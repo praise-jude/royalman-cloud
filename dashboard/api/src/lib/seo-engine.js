@@ -459,11 +459,19 @@ export function createSeoWorker(ctx) {
         const { syncSearchData } = await import("./seo-data.js");
         await syncSearchData(ctx).then((r) => setSetting(db, "seo_search_status", r)).catch((e) => ctx.log?.warn?.({ err: e.message }, "seo search data"));
       }
+      // Weekly report on Telegram (the first one a week after switching on).
+      if (!s.weeklyReportAt) s = await saveSeoSettings(db, { weeklyReportAt: new Date().toISOString() });
+      else if (ago(s.weeklyReportAt) > 7 * DAY) {
+        s = await saveSeoSettings(db, { weeklyReportAt: new Date().toISOString() });
+        const { weeklyReport } = await import("./seo-data.js");
+        await weeklyReport(ctx).catch((e) => ctx.log?.warn?.({ err: e.message }, "seo weekly report"));
+      }
       if (!aiOf(ctx).provider) return [];
       if (ago(s.priceGuardAt) > DAY) {
         s = await saveSeoSettings(db, { priceGuardAt: new Date().toISOString() });
-        const { priceGuard } = await import("./seo-data.js");
+        const { priceGuard, tuneTitles } = await import("./seo-data.js");
         await priceGuard(ctx).catch((e) => ctx.log?.warn?.({ err: e.message }, "seo price guard"));
+        if (s.autoPublish) await tuneTitles(ctx).catch((e) => ctx.log?.warn?.({ err: e.message }, "seo titles"));
       }
       const { rows: [w] } = await db.query("SELECT count(*)::int AS n FROM seo_keywords WHERE status = 'waiting'");
       if (w.n < 5 && ago(s.lastSuggestAt) > DAY) {

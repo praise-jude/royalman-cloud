@@ -20,7 +20,7 @@ export function proxy(req: NextRequest, event: NextFetchEvent) {
     event.waitUntil(fetch(`${API}/api/internal/crawl`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ua: ua.slice(0, 500), path: path.slice(0, 500) }), signal: AbortSignal.timeout(3000) }).catch(() => {}));
   }
   const res = NextResponse.next();
-  if (host === HOME && !/\.[a-z0-9]+$/i.test(path)) res.headers.set("Link", `<https://${HOME}${path === "/" ? "/" : path.replace(/\/+$/, "")}>; rel="canonical"`);
+  if (host === HOME && !/\.[a-z0-9]+$|opengraph-image/i.test(path)) res.headers.set("Link", `<https://${HOME}${path === "/" ? "/" : path.replace(/\/+$/, "")}>; rel="canonical"`);
   return res;
 }
 

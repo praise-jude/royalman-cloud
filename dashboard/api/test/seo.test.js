@@ -297,3 +297,28 @@ test("SEO upgrade: crawler visits counted (only from this server); Google + Bing
   assert.ok(!now.body.includes("₦3,333"));
   admin.ctx.seoFetch = prevFetch; delete admin.ctx.seoGoogleKey;
 });
+
+test("SEO upgrade 2: titles shown on page 1 but rarely clicked are rewritten; weekly report", async () => {
+  const { db } = admin.ctx;
+  const { tuneTitles, weeklyReport } = await import("../src/lib/seo-data.js");
+  await db.query(`INSERT INTO seo_articles (slug, keyword, title, description, body, status, published_at) VALUES ('dull-title', 'domain', 'Domains', 'A guide about domains for Nigerian businesses that explains the basics well enough.', 'x', 'published', now())`);
+  await db.query("INSERT INTO seo_search (engine, query, clicks, impressions, position, page) VALUES ('google', 'how to buy a domain in nigeria', 0, 300, 6.5, '/blog/dull-title'), ('google', 'rarely seen', 0, 20, 3, '/blog/old-price')");
+  const prev = admin.ctx.seoAi, prevFetch = admin.ctx.seoFetch;
+  admin.ctx.seoFetch = async () => ({ status: 202 });
+  admin.ctx.seoAi = { provider: "test", async json(system, user) { assert.match(user, /how to buy a domain in nigeria/); return { title: "How to Buy a Domain in Nigeria (Step by Step)", description: "Buy a .ng or .com domain for your Nigerian business in minutes: what to choose, what to check and how to pay in naira." }; } };
+  const done = await tuneTitles(admin.ctx);
+  assert.deepEqual(done.map((d) => d.slug), ["dull-title"]);
+  const { rows: [a] } = await db.query("SELECT title, old_title, title_tuned_at FROM seo_articles WHERE slug = 'dull-title'");
+  assert.equal(a.title, "How to Buy a Domain in Nigeria (Step by Step)"); assert.equal(a.old_title, "Domains"); assert.ok(a.title_tuned_at);
+  assert.deepEqual(await tuneTitles(admin.ctx), [], "once a month");
+  admin.ctx.seoAi = prev; admin.ctx.seoFetch = prevFetch;
+  const sentTexts = [];
+  const prevAuto = admin.ctx.automation;
+  admin.ctx.automation = { ...prevAuto, notify: async (t) => { sentTexts.push(t); } };
+  const text = await weeklyReport(admin.ctx);
+  admin.ctx.automation = prevAuto;
+  assert.equal(sentTexts.length, 1);
+  assert.match(text, /SEO weekly report/); assert.match(text, /Googlebot/); assert.match(text, /Google \(28 days\)/); assert.match(text, /Closest to page 1/);
+  const r = await staff("POST", "/api/seo/report");
+  assert.equal(r.statusCode, 200);
+});

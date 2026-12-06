@@ -72,6 +72,7 @@ export default function Seo() {
             <button className="btn primary" disabled={!data.ai} onClick={writeNow}>Write a guide now</button>
             <button className="btn" disabled={busy === "ping"} onClick={() => act("ping", () => api("POST", "/api/seo/ping"), "All pages sent to Bing and others")}>{busy === "ping" ? "Sending…" : "Send all pages to search engines"}</button>
             <button className="btn" disabled={busy === "audit"} onClick={() => act("audit", () => api("POST", "/api/seo/audit"), "Pages checked")}>{busy === "audit" ? "Checking…" : "Check pages now"}</button>
+            <button className="btn" disabled={busy === "report"} onClick={() => act("report", () => api("POST", "/api/seo/report"), "Weekly report sent to your Telegram")}>{busy === "report" ? "Sending…" : "Send me the weekly report now"}</button>
             <a className="btn" href={data.links.blog} target="_blank" rel="noreferrer">Open the guides page</a>
           </div>
         </div>
@@ -135,6 +136,7 @@ export default function Seo() {
                   <span className="xs" style={{ color: C.dim }}>{a.keyword} · {ago(a.created_at)}</span>
                 </div>
                 {a.note && <div className="small" style={{ color: C.warn, marginTop: 4 }}>{a.note}</div>}
+                {(a as any).old_title && <div className="xs" style={{ color: C.dim, marginTop: 4 }}>Title improved {ago((a as any).title_tuned_at)} to get more clicks (was: {(a as any).old_title})</div>}
                 <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
                   <button className="btn sm" onClick={() => { setOpen(open === a.id ? null : a.id); setEdit(null); }}>{open === a.id ? "Close" : "Read"}</button>
                   <button className="btn sm" onClick={() => { setOpen(a.id); setEdit({ title: a.title, description: a.description, body: a.body }); }}>Edit</button>

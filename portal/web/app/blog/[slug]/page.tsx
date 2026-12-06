@@ -18,7 +18,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   if (!a) return { title: "Guide not found" };
   return {
     title: a.title, description: a.description, alternates: { canonical: `/blog/${a.slug}` },
-    openGraph: { type: "article", title: a.title, description: a.description, url: `${BASE}/blog/${a.slug}`, publishedTime: a.published_at, modifiedTime: a.updated_at, images: [{ url: "/icon.png", width: 512, height: 512 }] },
+    openGraph: { type: "article", title: a.title, description: a.description, url: `${BASE}/blog/${a.slug}`, publishedTime: a.published_at, modifiedTime: a.updated_at, images: [{ url: `/blog/${a.slug}/opengraph-image`, width: 1200, height: 630, alt: a.title }] },
+    twitter: { card: "summary_large_image", title: a.title, description: a.description, images: [`/blog/${a.slug}/opengraph-image`] },
   };
 }
 
@@ -29,7 +30,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
   const org = { "@type": "Organization", name: "Royalman Cloud", url: BASE, logo: `${BASE}/icon.png` };
   const ld = [
     { "@context": "https://schema.org", "@type": "Article", headline: a.title, description: a.description, datePublished: a.published_at, dateModified: a.updated_at,
-      mainEntityOfPage: url, url, author: org, publisher: org, image: `${BASE}/icon.png`, inLanguage: "en-NG" },
+      mainEntityOfPage: url, url, author: org, publisher: org, image: `${url}/opengraph-image`, inLanguage: "en-NG" },
     { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
       { "@type": "ListItem", position: 1, name: "Home", item: BASE }, { "@type": "ListItem", position: 2, name: "Guides", item: `${BASE}/blog` }, { "@type": "ListItem", position: 3, name: a.title, item: url }] },
     ...(a.faq.length ? [{ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: a.faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: plain(f.a) } })) }] : []),

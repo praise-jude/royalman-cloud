@@ -4,7 +4,7 @@ import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { getSetting, setSetting } from "./overview.js";
 import { DEFAULT_SITES, PAGES, addKeywords, checkAllSites, createSeoAI, createSeoWorker, indexNow, publicPaths, runAudit, saveSeoSettings, seedKeywords, seoSettings, suggestKeywords, unknownPrices, writeArticle } from "../lib/seo-engine.js";
-import { ENGINES, crawlSummary, syncSearchData } from "../lib/seo-data.js";
+import { ENGINES, crawlSummary, syncSearchData, weeklyReport } from "../lib/seo-data.js";
 import { checkClient, clientReport, createSeoClientWorker, normaliseUrl, sendClientReport, syncClients, writeClientArticle } from "../lib/seo-clients.js";
 
 const CHECKLIST = ["google", "bing", "business"];
@@ -34,7 +34,7 @@ export default async function seoAdminRoutes(app, { ctx }) {
         (SELECT count(*)::int FROM seo_articles WHERE client_id IS NULL AND status = 'draft') AS drafts,
         (SELECT count(*)::int FROM seo_keywords WHERE status = 'waiting') AS waiting,
         (SELECT count(*)::int FROM seo_articles WHERE client_id IS NULL AND created_at > now() - interval '7 days') AS week`);
-    const { rows: articles } = await db.query("SELECT id, slug, keyword, title, description, body, faq, page, status, note, written_by, created_at, published_at FROM seo_articles WHERE client_id IS NULL ORDER BY created_at DESC LIMIT 200");
+    const { rows: articles } = await db.query("SELECT id, slug, keyword, title, description, body, faq, page, status, note, written_by, created_at, published_at, old_title, title_tuned_at FROM seo_articles WHERE client_id IS NULL ORDER BY created_at DESC LIMIT 200");
     const { rows: keywords } = await db.query("SELECT id, keyword, page, source, status, created_at FROM seo_keywords ORDER BY (status = 'waiting') DESC, created_at DESC LIMIT 300");
     const { rows: pings } = await db.query("SELECT urls, engine, ok, detail, at FROM seo_pings ORDER BY at DESC LIMIT 15");
     const sitesChecked = await getSetting(db, "seo_sites", null);
@@ -138,6 +138,7 @@ export default async function seoAdminRoutes(app, { ctx }) {
   app.post("/api/seo/sites/check", OWNER, async (req) => checkAllSites(ctx, { ping: Boolean(req.body?.ping) }));
 
   app.post("/api/seo/ping", OWNER, async () => indexNow(ctx, await publicPaths(db)));
+  app.post("/api/seo/report", OWNER, async () => ({ text: await weeklyReport(ctx) }));
   app.post("/api/seo/search/sync", OWNER, async (req) => {
     const r = await syncSearchData(ctx);
     await setSetting(db, "seo_search_status", r);
