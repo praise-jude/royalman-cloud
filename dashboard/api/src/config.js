@@ -125,6 +125,8 @@ export function loadConfig(overrides = {}) {
     // Approval and alert notifications (optional).
     telegram: { token: env.TELEGRAM_BOT_TOKEN || "", chatId: env.TELEGRAM_CHAT_ID || "" },
     // Customers' Telegram bot (lib/telegram-bot.js), separate from the owner's alert bot above.
+    // SEO engine search data (lib/seo-data.js): Google Search Console service-account key file, Bing Webmaster API key.
+    seoData: { googleKeyFile: env.GOOGLE_SEARCH_CONSOLE_KEY_FILE || ".secrets/google-search-console.json", bingKey: env.BING_WEBMASTER_API_KEY || "" },
     telegramBot: { token: env.TELEGRAM_CUSTOMER_BOT_TOKEN || "", username: env.TELEGRAM_CUSTOMER_BOT_USERNAME || "" },
     // Customer support chat assistant. Without a key the chat goes straight to the team.
     // Claude when ANTHROPIC_API_KEY is set, otherwise Groq's free plan with GROQ_API_KEY.

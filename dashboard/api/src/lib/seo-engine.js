@@ -247,6 +247,19 @@ export async function suggestKeywords(ctx, n = 15) {
   return addKeywords(db, list, "ai");
 }
 
+// The AI's article for one phrase, from today's facts, with links cleaned and prices checked.
+export async function composeArticle(ctx, keyword, page, { exceptSlug = null } = {}) {
+  const facts = await siteFacts(ctx);
+  const { rows: older } = await ctx.db.query("SELECT slug, title FROM seo_articles WHERE client_id IS NULL AND status = 'published' AND slug IS DISTINCT FROM $1 ORDER BY published_at DESC LIMIT 15", [exceptSlug]);
+  const user = `FACTS:\n${facts.text}\n\nEarlier articles you may link to: ${older.map((a) => `/blog/${a.slug} (${a.title})`).join("; ") || "none"}\n\nSearch phrase to answer: "${keyword}"${page ? `\nThe Royalman page that best helps the reader: ${page}` : ""}`;
+  const a = ArticleOut.parse(await aiOf(ctx).json(ARTICLE_SYSTEM, user));
+  const body = cleanLinks(a.body.replace(/^#\s.*\n+/, ""), facts.base);
+  const faq = a.faq.map((f) => ({ q: clip(f.q, 200), a: cleanLinks(f.a, facts.base) }));
+  const wrong = unknownPrices([a.title, a.description, body, ...faq.map((f) => f.a)].join("\n"), facts.prices);
+  const note = wrong.length ? `Check before publishing: ${wrong.slice(0, 5).join(", ")} ${wrong.length > 1 ? "aren't" : "isn't"} on today's price list` : null;
+  return { a, body, faq, note, facts };
+}
+
 // Write one article (for the given phrase, or the next waiting one). Published at once when auto-publish is on and
 // every price it quotes is on today's list; otherwise kept as a draft with the reason.
 export async function writeArticle(ctx, keyword) {
@@ -260,14 +273,7 @@ export async function writeArticle(ctx, keyword) {
     kw = (await db.query("SELECT * FROM seo_keywords WHERE status = 'waiting' ORDER BY (source = 'owner') DESC, (source = 'starter') DESC, created_at LIMIT 1")).rows[0];
   }
   if (!kw) throw new Error("No search phrase is waiting — add some, or let the AI suggest them");
-  const facts = await siteFacts(ctx);
-  const { rows: older } = await db.query("SELECT slug, title FROM seo_articles WHERE client_id IS NULL AND status = 'published' ORDER BY published_at DESC LIMIT 15");
-  const user = `FACTS:\n${facts.text}\n\nEarlier articles you may link to: ${older.map((a) => `/blog/${a.slug} (${a.title})`).join("; ") || "none"}\n\nSearch phrase to answer: "${kw.keyword}"${kw.page ? `\nThe Royalman page that best helps the reader: ${kw.page}` : ""}`;
-  const a = ArticleOut.parse(await aiOf(ctx).json(ARTICLE_SYSTEM, user));
-  const body = cleanLinks(a.body.replace(/^#\s.*\n+/, ""), facts.base);
-  const faq = a.faq.map((f) => ({ q: clip(f.q, 200), a: cleanLinks(f.a, facts.base) }));
-  const wrong = unknownPrices([a.title, a.description, body, ...faq.map((f) => f.a)].join("\n"), facts.prices);
-  const note = wrong.length ? `Check before publishing: ${wrong.slice(0, 5).join(", ")} ${wrong.length > 1 ? "aren't" : "isn't"} on today's price list` : null;
+  const { a, body, faq, note } = await composeArticle(ctx, kw.keyword, kw.page);
   const publish = s.autoPublish && !note;
   const slug = await uniqueSlug(db, a.title);
   const { rows: [row] } = await db.query(`INSERT INTO seo_articles (slug, keyword, title, description, body, faq, page, status, note, published_at)
@@ -448,7 +454,17 @@ export function createSeoWorker(ctx) {
         s = await saveSeoSettings(db, { sitesCheckedAt: new Date().toISOString() });
         await checkAllSites(ctx, { ping: weekly }).catch((e) => ctx.log?.warn?.({ err: e.message }, "seo sites"));
       }
+      if (ago(s.searchSyncedAt) > DAY) {
+        s = await saveSeoSettings(db, { searchSyncedAt: new Date().toISOString() });
+        const { syncSearchData } = await import("./seo-data.js");
+        await syncSearchData(ctx).then((r) => setSetting(db, "seo_search_status", r)).catch((e) => ctx.log?.warn?.({ err: e.message }, "seo search data"));
+      }
       if (!aiOf(ctx).provider) return [];
+      if (ago(s.priceGuardAt) > DAY) {
+        s = await saveSeoSettings(db, { priceGuardAt: new Date().toISOString() });
+        const { priceGuard } = await import("./seo-data.js");
+        await priceGuard(ctx).catch((e) => ctx.log?.warn?.({ err: e.message }, "seo price guard"));
+      }
       const { rows: [w] } = await db.query("SELECT count(*)::int AS n FROM seo_keywords WHERE status = 'waiting'");
       if (w.n < 5 && ago(s.lastSuggestAt) > DAY) {
         s = await saveSeoSettings(db, { lastSuggestAt: new Date().toISOString() });

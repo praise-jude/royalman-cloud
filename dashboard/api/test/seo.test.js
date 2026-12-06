@@ -238,3 +238,62 @@ test("SEO clients: a paid order becomes a client; daily check, drafts from the c
   assert.equal((await db.query("SELECT status FROM seo_clients WHERE id = $1", [cl.id])).rows[0].status, "active");
   admin.ctx.seoAi = before;
 });
+
+test("SEO upgrade: crawler visits counted (only from this server); Google + Bing search data; phrases near page 1 become phrases to write; price guard rewrites old prices", async () => {
+  const { db } = admin.ctx;
+  const crypto = await import("node:crypto");
+  const { botOf, priceGuard, syncSearchData } = await import("../src/lib/seo-data.js");
+  assert.equal(botOf("Mozilla/5.0 (compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot)")[1], "OAI-SearchBot");
+  assert.equal(botOf("Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)")[1], "Bingbot");
+  assert.equal(botOf("Mozilla/5.0 (Windows NT 10.0) Chrome/120"), null);
+
+  const ua = "Mozilla/5.0 (Linux; Android 6.0.1) Chrome/120 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+  assert.equal((await portal.inject({ method: "POST", url: "/api/internal/crawl", payload: { ua, path: "/domains" } })).json().bot, "Googlebot");
+  await portal.inject({ method: "POST", url: "/api/internal/crawl", payload: { ua, path: "/hosting" } });
+  assert.equal((await portal.inject({ method: "POST", url: "/api/internal/crawl", headers: { "cf-connecting-ip": "1.2.3.4" }, payload: { ua, path: "/x" } })).statusCode, 403, "not from the internet");
+  assert.equal((await portal.inject({ method: "POST", url: "/api/internal/crawl", payload: { ua: "Mozilla/5.0 Chrome", path: "/" } })).json().bot, null, "people aren't counted");
+
+  // Google (service account) and Bing (API key), both faked.
+  const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
+  admin.ctx.seoGoogleKey = { client_email: "seo@proj.iam.gserviceaccount.com", private_key: privateKey };
+  admin.ctx.cfg.seoData = { bingKey: "bk" };
+  const prevFetch = admin.ctx.seoFetch, seen = [];
+  admin.ctx.seoFetch = async (url, opts = {}) => {
+    seen.push(`${opts.method ?? "GET"} ${url.split("?")[0]}`);
+    if (url === "https://oauth2.googleapis.com/token") { assert.match(String(opts.body), /assertion=/); return Response.json({ access_token: "gtok" }); }
+    if (url.endsWith("/webmasters/v3/sites")) return Response.json({ siteEntry: [{ siteUrl: "sc-domain:portal.test", permissionLevel: "siteFullUser" }] });
+    if (url.includes("/sitemaps/")) return new Response(null, { status: 204 });
+    if (url.includes("searchAnalytics")) return Response.json({ rows: [
+      { keys: ["cheap hosting in nigeria", "http://portal.test/hosting"], clicks: 3, impressions: 120, position: 11.2 },
+      { keys: ["cheap hosting in nigeria", "http://portal.test/"], clicks: 0, impressions: 30, position: 15 },
+      { keys: ["royalman cloud", "http://portal.test/"], clicks: 40, impressions: 60, position: 1.1 },
+      { keys: ["how to register com.ng domain", "http://portal.test/domains"], clicks: 1, impressions: 5, position: 8 } ] });
+    if (url.includes("GetUserSites")) return Response.json({ d: [{ Url: "http://portal.test/", IsVerified: true }] });
+    if (url.includes("GetQueryStats")) return Response.json({ d: [{ Query: "web hosting lagos", Clicks: 2, Impressions: 40, AvgImpressionPosition: 9, Date: `/Date(${Date.now() - 86_400_000})/` }] });
+    return new Response("not found", { status: 404 });
+  };
+  const r = await syncSearchData(admin.ctx);
+  assert.equal(r.google.connected, true, JSON.stringify(r)); assert.equal(r.bing.connected, true, JSON.stringify(r));
+  assert.ok(seen.includes("PUT https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Aportal.test/sitemaps/http%3A%2F%2Fportal.test%2Fsitemap.xml"), "sitemap sent to Google");
+  const { rows: [g] } = await db.query("SELECT * FROM seo_search WHERE engine = 'google' AND query = 'cheap hosting in nigeria'");
+  assert.equal(g.impressions, 150); assert.equal(g.page, "/hosting"); assert.equal(Number(g.position), 11.96);
+  assert.equal(r.added, 2, "two phrases near page 1 (own name and too-rare ones left out)");
+  const { rows: kws } = await db.query("SELECT keyword, page FROM seo_keywords WHERE source = 'search' ORDER BY keyword");
+  assert.deepEqual(kws.map((k) => k.keyword), ["cheap hosting in nigeria", "web hosting lagos"]);
+  assert.equal(kws[0].page, "/hosting");
+  const view = (await staff("GET", "/api/seo")).json();
+  assert.ok(view.crawls.some((c) => c.bot === "Googlebot" && c.hits === 2));
+  assert.ok(view.engines.length >= 10);
+  assert.equal(view.search.close[0].query, "cheap hosting in nigeria");
+
+  // Price guard: an old price in a live guide is rewritten; a price the owner accepted by hand is left alone.
+  admin.ctx.seoFetch = async () => ({ status: 202 });
+  const { rows: [old] } = await db.query(`INSERT INTO seo_articles (slug, keyword, title, description, body, status, published_at) VALUES ('old-price', 'how much is hosting', 'How much is hosting in Nigeria?',
+    'What hosting costs in Nigeria and what you get for the money at Royalman Cloud, with prices.', $1, 'published', now()) RETURNING id`, [`Hosting costs ₦3,333 a month. ${"More text about hosting. ".repeat(80)}`]);
+  await db.query(`INSERT INTO seo_articles (slug, keyword, title, description, body, status, published_at, accepted_prices) VALUES ('owner-ok', 'x', 'Owner checked this one', 'A guide the owner edited and published by hand, prices and all, so leave it.', 'It costs ₦4,444.', 'published', now(), '{"₦4,444"}')`);
+  const pg = await priceGuard(admin.ctx);
+  assert.deepEqual(pg.refreshed, ["old-price"]); assert.deepEqual(pg.flagged, []);
+  const { rows: [now] } = await db.query("SELECT body FROM seo_articles WHERE id = $1", [old.id]);
+  assert.ok(!now.body.includes("₦3,333"));
+  admin.ctx.seoFetch = prevFetch; delete admin.ctx.seoGoogleKey;
+});

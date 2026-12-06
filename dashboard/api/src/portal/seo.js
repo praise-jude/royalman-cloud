@@ -4,6 +4,7 @@ import { z } from "zod";
 import { llmsTxt, seoSettings } from "../lib/seo-engine.js";
 import { normaliseDomain, runSeoScan } from "../lib/seo-scan.js";
 import { sha256 } from "../lib/crypto.js";
+import { recordCrawl } from "../lib/seo-data.js";
 
 export default async function seoRoutes(app, { ctx }) {
   const { db } = ctx;
@@ -23,6 +24,15 @@ export default async function seoRoutes(app, { ctx }) {
       ORDER BY (page IS NOT DISTINCT FROM $2) DESC, published_at DESC LIMIT 4`, [a.id, a.page]);
     const { id: _id, ...rest } = a;
     return { ...rest, related };
+  });
+
+  // A search engine or AI assistant read a page (sent by the storefront's proxy on this server). Requests from the
+  // internet come through Cloudflare, which always adds cf-connecting-ip, so those are refused.
+  app.post("/api/internal/crawl", { config: { public: true } }, async (req, reply) => {
+    const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress);
+    if (!local || req.headers["cf-connecting-ip"]) return reply.code(403).send({ error: "forbidden" });
+    const b = z.object({ ua: z.string().max(500), path: z.string().max(500) }).parse(req.body ?? {});
+    return { bot: await recordCrawl(db, b.ua, b.path) };
   });
 
   app.get("/api/public/llms.txt", { config: { public: true } }, async (req, reply) => {

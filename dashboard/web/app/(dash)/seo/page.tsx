@@ -77,6 +77,8 @@ export default function Seo() {
         </div>
       </Card>
 
+      <Reach data={data} reload={reload} />
+
       <Card title="Your websites" note="Each one checked daily from its sitemap; sent to Bing and ChatGPT weekly once its key file is up."
         action={<div style={{ display: "flex", gap: 6 }}>
           <button className="btn sm" disabled={busy === "sites"} onClick={() => act("sites", () => api("POST", "/api/seo/sites/check", {}), "Websites checked")}>{busy === "sites" ? "Checking…" : "Check now"}</button>
@@ -319,5 +321,91 @@ function Clients({ data, reload }: { data: any; reload: () => void }) {
         })}
       </div>
     </Card>
+  );
+}
+
+// ---- Search engines worldwide, who reads the site, and what people searched ----
+function Reach({ data, reload }: { data: any; reload: () => void }) {
+  const { toast } = useActions();
+  const [busy, setBusy] = useState(false);
+  const [eng, setEng] = useState<"google" | "bing">("google");
+  const crawls: any[] = data.crawls ?? [];
+  const seen = new Map(crawls.map((c) => [c.bot, c]));
+  const sr = data.search ?? {};
+  const st = sr.status ?? {};
+  const total = (e: string) => (sr.totals ?? []).find((t: any) => t.engine === e);
+  const pos = (n: number | null) => (n == null ? "—" : n.toFixed(1));
+  const sync = async () => { setBusy(true); try { const r = await api("POST", "/api/seo/search/sync"); toast(r.added ? `Updated · ${r.added} new phrase${r.added > 1 ? "s" : ""} added` : "Updated"); reload(); } catch (e: any) { toast(e.message, true); } setBusy(false); };
+  const status = (e: "google" | "bing") => {
+    const x = st[e];
+    if (!x) return <Tag>not checked yet</Tag>;
+    if (x.connected) return <Tag kind="ok">connected · {x.queries} phrases</Tag>;
+    if (x.error) return <Tag kind="bad">{x.error}</Tag>;
+    return <Tag kind="warn">{x.reason === "no key" ? "not connected" : x.reason}</Tag>;
+  };
+  return (
+    <>
+      <Card title="Search engines and AI assistants worldwide" note="Where people search, how your website reaches each one, and when each last read it (from their visits).">
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {(data.engines ?? []).map((e: any) => {
+            const last = e.bots.map((b: string) => seen.get(b)).filter(Boolean).sort((x: any, y: any) => +new Date(y.last_at) - +new Date(x.last_at))[0] as any;
+            const hits = e.bots.reduce((n: number, b: string) => n + ((seen.get(b) as any)?.hits ?? 0), 0);
+            return (
+              <div key={e.name} style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", paddingBottom: 6, borderBottom: "1px solid rgba(255,255,255,.06)" }}>
+                <b style={{ minWidth: 220 }}>{e.name}</b>
+                <span className="xs" style={{ color: C.dim, flex: "1 1 220px" }}>{e.share} · {e.how}</span>
+                {last ? <Tag kind="ok">read {ago(last.last_at)} · {hits} visits in 30 days</Tag> : <Tag kind={e.name === "Baidu" ? "dim" : "warn"}>{e.name === "Baidu" ? "not targeted" : "no visit seen yet"}</Tag>}
+              </div>
+            );
+          })}
+          <span className="xs" style={{ color: C.dim }}>Visits are counted from today. Search engines come back every few days; new AI crawlers can take weeks to find a site.</span>
+        </div>
+      </Card>
+
+      <Card title={`Who reads your website (${crawls.reduce((n, c) => n + c.hits, 0)} visits in 30 days)`} flush>
+        {crawls.length === 0 ? <div style={{ padding: 16 }} className="small">No visits counted yet — they appear here as search engines and AI assistants read your pages.</div> : crawls.map((c) => (
+          <div key={c.bot} style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", padding: "8px 16px", borderTop: "1px solid rgba(255,255,255,.06)" }}>
+            <b style={{ minWidth: 170 }}>{c.bot}</b>
+            <span className="small" style={{ color: C.dim, flex: "1 1 240px" }}>{c.what}</span>
+            <span className="small">{c.hits} visits{c.week ? ` · ${c.week} this week` : ""}</span>
+            <span className="xs mono" style={{ color: C.dim }}>{c.last_path} · {ago(c.last_at)}</span>
+          </div>
+        ))}
+      </Card>
+
+      <Card title="What people searched before finding you" note="Real searches from Google and Bing over the last 28 days: how often you were shown, clicked, and your average position (1 = top). Updated daily."
+        action={<button className="btn sm" disabled={busy} onClick={sync}>{busy ? "Updating…" : "Update now"}</button>}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+            {(["google", "bing"] as const).map((e) => (
+              <div key={e} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <b>{e === "google" ? "Google" : "Bing"}</b>{status(e)}
+                {total(e) && <span className="small">{total(e).clicks} clicks · {total(e).impressions} times shown</span>}
+              </div>
+            ))}
+          </div>
+          {!sr.googleReady && <div className="small" style={{ color: C.dim, lineHeight: 1.5 }}>
+            <b style={{ color: "inherit" }}>Connect Google</b> (one time, about 10 minutes): in Google Cloud Console create a project, turn on the <i>Google Search Console API</i>, create a <i>service account</i> and download its JSON key. Save that file on your Desktop as <span className="mono">google-search-console.json</span> and tell Claude — it moves it to the server without showing it. Then in Search Console → Settings → Users and permissions, add the service account's email{sr.googleEmail ? <> (<span className="mono">{sr.googleEmail}</span>)</> : null} with <b>Full</b> permission.
+          </div>}
+          {!sr.bingReady && <div className="small" style={{ color: C.dim, lineHeight: 1.5 }}>
+            <b style={{ color: "inherit" }}>Connect Bing</b> (2 minutes): in Bing Webmaster Tools add royalmancloud.com (Import from Google is one click), then Settings → API access → API key. Save it on your Desktop in <span className="mono">bing.txt</span> as <span className="mono">BING_WEBMASTER_API_KEY=…</span> and tell Claude.
+          </div>}
+          {(sr.close ?? []).length > 0 && <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <b className="small">Close to the top — shown, but not yet in the first results ({sr.close.length})</b>
+            <span className="xs" style={{ color: C.dim }}>These become search phrases the AI writes guides for (up to 10 a day), to push you higher.</span>
+            {sr.close.slice(0, 12).map((q: any) => <span key={q.engine + q.query} className="small">{q.query} <span style={{ color: C.dim }}>· {q.engine} · shown {q.impressions}× · position {pos(q.position)}{q.page ? ` · ${q.page}` : ""}</span></span>)}
+          </div>}
+          {(sr.top ?? []).length > 0 && <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ display: "flex", gap: 6 }}>{(["google", "bing"] as const).map((e) => <button key={e} className={`btn sm${eng === e ? " primary" : ""}`} onClick={() => setEng(e)}>{e === "google" ? "Google" : "Bing"}</button>)}</div>
+            {sr.top.filter((q: any) => q.engine === eng).slice(0, 25).map((q: any) => (
+              <div key={q.query} style={{ display: "flex", gap: 10, flexWrap: "wrap" }} className="small">
+                <span style={{ flex: "1 1 260px" }}>{q.query}</span>
+                <span style={{ color: C.dim }}>{q.clicks} clicks · {q.impressions} shown · position {pos(q.position)}</span>
+              </div>
+            ))}
+          </div>}
+        </div>
+      </Card>
+    </>
   );
 }

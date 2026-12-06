@@ -2,8 +2,9 @@
 // every article the AI wrote (read, edit, publish, hide), what was sent to search engines and the daily page check.
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
-import { getSetting } from "./overview.js";
-import { DEFAULT_SITES, PAGES, addKeywords, checkAllSites, createSeoAI, createSeoWorker, indexNow, publicPaths, runAudit, saveSeoSettings, seedKeywords, seoSettings, suggestKeywords, writeArticle } from "../lib/seo-engine.js";
+import { getSetting, setSetting } from "./overview.js";
+import { DEFAULT_SITES, PAGES, addKeywords, checkAllSites, createSeoAI, createSeoWorker, indexNow, publicPaths, runAudit, saveSeoSettings, seedKeywords, seoSettings, suggestKeywords, unknownPrices, writeArticle } from "../lib/seo-engine.js";
+import { ENGINES, crawlSummary, syncSearchData } from "../lib/seo-data.js";
 import { checkClient, clientReport, createSeoClientWorker, normaliseUrl, sendClientReport, syncClients, writeClientArticle } from "../lib/seo-clients.js";
 
 const CHECKLIST = ["google", "bing", "business"];
@@ -13,6 +14,16 @@ export default async function seoAdminRoutes(app, { ctx }) {
   ctx.automation?.addCheck?.(createSeoWorker(ctx));
   ctx.automation?.addCheck?.(createSeoClientWorker(ctx));
   const OWNER = { config: { perm: "ai.manage" } };
+  // Search data for the dashboard: per engine totals, the top phrases, and the ones close to page 1.
+  async function searchView() {
+    const status = await getSetting(db, "seo_search_status", {});
+    const { rows: totals } = await db.query("SELECT engine, sum(clicks)::int AS clicks, sum(impressions)::int AS impressions, count(*)::int AS queries FROM seo_search GROUP BY engine");
+    const { rows: top } = await db.query("SELECT engine, query, clicks, impressions, position, page FROM seo_search ORDER BY clicks DESC, impressions DESC LIMIT 60");
+    const { rows: close } = await db.query("SELECT engine, query, impressions, position, page FROM seo_search WHERE position BETWEEN 4 AND 30 ORDER BY impressions DESC LIMIT 30");
+    const key = ctx.cfg.seoData?.googleKeyFile;
+    return { status, totals, top: top.map((r) => ({ ...r, position: r.position == null ? null : Number(r.position) })), close: close.map((r) => ({ ...r, position: Number(r.position) })),
+      googleReady: Boolean(status.google?.connected), bingReady: Boolean(status.bing?.connected), googleEmail: status.google?.email ?? null, keyFile: key };
+  }
 
   app.get("/api/seo", OWNER, async () => {
     await seedKeywords(db);
@@ -45,6 +56,7 @@ export default async function seoAdminRoutes(app, { ctx }) {
       sites: (s.sites ?? DEFAULT_SITES).map((x) => ({ ...x, check: (sitesChecked ?? {})[x.url.replace(/\/$/, "")] ?? null })), indexnowKey: s.key,
       keywords, pings, audit: await getSetting(db, "seo_audit", null),
       links: { sitemap: `${base}/sitemap.xml`, llms: `${base}/llms.txt`, blog: `${base}/blog` },
+      crawls: await crawlSummary(db), engines: ENGINES, search: await searchView(),
     };
   });
 
@@ -93,6 +105,12 @@ export default async function seoAdminRoutes(app, { ctx }) {
         published_at = CASE WHEN $5 = 'published' THEN COALESCE(published_at, now()) ELSE published_at END, updated_at = now()
       WHERE id = $1 RETURNING id, slug, status, client_id`, [id, b.title ?? null, b.description ?? null, b.body ?? null, b.status ?? null]);
     if (!a) return reply.code(404).send({ error: "Article not found" });
+    // Publishing or editing by hand means the owner has seen the prices in it: the price guard leaves those alone.
+    if (b.status === "published" || b.title || b.description || b.body) {
+      const { rows: [full] } = await db.query("SELECT title, description, body, faq FROM seo_articles WHERE id = $1", [id]);
+      const seen = unknownPrices([full.title, full.description, full.body, ...(full.faq ?? []).map((f) => f.a)].join("\n"), new Set());
+      await db.query("UPDATE seo_articles SET accepted_prices = $2 WHERE id = $1", [id, seen]);
+    }
     if (a.status === "published" && !a.client_id) await indexNow(ctx, [`/blog/${a.slug}`, "/blog"]).catch(() => {});
     await audit(db, req, "seo.article", String(id), { status: b.status, edited: Boolean(b.title || b.description || b.body) });
     return a;
@@ -120,6 +138,11 @@ export default async function seoAdminRoutes(app, { ctx }) {
   app.post("/api/seo/sites/check", OWNER, async (req) => checkAllSites(ctx, { ping: Boolean(req.body?.ping) }));
 
   app.post("/api/seo/ping", OWNER, async () => indexNow(ctx, await publicPaths(db)));
+  app.post("/api/seo/search/sync", OWNER, async (req) => {
+    const r = await syncSearchData(ctx);
+    await setSetting(db, "seo_search_status", r);
+    return r;
+  });
   app.post("/api/seo/audit", OWNER, async (req, reply) => (await runAudit(ctx)) ?? reply.code(400).send({ error: "The website address isn't set" }));
 
   // ---- Paying SEO clients ----
