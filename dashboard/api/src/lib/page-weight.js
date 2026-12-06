@@ -1,7 +1,9 @@
 // "Loads fast on 3G" score for a hosting website (migration 044): the home page and everything it loads from the
 // same site (images, scripts, styles, icons), weighed for real, then timed on a typical Nigerian 3G connection.
 // Only the customer's own hosting domain is fetched, and only files on that same host.
-export const THREE_G = { bitsPerSec: 1_600_000, rttMs: 300, parallel: 6 };
+import zlib from "node:zlib";
+
+export const THREE_G ={ bitsPerSec: 1_600_000, rttMs: 300, parallel: 6 };
 export const GRADES = [
   ["A", 1_000_000, "Fast on 3G"],
   ["B", 2_500_000, "OK on 3G"],
@@ -53,15 +55,21 @@ async function size(fetchImpl, url) {
   const len = Number(r.headers.get("content-length"));
   if (len > 0) { r.body?.cancel?.().catch?.(() => {}); return { bytes: len, status: r.status, type: r.headers.get("content-type") || "" }; }
   const buf = Buffer.from(await r.arrayBuffer());
-  return { bytes: buf.length, status: r.status, type: r.headers.get("content-type") || "" };
+  return { bytes: wireSize(r, buf), status: r.status, type: r.headers.get("content-type") || "" };
+}
+
+// fetch hands back the unpacked body; a file the server sent compressed (gzip/br) is weighed at about what travelled
+// (the same body gzipped again), not at its unpacked size — otherwise JavaScript and pages look ~3× heavier than they are.
+function wireSize(res, buf) {
+  return /gzip|br|deflate|zstd/i.test(res.headers.get("content-encoding") || "") ? zlib.gzipSync(buf, { level: 6 }).length : buf.length;
 }
 
 // Weighs https://<domain>/ — returns the score, the heaviest files and tips.
 export async function measure(domain, { fetchImpl = fetch } = {}) {
   const url = `https://${domain}/`;
-  const page = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(20000), headers: { "user-agent": "Royalman 3G check" } });
+  const page = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(20000), headers: { "user-agent": "Royalman 3G check", "accept-encoding": "gzip, br" } });
   const html = (await page.text()).slice(0, 5_000_000);
-  const files = [{ url, bytes: Buffer.byteLength(html), type: "text/html" }];
+  const files = [{ url, bytes: wireSize(page, Buffer.from(html)), type: "text/html" }];
   let total = files[0].bytes;
   for (const u of resources(html, page.url || url)) {
     if (total > MAX_BYTES) break;
