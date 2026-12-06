@@ -268,12 +268,16 @@ test("SEO upgrade: crawler visits counted (only from this server); Google + Bing
       { keys: ["cheap hosting in nigeria", "http://portal.test/"], clicks: 0, impressions: 30, position: 15 },
       { keys: ["royalman cloud", "http://portal.test/"], clicks: 40, impressions: 60, position: 1.1 },
       { keys: ["how to register com.ng domain", "http://portal.test/domains"], clicks: 1, impressions: 5, position: 8 } ] });
-    if (url.includes("GetUserSites")) return Response.json({ d: [{ Url: "http://portal.test/", IsVerified: true }] });
+    if (url.includes("GetUserSites")) return Response.json({ d: [{ Url: "http://portal.test/", IsVerified: true, AuthenticationCode: "ABC" }, { Url: "https://www.shop.example.com/", IsVerified: true }] });
+    if (url.includes("VerifySite")) return Response.json({ d: false });
+    if (url.includes("AddSite")) return Response.json({ d: null });
     if (url.includes("GetQueryStats")) return Response.json({ d: [{ Query: "web hosting lagos", Clicks: 2, Impressions: 40, AvgImpressionPosition: 9, Date: `/Date(${Date.now() - 86_400_000})/` }] });
     return new Response("not found", { status: 404 });
   };
   const r = await syncSearchData(admin.ctx);
   assert.equal(r.google.connected, true, JSON.stringify(r)); assert.equal(r.bing.connected, true, JSON.stringify(r));
+  assert.equal(r.sites["https://shop.example.com"].bing.connected, true, "the owner's other website, matched with or without www");
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM seo_search WHERE site = 'https://shop.example.com' AND engine = 'bing'")).rows[0].n, 1);
   assert.ok(seen.includes("PUT https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Aportal.test/sitemaps/http%3A%2F%2Fportal.test%2Fsitemap.xml"), "sitemap sent to Google");
   const { rows: [g] } = await db.query("SELECT * FROM seo_search WHERE engine = 'google' AND query = 'cheap hosting in nigeria'");
   assert.equal(g.impressions, 150); assert.equal(g.page, "/hosting"); assert.equal(Number(g.position), 11.96);

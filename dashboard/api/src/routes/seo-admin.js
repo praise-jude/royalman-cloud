@@ -17,11 +17,13 @@ export default async function seoAdminRoutes(app, { ctx }) {
   // Search data for the dashboard: per engine totals, the top phrases, and the ones close to page 1.
   async function searchView() {
     const status = await getSetting(db, "seo_search_status", {});
-    const { rows: totals } = await db.query("SELECT engine, sum(clicks)::int AS clicks, sum(impressions)::int AS impressions, count(*)::int AS queries FROM seo_search GROUP BY engine");
-    const { rows: top } = await db.query("SELECT engine, query, clicks, impressions, position, page FROM seo_search ORDER BY clicks DESC, impressions DESC LIMIT 60");
-    const { rows: close } = await db.query("SELECT engine, query, impressions, position, page FROM seo_search WHERE position BETWEEN 4 AND 30 ORDER BY impressions DESC LIMIT 30");
+    const { rows: totals } = await db.query("SELECT engine, sum(clicks)::int AS clicks, sum(impressions)::int AS impressions, count(*)::int AS queries FROM seo_search WHERE site = '' GROUP BY engine");
+    const { rows: bySite } = await db.query("SELECT site, engine, sum(clicks)::int AS clicks, sum(impressions)::int AS impressions, count(*)::int AS queries FROM seo_search WHERE site <> '' GROUP BY site, engine");
+    const { rows: siteTop } = await db.query("SELECT site, engine, query, clicks, impressions, position FROM (SELECT *, row_number() OVER (PARTITION BY site ORDER BY clicks DESC, impressions DESC) AS n FROM seo_search WHERE site <> '') x WHERE n <= 8");
+    const { rows: top } = await db.query("SELECT engine, query, clicks, impressions, position, page FROM seo_search WHERE site = '' ORDER BY clicks DESC, impressions DESC LIMIT 60");
+    const { rows: close } = await db.query("SELECT engine, query, impressions, position, page FROM seo_search WHERE site = '' AND position BETWEEN 4 AND 30 ORDER BY impressions DESC LIMIT 30");
     const key = ctx.cfg.seoData?.googleKeyFile;
-    return { status, totals, top: top.map((r) => ({ ...r, position: r.position == null ? null : Number(r.position) })), close: close.map((r) => ({ ...r, position: Number(r.position) })),
+    return { status, totals, bySite, siteTop: siteTop.map((r) => ({ ...r, position: r.position == null ? null : Number(r.position) })), top: top.map((r) => ({ ...r, position: r.position == null ? null : Number(r.position) })), close: close.map((r) => ({ ...r, position: Number(r.position) })),
       googleReady: Boolean(status.google?.connected), bingReady: Boolean(status.bing?.connected), googleEmail: status.google?.email ?? null, keyFile: key };
   }
 

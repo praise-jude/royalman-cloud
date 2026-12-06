@@ -99,6 +99,19 @@ export default function Seo() {
                     <span className="xs" style={{ color: C.dim }}>{ago(c.at)}</span>
                   </>}
                 </div>
+                {!w.own && (() => {
+                  const key = w.url.replace(/\/$/, ""), st = data.search?.status?.sites?.[key] ?? {};
+                  const tot = (e: string) => (data.search?.bySite ?? []).find((x: any) => x.site === key && x.engine === e);
+                  const top = (data.search?.siteTop ?? []).filter((x: any) => x.site === key).slice(0, 5);
+                  return <>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                      {(["google", "bing"] as const).map((e) => { const x = st[e], t = tot(e); return (
+                        <Tag key={e} kind={x?.connected ? "ok" : x ? "warn" : "dim"}>{e === "google" ? "Google" : "Bing"}: {x?.connected ? (t ? `${t.clicks} clicks · shown ${t.impressions}×` : "connected, no searches yet") : x?.error ?? (x?.reason === "no key" ? "not connected" : x?.reason ?? "not checked yet")}</Tag>
+                      ); })}
+                    </div>
+                    {top.map((q: any) => <span key={q.engine + q.query} className="xs" style={{ color: C.dim }}>“{q.query}” · {q.engine} · {q.clicks} clicks · shown {q.impressions}× · position {q.position?.toFixed(1) ?? "—"}</span>)}
+                  </>;
+                })()}
                 {bad.slice(0, 8).map((p: any) => <div key={p.path} className="small"><span className="mono">{p.path}</span> <span style={{ color: C.warn }}>{p.issues.join(" · ")}</span></div>)}
                 {bad.length > 8 && <span className="xs" style={{ color: C.dim }}>…and {bad.length - 8} more pages</span>}
               </div>

@@ -144,9 +144,21 @@ export async function bingQueries(ctx, base) {
     return j.d ?? [];
   });
   const host = new URL(base).host.replace(/^www\./, "");
+  const post = (m, body) => f(`https://ssl.bing.com/webmaster/api.svc/json/${m}?apikey=${encodeURIComponent(key)}`, { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(body), signal: AbortSignal.timeout(30000) })
+    .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(`Bing Webmaster: ${j.Message || j.ErrorCode || r.status}`); return j.d; });
+  const match = (list) => list.find((s) => { try { return new URL(s.Url).host.replace(/^www\./, "") === host; } catch { return false; } });
   const sites = await api("GetUserSites");
-  const site = sites.find((s) => { try { return new URL(s.Url).host.replace(/^www\./, "") === host; } catch { return false; } });
-  if (!site) return { connected: false, reason: `add ${host} in Bing Webmaster Tools` };
+  let site = match(sites);
+  // A website not in Bing yet is added and verified by itself, once it serves BingSiteAuth.xml with our code.
+  if (!site || !site.IsVerified) {
+    const code = sites.find((x) => x.AuthenticationCode)?.AuthenticationCode;
+    const url = `${base}/`;
+    if (!site) await post("AddSite", { siteUrl: url }).catch(() => {});
+    const ok = await post("VerifySite", { siteUrl: site?.Url ?? url }).catch(() => false);
+    if (!ok) return { connected: false, reason: code ? `put a file at ${base}/BingSiteAuth.xml containing <users><user>${code}</user></users>` : `add ${host} in Bing Webmaster Tools` };
+    await post("SubmitFeed", { siteUrl: site?.Url ?? url, feedUrl: `${base}/sitemap.xml` }).catch(() => {});
+    site = match(await api("GetUserSites")) ?? { Url: url };
+  }
   const since = Date.now() - 28 * 86_400_000;
   const by = new Map();
   for (const r of await api("GetQueryStats", `&siteUrl=${encodeURIComponent(site.Url)}`)) {
@@ -160,21 +172,30 @@ export async function bingQueries(ctx, base) {
 }
 
 // Pulls both, stores them, and turns phrases close to page 1 into phrases the AI writes for.
+// royalmancloud.com is stored as site '' and the owner's other websites (Admin → SEO engine → Your websites) by
+// their address, e.g. https://wealthorabet.com.
 export async function syncSearchData(ctx) {
   const { db } = ctx;
-  const base = String(ctx.cfg.portalUrl ?? "").replace(/\/$/, "");
-  const out = {};
-  for (const [engine, fn] of [["google", googleQueries], ["bing", bingQueries]]) {
-    try {
-      const r = await fn(ctx, base);
-      out[engine] = { connected: r.connected, reason: r.reason ?? null, site: r.site ?? null, email: r.email ?? null, queries: r.rows?.length ?? 0, at: new Date().toISOString() };
-      if (!r.connected) continue;
-      await db.query("DELETE FROM seo_search WHERE engine = $1", [engine]);
-      for (const x of r.rows.slice(0, 2000)) {
-        await db.query("INSERT INTO seo_search (engine, query, clicks, impressions, position, page) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (engine, query) DO NOTHING",
-          [engine, clip(x.query, 200), Math.round(x.clicks), Math.round(x.impressions), x.position == null ? null : Math.round(x.position * 100) / 100, x.page]);
-      }
-    } catch (e) { out[engine] = { connected: false, error: clip(e.message, 200), at: new Date().toISOString() }; }
+  const main = String(ctx.cfg.portalUrl ?? "").replace(/\/$/, "");
+  const { seoSettings, DEFAULT_SITES } = await import("./seo-engine.js");
+  const others = ((await seoSettings(db)).sites ?? DEFAULT_SITES).map((x) => x.url.replace(/\/$/, ""));
+  const out = { sites: {} };
+  for (const [key, base] of [["", main], ...others.map((u) => [u, u])]) {
+    for (const [engine, fn] of [["google", googleQueries], ["bing", bingQueries]]) {
+      let st;
+      try {
+        const r = await fn(ctx, base);
+        st = { connected: r.connected, reason: r.reason ?? null, site: r.site ?? null, email: r.email ?? null, queries: r.rows?.length ?? 0, at: new Date().toISOString() };
+        if (r.connected) {
+          await db.query("DELETE FROM seo_search WHERE engine = $1 AND site = $2", [engine, key]);
+          for (const x of r.rows.slice(0, 2000)) {
+            await db.query("INSERT INTO seo_search (engine, site, query, clicks, impressions, position, page) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (engine, site, query) DO NOTHING",
+              [engine, key, clip(x.query, 200), Math.round(x.clicks), Math.round(x.impressions), x.position == null ? null : Math.round(x.position * 100) / 100, x.page]);
+          }
+        }
+      } catch (e) { st = { connected: false, error: clip(e.message, 200), at: new Date().toISOString() }; }
+      if (key === "") out[engine] = st; else (out.sites[key] ??= {})[engine] = st;
+    }
   }
   out.added = await addStrikingPhrases(ctx).catch(() => 0);
   return out;
@@ -183,7 +204,7 @@ export async function syncSearchData(ctx) {
 // Shown in results but not yet near the top (position 4–30), seen by enough people, not about our own name.
 export async function addStrikingPhrases(ctx, max = 10) {
   const { rows } = await ctx.db.query(`SELECT query, max(page) AS page, sum(impressions)::int AS impressions FROM seo_search
-    WHERE position BETWEEN 4 AND 30 AND query !~* 'royalman' AND length(query) >= 8
+    WHERE site = '' AND position BETWEEN 4 AND 30 AND query !~* 'royalman' AND length(query) >= 8
       AND NOT EXISTS (SELECT 1 FROM seo_keywords k WHERE lower(k.keyword) = lower(seo_search.query))
     GROUP BY query HAVING sum(impressions) >= 10 ORDER BY sum(impressions) DESC LIMIT $1`, [max]);
   return addKeywords(ctx.db, rows.map((r) => ({ keyword: r.query, page: r.page })), "search");
@@ -224,7 +245,7 @@ export async function tuneTitles(ctx, { max = 2 } = {}) {
   const { db } = ctx;
   const { rows } = await db.query(`SELECT a.id, a.slug, a.title, a.description, sum(s.impressions)::int AS shown, sum(s.clicks)::int AS clicks,
       (array_agg(s.query ORDER BY s.impressions DESC))[1:5] AS queries
-    FROM seo_articles a JOIN seo_search s ON s.engine = 'google' AND s.page = '/blog/' || a.slug
+    FROM seo_articles a JOIN seo_search s ON s.engine = 'google' AND s.site = '' AND s.page = '/blog/' || a.slug
     WHERE a.client_id IS NULL AND a.status = 'published' AND (a.title_tuned_at IS NULL OR a.title_tuned_at < now() - interval '30 days')
     GROUP BY a.id HAVING sum(s.impressions) >= 100 AND sum(s.clicks)::float / sum(s.impressions) < 0.01
       AND sum(s.position * s.impressions) / sum(s.impressions) <= 10
@@ -247,15 +268,16 @@ export async function weeklyReport(ctx) {
   const q = async (sql, p = []) => (await db.query(sql, p)).rows;
   const crawls = await q("SELECT bot, sum(hits)::int AS n FROM seo_crawls WHERE day > current_date - 7 GROUP BY bot ORDER BY n DESC");
   const totalCrawls = crawls.reduce((n, c) => n + c.n, 0);
-  const search = await q("SELECT engine, sum(clicks)::int AS clicks, sum(impressions)::int AS shown FROM seo_search GROUP BY engine ORDER BY engine DESC");
+  const search = await q("SELECT engine, sum(clicks)::int AS clicks, sum(impressions)::int AS shown FROM seo_search WHERE site = '' GROUP BY engine ORDER BY engine DESC");
   const [g] = await q(`SELECT count(*) FILTER (WHERE client_id IS NULL AND status = 'published' AND published_at > now() - interval '7 days')::int AS guides,
       count(*) FILTER (WHERE client_id IS NULL AND status = 'draft')::int AS drafts,
       count(*) FILTER (WHERE client_id IS NOT NULL AND status = 'draft')::int AS client_drafts,
       count(*) FILTER (WHERE title_tuned_at > now() - interval '7 days')::int AS tuned FROM seo_articles`);
   const titles = await q("SELECT title FROM seo_articles WHERE client_id IS NULL AND status = 'published' AND published_at > now() - interval '7 days' ORDER BY published_at DESC LIMIT 3");
   const [sc] = await q("SELECT count(*)::int AS scans, count(lead_at)::int AS leads, count(*) FILTER (WHERE lead_at IS NOT NULL AND NOT contacted)::int AS waiting FROM seo_scans WHERE created_at > now() - interval '7 days'");
+  const others = await q("SELECT site, sum(clicks)::int AS clicks, sum(impressions)::int AS shown FROM seo_search WHERE site <> '' GROUP BY site HAVING sum(impressions) > 0 ORDER BY site");
   const [cl] = await q("SELECT count(*) FILTER (WHERE status = 'active')::int AS active FROM seo_clients");
-  const [close] = await q("SELECT query, round(position, 1) AS position FROM seo_search WHERE position BETWEEN 4 AND 30 ORDER BY impressions DESC LIMIT 1");
+  const [close] = await q("SELECT query, round(position, 1) AS position FROM seo_search WHERE site = '' AND position BETWEEN 4 AND 30 ORDER BY impressions DESC LIMIT 1");
   const lines = [
     "📊 SEO weekly report",
     "",
@@ -263,6 +285,7 @@ export async function weeklyReport(ctx) {
     ...search.map((s) => `${s.engine === "google" ? "🟢 Google" : "🔵 Bing"} (28 days): ${s.clicks} clicks, shown ${s.shown} times.`),
     `📝 New guides: ${g.guides}${titles.length ? ` (${titles.map((t) => `"${t.title}"`).join(", ")})` : ""}${g.drafts ? ` · ${g.drafts} draft${g.drafts > 1 ? "s" : ""} waiting for you` : ""}${g.tuned ? ` · ${g.tuned} title${g.tuned > 1 ? "s" : ""} improved` : ""}.`,
     `🧪 Free scans: ${sc.scans} · asked for help: ${sc.leads}${sc.waiting ? ` (${sc.waiting} not contacted yet!)` : ""}.`,
+    ...others.map((o) => `🌐 ${o.site.replace(/^https:\/\/(www\.)?/, "")}: ${o.clicks} clicks, shown ${o.shown} times (Google + Bing).`),
     `💼 SEO clients: ${cl.active} active${g.client_drafts ? ` · ${g.client_drafts} client article${g.client_drafts > 1 ? "s" : ""} to approve` : ""}.`,
     close ? `🎯 Closest to page 1: "${close.query}" (position ${close.position}).` : null,
     "",
