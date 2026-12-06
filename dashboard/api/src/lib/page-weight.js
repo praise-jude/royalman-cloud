@@ -9,6 +9,7 @@ export const GRADES = [
   ["D", Infinity, "Very slow on 3G"],
 ];
 const MAX_FILES = 80, MAX_BYTES = 30_000_000;
+const PHONE_PX = 1080; // a 412 px-wide phone screen at 2.6× pixel density
 
 // Same-host resources named in the HTML.
 export function resources(html, pageUrl) {
@@ -19,8 +20,19 @@ export function resources(html, pageUrl) {
     const decoded = raw.trim().replace(/&amp;/gi, "&").replace(/&#0*38;/g, "&").replace(/&#x0*26;/gi, "&");
     try { const u = new URL(decoded, base); if (u.host === base.host && /^https?:$/.test(u.protocol)) { u.hash = ""; out.add(u.href); } } catch { /* not a URL */ }
   };
-  for (const m of html.matchAll(/<(?:img|script|source|video|audio|iframe)\b[^>]*?\s(?:src|poster)\s*=\s*["']([^"']+)["']/gi)) add(m[1]);
-  for (const m of html.matchAll(/\ssrcset\s*=\s*["']([^"']+)["']/gi)) add(m[1].split(",")[0].trim().split(/\s+/)[0]);
+  // An image offered in several sizes (srcset) is weighed at the copy a typical phone downloads, not the src
+  // fallback (Next.js puts its largest, 3840 px, copy there although no phone ever loads it).
+  const pick = (srcset) => {
+    const c = srcset.split(/,\s+(?=\S)/).map((s) => s.trim().split(/\s+/)).filter((p) => p[0]).map(([u, d = "1x"]) => ({ u, w: /w$/.test(d) ? parseFloat(d) : null, x: /x$/.test(d) ? parseFloat(d) : null }));
+    if (!c.length) return null;
+    if (c.every((p) => p.w)) { c.sort((a, b) => a.w - b.w); return (c.find((p) => p.w >= PHONE_PX) ?? c.at(-1)).u; }
+    c.sort((a, b) => (a.x ?? 1) - (b.x ?? 1)); return ([...c].reverse().find((p) => (p.x ?? 1) <= 2) ?? c[0]).u;
+  };
+  for (const m of html.matchAll(/<(?:img|script|source|video|audio|iframe)\b[^>]*>/gi)) {
+    const tag = m[0], srcset = /\ssrcset\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
+    if (srcset) { add(pick(srcset)); continue; }
+    add(/\s(?:src|poster)\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1]);
+  }
   for (const m of html.matchAll(/<link\b[^>]*>/gi)) {
     const tag = m[0];
     if (/rel\s*=\s*["'][^"']*(stylesheet|icon|preload|modulepreload)[^"']*["']/i.test(tag)) add(/href\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1]);

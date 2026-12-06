@@ -18,7 +18,8 @@ const PG_SERVICE = fs.existsSync("/usr/pgsql-16/bin") ? "postgresql-16" : "postg
 const PG_BIN = fs.existsSync("/usr/pgsql-16/bin") ? "/usr/pgsql-16/bin" : "/usr/lib/postgresql/16/bin";
 // The owner's other apps on this server are watched the same way once their service exists: Forex AI (moved from
 // Railway 2026-12-03, /srv/forex-ai), Wealthora (/opt/wealthora) and the Royal VPN agent.
-const OWNER_APPS = ["forex-ai", "wealthora", "royal-vpn-agent"].filter((u) => fs.existsSync(`/etc/systemd/system/${u}.service`));
+// Royal Inventra moved from Vercel 2026-12-06 (/opt/inventra, :3500).
+const OWNER_APPS = ["forex-ai", "wealthora", "inventra", "royal-vpn-agent"].filter((u) => fs.existsSync(`/etc/systemd/system/${u}.service`));
 const SERVICES = ["royalman-api", "royalman-storefront", "royalman-dashboard", "royalman-tunnel", ...OWNER_APPS];
 
 const sh = (cmd, args) => { try { return { ok: true, out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000 }).trim() }; } catch (e) { return { ok: false, out: String(e.stdout || e.stderr || e.message).trim() }; } };
@@ -50,6 +51,7 @@ const PROBES = [
   ["royalman-dashboard", "http://127.0.0.1:3000/", "admin control center"],
   ["wealthora", "http://127.0.0.1:3200/", "Wealthora website"],
   ["forex-ai", "http://127.0.0.1:3400/", "Forex AI"],
+  ["inventra", "http://127.0.0.1:3500/login", "Royal Inventra website"],
 ];
 const frozen = [];
 for (const [unit, url, label] of PROBES) {

@@ -684,8 +684,11 @@ test("uptime promise: outages counted from real checks (and while the checker wa
 test("light-data: the 3G score weighs the home page and its own files (other sites' files ignored), with tips", async () => {
   const { measure, resources, grade } = await import("../src/lib/page-weight.js");
   const html = `<html><link rel="stylesheet" href="/s.css"><script src="/app.js"></script><img src="/hero.png"><img srcset="/a.jpg 1x, /b.jpg 2x"><img src="https://cdn.other.com/x.png"><div style="background:url('/bg.jpg')"></div></html>`;
-  assert.deepEqual(resources(html, "https://ada.com.ng/").map((u) => new URL(u).pathname).sort(), ["/a.jpg", "/app.js", "/bg.jpg", "/hero.png", "/s.css"]);
-  const sizes = { "/": html.length, "/s.css": 20_000, "/app.js": 900_000, "/hero.png": 1_300_000, "/a.jpg": 100_000, "/bg.jpg": 80_000 };
+  assert.deepEqual(resources(html, "https://ada.com.ng/").map((u) => new URL(u).pathname).sort(), ["/app.js", "/b.jpg", "/bg.jpg", "/hero.png", "/s.css"]);
+  // Next.js images: weighed at the phone-sized copy, not the 3840 px fallback in src.
+  const nextImg = `<img sizes="100vw" srcSet="/_next/image?url=p.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=p.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=p.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=p.jpg&amp;w=3840&amp;q=75"/>`;
+  assert.deepEqual(resources(nextImg, "https://ada.com.ng/").map((u) => new URL(u).searchParams.get("w")), ["1080"]);
+  const sizes = { "/": html.length, "/s.css": 20_000, "/app.js": 900_000, "/hero.png": 1_300_000, "/b.jpg": 100_000, "/bg.jpg": 80_000 };
   const types = { css: "text/css", js: "application/javascript", png: "image/png", jpg: "image/jpeg" };
   const fetchImpl = async (url) => {
     const p = new URL(url).pathname;
