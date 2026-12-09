@@ -17,6 +17,21 @@ const STEPS: [string, string, string, string][] = [
     "Add Royalman Cloud with your Abuja address, WhatsApp number and royalmancloud.com. Ask happy customers for a Google review: reviews are the biggest reason a business shows up for \"near me\" searches."],
 ];
 
+// The message to send a business owner after scanning their website. Only what the scan found; the link opens the
+// locked report (never the owner's full one).
+const PLAIN: Record<string, string> = { Google: "showing up on Google", Speed: "how fast it opens", Security: "security", Mobile: "how it works on phones", Website: "pages that don't work properly" };
+function clientMessage(x: any, price: number | null) {
+  const n = (x.counts?.critical ?? 0) + (x.counts?.important ?? 0) + (x.counts?.minor ?? 0);
+  const weak = Object.entries((x.areas ?? {}) as Record<string, number>).filter(([, v]) => v < 100).sort((a, b) => a[1] - b[1]).slice(0, 3).map(([a]) => PLAIN[a] ?? a);
+  return [
+    `Hello${x.name ? ` ${x.name.split(" ")[0]}` : ""}, I'm from Royalman Cloud. I checked your website ${x.domain} and it scored ${x.score} out of 100.`,
+    `I found ${n} problem${n === 1 ? "" : "s"}${x.counts?.critical ? `, ${x.counts.critical} of them serious` : ""}${weak.length ? `, affecting ${weak.join(", ")}` : ""}. Problems like ${n === 1 ? "this" : "these"} can cost you customers.`,
+    `See your score here: ${x.clientLink}`,
+    `I can fix ${n === 1 ? "it" : "them all"} for you${price ? ` for ₦${(price / 100).toLocaleString("en-NG")}, paid once` : ""}, and show you your score before and after.`,
+    "Should I go ahead?",
+  ].join("\n\n");
+}
+
 export default function Seo() {
   const { data, error, reload } = useApi<any>("/api/seo", { interval: 60000 });
   const can = useCan();
@@ -25,6 +40,7 @@ export default function Seo() {
   const [edit, setEdit] = useState<{ title: string; description: string; body: string } | null>(null);
   const [phrases, setPhrases] = useState("");
   const [busy, setBusy] = useState("");
+  const [pitch, setPitch] = useState<{ id: string; text: string; phone: string } | null>(null);
   if (!can("ai.manage")) return <Card title="SEO engine">Only the owner's account can use the SEO engine.</Card>;
   if (!data) return <Loading error={error} />;
   const s = data.settings;
@@ -200,16 +216,31 @@ export default function Seo() {
         </div>
       </Card>
 
-      <Card title={`Free scans (${data.scans30.scans} in 30 days · ${data.scans30.leads} asked for help)`} note="From royalmancloud.com/seo-scan. People who asked for help come first: contact them.">
+      <Card title={`Free scans (${data.scans30.scans} in 30 days · ${data.scans30.leads} asked for help)`} note="From royalmancloud.com/seo-scan. People who asked for help come first: contact them. To win a new client: scan their website, then press 'Message client'.">
+        <div style={{ marginBottom: 8 }}><a className="btn sm primary" href={`${data.base}/seo-scan`} target="_blank" rel="noreferrer">Scan a client&apos;s website ↗</a></div>
         {data.scans.length === 0 ? <span className="small">No scans yet. Share royalmancloud.com/seo-scan on WhatsApp, LinkedIn and in ads.</span> : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 420, overflow: "auto" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 620, overflow: "auto" }}>
             {data.scans.map((x: any) => (
               <div key={x.id} className="small" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <b style={{ color: x.score == null ? C.dim : x.score >= 80 ? C.ok : x.score >= 50 ? C.warn : C.bad, minWidth: 34 }}>{x.score ?? "—"}</b>
                 <a href={x.link} target="_blank" rel="noreferrer" className="mono">{x.domain}</a>
                 {x.email ? <span>· <b>{x.name}</b> {x.email}{x.phone ? ` · ${x.phone}` : ""}</span> : <span style={{ color: C.dim }}>· no details left</span>}
                 <span className="xs" style={{ color: C.dim }}>{ago(x.created_at)}</span>
+                {x.status === "done" && x.score < 100 && <button className="btn sm primary" onClick={() => setPitch(pitch?.id === x.id ? null : { id: x.id, phone: x.phone ?? "", text: clientMessage(x, data.packages.find((p: any) => p.id === "seo-setup")?.price ?? null) })}>Message client</button>}
                 {x.email && <button className="btn sm" onClick={() => act(`c${x.id}`, () => api("POST", `/api/seo/scans/${x.id}/contacted`), "Saved")}>{x.contacted ? "Contacted ✓" : "Mark contacted"}</button>}
+                {pitch?.id === x.id && (() => {
+                  const digits = pitch!.phone.replace(/\D/g, "").replace(/^0/, "234");
+                  return (
+                    <div style={{ flexBasis: "100%", display: "grid", gap: 6 }}>
+                      <textarea className="input" rows={11} value={pitch!.text} onChange={(e) => setPitch({ ...pitch!, text: e.target.value })} aria-label="Message to the client" style={{ width: "100%", height: "auto" }} />
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <input className="input" inputMode="tel" placeholder="Client's WhatsApp number" value={pitch!.phone} onChange={(e) => setPitch({ ...pitch!, phone: e.target.value })} style={{ flex: "1 1 180px" }} />
+                        <a className="btn sm primary" target="_blank" rel="noreferrer" href={`https://wa.me/${digits}?text=${encodeURIComponent(pitch!.text)}`}>Send on WhatsApp</a>
+                        <button className="btn sm" onClick={() => navigator.clipboard.writeText(pitch!.text).then(() => toast("Copied"))}>Copy</button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             ))}
           </div>

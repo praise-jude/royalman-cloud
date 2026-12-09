@@ -41,7 +41,7 @@ export default async function seoAdminRoutes(app, { ctx }) {
     const { rows: keywords } = await db.query("SELECT id, keyword, page, source, status, created_at FROM seo_keywords ORDER BY (status = 'waiting') DESC, created_at DESC LIMIT 300");
     const { rows: pings } = await db.query("SELECT urls, engine, ok, detail, at FROM seo_pings ORDER BY at DESC LIMIT 15");
     const sitesChecked = await getSetting(db, "seo_sites", null);
-    const { rows: scans } = await db.query(`SELECT id, domain, status, score, name, email, phone, lead_at, contacted, owner_key, created_at FROM seo_scans
+    const { rows: scans } = await db.query(`SELECT id, domain, status, score, name, email, phone, lead_at, contacted, owner_key, created_at, result->'counts' AS counts, result->'areas' AS areas FROM seo_scans
       ORDER BY (lead_at IS NOT NULL AND NOT contacted) DESC, created_at DESC LIMIT 100`);
     const { rows: [sk] } = await db.query("SELECT count(*)::int AS scans, count(lead_at)::int AS leads FROM seo_scans WHERE created_at > now() - interval '30 days'");
     const base = String(ctx.cfg.portalUrl).replace(/\/$/, "");
@@ -55,7 +55,7 @@ export default async function seoAdminRoutes(app, { ctx }) {
       settings: { on: s.on, perWeek: s.perWeek, autoPublish: s.autoPublish, checklist: s.checklist ?? {}, failures: s.failures ?? 0, lastError: s.lastError ?? null },
       ai: ai.provider, base, kpis: k, pages: PAGES.map(([p]) => p),
       articles: articles.map((a) => ({ ...a, link: `${base}/blog/${a.slug}` })),
-      scans: scans.map(({ owner_key, ...x }) => ({ ...x, link: `${base}/seo-scan?id=${x.id}&key=${owner_key}` })), scans30: sk,
+      scans: scans.map(({ owner_key, ...x }) => ({ ...x, link: `${base}/seo-scan?id=${x.id}&key=${owner_key}`, clientLink: `${base}/seo-scan?id=${x.id}` })), scans30: sk,
       sites: (s.sites ?? DEFAULT_SITES).map((x) => ({ ...x, check: (sitesChecked ?? {})[x.url.replace(/\/$/, "")] ?? null })), indexnowKey: s.key,
       keywords, pings, audit: await getSetting(db, "seo_audit", null),
       links: { sitemap: `${base}/sitemap.xml`, llms: `${base}/llms.txt`, blog: `${base}/blog` },
