@@ -40,7 +40,7 @@ export default function Seo() {
   const [edit, setEdit] = useState<{ title: string; description: string; body: string } | null>(null);
   const [phrases, setPhrases] = useState("");
   const [busy, setBusy] = useState("");
-  const [pitch, setPitch] = useState<{ id: string; text: string; phone: string } | null>(null);
+  const [pitch, setPitch] = useState<{ id: string; domain: string; text: string; phone: string; email: string } | null>(null);
   if (!can("ai.manage")) return <Card title="SEO engine">Only the owner's account can use the SEO engine.</Card>;
   if (!data) return <Loading error={error} />;
   const s = data.settings;
@@ -226,7 +226,7 @@ export default function Seo() {
                 <a href={x.link} target="_blank" rel="noreferrer" className="mono">{x.domain}</a>
                 {x.email ? <span>· <b>{x.name}</b> {x.email}{x.phone ? ` · ${x.phone}` : ""}</span> : <span style={{ color: C.dim }}>· no details left</span>}
                 <span className="xs" style={{ color: C.dim }}>{ago(x.created_at)}</span>
-                {x.status === "done" && x.score < 100 && <button className="btn sm primary" onClick={() => setPitch(pitch?.id === x.id ? null : { id: x.id, phone: x.phone ?? "", text: clientMessage(x, data.packages.find((p: any) => p.id === "seo-setup")?.price ?? null) })}>Message client</button>}
+                {x.status === "done" && x.score < 100 && <button className="btn sm primary" onClick={() => setPitch(pitch?.id === x.id ? null : { id: x.id, domain: x.domain, phone: x.phone ?? "", email: x.email ?? "", text: clientMessage(x, data.packages.find((p: any) => p.id === "seo-setup")?.price ?? null) })}>Message client</button>}
                 {x.email && <button className="btn sm" onClick={() => act(`c${x.id}`, () => api("POST", `/api/seo/scans/${x.id}/contacted`), "Saved")}>{x.contacted ? "Contacted ✓" : "Mark contacted"}</button>}
                 {pitch?.id === x.id && (() => {
                   const digits = pitch!.phone.replace(/\D/g, "").replace(/^0/, "234");
@@ -237,6 +237,10 @@ export default function Seo() {
                         <input className="input" inputMode="tel" placeholder="Client's WhatsApp number" value={pitch!.phone} onChange={(e) => setPitch({ ...pitch!, phone: e.target.value })} style={{ flex: "1 1 180px" }} />
                         <a className="btn sm primary" target="_blank" rel="noreferrer" href={`https://wa.me/${digits}?text=${encodeURIComponent(pitch!.text)}`}>Send on WhatsApp</a>
                         <button className="btn sm" onClick={() => navigator.clipboard.writeText(pitch!.text).then(() => toast("Copied"))}>Copy</button>
+                      </div>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <input className="input" type="email" placeholder="Client's email address" value={pitch!.email} onChange={(e) => setPitch({ ...pitch!, email: e.target.value })} style={{ flex: "1 1 180px" }} />
+                        <a className="btn sm primary" target="_blank" rel="noreferrer" href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(pitch!.email.trim())}&su=${encodeURIComponent(`Your website ${pitch!.domain}`)}&body=${encodeURIComponent(pitch!.text)}`}>Send by Gmail</a>
                       </div>
                     </div>
                   );
