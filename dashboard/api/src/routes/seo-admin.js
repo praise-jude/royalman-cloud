@@ -137,7 +137,18 @@ export default async function seoAdminRoutes(app, { ctx }) {
     await audit(db, req, "seo.sites", null, { sites: sites.map((x) => x.url) });
     return { sites };
   });
-  app.post("/api/seo/sites/check", OWNER, async (req) => checkAllSites(ctx, { ping: Boolean(req.body?.ping) }));
+  // Reading every page of every website can take minutes: answer after 20 seconds at the latest and let it finish
+  // behind the scenes (the results show on the page when saved). A second press joins the check already running.
+  let checking = null;
+  app.post("/api/seo/sites/check", OWNER, async (req) => {
+    if (!checking) {
+      checking = checkAllSites(ctx, { ping: Boolean(req.body?.ping) }).finally(() => { checking = null; });
+      checking.catch((e) => req.log.error(e));
+    }
+    let timer;
+    const later = new Promise((r) => { timer = setTimeout(r, 20_000, { running: true }); });
+    return Promise.race([checking, later]).finally(() => clearTimeout(timer));
+  });
 
   app.post("/api/seo/ping", OWNER, async () => indexNow(ctx, await publicPaths(db)));
   app.post("/api/seo/report", OWNER, async () => ({ text: await weeklyReport(ctx) }));

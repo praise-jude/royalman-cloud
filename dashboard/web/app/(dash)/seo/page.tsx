@@ -82,8 +82,8 @@ export default function Seo() {
 
       <Card title="Your websites" note="Each one checked daily from its sitemap; sent to Bing and ChatGPT weekly once its key file is up."
         action={<div style={{ display: "flex", gap: 6 }}>
-          <button className="btn sm" disabled={busy === "sites"} onClick={() => act("sites", () => api("POST", "/api/seo/sites/check", {}), "Websites checked")}>{busy === "sites" ? "Checking…" : "Check now"}</button>
-          <button className="btn sm" disabled={busy === "sitesping"} onClick={() => act("sitesping", () => api("POST", "/api/seo/sites/check", { ping: true }), "Checked and sent")}>{busy === "sitesping" ? "Sending…" : "Check and send to Bing"}</button>
+          <button className="btn sm" disabled={busy === "sites"} onClick={() => act("sites", () => api("POST", "/api/seo/sites/check", {}), "Checking your websites — results update here in a few minutes")}>{busy === "sites" ? "Checking…" : "Check now"}</button>
+          <button className="btn sm" disabled={busy === "sitesping"} onClick={() => act("sitesping", () => api("POST", "/api/seo/sites/check", { ping: true }), "Checking and sending to Bing — results update here in a few minutes")}>{busy === "sitesping" ? "Sending…" : "Check and send to Bing"}</button>
         </div>}>
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {[{ name: "Royalman Cloud", url: data.base, check: data.audit ? { at: data.audit.at, pages: data.audit.pages, keyOk: true, llms: true, sitemap: data.audit.pages.length } : null, own: true }, ...data.sites].map((w: any) => {

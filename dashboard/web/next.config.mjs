@@ -9,6 +9,8 @@ export default {
   distDir: process.env.NEXT_DIST_DIR || ".next",
   poweredByHeader: false,
   reactStrictMode: true,
+  // The default gives up after 30 s and shows "Internal Server Error"; writing an article can take a minute or two.
+  experimental: { proxyTimeout: 95_000 },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${API_URL}/api/:path*` }];
   },
