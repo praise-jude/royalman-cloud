@@ -435,6 +435,30 @@ export async function llmsTxt(ctx) {
 
 // ---- Worker: runs by itself every 10 minutes ----
 const DAY = 86_400_000;
+// Every 3 minutes: any guide published or changed since the last time goes to the search engines straight away.
+// Only what changed — re-sending the same pages over and over gets them refused. A refusal is retried after an hour.
+export function createSeoFreshPinger(ctx) {
+  let last = 0, busy = false;
+  const test = ctx.cfg.env === "test";
+  return async () => {
+    if (busy || Date.now() - last < (test ? 0 : 175_000)) return [];
+    last = Date.now(); busy = true;
+    const { db } = ctx;
+    try {
+      if (!(await seoSettings(db)).on) return [];
+      const f = await getSetting(db, "seo_fresh", {});
+      if (f.failedAt && Date.now() - new Date(f.failedAt).getTime() < 3_600_000) return [];
+      const { rows: [t] } = await db.query("SELECT now() AS now");
+      if (!f.since) { await setSetting(db, "seo_fresh", { since: new Date(t.now).toISOString() }); return []; }
+      const { rows } = await db.query("SELECT slug FROM seo_articles WHERE client_id IS NULL AND status = 'published' AND updated_at > $1 AND updated_at <= $2", [f.since, t.now]);
+      if (!rows.length) return [];
+      const r = await indexNow(ctx, [...rows.map((a) => `/blog/${a.slug}`), "/blog"]);
+      await setSetting(db, "seo_fresh", r.ok || r.skipped ? { since: new Date(t.now).toISOString() } : { since: f.since, failedAt: new Date().toISOString() });
+    } catch (e) { ctx.log?.warn?.({ err: e.message }, "seo fresh pages"); } finally { busy = false; }
+    return [];
+  };
+}
+
 export function createSeoWorker(ctx) {
   let last = 0, busy = false;
   const test = ctx.cfg.env === "test";

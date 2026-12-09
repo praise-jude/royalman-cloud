@@ -9,14 +9,14 @@ import { type ServicePackage } from "@/lib/services";
 // Order form for a done-for-you package (services page and SSL page): the customer tells us about the business,
 // the item goes in the cart, and it is paid with the rest of the order. SSL certificates also ask for the CAC
 // number and registered address (OV/EV) and an optional CSR.
-export function ServiceOrderForm({ pkg, onDone }: { pkg: ServicePackage; onDone: () => void }) {
+export function ServiceOrderForm({ pkg, onDone, defaultDomain }: { pkg: ServicePackage; onDone: () => void; defaultDomain?: string }) {
   const items = useCart();
   const toast = useToast();
   const ssl = pkg.category === "ssl";
   const business = pkg.id === "ssl-ov" || pkg.id === "ssl-ev";
   const [owned, setOwned] = useState<string[]>([]);
   const inCart = items.filter((i) => i.kind === "domain_register" || i.kind === "domain_transfer").map((i) => i.domain!);
-  const [f, setF] = useState({ domain: inCart[0] ?? "", business: "", whatsapp: "", notes: "", cac: "", address: "", csr: "" });
+  const [f, setF] = useState({ domain: defaultDomain ?? inCart[0] ?? "", business: "", whatsapp: "", notes: "", cac: "", address: "", csr: "" });
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { api<any[]>("GET", "/api/account/domains").then((d) => setOwned(d.map((x) => x.name))).catch(() => {}); }, []);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });

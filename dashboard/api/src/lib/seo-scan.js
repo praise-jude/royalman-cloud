@@ -95,4 +95,7 @@ export async function runSeoScan(domain, { net } = {}) {
   };
 }
 
+// What a visitor who hasn't paid sees: the score and how many problems of each kind, never what they are or how to fix them.
+export const lockResult = (r) => r && { ...r, facts: {}, issues: r.issues.map((i, n) => ({ code: `locked-${n}`, level: i.level, area: i.area, locked: true })) };
+
 export { normaliseDomain };

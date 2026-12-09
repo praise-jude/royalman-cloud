@@ -126,8 +126,14 @@ test("free SEO scan: score out of 100 with Critical / Important / Minor; never r
   const r = await portal.inject({ method: "POST", url: "/api/public/seo-scan", payload: { url: "https://www.Shop-Example.com.ng/about" } });
   assert.equal(r.statusCode, 202, r.body);
   await portal.ctx.seoScanJob;
-  const s = (await portal.inject({ method: "GET", url: `/api/public/seo-scan/${r.json().id}` })).json();
-  assert.equal(s.status, "done", s.error);
+  const shut = (await portal.inject({ method: "GET", url: `/api/public/seo-scan/${r.json().id}` })).json();
+  assert.equal(shut.status, "done", shut.error);
+  assert.equal(shut.locked, true);
+  assert.ok(shut.result.issues.length > 0 && shut.result.issues.every((i) => i.locked && !i.title && !i.advice && !i.description));
+  assert.doesNotMatch(JSON.stringify(shut), /seo_h1_missing|sitemap|main heading/i, "nothing about the problems leaks");
+  const ownerLink = (await staff("GET", "/api/seo")).json().scans.find((x) => x.id === r.json().id).link;
+  const s = (await portal.inject({ method: "GET", url: `/api/public/seo-scan/${r.json().id}?key=${new URL(ownerLink).searchParams.get("key")}` })).json();
+  assert.equal(s.locked, false);
   assert.equal(s.domain, "www.shop-example.com.ng");
   const codes = s.result.issues.map((i) => i.code);
   for (const c of ["seo_description_missing", "seo_h1_missing", "seo_thin", "seo_title_short", "seo_img_alt", "sitemap_missing"]) assert.ok(codes.includes(c), `${c} in ${codes}`);
@@ -142,6 +148,17 @@ test("free SEO scan: score out of 100 with Critical / Important / Minor; never r
   const lead = g.scans.find((x) => x.email === "funke@example.com");
   assert.equal(lead.domain, "www.shop-example.com.ng");
   assert.equal(g.scans[0].id, lead.id, "uncontacted leads first");
+
+  // The pay button appears once the package is on sale; paying for this website's SEO opens the report.
+  const view = async () => (await portal.inject({ method: "GET", url: `/api/public/seo-scan/${r.json().id}?key=wrong` })).json();
+  await portal.ctx.db.query("UPDATE service_packages SET active = true WHERE id = 'seo-setup'");
+  assert.deepEqual({ locked: (await view()).locked, price: (await view()).fix.price }, { locked: true, price: 6000000 });
+  const { rows: [buyer] } = await portal.ctx.db.query("INSERT INTO customers (email, name, password_hash) VALUES ('buyer@example.com', 'Buyer', 'x') RETURNING id");
+  const { rows: [order] } = await portal.ctx.db.query("INSERT INTO service_requests (customer_id, package_id, domain_name) VALUES ($1, 'seo-setup', 'shop-example.com.ng') RETURNING id", [buyer.id]);
+  assert.equal((await view()).locked, false);
+  assert.ok((await view()).result.issues[0].title);
+  await portal.ctx.db.query("DELETE FROM service_requests WHERE id = $1", [order.id]);
+  await portal.ctx.db.query("UPDATE service_packages SET active = false WHERE id = 'seo-setup'");
 
   // Redirects or links to private addresses are refused, hop by hop.
   const hits = [];
@@ -325,4 +342,21 @@ test("SEO upgrade 2: titles shown on page 1 but rarely clicked are rewritten; we
   assert.match(text, /SEO weekly report/); assert.match(text, /Googlebot/); assert.match(text, /Google \(28 days\)/); assert.match(text, /Closest to page 1/);
   const r = await staff("POST", "/api/seo/report");
   assert.equal(r.statusCode, 200);
+});
+
+test("SEO autopilot: only pages that are new or changed are sent, once", async () => {
+  const { createSeoFreshPinger, saveSeoSettings } = await import("../src/lib/seo-engine.js");
+  const ctx = admin.ctx, sent = [], before = ctx.seoFetch;
+  ctx.seoFetch = async (_url, o) => { sent.push(JSON.parse(o.body).urlList); return { status: 200 }; };
+  const cfg = { ...ctx.cfg, portalUrl: "https://royalmancloud.com" };
+  const run = createSeoFreshPinger({ ...ctx, cfg, db: ctx.db, seoFetch: ctx.seoFetch });
+  await saveSeoSettings(ctx.db, { on: true });
+  await ctx.db.query("DELETE FROM settings WHERE key = 'seo_fresh'");
+  await run(); await run();
+  assert.equal(sent.length, 0, "nothing new");
+  const { rows: [a] } = await ctx.db.query("UPDATE seo_articles SET status = 'published', published_at = now(), updated_at = now() WHERE id = (SELECT id FROM seo_articles WHERE client_id IS NULL LIMIT 1) RETURNING slug");
+  await run(); await run();
+  assert.equal(sent.length, 1, "sent once");
+  assert.ok(sent[0].includes(`https://royalmancloud.com/blog/${a.slug}`));
+  ctx.seoFetch = before;
 });

@@ -2,7 +2,7 @@
 // IndexNow key file. The storefront renders these on the server so search engines see the full text.
 import { z } from "zod";
 import { llmsTxt, seoSettings } from "../lib/seo-engine.js";
-import { normaliseDomain, runSeoScan } from "../lib/seo-scan.js";
+import { lockResult, normaliseDomain, runSeoScan } from "../lib/seo-scan.js";
 import { sha256 } from "../lib/crypto.js";
 import { recordCrawl } from "../lib/seo-data.js";
 
@@ -73,9 +73,18 @@ export default async function seoRoutes(app, { ctx }) {
   app.get("/api/public/seo-scan/:id", { config: { public: true } }, async (req, reply) => {
     const id = z.string().uuid().safeParse(req.params.id);
     if (!id.success) return reply.code(404).send({ error: "Scan not found" });
-    const { rows: [s] } = await db.query("SELECT id, domain, status, score, result, error, lead_at, created_at FROM seo_scans WHERE id = $1", [id.data]);
+    const { rows: [s] } = await db.query("SELECT id, domain, status, score, result, error, lead_at, owner_key, created_at FROM seo_scans WHERE id = $1", [id.data]);
     if (!s) return reply.code(404).send({ error: "Scan not found" });
-    return { id: s.id, domain: s.domain, status: s.status, score: s.score, result: s.result, error: s.error, lead: Boolean(s.lead_at), createdAt: s.created_at };
+    // Full report: the owner's link, or SEO for this website has been paid for.
+    let unlocked = req.query?.key === s.owner_key;
+    if (!unlocked) {
+      const { rows } = await db.query(`SELECT 1 FROM service_requests WHERE package_id IN ('seo-setup', 'seo-monthly') AND status <> 'cancelled'
+        AND regexp_replace(lower(domain_name), '^www\\.', '') = $1 LIMIT 1`, [s.domain.replace(/^www\./, "")]);
+      unlocked = rows.length > 0;
+    }
+    const { rows: [fix] } = unlocked ? { rows: [] } : await db.query("SELECT id, name, tagline, description, features, price, billing, needs_domain, delivery_days, category FROM service_packages WHERE id = 'seo-setup' AND active");
+    return { id: s.id, domain: s.domain, status: s.status, score: s.score, result: unlocked ? s.result : lockResult(s.result), locked: !unlocked,
+      fix: fix ? { ...fix, price: Number(fix.price) } : null, error: s.error, lead: Boolean(s.lead_at), createdAt: s.created_at };
   });
 
   // "Help me fix it": the visitor's details reach the team (Admin → SEO engine → Free scans).
