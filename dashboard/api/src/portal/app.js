@@ -15,6 +15,7 @@ import telegramRoutes from "./telegram.js";
 import agencyRoutes from "./agency.js";
 import agencyReportRoutes from "./agency-reports.js";
 import paymentLinkRoutes from "./payment-links.js";
+import googleReviewRoutes from "./google-reviews.js";
 import marketplaceRoutes from "./marketplace.js";
 import seoRoutes from "./seo.js";
 import sslRoutes from "./ssl.js";
@@ -95,6 +96,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(agencyRoutes, { ctx });
   await app.register(agencyReportRoutes, { ctx });
   await app.register(paymentLinkRoutes, { ctx });
+  await app.register(googleReviewRoutes, { ctx });
   await app.register(marketplaceRoutes, { ctx });
   await app.register(seoRoutes, { ctx });
   await app.register(sslRoutes, { ctx });
