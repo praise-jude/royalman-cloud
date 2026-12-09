@@ -29,6 +29,10 @@ export default async function doctorRoutes(app, { ctx }) {
   const repairView = (r) => ({ id: r.id, code: r.code, title: REPAIRS[r.code]?.title ?? r.code, status: r.status, stage: r.stage, steps: r.steps, plan: r.plan, backup: r.backup ? true : false,
     verified: r.verified, approvedBy: r.approved_by, error: r.error, createdAt: r.created_at, finishedAt: r.finished_at, issueId: r.issue_id });
 
+  // Without a paid plan the report is locked: how many problems and how serious, never what they are or how to fix them.
+  const LOCKED = "subscribe to Website Doctor to see this problem and fix it";
+  const paid = async (req, reply) => ((await doctorPlan(db, req.customer.id)).plan !== "free" ? true : (bad(reply, 402, LOCKED), false));
+
   // The customer's plan and the plans on sale (Account → Website Doctor shows them; buying goes through the cart).
   async function planView(customerId) {
     const p = await doctorPlan(db, customerId);
@@ -76,8 +80,10 @@ export default async function doctorRoutes(app, { ctx }) {
     const { rows: issues } = await db.query("SELECT * FROM doctor_issues WHERE site_id = $1 AND (status = 'open' OR resolved_at > now() - interval '7 days') ORDER BY status, CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, first_seen", [s.id]);
     const { rows: repairs } = await db.query("SELECT * FROM doctor_repairs WHERE site_id = $1 ORDER BY created_at DESC LIMIT 50", [s.id]);
     const { rows: scans } = await db.query("SELECT id, kind, status, health, error, started_at, finished_at, summary->'status' AS result FROM doctor_scans WHERE site_id = $1 ORDER BY started_at DESC LIMIT 20", [s.id]);
-    return { site: { id: s.id, domain: s.domain, health: s.health, status: s.status, hosted: !!s.hosting_site_id, verified: !!s.verified_at },
-      issues: issues.map(issueView), repairs: repairs.map(repairView), scans: scans.map((x) => ({ id: x.id, kind: x.kind, status: x.status, health: x.health, result: x.result, error: x.error, at: x.started_at, finishedAt: x.finished_at })) };
+    const locked = (await doctorPlan(db, req.customer.id)).plan === "free";
+    return { site: { id: s.id, domain: s.domain, health: s.health, status: s.status, hosted: !!s.hosting_site_id, verified: !!s.verified_at }, locked,
+      issues: locked ? issues.filter((i) => i.status === "open").map((i, n) => ({ id: `locked-${n}`, severity: i.severity, status: i.status, locked: true })) : issues.map(issueView),
+      repairs: locked ? [] : repairs.map(repairView), scans: scans.map((x) => ({ id: x.id, kind: x.kind, status: x.status, health: x.health, result: x.result, error: x.error, at: x.started_at, finishedAt: x.finished_at })) };
   });
 
   // Add a website: one we host is linked (deeper checks and repairs); any other gets public checks until verified.
@@ -144,6 +150,7 @@ export default async function doctorRoutes(app, { ctx }) {
   app.post("/api/account/doctor/issues/:id/explain", { config: { customer: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "doctor-explain", 20))) return;
     const i = await ownIssue(req, reply); if (!i) return;
+    if (!(await paid(req, reply))) return;
     if (i.ai_explanation) return { explanation: i.ai_explanation };
     const e = await doc().ai.explain(i, { domain: i.domain });
     if (e.by !== "doctor") await db.query("UPDATE doctor_issues SET ai_explanation = $2 WHERE id = $1", [i.id, e.text]);
@@ -153,6 +160,7 @@ export default async function doctorRoutes(app, { ctx }) {
   app.post("/api/account/doctor/issues/:id/repair", { config: { customer: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "doctor-repair", 10))) return;
     const i = await ownIssue(req, reply); if (!i) return;
+    if (!(await paid(req, reply))) return;
     const id = await doc().request(i.id, { by: `customer ${req.customer.email}`, approved: true });
     await db.query("UPDATE doctor_repairs SET status = 'queued', stage = 'queued', approved_by = $2, approved_at = now() WHERE id = $1 AND status = 'needs_approval'", [id, `customer ${req.customer.email}`]);
     doc().runRepairs().catch(() => {});
@@ -167,6 +175,7 @@ export default async function doctorRoutes(app, { ctx }) {
   app.post("/api/account/doctor/sites/:id/fix-safe", { config: { customer: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "doctor-repair", 10))) return;
     const s = await ownSite(req, reply); if (!s) return;
+    if (!(await paid(req, reply))) return;
     const { rows } = await db.query("SELECT id, repair FROM doctor_issues WHERE site_id = $1 AND status = 'open' AND repair IS NOT NULL", [s.id]);
     const started = [];
     for (const i of rows.filter((x) => REPAIRS[x.repair]?.risk === "low")) {

@@ -11,9 +11,9 @@ type Plan = { current: "free" | "basic" | "pro"; name: string; paidUntil: string
   products: { id: string; name: string; description: string; monthly: number; annual: number; onSale: boolean; limits: any }[] };
 type Overview = { total: number; online: number; offline: number; critical: number; attention: number; issuesToday: number; autoRepaired: number; pendingApprovals: number; uptime: number | null; avgResponseMs: number | null };
 type Issue = { id: string; code: string; severity: "critical" | "high" | "medium" | "low"; title: string; description: string; cause: string | null; evidence: any; advice: string | null;
-  status: "open" | "resolved" | "ignored"; explanation: string | null; firstSeen: string; repair: { code: string; title: string; plan: string; risk: string } | null };
+  status: "open" | "resolved" | "ignored"; locked?: boolean; explanation: string | null; firstSeen: string; repair: { code: string; title: string; plan: string; risk: string } | null };
 type Repair = { id: string; code: string; title: string; status: string; stage: string | null; steps: { at: string; stage: string; text: string; ok: boolean }[]; plan: string; backup: boolean; verified: boolean | null; error: string | null; createdAt: string; issueId: string | null };
-type Detail = { site: { id: string; domain: string; health: number | null; status: string; hosted: boolean; verified: boolean }; issues: Issue[]; repairs: Repair[]; scans: { id: string; kind: string; status: string; health: number | null; at: string }[] };
+type Detail = { locked: boolean; site: { id: string; domain: string; health: number | null; status: string; hosted: boolean; verified: boolean }; issues: Issue[]; repairs: Repair[]; scans: { id: string; kind: string; status: string; health: number | null; at: string }[] };
 
 const SEV = { critical: ["Critical", "bad"], high: ["High", "bad"], medium: ["Medium", "gold"], low: ["Low", ""] } as const;
 const STATUS = { online: ["Online", "ok"], degraded: ["Needs attention", "gold"], offline: ["Offline", "bad"], unknown: ["Checking…", ""] } as const;
@@ -123,6 +123,20 @@ function Report({ siteId, reloadList }: { siteId: string; reloadList: () => void
   if (!data) return <div className="small muted">Loading report…</div>;
   const open = data.issues.filter((i) => i.status === "open");
   const safe = open.filter((i) => i.repair && i.repair.risk === "low");
+  if (data.locked && open.length > 0) return (
+    <div className="stack" style={{ gap: 10, borderTop: "1px solid var(--border)", paddingTop: 10 }}>
+      <div className="card stack" style={{ gap: 8, borderColor: "var(--gold)" }}>
+        <b>🔒 We found {open.length} problem{open.length > 1 ? "s" : ""} on {data.site.domain}</b>
+        <span className="small soft">Subscribe to Website Doctor to see what {open.length > 1 ? "they are" : "it is"} and how to fix {open.length > 1 ? "them" : "it"}.</span>
+        <div><button className="btn primary" onClick={() => document.getElementById("doctor-plans")?.scrollIntoView({ behavior: "smooth" })}>Unlock — choose a plan</button></div>
+      </div>
+      {open.map((i) => (
+        <div key={i.id} className="card row between small" style={{ gap: 8, padding: 10 }}>
+          <b>🔒 Problem locked</b><span className={`tag ${SEV[i.severity][1]}`}>{SEV[i.severity][0]}</span>
+        </div>
+      ))}
+    </div>
+  );
   return (
     <div className="stack" style={{ gap: 10, borderTop: "1px solid var(--border)", paddingTop: 10 }}>
       <div className="card small" style={{ padding: 10, background: "var(--surface-2)" }}>
@@ -197,7 +211,7 @@ function PlanCard({ p }: { p: Plan }) {
   };
   const every = (m: number) => (m >= 60 ? "hour" : `${m} minutes`);
   return (
-    <div className="card stack" style={{ gap: 10 }}>
+    <div id="doctor-plans" className="card stack" style={{ gap: 10 }}>
       <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
         <span><b>Your plan: {p.name}</b>{p.paidUntil ? <span className="xs muted"> · until {new Date(p.paidUntil).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</span> : null}</span>
         <span className={`tag ${p.current === "free" ? "" : "ok"}`}>{p.current === "free" ? "Free" : p.current === "basic" ? "Basic" : "Pro"}</span>

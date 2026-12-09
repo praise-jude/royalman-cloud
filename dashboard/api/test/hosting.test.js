@@ -1113,6 +1113,13 @@ test("Website Doctor engine: hosted sites watched by themselves; auto repair ver
     assert.match((await call("POST", `/api/account/doctor/issues/${issueId}/explain`)).json().explanation, /About:/);
     // An external site: public checks only, until verified — and only with a plan.
     await db.query("DELETE FROM dev_subscriptions WHERE customer_id = $1", [cust.id]);
+    const shut = (await call("GET", `/api/account/doctor/sites/${site.id}`)).json();
+    assert.equal(shut.locked, true);
+    assert.deepEqual(shut.repairs, []);
+    assert.ok(shut.issues.every((i) => i.locked && !i.title && !i.description && !i.advice && !i.repair), "no plan: nothing about the problems");
+    assert.equal((await call("POST", `/api/account/doctor/issues/${issueId}/explain`)).statusCode, 402);
+    assert.equal((await call("POST", `/api/account/doctor/issues/${issueId}/repair`)).statusCode, 402);
+    assert.equal((await call("POST", `/api/account/doctor/sites/${site.id}/fix-safe`)).statusCode, 402);
     const free = await call("POST", "/api/account/doctor/sites", { domain: "https://clean.example.com/" });
     assert.equal(free.statusCode, 402, "outside websites need a plan"); assert.match(free.json().error, /Basic/);
     assert.equal((await call("PATCH", `/api/account/doctor/sites/${site.id}`, { interval: 5 })).statusCode, 402, "5-minute checks are Pro");
