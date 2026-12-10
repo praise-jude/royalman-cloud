@@ -162,6 +162,8 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
   // The other products' switches and prices (portal/devapi.js, lib/agency-reports.js). Prices in kobo.
   const kobo = z.number().int().min(100).max(10_000_000);
   const PRODUCT_SETTINGS = {
+    // Bulk SMS and the SMS API share one switch and price.
+    sms: z.object({ on_sale: z.boolean(), price_kobo_per_page: kobo }),
     otp_api: z.object({ on_sale: z.boolean(), price_sms_kobo: kobo, price_wa_kobo: kobo, sender: z.string().trim().max(11).regex(/^[A-Za-z0-9 ]*$/).default("") }),
     wa_api: z.object({ on_sale: z.boolean(), price_kobo: kobo, daily_cap: z.number().int().min(1).max(100_000), lang: z.string().regex(/^[a-z]{2}(_[A-Z]{2})?$/).default("en"),
       templates: z.object({ notice: z.string().regex(/^[a-z0-9_]{0,512}$/).default(""), otp: z.string().regex(/^[a-z0-9_]{0,512}$/).default("") }) }),
@@ -178,7 +180,8 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     const schema = PRODUCT_SETTINGS[req.params.key];
     if (!schema) return reply.code(404).send({ error: "unknown product" });
     const b = schema.parse(req.body);
-    await db.query("INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [req.params.key, JSON.stringify(b)]);
+    // Merged into what's saved, so settings this form doesn't show (the SMS channel) are kept.
+    await db.query("INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value", [req.params.key, JSON.stringify(b)]);
     await audit(db, req, `${req.params.key}.settings`, "settings", b);
     return b;
   });

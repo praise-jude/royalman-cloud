@@ -13,6 +13,16 @@ before(async () => {
 });
 after(async () => { await admin.close(); });
 
+test("API switches: SMS can be turned off and on without losing its other settings", async () => {
+  const { db } = admin.ctx;
+  const sms = async () => (await db.query("SELECT value FROM settings WHERE key = 'sms'")).rows[0].value;
+  for (const on_sale of [true, false]) {
+    const r = await staff("POST", "/api/customer-apis/settings/sms", { on_sale, price_kobo_per_page: 900 });
+    assert.equal(r.statusCode, 200, r.body);
+    assert.deepEqual(await sms(), { on_sale, price_kobo_per_page: 900, channel: "dnd" });
+  }
+});
+
 test("invoices: written for any client, emailed with the PDF, then marked paid into a receipt", async () => {
   const desk = (await staff("GET", "/api/invoices-desk")).json();
   assert.ok(desk.services.some((s) => /Website Doctor Basic/.test(s.name) && s.price === 3000), JSON.stringify(desk.services));
