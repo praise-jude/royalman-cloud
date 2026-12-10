@@ -5,6 +5,7 @@ import { llmsTxt, seoSettings } from "../lib/seo-engine.js";
 import { lockResult, normaliseDomain, runSeoScan } from "../lib/seo-scan.js";
 import { sha256 } from "../lib/crypto.js";
 import { recordCrawl } from "../lib/seo-data.js";
+import { renderClientReport } from "../lib/client-reports.js";
 
 export default async function seoRoutes(app, { ctx }) {
   const { db } = ctx;
@@ -43,6 +44,14 @@ export default async function seoRoutes(app, { ctx }) {
   app.get("/api/public/indexnow-key", { config: { public: true } }, async (req, reply) => {
     reply.type("text/plain; charset=utf-8");
     return (await seoSettings(db)).key;
+  });
+
+  // A website report the owner sent a client (lib/client-reports.js): the long random link is the key.
+  app.get("/api/public/website-report/:token", { config: { public: true } }, async (req, reply) => {
+    const { rows: [r] } = await db.query("SELECT * FROM client_reports WHERE token = $1 AND status = 'done'", [String(req.params.token).slice(0, 60)]);
+    if (!r) return reply.code(404).send({ error: "Report not found" });
+    return reply.header("cache-control", "private, no-store").type("text/html; charset=utf-8")
+      .send(renderClientReport(r, { contact: ctx.cfg.mail?.contactAddress || "info@royalmancloud.com", portal: String(ctx.cfg.portalUrl ?? "").replace(/\/$/, "") }));
   });
 
   // ---- Free website SEO scan (royalmancloud.com/seo-scan) ----
