@@ -240,7 +240,7 @@ export default function Seo() {
                       </div>
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                         <input className="input" type="email" placeholder="Client's email address" value={pitch!.email} onChange={(e) => setPitch({ ...pitch!, email: e.target.value })} style={{ flex: "1 1 180px" }} />
-                        <a className="btn sm primary" target="_blank" rel="noreferrer" href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(pitch!.email.trim())}&su=${encodeURIComponent(`Your website ${pitch!.domain}`)}&body=${encodeURIComponent(pitch!.text)}`}>Send by Gmail</a>
+                        <button className="btn sm primary" disabled={!pitch!.email.includes("@")} onClick={() => run(() => api("POST", "/api/outreach/email", { to: pitch!.email.trim(), subject: `Your website ${pitch!.domain}`, body: pitch!.text }), `Emailed to ${pitch!.email.trim()}`)}>Send email</button>
                       </div>
                     </div>
                   );

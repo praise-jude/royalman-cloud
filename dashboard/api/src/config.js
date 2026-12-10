@@ -171,7 +171,7 @@ export function loadConfig(overrides = {}) {
       provider: (env.MAIL_PROVIDER || "").toLowerCase(),
       resendApiKey: env.RESEND_API_KEY || "",
       mailgun: { apiKey: env.MAILGUN_API_KEY || "", domain: env.MAILGUN_DOMAIN || "", region: (env.MAILGUN_REGION || "us").toLowerCase() },
-      from: env.MAIL_FROM || "Royalman Cloud <billing@royalmancloud.com>", staffAddress: env.STAFF_EMAIL || "",
+      from: env.MAIL_FROM || "Royalman Cloud <info@royalmancloud.com>", staffAddress: env.STAFF_EMAIL || "",
       // contactAddress is the public one customers see (invoices, Reply-To).
       contactAddress: env.CONTACT_EMAIL || "info@royalmancloud.com",
     },
