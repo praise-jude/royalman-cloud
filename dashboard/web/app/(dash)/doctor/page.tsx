@@ -3,23 +3,32 @@ import { useState } from "react";
 import { api, ago, useApi } from "@/lib/api";
 import { C, Card, Loading, useActions } from "@/components/ui";
 import { useCan } from "@/components/shell";
+import { MessageCustomer } from "@/components/message-customer";
 
 // AI Website Doctor — the owner's control centre (routes/doctor-admin.js): every watched website, system-wide incidents,
 // repair jobs (approve / cancel / roll back), which repairs may run by themselves, quotas, worker health, AI provider.
 type Site = { id: string; domain: string; status: string; health: number | null; response_ms: number | null; last_full_at: string | null; last_quick_at: string | null; interval_min: number;
-  checks_ok: number; checks_total: number; hosted: boolean; verified: boolean; customer: string; open_issues: number };
+  checks_ok: number; checks_total: number; hosted: boolean; verified: boolean; customer: string; customer_id: string; customer_name: string; open_issues: number };
 type Incident = { id: string; code: string; severity: string; title: string; first_seen: string; domain: string; customer: string };
 type Repair = { id: string; code: string; title: string; status: string; stage: string | null; verified: boolean | null; error: string | null; approved_by: string | null; created_at: string; finished_at: string | null;
   steps: { at: string; stage: string; text: string; ok: boolean }[]; backup: unknown; domain: string; customer: string };
-type Data = { sites: Site[]; incidents: Incident[]; repairs: Repair[]; counts: { scans_today: number; scans_failed: number; repaired: number; undone: number }; worker: { at: string; quick: number; full: number } | null;
+type Data = { portalUrl: string; sites: Site[]; incidents: Incident[]; repairs: Repair[]; counts: { scans_today: number; scans_failed: number; repaired: number; undone: number }; worker: { at: string; quick: number; full: number } | null;
   aiProvider: string; settings: { enabled: boolean; repairs: Record<string, "auto" | "approval" | "off">; maxSites: number; scansPerDay: number; defaultInterval: number };
   catalog: Record<string, { title: string; risk: string; plan: string; defaultMode: string }> };
+
+// A ready-written message about one website. It says how many problems, never what they are: that's what the plan unlocks.
+const about = (s: Site, portal: string) => {
+  const n = s.open_issues;
+  const found = s.status === "offline" ? `${s.domain} is not opening at the moment.` : n ? `We checked ${s.domain} and found ${n} problem${n === 1 ? "" : "s"} that can cost you visitors and customers.` : `We checked ${s.domain}.`;
+  return `Hello ${s.customer_name},\n\n${found}\n\nWe can fix this for you. Choose a Website Doctor plan here to see the full report and have it repaired:\n${portal}/account/doctor\n\nRoyalman Cloud`;
+};
 
 export default function DoctorAdmin() {
   const can = useCan();
   const { run } = useActions();
   const { data, error, reload } = useApi<Data>("/api/doctor", { interval: 15000 });
   const [q, setQ] = useState("");
+  const [msgFor, setMsgFor] = useState<string | null>(null);
   if (!data) return <Loading error={error} />;
   const mayEdit = can("billing.manage");
   const save = async (patch: Record<string, unknown>) => { if (await run(() => api("POST", "/api/doctor/settings", patch), "Saved")) reload(); };
@@ -83,7 +92,11 @@ export default function DoctorAdmin() {
         <div style={{ display: "grid", gap: 6 }}>{shown.map((s) => (
           <div key={s.id} style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
             <span><b style={{ color: s.status === "offline" ? C.bad : undefined }}>{s.domain}</b> <span className="small" style={{ color: C.dim }}>· {s.customer} · {s.hosted ? "hosted" : s.verified ? "external, verified" : "external"} · health {s.health ?? "—"} · {s.open_issues} open · {s.response_ms != null ? `${(s.response_ms / 1000).toFixed(1)} s` : "—"} · scanned {s.last_full_at ? ago(s.last_full_at) : "never"}</span></span>
-            {mayEdit && <button className="btn sm" onClick={() => act(`/api/doctor/sites/${s.id}/scan`, `Scanned ${s.domain}`)}>Scan now</button>}
+            {mayEdit && <span style={{ display: "flex", gap: 6 }}>
+              <button className="btn sm" onClick={() => setMsgFor(msgFor === s.id ? null : s.id)}>{msgFor === s.id ? "Close message" : "Message customer"}</button>
+              <button className="btn sm" onClick={() => act(`/api/doctor/sites/${s.id}/scan`, `Scanned ${s.domain}`)}>Scan now</button>
+            </span>}
+            {msgFor === s.id && <div style={{ flexBasis: "100%", paddingBottom: 10 }}><MessageCustomer key={s.id} customerId={s.customer_id} name={s.customer_name} defaultSubject={`Your website ${s.domain}`} defaultBody={about(s, data.portalUrl)} startOpen /></div>}
           </div>
         ))}</div>
       </Card>

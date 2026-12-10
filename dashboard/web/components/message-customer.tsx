@@ -6,11 +6,11 @@ import { C, useActions } from "@/components/ui";
 type Sent = { id: string; subject: string; body: string; sender: string | null; channel: string; sent_at: string | null; read_at: string | null; error: string | null; created_at: string };
 
 // Message a customer: lands under the bell in their account (My account → Messages) and, unless unticked, by email.
-export function MessageCustomer({ customerId, name, defaultSubject = "", startOpen = false }: { customerId: string; name: string; defaultSubject?: string; startOpen?: boolean }) {
+export function MessageCustomer({ customerId, name, defaultSubject = "", defaultBody = "", startOpen = false }: { customerId: string; name: string; defaultSubject?: string; defaultBody?: string; startOpen?: boolean }) {
   const { run } = useActions();
   const [open, setOpen] = useState(startOpen);
   const [subject, setSubject] = useState(defaultSubject);
-  const [body, setBody] = useState("");
+  const [body, setBody] = useState(defaultBody);
   const [email, setEmail] = useState(true);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<Sent[] | null>(null);

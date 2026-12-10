@@ -64,12 +64,17 @@ export function createDoctor({ db, cfg, log, queue = null, jobs = null, cdn = nu
   async function record(site, r, kind) {
     const t = at();
     const found = new Set(r.issues.map((i) => i.code));
+    // Without a paid plan the report is locked, so the messages mustn't say what's wrong either.
+    const locked = (await doctorPlan(db, site.customer_id)).plan === "free";
+    const page = `${cfg.portalUrl || ""}/account/doctor`;
     for (const i of r.issues) {
       const { rows: [row] } = await db.query(`INSERT INTO doctor_issues (site_id, code, severity, title, description, cause, evidence, affected, repair, advice)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (site_id, code) WHERE status = 'open'
         DO UPDATE SET severity = EXCLUDED.severity, title = EXCLUDED.title, description = EXCLUDED.description, cause = EXCLUDED.cause, evidence = EXCLUDED.evidence, repair = EXCLUDED.repair, advice = EXCLUDED.advice, last_seen = now()
         RETURNING id, (xmax = 0) AS fresh`, [site.id, i.code, i.severity, i.title, i.description, i.cause ?? null, JSON.stringify(i.evidence ?? {}), i.affected ?? site.domain, i.repair ?? null, i.advice ?? null]);
-      if (row?.fresh && i.severity === "critical") await notify?.(site.customer_id, "doctor_issue", `${site.domain}: ${i.title}`, `${i.description}\n\nSee the diagnosis and the fix: ${cfg.portalUrl || ""}/account/doctor`, `doctor_issue:${row.id}`).catch(() => {});
+      if (row?.fresh && i.severity === "critical") await notify?.(site.customer_id, "doctor_issue", locked ? `${site.domain}: a serious problem was found` : `${site.domain}: ${i.title}`,
+        locked ? `Website Doctor found a serious problem on ${site.domain}.\n\nChoose a Website Doctor plan to see what it is and have it fixed: ${page}` : `${i.description}\n\nSee the diagnosis and the fix: ${page}`,
+        locked ? `doctor_issue:${site.id}:${t.slice(0, 10)}` : `doctor_issue:${row.id}`).catch(() => {}); // locked: one a day per website, they'd all read the same
     }
     const scope = kind === "full" ? null : [...QUICK_CODES];
     const { rows: open } = await db.query("SELECT id, code FROM doctor_issues WHERE site_id = $1 AND status = 'open'", [site.id]);
@@ -80,7 +85,7 @@ export function createDoctor({ db, cfg, log, queue = null, jobs = null, cdn = nu
       kind === "full" ? [site.id, r.status, r.responseMs, ok ? 1 : 0, t, r.health] : [site.id, r.status, r.responseMs, ok ? 1 : 0, t]);
     // Down and back up (websites we host already get these from the uptime promise).
     if (!site.hosting_site_id) {
-      if (r.status === "offline" && site.status !== "offline") await notify?.(site.customer_id, "doctor_down", `${site.domain} is down`, `${site.domain} stopped answering. ${r.issues.find((i) => i.severity === "critical")?.description ?? ""}\n\nDiagnosis: ${cfg.portalUrl || ""}/account/doctor`, `doctor_down:${site.id}:${t.slice(0, 16)}`).catch(() => {});
+      if (r.status === "offline" && site.status !== "offline") await notify?.(site.customer_id, "doctor_down", `${site.domain} is down`, locked ? `${site.domain} stopped answering.\n\nChoose a Website Doctor plan to see why and have it fixed: ${page}` : `${site.domain} stopped answering. ${r.issues.find((i) => i.severity === "critical")?.description ?? ""}\n\nDiagnosis: ${page}`, `doctor_down:${site.id}:${t.slice(0, 16)}`).catch(() => {});
       if (ok && site.status === "offline") await notify?.(site.customer_id, "doctor_up", `${site.domain} is back online`, `${site.domain} is answering again.`, `doctor_up:${site.id}:${t.slice(0, 16)}`).catch(() => {});
     }
   }
@@ -155,7 +160,8 @@ export function createDoctor({ db, cfg, log, queue = null, jobs = null, cdn = nu
         await db.query("UPDATE doctor_repairs SET status = 'done', verified = true, finished_at = now() WHERE id = $1", [r.id]);
       }
       await scanSite(site.id, "full").catch(() => {});
-      await notify?.(r.customer_id, "doctor_repair", `${site.domain}: ${REPAIRS[r.code].title} — ${ok ? "done" : "undone"}`, ok ? `The repair worked and was checked: ${out.note}.` : "The repair didn't pass its check, so it was undone and the website is as it was before. Our team can look at it.", `doctor_repair:${r.id}`).catch(() => {});
+      const locked = (await doctorPlan(db, r.customer_id)).plan === "free";
+      await notify?.(r.customer_id, "doctor_repair", `${site.domain}: ${locked ? "repair" : REPAIRS[r.code].title} — ${ok ? "done" : "undone"}`, ok ? (locked ? "The repair worked and was checked." : `The repair worked and was checked: ${out.note}.`) : "The repair didn't pass its check, so it was undone and the website is as it was before. Our team can look at it.", `doctor_repair:${r.id}`).catch(() => {});
     } catch (e) {
       await step("failed", String(e.message).slice(0, 300), false);
       await db.query("UPDATE doctor_repairs SET status = 'failed', verified = false, error = $2, finished_at = now() WHERE id = $1", [r.id, String(e.message).slice(0, 300)]);

@@ -9,7 +9,7 @@ export default async function doctorAdminRoutes(app, { ctx }) {
   const doc = () => ctx.doctor;
   app.get("/api/doctor", { config: { perm: "read" } }, async () => {
     const { rows: sites } = await db.query(`SELECT d.id, d.domain, d.status, d.health, d.response_ms, d.last_full_at, d.last_quick_at, d.interval_min, d.checks_ok, d.checks_total, d.hosting_site_id IS NOT NULL AS hosted, d.verified_at IS NOT NULL AS verified,
-        c.email AS customer, (SELECT count(*)::int FROM doctor_issues i WHERE i.site_id = d.id AND i.status = 'open') AS open_issues
+        c.email AS customer, c.id AS customer_id, c.name AS customer_name, (SELECT count(*)::int FROM doctor_issues i WHERE i.site_id = d.id AND i.status = 'open') AS open_issues
       FROM doctor_sites d JOIN customers c ON c.id = d.customer_id ORDER BY d.status = 'offline' DESC, d.health NULLS FIRST LIMIT 1000`);
     const { rows: incidents } = await db.query(`SELECT i.id, i.code, i.severity, i.title, i.first_seen, i.last_seen, d.domain, c.email AS customer FROM doctor_issues i JOIN doctor_sites d ON d.id = i.site_id JOIN customers c ON c.id = d.customer_id
       WHERE i.status = 'open' AND i.severity IN ('critical','high') ORDER BY i.severity, i.first_seen DESC LIMIT 200`);
@@ -19,7 +19,7 @@ export default async function doctorAdminRoutes(app, { ctx }) {
         (SELECT count(*)::int FROM doctor_scans WHERE status = 'failed' AND started_at > now() - interval '1 day') AS scans_failed,
         (SELECT count(*)::int FROM doctor_repairs WHERE status = 'done') AS repaired, (SELECT count(*)::int FROM doctor_repairs WHERE status IN ('failed','rolled_back')) AS undone`);
     const worker = (await db.query("SELECT value FROM settings WHERE key = 'doctor_worker'")).rows[0]?.value ?? null;
-    return { sites, incidents, repairs: repairs.map((r) => ({ ...r, title: REPAIRS[r.code]?.title ?? r.code })), counts, worker, aiProvider: doc().ai.provider ?? "none (built-in explanations)",
+    return { portalUrl: String(ctx.cfg.portalUrl ?? "").replace(/\/$/, ""), sites, incidents, repairs: repairs.map((r) => ({ ...r, title: REPAIRS[r.code]?.title ?? r.code })), counts, worker, aiProvider: doc().ai.provider ?? "none (built-in explanations)",
       settings: await doc().settings(), catalog: Object.fromEntries(REPAIR_CODES.map((k) => [k, { title: REPAIRS[k].title, risk: REPAIRS[k].risk, plan: REPAIRS[k].plan, defaultMode: REPAIRS[k].mode }])) };
   });
   app.post("/api/doctor/settings", { config: { perm: "billing.manage" } }, async (req) => {

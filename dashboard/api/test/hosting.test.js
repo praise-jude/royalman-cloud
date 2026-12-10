@@ -1123,6 +1123,14 @@ test("Website Doctor engine: hosted sites watched by themselves; auto repair ver
     const free = await call("POST", "/api/account/doctor/sites", { domain: "https://clean.example.com/" });
     assert.equal(free.statusCode, 402, "outside websites need a plan"); assert.match(free.json().error, /Basic/);
     assert.equal((await call("PATCH", `/api/account/doctor/sites/${site.id}`, { interval: 5 })).statusCode, 402, "5-minute checks are Pro");
+    // Still no plan: a new alert says something is wrong, never what.
+    await db.query("DELETE FROM doctor_issues WHERE site_id = $1", [site.id]);
+    state.blocked = false;
+    const before = notes.length;
+    await doctor.scanSite(site.id, "full");
+    const told = notes.slice(before).filter((n) => n[1] === "doctor_issue");
+    assert.ok(told.length > 0);
+    assert.ok(told.every((n) => /a serious problem was found/.test(n[2]) && /Choose a Website Doctor plan/.test(n[3]) && !/\.env|password|secret/i.test(n[2] + n[3])), JSON.stringify(told));
     await db.query("INSERT INTO dev_subscriptions (customer_id, product_id, paid_until) VALUES ($1, 'doctor_basic', now() + interval '30 days')", [cust.id]);
     const add = await call("POST", "/api/account/doctor/sites", { domain: "https://clean.example.com/" });
     assert.equal(add.statusCode, 201);
