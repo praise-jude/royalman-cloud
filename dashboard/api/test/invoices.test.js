@@ -1,0 +1,39 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { makeApp, login } from "./helpers.js";
+import { seedCatalog } from "../src/seed.js";
+
+let admin, staff;
+const sent = [];
+before(async () => {
+  ({ app: admin } = await makeApp());
+  await seedCatalog(admin.ctx.db);
+  admin.ctx.sendMail = async (m) => { sent.push(m); return { ok: true }; };
+  staff = await login(admin, "praise@royalman.ng");
+});
+after(async () => { await admin.close(); });
+
+test("invoices: written for any client, emailed with the PDF, then marked paid into a receipt", async () => {
+  const desk = (await staff("GET", "/api/invoices-desk")).json();
+  assert.ok(desk.services.some((s) => /Website Doctor Basic/.test(s.name) && s.price === 3000), JSON.stringify(desk.services));
+
+  assert.equal((await staff("POST", "/api/invoices-desk", { clientName: "Ada", clientEmail: "not-an-email", items: [{ description: "SEO setup", amount: 30000 }] })).statusCode, 400);
+  const made = await staff("POST", "/api/invoices-desk", { clientName: "Ada Obi", clientEmail: "ada@example.com", payNote: "Bank transfer: 0123456789", send: true,
+    items: [{ description: "SEO setup", amount: 30000 }, { description: "Logo", amount: 5000.5 }] });
+  assert.equal(made.statusCode, 201, made.body);
+  assert.equal(made.json().sent, true);
+  assert.equal(sent[0].to, "ada@example.com");
+  assert.match(sent[0].subject, /Invoice RDC-0001 .*35,000\.5/);
+  assert.match(sent[0].text, /Bank transfer: 0123456789/);
+  assert.match(sent[0].attachments[0].content.toString("latin1"), /INVOICE[\s\S]*35,000\.50[\s\S]*Bank transfer/);
+
+  const { id } = made.json();
+  assert.equal((await staff("POST", `/api/invoices-desk/${id}/paid`)).statusCode, 200);
+  const file = await staff("GET", `/api/invoices-desk/${id}/pdf`);
+  assert.equal(file.headers["content-type"], "application/pdf");
+  assert.match(file.body, /RECEIPT/);
+  const after_ = (await staff("GET", "/api/invoices-desk")).json();
+  assert.ok(after_.invoices[0].paidAt);
+  assert.equal(after_.payNote, "Bank transfer: 0123456789");
+  assert.equal((await admin.inject({ method: "GET", url: "/api/invoices-desk" })).statusCode, 401);
+});

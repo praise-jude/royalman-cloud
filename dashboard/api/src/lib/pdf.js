@@ -26,7 +26,7 @@ export function invoicePdf({ title = "INVOICE", number, issued, due, status, sel
   y -= 15; text(300, y, 10, "Tax"); right(545, y, 10, tax);
   y -= 18; text(300, y, 12, "Total", true); right(545, y, 12, total, true);
   y -= 40; text(50, y, 8, `Payment reference: ${reference}`);
-  if (footer) { y -= 12; text(50, y, 8, footer); }
+  for (const l of String(footer ?? "").split("\n").flatMap((s) => s.match(/.{1,110}/g) ?? [])) { y -= 12; text(50, y, 8, l); }
 
   const content = ops.join("\n");
   const objs = [
