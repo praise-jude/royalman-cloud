@@ -5,6 +5,7 @@ import { C, Card, Loading, useActions } from "@/components/ui";
 import { useCan } from "@/components/shell";
 import { EmailClient } from "@/components/email-client";
 import { EmailedTag, OutreachHistory, useOutreach } from "@/components/outreach";
+import { OwnerScans } from "@/components/owner-scans";
 
 // AI Website Doctor — the owner's control centre (routes/doctor-admin.js): every watched website, system-wide incidents,
 // repair jobs (approve / cancel / roll back), which repairs may run by themselves, quotas, worker health, AI provider.
@@ -54,6 +55,8 @@ export default function DoctorAdmin() {
           {mayEdit && <> · <button className="btn sm" onClick={() => save({ enabled: !data.settings.enabled })}>{data.settings.enabled ? "Pause the Doctor" : "Turn the Doctor on"}</button></>}
         </div>
       </Card>
+
+      {mayEdit && <OwnerScans onEmailed={outreach.reload} />}
 
       {pending.length > 0 && (
         <Card title={`Waiting for approval · ${pending.length}`} note="Repairs customers haven't approved yet. You can approve on their behalf (it's logged) or cancel.">

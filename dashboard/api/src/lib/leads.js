@@ -67,7 +67,7 @@ export function emailIn(html, domain) {
   const bare = domain.replace(/^www\./, "");
   return found.find((e) => e.endsWith(`@${bare}`)) ?? found.find((e) => /@(gmail|yahoo|outlook|hotmail)\./.test(e)) ?? null;
 }
-async function homeEmail(ctx, domain) {
+export async function homeEmail(ctx, domain) {
   try {
     const r = await (ctx.leadFetch ?? publicNet().fetch)(`https://${domain}/`, { signal: AbortSignal.timeout(15_000) });
     return emailIn((await r.text()).slice(0, 600_000), domain);

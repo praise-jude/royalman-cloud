@@ -44,8 +44,8 @@ export default async function seoAdminRoutes(app, { ctx }) {
     const { rows: pings } = await db.query("SELECT urls, engine, ok, detail, at FROM seo_pings ORDER BY at DESC LIMIT 15");
     const sitesChecked = await getSetting(db, "seo_sites", null);
     const { rows: scans } = await db.query(`SELECT id, domain, status, score, name, email, phone, lead_at, contacted, owner_key, created_at, result->'counts' AS counts, result->'areas' AS areas FROM seo_scans
-      WHERE ip_hash IS DISTINCT FROM 'finder' ORDER BY (lead_at IS NOT NULL AND NOT contacted) DESC, created_at DESC LIMIT 100`);
-    const { rows: [sk] } = await db.query("SELECT count(*)::int AS scans, count(lead_at)::int AS leads FROM seo_scans WHERE created_at > now() - interval '30 days' AND ip_hash IS DISTINCT FROM 'finder'");
+      WHERE COALESCE(ip_hash, '') NOT IN ('finder', 'owner') ORDER BY (lead_at IS NOT NULL AND NOT contacted) DESC, created_at DESC LIMIT 100`);
+    const { rows: [sk] } = await db.query("SELECT count(*)::int AS scans, count(lead_at)::int AS leads FROM seo_scans WHERE created_at > now() - interval '30 days' AND COALESCE(ip_hash, '') NOT IN ('finder', 'owner')");
     const base = String(ctx.cfg.portalUrl).replace(/\/$/, "");
     await syncClients(ctx).catch(() => {});
     const { rows: clients } = await db.query(`SELECT s.*, c.name AS customer_name, c.email AS customer_email, r.renews_at, r.package_id

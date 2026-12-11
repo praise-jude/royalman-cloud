@@ -105,3 +105,30 @@ test("AI fix writer: writes from the client's own page, and says so when it can'
   admin.ctx.fixFetch = async () => ({ ok: true, text: async () => "<html><body>Hi</body></html>" });
   assert.equal((await staff("POST", "/api/seo-fixes", { website: "empty.com.ng" })).statusCode, 422);
 });
+
+test("owner scans: many at once, no limit, follow-ups, kept apart from visitors' scans", async () => {
+  admin.ctx.leadScan = async () => ({ score: 55, areas: { Google: 40 }, counts: { critical: 1, important: 0, minor: 0 }, issues: [{ code: "seo_h1_missing", level: "important", title: "No main heading" }] });
+  const many = Array.from({ length: 12 }, (_, i) => `shop${i}.com.ng`).join("\n");
+  const r = await staff("POST", "/api/owner-scans", { websites: many + ", https://shop1.com.ng/page" });
+  assert.equal(r.statusCode, 202, r.body);
+  assert.equal(r.json().added, 12);
+  let scans = (await staff("GET", "/api/owner-scans")).json().scans;
+  assert.equal(scans.length, 12);
+  assert.ok(scans.every((s) => s.status === "done" && s.score === 55));
+  assert.equal((await staff("GET", "/api/seo")).json().scans.length, 0);
+
+  const s = scans[0];
+  await staff("POST", `/api/owner-scans/${s.id}/contacted`, { phone: "08031234567" });
+  await admin.ctx.db.query("UPDATE seo_scans SET last_contact_at = now() - interval '4 days' WHERE id = $1", [s.id]);
+  scans = (await staff("GET", "/api/owner-scans")).json().scans;
+  assert.deepEqual([scans[0].id, scans[0].due, scans[0].phone], [s.id, true, "08031234567"], "due follow-ups come first");
+
+  // Scanning again keeps the history.
+  await staff("POST", "/api/owner-scans", { websites: s.domain });
+  const again = (await staff("GET", "/api/owner-scans")).json().scans.find((x) => x.id === s.id);
+  assert.equal(again.phone, "08031234567");
+  await staff("POST", `/api/owner-scans/${s.id}/outcome`, { outcome: "paid" });
+  assert.equal((await staff("GET", "/api/owner-scans")).json().scans.find((x) => x.id === s.id).due, false);
+  assert.equal((await staff("DELETE", `/api/owner-scans/${s.id}`)).statusCode, 200);
+  assert.equal((await staff("POST", "/api/owner-scans", { websites: "not a website!!" })).statusCode, 400);
+});

@@ -6,6 +6,7 @@ import { useCan } from "@/components/shell";
 import { EmailedTag, OutreachHistory, useOutreach } from "@/components/outreach";
 import { QuickCheck } from "@/components/quick-check";
 import { FixWriterCard } from "@/components/fix-writer";
+import { OwnerScans } from "@/components/owner-scans";
 
 type Article = { id: number; slug: string; keyword: string | null; title: string; description: string; body: string; faq: { q: string; a: string }[]; status: string; note: string | null; created_at: string; published_at: string | null; link: string };
 type Keyword = { id: number; keyword: string; page: string | null; source: string; status: string };
@@ -71,6 +72,8 @@ export default function Seo() {
           <Card key={l as string}><div className="small" style={{ color: C.dim }}>{l}</div><div style={{ fontSize: 26, fontWeight: 700 }}>{v}</div></Card>
         ))}
       </div>
+
+      <OwnerScans onEmailed={outreach.reload} />
 
       <Card title="Engine" note={data.ai ? `AI: ${data.ai === "claude" ? "Claude" : "Groq (free plan)"}` : "No AI key on the server"}
         action={<Toggle on={s.on} label={s.on ? "On" : "Off"} onClick={() => save({ on: !s.on }, s.on ? "SEO engine off" : "SEO engine on")} />}>
@@ -226,8 +229,7 @@ export default function Seo() {
 
       <OutreachHistory {...outreach} />
 
-      <Card title={`Free scans (${data.scans30.scans} in 30 days · ${data.scans30.leads} asked for help)`} note="From royalmancloud.com/seo-scan. People who asked for help come first: contact them. To win a new client: scan their website, then press 'Message client'.">
-        <div style={{ marginBottom: 8 }}><a className="btn sm primary" href={`${data.base}/seo-scan`} target="_blank" rel="noreferrer">Scan a client&apos;s website ↗</a></div>
+      <Card title={`Free scans (${data.scans30.scans} in 30 days · ${data.scans30.leads} asked for help)`} note="From royalmancloud.com/seo-scan. People who asked for help come first: contact them. Your own scans are in the box at the top of this page.">
         {data.scans.length === 0 ? <span className="small">No scans yet. Share royalmancloud.com/seo-scan on WhatsApp, LinkedIn and in ads.</span> : (
           <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 620, overflow: "auto" }}>
             {data.scans.map((x: any) => (
