@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, ago, useApi } from "@/lib/api";
 import { C, Card, Loading, Rules, Tag, Toggle, useActions } from "@/components/ui";
 import { useCan } from "@/components/shell";
+import { EmailedTag, OutreachHistory, useOutreach } from "@/components/outreach";
 
 type Article = { id: number; slug: string; keyword: string | null; title: string; description: string; body: string; faq: { q: string; a: string }[]; status: string; note: string | null; created_at: string; published_at: string | null; link: string };
 type Keyword = { id: number; keyword: string; page: string | null; source: string; status: string };
@@ -40,6 +41,7 @@ export default function Seo() {
   const [edit, setEdit] = useState<{ title: string; description: string; body: string } | null>(null);
   const [phrases, setPhrases] = useState("");
   const [busy, setBusy] = useState("");
+  const outreach = useOutreach();
   const [pitch, setPitch] = useState<{ id: string; domain: string; text: string; phone: string; email: string } | null>(null);
   if (!can("ai.manage")) return <Card title="SEO engine">Only the owner's account can use the SEO engine.</Card>;
   if (!data) return <Loading error={error} />;
@@ -216,6 +218,8 @@ export default function Seo() {
         </div>
       </Card>
 
+      <OutreachHistory {...outreach} />
+
       <Card title={`Free scans (${data.scans30.scans} in 30 days · ${data.scans30.leads} asked for help)`} note="From royalmancloud.com/seo-scan. People who asked for help come first: contact them. To win a new client: scan their website, then press 'Message client'.">
         <div style={{ marginBottom: 8 }}><a className="btn sm primary" href={`${data.base}/seo-scan`} target="_blank" rel="noreferrer">Scan a client&apos;s website ↗</a></div>
         {data.scans.length === 0 ? <span className="small">No scans yet. Share royalmancloud.com/seo-scan on WhatsApp, LinkedIn and in ads.</span> : (
@@ -226,6 +230,7 @@ export default function Seo() {
                 <a href={x.link} target="_blank" rel="noreferrer" className="mono">{x.domain}</a>
                 {x.email ? <span>· <b>{x.name}</b> {x.email}{x.phone ? ` · ${x.phone}` : ""}</span> : <span style={{ color: C.dim }}>· no details left</span>}
                 <span className="xs" style={{ color: C.dim }}>{ago(x.created_at)}</span>
+                <EmailedTag emails={outreach.emails} domain={x.domain} />
                 {x.status === "done" && x.score < 100 && <button className="btn sm primary" onClick={() => setPitch(pitch?.id === x.id ? null : { id: x.id, domain: x.domain, phone: x.phone ?? "", email: x.email ?? "", text: clientMessage(x, data.packages.find((p: any) => p.id === "seo-setup")?.price ?? null) })}>Message client</button>}
                 {x.email && <button className="btn sm" onClick={() => act(`c${x.id}`, () => api("POST", `/api/seo/scans/${x.id}/contacted`), "Saved")}>{x.contacted ? "Contacted ✓" : "Mark contacted"}</button>}
                 {pitch?.id === x.id && (() => {
@@ -240,7 +245,7 @@ export default function Seo() {
                       </div>
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                         <input className="input" type="email" placeholder="Client's email address" value={pitch!.email} onChange={(e) => setPitch({ ...pitch!, email: e.target.value })} style={{ flex: "1 1 180px" }} />
-                        <button className="btn sm primary" disabled={!pitch!.email.includes("@")} onClick={() => run(() => api("POST", "/api/outreach/email", { to: pitch!.email.trim(), subject: `Your website ${pitch!.domain}`, body: pitch!.text }), `Emailed to ${pitch!.email.trim()}`)}>Send email</button>
+                        <button className="btn sm primary" disabled={!pitch!.email.includes("@")} onClick={async () => { if (await run(() => api("POST", "/api/outreach/email", { to: pitch!.email.trim(), subject: `Your website ${pitch!.domain}`, body: pitch!.text, domain: pitch!.domain }), `Emailed to ${pitch!.email.trim()}`)) outreach.reload(); }}>Send email</button>
                       </div>
                     </div>
                   );

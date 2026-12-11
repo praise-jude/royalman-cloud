@@ -4,7 +4,7 @@ import { api } from "@/lib/api";
 import { C, useActions } from "@/components/ui";
 
 // Email a client about their website: the owner types any address, and it goes out from the business address.
-export function EmailClient({ defaultTo = "", defaultSubject = "", defaultBody = "" }: { defaultTo?: string; defaultSubject?: string; defaultBody?: string }) {
+export function EmailClient({ defaultTo = "", defaultSubject = "", defaultBody = "", domain = "", onSent }: { defaultTo?: string; defaultSubject?: string; defaultBody?: string; domain?: string; onSent?: () => void }) {
   const { run } = useActions();
   const [to, setTo] = useState(defaultTo);
   const [subject, setSubject] = useState(defaultSubject);
@@ -14,9 +14,9 @@ export function EmailClient({ defaultTo = "", defaultSubject = "", defaultBody =
   const ready = to.includes("@") && subject.trim().length >= 2 && !!body.trim();
   const send = async () => {
     setBusy(true);
-    const r = await run(() => api("POST", "/api/outreach/email", { to: to.trim(), subject: subject.trim(), body: body.trim() }), `Emailed to ${to.trim()}`);
+    const r = await run(() => api("POST", "/api/outreach/email", { to: to.trim(), subject: subject.trim(), body: body.trim(), domain }), `Emailed to ${to.trim()}`);
     setBusy(false);
-    if (r) setSentTo(to.trim());
+    if (r) { setSentTo(to.trim()); onSent?.(); }
   };
   return (
     <div style={{ display: "grid", gap: 8, marginTop: 10, maxWidth: 640 }}>

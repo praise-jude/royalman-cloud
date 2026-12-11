@@ -26,12 +26,15 @@ export default async function doctorAdminRoutes(app, { ctx }) {
   // The owner writes to a client about their website, at any address they type (a prospect needn't have an account).
   // Sent from MAIL_FROM, so replies come back to the business address.
   app.post("/api/outreach/email", { config: { perm: "billing.manage" } }, async (req, reply) => {
-    const b = z.object({ to: z.string().trim().email().max(200), subject: z.string().trim().min(2).max(150), body: z.string().trim().min(1).max(5000) }).parse(req.body);
+    const b = z.object({ to: z.string().trim().email().max(200), subject: z.string().trim().min(2).max(150), body: z.string().trim().min(1).max(5000), domain: z.string().trim().max(253).default("") }).parse(req.body);
     const r = await (ctx.sendMail ?? emailProvider(ctx.cfg.mail).send)({ to: b.to, subject: b.subject, text: b.body, replyTo: ctx.cfg.mail?.contactAddress });
     if (!r.ok) return reply.code(502).send({ error: `The email wasn't sent: ${r.error}` });
+    await db.query("INSERT INTO outreach_emails (to_email, domain, subject, body) VALUES (lower($1), $2, $3, $4)", [b.to, b.domain.toLowerCase().replace(/^www\./, ""), b.subject, b.body]);
     await audit(db, req, "outreach.email", "email", { to: b.to, subject: b.subject });
     return { ok: true };
   });
+  app.get("/api/outreach/history", { config: { perm: "billing.manage" } }, async () =>
+    (await db.query('SELECT id, to_email AS "to", domain, subject, body, sent_at AS at FROM outreach_emails ORDER BY sent_at DESC LIMIT 500')).rows);
   app.post("/api/doctor/settings", { config: { perm: "billing.manage" } }, async (req) => {
     const b = z.object({ enabled: z.boolean().optional(), repairs: z.partialRecord(z.enum(REPAIR_CODES), z.enum(["auto", "approval", "off"])).optional(),
       maxSites: z.number().int().min(1).max(500).optional(), scansPerDay: z.number().int().min(1).max(1000).optional(), defaultInterval: z.number().int().refine((n) => [5, 15, 30, 60, 1440].includes(n)).optional() }).parse(req.body);

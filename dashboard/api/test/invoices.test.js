@@ -23,6 +23,16 @@ test("API switches: SMS can be turned off and on without losing its other settin
   }
 });
 
+test("outreach: each email to a client is kept, newest first, for following up", async () => {
+  for (const subject of ["Your website www.gigm.com", "Following up: Your website gigm.com"]) {
+    const r = await staff("POST", "/api/outreach/email", { to: "Contact@gigm.com", subject, body: "Hello", domain: "www.gigm.com" });
+    assert.equal(r.statusCode, 200, r.body);
+  }
+  const list = (await staff("GET", "/api/outreach/history")).json();
+  assert.deepEqual(list.map((e) => [e.to, e.domain, e.subject]), [["contact@gigm.com", "gigm.com", "Following up: Your website gigm.com"], ["contact@gigm.com", "gigm.com", "Your website www.gigm.com"]]);
+  sent.length = 0;
+});
+
 test("invoices: written for any client, emailed with the PDF, then marked paid into a receipt", async () => {
   const desk = (await staff("GET", "/api/invoices-desk")).json();
   assert.ok(desk.services.some((s) => /Website Doctor Basic/.test(s.name) && s.price === 3000), JSON.stringify(desk.services));

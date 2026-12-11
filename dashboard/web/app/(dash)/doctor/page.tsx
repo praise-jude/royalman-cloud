@@ -4,6 +4,7 @@ import { api, ago, useApi } from "@/lib/api";
 import { C, Card, Loading, useActions } from "@/components/ui";
 import { useCan } from "@/components/shell";
 import { EmailClient } from "@/components/email-client";
+import { EmailedTag, OutreachHistory, useOutreach } from "@/components/outreach";
 
 // AI Website Doctor — the owner's control centre (routes/doctor-admin.js): every watched website, system-wide incidents,
 // repair jobs (approve / cancel / roll back), which repairs may run by themselves, quotas, worker health, AI provider.
@@ -29,6 +30,7 @@ export default function DoctorAdmin() {
   const { data, error, reload } = useApi<Data>("/api/doctor", { interval: 15000 });
   const [q, setQ] = useState("");
   const [msgFor, setMsgFor] = useState<string | null>(null);
+  const outreach = useOutreach();
   if (!data) return <Loading error={error} />;
   const mayEdit = can("billing.manage");
   const save = async (patch: Record<string, unknown>) => { if (await run(() => api("POST", "/api/doctor/settings", patch), "Saved")) reload(); };
@@ -87,16 +89,18 @@ export default function DoctorAdmin() {
         </div>
       </Card>
 
+      {mayEdit && <OutreachHistory {...outreach} />}
+
       <Card title={`Websites · ${data.sites.length}`} note="Hosted = on Royalman Cloud (server checks and repairs possible). External = public checks; verified ones also get private-file checks.">
         <input className="input" style={{ marginBottom: 10, maxWidth: 360 }} placeholder="Search domain or customer" value={q} onChange={(e) => setQ(e.target.value)} />
         <div style={{ display: "grid", gap: 6 }}>{shown.map((s) => (
           <div key={s.id} style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
-            <span><b style={{ color: s.status === "offline" ? C.bad : undefined }}>{s.domain}</b> <span className="small" style={{ color: C.dim }}>· {s.customer} · {s.hosted ? "hosted" : s.verified ? "external, verified" : "external"} · health {s.health ?? "—"} · {s.open_issues} open · {s.response_ms != null ? `${(s.response_ms / 1000).toFixed(1)} s` : "—"} · scanned {s.last_full_at ? ago(s.last_full_at) : "never"}</span></span>
+            <span><b style={{ color: s.status === "offline" ? C.bad : undefined }}>{s.domain}</b> <span className="small" style={{ color: C.dim }}>· {s.customer} · {s.hosted ? "hosted" : s.verified ? "external, verified" : "external"} · health {s.health ?? "—"} · {s.open_issues} open · {s.response_ms != null ? `${(s.response_ms / 1000).toFixed(1)} s` : "—"} · scanned {s.last_full_at ? ago(s.last_full_at) : "never"}</span> <EmailedTag emails={outreach.emails} domain={s.domain} /></span>
             {mayEdit && <span style={{ display: "flex", gap: 6 }}>
               <button className="btn sm" onClick={() => setMsgFor(msgFor === s.id ? null : s.id)}>{msgFor === s.id ? "Close message" : "Email client"}</button>
               <button className="btn sm" onClick={() => act(`/api/doctor/sites/${s.id}/scan`, `Scanned ${s.domain}`)}>Scan now</button>
             </span>}
-            {msgFor === s.id && <div style={{ flexBasis: "100%", paddingBottom: 10 }}><EmailClient key={s.id} defaultTo={s.customer} defaultSubject={`Your website ${s.domain}`} defaultBody={about(s, data.portalUrl)} /></div>}
+            {msgFor === s.id && <div style={{ flexBasis: "100%", paddingBottom: 10 }}><EmailClient key={s.id} defaultTo={s.customer} defaultSubject={`Your website ${s.domain}`} defaultBody={about(s, data.portalUrl)} domain={s.domain} onSent={outreach.reload} /></div>}
           </div>
         ))}</div>
       </Card>
