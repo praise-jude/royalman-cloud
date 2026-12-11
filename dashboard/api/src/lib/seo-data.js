@@ -263,6 +263,26 @@ export async function tuneTitles(ctx, { max = 2 } = {}) {
 }
 
 // ---- Weekly report to the owner on Telegram ----
+// How many of each website's listed pages Google has added to search so far (from the sitemaps the platform sent it).
+// Returns [] when Google isn't connected or doesn't answer: a report line is never worth an error.
+export async function googleIndexedPages(ctx) {
+  try {
+    const key = ctx.seoGoogleKey ?? (await loadGoogleKey(ctx.cfg));
+    if (!key) return [];
+    const f = ctx.seoFetch ?? fetch;
+    const auth = { authorization: `Bearer ${await googleToken(key, { fetchImpl: f })}` };
+    const sites = (await (await f("https://www.googleapis.com/webmasters/v3/sites", { headers: auth, signal: AbortSignal.timeout(20000) })).json().catch(() => ({}))).siteEntry ?? [];
+    const out = [];
+    for (const s of sites) {
+      const j = await (await f(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(s.siteUrl)}/sitemaps`, { headers: auth, signal: AbortSignal.timeout(20000) })).json().catch(() => ({}));
+      let submitted = 0, indexed = 0;
+      for (const m of j.sitemap ?? []) for (const c of m.contents ?? []) if (c.type === "web") { submitted = Math.max(submitted, Number(c.submitted) || 0); indexed = Math.max(indexed, Number(c.indexed) || 0); }
+      if (submitted) out.push({ site: s.siteUrl.replace(/^sc-domain:/, "").replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""), submitted, indexed });
+    }
+    return out;
+  } catch { return []; }
+}
+
 export async function weeklyReport(ctx) {
   const { db } = ctx;
   const q = async (sql, p = []) => (await db.query(sql, p)).rows;
@@ -278,6 +298,7 @@ export async function weeklyReport(ctx) {
   const others = await q("SELECT site, sum(clicks)::int AS clicks, sum(impressions)::int AS shown FROM seo_search WHERE site <> '' GROUP BY site HAVING sum(impressions) > 0 ORDER BY site");
   const [cl] = await q("SELECT count(*) FILTER (WHERE status = 'active')::int AS active FROM seo_clients");
   const [close] = await q("SELECT query, round(position, 1) AS position FROM seo_search WHERE site = '' AND position BETWEEN 4 AND 30 ORDER BY impressions DESC LIMIT 1");
+  const indexed = await googleIndexedPages(ctx);
   const lines = [
     "📊 SEO weekly report",
     "",
@@ -285,6 +306,7 @@ export async function weeklyReport(ctx) {
     ...search.map((s) => `${s.engine === "google" ? "🟢 Google" : "🔵 Bing"} (28 days): ${s.clicks} clicks, shown ${s.shown} times.`),
     `📝 New guides: ${g.guides}${titles.length ? ` (${titles.map((t) => `"${t.title}"`).join(", ")})` : ""}${g.drafts ? ` · ${g.drafts} draft${g.drafts > 1 ? "s" : ""} waiting for you` : ""}${g.tuned ? ` · ${g.tuned} title${g.tuned > 1 ? "s" : ""} improved` : ""}.`,
     `🧪 Free scans: ${sc.scans} · asked for help: ${sc.leads}${sc.waiting ? ` (${sc.waiting} not contacted yet!)` : ""}.`,
+    ...indexed.map((x) => `📚 ${x.site}: ${x.indexed} of ${x.submitted} pages are in Google search so far.`),
     ...others.map((o) => `🌐 ${o.site.replace(/^https:\/\/(www\.)?/, "")}: ${o.clicks} clicks, shown ${o.shown} times (Google + Bing).`),
     `💼 SEO clients: ${cl.active} active${g.client_drafts ? ` · ${g.client_drafts} client article${g.client_drafts > 1 ? "s" : ""} to approve` : ""}.`,
     close ? `🎯 Closest to page 1: "${close.query}" (position ${close.position}).` : null,
