@@ -263,21 +263,35 @@ export async function tuneTitles(ctx, { max = 2 } = {}) {
 }
 
 // ---- Weekly report to the owner on Telegram ----
-// How many of each website's listed pages Google has added to search so far (from the sitemaps the platform sent it).
-// Returns [] when Google isn't connected or doesn't answer: a report line is never worth an error.
+// How many of each website's pages Google has added to search, asked page by page (the URL Inspection check; the
+// sitemap report's own "indexed" count is not filled in by Google any more). Up to 10 pages per website: its home page
+// first, then pages from the last site check. Returns [] when Google isn't connected or doesn't answer.
 export async function googleIndexedPages(ctx) {
   try {
     const key = ctx.seoGoogleKey ?? (await loadGoogleKey(ctx.cfg));
     if (!key) return [];
     const f = ctx.seoFetch ?? fetch;
-    const auth = { authorization: `Bearer ${await googleToken(key, { fetchImpl: f })}` };
-    const sites = (await (await f("https://www.googleapis.com/webmasters/v3/sites", { headers: auth, signal: AbortSignal.timeout(20000) })).json().catch(() => ({}))).siteEntry ?? [];
+    const auth = { authorization: `Bearer ${await googleToken(key, { fetchImpl: f })}`, "content-type": "application/json" };
+    const props = (await (await f("https://www.googleapis.com/webmasters/v3/sites", { headers: auth, signal: AbortSignal.timeout(20000) })).json().catch(() => ({}))).siteEntry ?? [];
+    const { rows: [row] } = await ctx.db.query("SELECT value FROM settings WHERE key = 'seo_sites'").catch(() => ({ rows: [] }));
+    const known = Object.values(row?.value ?? {});
+    const hostOf = (u) => { try { return new URL(u.replace(/^sc-domain:/, "https://")).host.replace(/^www\./, ""); } catch { return ""; } };
     const out = [];
-    for (const s of sites) {
-      const j = await (await f(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(s.siteUrl)}/sitemaps`, { headers: auth, signal: AbortSignal.timeout(20000) })).json().catch(() => ({}));
-      let submitted = 0, indexed = 0;
-      for (const m of j.sitemap ?? []) for (const c of m.contents ?? []) if (c.type === "web") { submitted = Math.max(submitted, Number(c.submitted) || 0); indexed = Math.max(indexed, Number(c.indexed) || 0); }
-      if (submitted) out.push({ site: s.siteUrl.replace(/^sc-domain:/, "").replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""), submitted, indexed });
+    for (const p of props) {
+      const host = hostOf(p.siteUrl);
+      const mine = known.find((k) => hostOf(k.url) === host);
+      const base = mine?.url ?? (p.siteUrl.startsWith("sc-domain:") ? `https://${host}` : p.siteUrl.replace(/\/$/, ""));
+      const urls = [...new Set([`${base}/`, ...(mine?.pages ?? []).map((x) => `${base}${x.path}`)])].slice(0, 10);
+      let indexed = 0, checked = 0;
+      for (const u of urls) {
+        const r = await f("https://searchconsole.googleapis.com/v1/urlInspection/index:inspect", { method: "POST", headers: auth, signal: AbortSignal.timeout(30000), body: JSON.stringify({ inspectionUrl: u, siteUrl: p.siteUrl }) });
+        if (!r.ok) continue;
+        const v = (await r.json().catch(() => ({}))).inspectionResult?.indexStatusResult?.verdict;
+        if (!v) continue;
+        checked++;
+        if (v === "PASS") indexed++;
+      }
+      if (checked) out.push({ site: host, checked, indexed });
     }
     return out;
   } catch { return []; }
@@ -306,7 +320,7 @@ export async function weeklyReport(ctx) {
     ...search.map((s) => `${s.engine === "google" ? "🟢 Google" : "🔵 Bing"} (28 days): ${s.clicks} clicks, shown ${s.shown} times.`),
     `📝 New guides: ${g.guides}${titles.length ? ` (${titles.map((t) => `"${t.title}"`).join(", ")})` : ""}${g.drafts ? ` · ${g.drafts} draft${g.drafts > 1 ? "s" : ""} waiting for you` : ""}${g.tuned ? ` · ${g.tuned} title${g.tuned > 1 ? "s" : ""} improved` : ""}.`,
     `🧪 Free scans: ${sc.scans} · asked for help: ${sc.leads}${sc.waiting ? ` (${sc.waiting} not contacted yet!)` : ""}.`,
-    ...indexed.map((x) => `📚 ${x.site}: ${x.indexed} of ${x.submitted} pages are in Google search so far.`),
+    ...indexed.map((x) => `📚 ${x.site}: ${x.indexed} of ${x.checked} pages checked are in Google search.`),
     ...others.map((o) => `🌐 ${o.site.replace(/^https:\/\/(www\.)?/, "")}: ${o.clicks} clicks, shown ${o.shown} times (Google + Bing).`),
     `💼 SEO clients: ${cl.active} active${g.client_drafts ? ` · ${g.client_drafts} client article${g.client_drafts > 1 ? "s" : ""} to approve` : ""}.`,
     close ? `🎯 Closest to page 1: "${close.query}" (position ${close.position}).` : null,

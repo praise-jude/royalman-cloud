@@ -175,6 +175,10 @@ try {
   const nodeVersion = sh("node", ["-v"]);
   const buildId = Object.fromEntries(WEBS.map(([web]) => [web, `${sh("git", ["-C", STAGE, "rev-parse", `HEAD:${web}`])} node ${nodeVersion}`]));
   const rebuild = process.argv.includes("--rebuild") || !!request?.rebuild;
+  // The tests only look at the API folder and the server scripts (hostctl, hostbuild). When both are identical to the last
+  // code whose tests passed here, running them again can't tell us anything new: a change to a website's pages skips them.
+  const testId = `${sh("git", ["-C", STAGE, "rev-parse", "HEAD:dashboard/api"])} ${sh("git", ["-C", STAGE, "rev-parse", "HEAD:scripts/linux"])} node ${nodeVersion}`;
+  const skipTests = !rebuild && state.testedId === testId;
   sh("chown", ["-R", "royalman:royalman", STAGE]);
   step("API: installing packages");
   await run(null, "npm ci --no-audit --no-fund", { cwd: `${STAGE}/dashboard/api`, asApp: true });
@@ -183,7 +187,8 @@ try {
   // unless the tests pass; the websites are built one after the other to keep memory use down.
   saveEntry({ step: "testing and building" });
   step("API: running the test suite (the websites build at the same time)");
-  const tests = run(null, "NODE_ENV=test npm test", { cwd: `${STAGE}/dashboard/api`, asApp: true })
+  if (skipTests) step("API: unchanged since the last passing test run, so the tests are not repeated");
+  const tests = (skipTests ? Promise.resolve() : run(null, "NODE_ENV=test npm test", { cwd: `${STAGE}/dashboard/api`, asApp: true }).then(() => writeState({ testedId: testId })))
     .then(() => run(null, "npm prune --omit=dev --no-audit --no-fund", { cwd: `${STAGE}/dashboard/api`, asApp: true }));
   const builds = (async () => {
     for (const [web, name] of WEBS) {
