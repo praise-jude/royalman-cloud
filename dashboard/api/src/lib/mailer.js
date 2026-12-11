@@ -6,6 +6,8 @@ export function createMailer(cfg, db) {
   const provider = emailProvider(cfg.mail);
   return {
     configured: provider.configured,
+    // A reply that is not a stored notification, e.g. "we got your message" to someone who is not a customer yet.
+    sendNow: (m) => provider.send({ replyTo: cfg.mail.contactAddress, ...m }),
     provider: provider.name,
     // attachments: [{ filename, content: Buffer }] — e.g. the PDF receipt. Only sent with this delivery attempt.
     async deliver(notificationId, { attachments } = {}) {

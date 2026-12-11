@@ -104,6 +104,7 @@ export default async function portalRoutes(app, { ctx }) {
     if (!(await limit(req, reply, "contact", 3))) return;
     const b = z.object({ name: z.string().min(2).max(100), email, topic: z.enum(["sales", "support", "billing", "abuse", "other"]), message: z.string().min(10).max(5000) }).parse(req.body);
     await db.query("INSERT INTO notifications (kind, subject, body, channel) VALUES ('contact', $1, $2, 'staff')", [`[${b.topic}] ${b.name} <${b.email}>`, b.message]);
+    gotYourMessage(b.email, b.name, "your message");
     return { ok: true };
   });
 
@@ -455,6 +456,17 @@ export default async function portalRoutes(app, { ctx }) {
   });
 
   // ---------------- support ----------------
+  // Automatic "we got it" email, so nobody wonders whether their message arrived while the team is away. Never blocks the request.
+  const gotYourMessage = (to, name, what) => {
+    ctx.mailer?.sendNow?.({ to, subject: "We got your message — Royalman Cloud", text: `Hello ${String(name || "").split(" ")[0] || "there"},
+
+Thank you. We have received ${what} and a person from our team will reply as soon as they are online. Most replies come the same day.
+
+For anything urgent, WhatsApp +234 803 630 5562.
+
+— Royalman Cloud
+${cfg.portalUrl || ""}` })?.catch?.(() => {});
+  };
   app.get("/api/account/tickets", { config: { customer: true } }, async (req) =>
     (await db.query("SELECT id, number, subject, status, priority, created_at, updated_at FROM support_tickets WHERE customer_id = $1 ORDER BY updated_at DESC", [req.customer.id])).rows);
 
@@ -464,6 +476,7 @@ export default async function portalRoutes(app, { ctx }) {
     const { rows: [{ n }] } = await db.query("SELECT nextval('ticket_number_seq') AS n");
     const { rows: [t] } = await db.query("INSERT INTO support_tickets (number, customer_id, subject, priority, status) VALUES ($1,$2,$3,$4,'awaiting_staff') RETURNING id, number", [`T-${n}`, req.customer.id, b.subject, b.priority]);
     await db.query("INSERT INTO ticket_messages (ticket_id, author_kind, author_name, body) VALUES ($1,'customer',$2,$3)", [t.id, req.customer.name, b.body]);
+    gotYourMessage(req.customer.email, req.customer.name, `your support request ${t.number}`);
     return reply.code(201).send(t);
   });
 
