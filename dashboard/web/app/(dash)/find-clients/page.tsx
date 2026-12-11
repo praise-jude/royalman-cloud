@@ -22,6 +22,10 @@ function followUp(l: Lead) {
     "Would you like us to do it for you? A simple yes or no is fine."].filter(Boolean).join("\n\n");
 }
 
+// Businesses that sell things off a shelf can also have a shop customers order and pay in (Royal Inventra).
+const SELLS = /shop|store|market|boutique|pharmac|fashion|cloth|shoe|phone|electronic|furniture|cosmetic|beauty|supply|restaurant|bakery|food|provision|jewel|perfume|gadget|hardware/i;
+const shopLine = (l: Lead) => (SELLS.test(`${l.kind ?? ""} ${l.name}`) ? "If you sell products, we can also set up an online shop where customers order and pay, and your stock updates by itself." : "");
+
 // Only what we actually found about this business.
 function message(l: Lead, d: Data) {
   const hello = `Hello ${l.name}, I'm from Royalman Cloud.`;
@@ -29,7 +33,7 @@ function message(l: Lead, d: Data) {
     "I found your business on Google Maps and didn't see a website for it. A website helps new customers find you, see what you offer and message you.",
     l.sample ? `I made a sample to show you what yours could look like: ${l.sample}` : "",
     `We can build you a one-page website with your services, photos, location and a WhatsApp button${d.websitePrice ? ` for ${naira(d.websitePrice)}, paid once` : ""}.`,
-    l.sample ? "" : `Details: ${d.servicesLink}`, "Should I go ahead?"].filter(Boolean).join("\n\n");
+    shopLine(l), l.sample ? "" : `Details: ${d.servicesLink}`, "Should I go ahead?"].filter(Boolean).join("\n\n");
   if (l.down) return [hello, `I tried to open your website ${l.domain} and it didn't load. Customers who try may think you've closed.`, "We can get it working again for you. Should I take a look?"].join("\n\n");
   const n = problems(l);
   const weak = Object.entries(l.areas ?? {}).filter(([, v]) => v < 100).sort((a, b) => a[1] - b[1]).slice(0, 3).map(([a]) => PLAIN[a] ?? a);
