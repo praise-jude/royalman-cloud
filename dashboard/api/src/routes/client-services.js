@@ -1,6 +1,7 @@
 // Admin side of the done-for-you services: the packages on sale, the paid requests the team works through, and the
 // "Recommended tools" partner links shown on the public Services page.
 import { z } from "zod";
+import { reportAfterWork } from "../lib/client-reports.js";
 import { audit } from "../lib/audit.js";
 import { getSetting, setSetting } from "./overview.js";
 
@@ -48,6 +49,12 @@ export default async function clientServiceRoutes(app, { ctx }) {
       const item = { done: "done", cancelled: "failed", new: "pending" }[status] ?? "provisioning";
       const { rows: [oi] } = await db.query("UPDATE order_items SET status = $2 WHERE id = $1 RETURNING order_id", [r.order_item_id, item]);
       if (oi) await billing.refreshOrderStatus(oi.order_id);
+    }
+    // An SEO job marked done: the client gets a fresh before-and-after report by itself.
+    if (status === "done" && r.status !== "done" && /^seo-/.test(r.package_id) && r.domain_name) {
+      const { rows: [c] } = await db.query("SELECT email, name FROM customers WHERE id = $1", [r.customer_id]);
+      const job = reportAfterWork(ctx, { domain: r.domain_name.toLowerCase(), email: c.email, name: c.name }).catch((e) => ctx.log?.warn?.({ err: e.message }, "report after SEO work"));
+      if (ctx.cfg.env === "test") await job;
     }
     const tell = status !== r.status && TELL_CUSTOMER[status];
     if (tell) {

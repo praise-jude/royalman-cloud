@@ -69,6 +69,30 @@ test("website reports: competitor, before and after, positions; problems stay un
   assert.equal((await portal.inject({ method: "GET", url: "/api/public/website-report/nope-nope-nope-nope" })).statusCode, 404);
 });
 
+test("website reports: a pay button until paid; paying opens the report; finishing the job sends the after report", async () => {
+  const { db } = admin.ctx;
+  await db.query("UPDATE service_packages SET active = true, price = 3000000 WHERE id = 'seo-setup'");
+  scans["buyer.com.ng"] = scans["client.com.ng"];
+  await staff("POST", "/api/website-reports", { website: "buyer.com.ng" });
+  const link = (await staff("GET", "/api/website-reports")).json().reports[0].link;
+  let html = await page(link);
+  assert.match(html, /href="http:\/\/portal\.test\/services\?pay=seo-setup&amp;domain=buyer\.com\.ng"/);
+  assert.match(html, /₦30,000/);
+  assert.ok(!/No main heading/.test(html));
+
+  const { rows: [c] } = await db.query("INSERT INTO customers (email, name) VALUES ('buyer@example.com', 'Chidi') RETURNING id");
+  const { rows: [job] } = await db.query("INSERT INTO service_requests (customer_id, package_id, domain_name) VALUES ($1, 'seo-setup', 'buyer.com.ng') RETURNING id", [c.id]);
+  html = await page(link);
+  assert.match(html, /No main heading/);
+  assert.ok(!/pay=seo-setup/.test(html), "paid: no pay button");
+
+  const n = sent.length;
+  const done = await staff("PATCH", `/api/client-services/${job.id}`, { status: "done" });
+  assert.equal(done.statusCode, 200, done.body);
+  const report = sent.slice(n).find((m) => /website report/i.test(m.subject));
+  assert.equal(report?.to, "buyer@example.com");
+});
+
 test("website reports: speed and hack buttons each run just their own check", async () => {
   admin.ctx.cfg.google = { apiKey: "k" };
   const asked = [];

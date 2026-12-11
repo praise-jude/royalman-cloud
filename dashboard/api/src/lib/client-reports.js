@@ -65,7 +65,7 @@ async function firstLook(db, domain, notId) {
   return r ?? null;
 }
 
-const paid = async (db, domain) => (await db.query(`SELECT 1 FROM service_requests WHERE package_id IN ('seo-setup', 'seo-monthly') AND status <> 'cancelled'
+export const paid = async (db, domain) => (await db.query(`SELECT 1 FROM service_requests WHERE package_id IN ('seo-setup', 'seo-monthly') AND status <> 'cancelled'
   AND regexp_replace(lower(domain_name), '^www\\.', '') = $1 LIMIT 1`, [bare(domain)])).rows.length > 0;
 
 export async function buildReport(ctx, row) {
@@ -123,6 +123,13 @@ export async function emailReport(ctx, r) {
   return res;
 }
 
+// The work is finished: check the website again and send the client the full report, before and after.
+export async function reportAfterWork(ctx, { domain, email, name }) {
+  const row = await newReport(ctx.db, { domain, clientName: name ?? "", email, fullDetail: true });
+  if (await runReport(ctx, row)) await emailReport(ctx, (await ctx.db.query("SELECT * FROM client_reports WHERE id = $1", [row.id])).rows[0]);
+  return row.id;
+}
+
 // Admin worker: every 30 days, a fresh report for each client set to monthly, emailed by itself. A check or an email
 // that fails is tried again the next day.
 export function createMonthlyReports(ctx) {
@@ -155,8 +162,8 @@ const day = (d) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", mon
 const AREA = { Google: "Showing up on Google", Speed: "Speed", Security: "Security", Mobile: "Phones", Website: "Pages working" };
 const big = (n, label) => `<div class="big"><b style="color:${colour(n)}">${esc(n)}</b><span>${esc(label)}</span></div>`;
 
-export function renderClientReport(r, { contact, portal }) {
-  const d = r.data;
+export function renderClientReport(r, { contact, portal, offers = [], paidNow = false }) {
+  const d = { ...r.data, unlocked: r.data.unlocked || paidNow }; // paying opens the report already sent
   const part = (title, body) => `<section><h2>${title}</h2>${body}</section>`;
   const parts = [];
   if (d.safety === "flagged") parts.push(`<section class="alarm"><h2>Google lists this website as dangerous</h2><p>Visitors may see a red warning before it opens. This usually means the website was hacked. It needs fixing now.</p></section>`);
@@ -179,12 +186,17 @@ export function renderClientReport(r, { contact, portal }) {
   if (d.positions?.length) {
     parts.push(part("Where you appear on Google", `<table><tr><th>People searched</th><th>Your position</th><th>Last report</th></tr>${d.positions.map((x) => `<tr><td>${esc(x.query)}</td><td><b>${x.position}</b>${x.was && x.was > x.position ? ' <span style="color:#067647">▲ up</span>' : x.was && x.was < x.position ? ' <span style="color:#b42318">▼ down</span>' : ""}</td><td>${x.was ?? "-"}</td></tr>`).join("")}</table><p class="small">Position 1 is the top of Google. Figures cover the last 4 weeks.</p>`));
   }
+  // Until they've paid: buttons that go straight to paying for the fix (portal /services?pay=…).
+  const pay = d.unlocked || !offers.length ? "" : `<section class="pay"><h2>Get it fixed</h2><p>Pay online and we start work. When it's done we send you a new report showing your score before and after.</p>${offers.map((o) =>
+    `<a class="cta" href="${esc(portal)}/services?pay=${esc(o.id)}&amp;domain=${encodeURIComponent(r.domain.replace(/^www\./, ""))}">${esc(o.name)} · ₦${(Number(o.price) / 100).toLocaleString("en-NG")}${o.billing === "monthly" ? " a month" : o.billing === "yearly" ? " a year" : ""}</a>`).join(" ")}</section>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Website report · ${esc(r.domain)}</title><style>
 body{margin:0;background:#f4f5f7;color:#101828;font:16px/1.55 system-ui,sans-serif}main{max-width:720px;margin:0 auto;padding:20px}header,section{background:#fff;border-radius:12px;padding:20px;margin-bottom:14px}
 header{border-top:6px solid #e9b949}h1{margin:4px 0;font-size:26px;overflow-wrap:anywhere}h2{margin:0 0 10px;font-size:19px}.row{display:flex;gap:12px;flex-wrap:wrap}.big{flex:1 1 150px;text-align:center;border:1px solid #eaecf0;border-radius:10px;padding:12px;overflow-wrap:anywhere}.big b{display:block;font-size:44px}.big span,.small{color:#475467;font-size:14px}
-table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px 6px;border-bottom:1px solid #eaecf0}.issue{border-top:1px solid #eaecf0;padding:10px 0}.issue p{margin:4px 0}.alarm{border:2px solid #b42318;color:#b42318}
-button,.cta{display:inline-block;background:#e9b949;color:#101828;border:0;border-radius:8px;padding:11px 18px;font:700 15px system-ui;text-decoration:none;cursor:pointer}@media print{button,.cta{display:none}body{background:#fff}section{break-inside:avoid}}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px 6px;border-bottom:1px solid #eaecf0}.issue{border-top:1px solid #eaecf0;padding:10px 0}.issue p{margin:4px 0}.alarm{border:2px solid #b42318;color:#b42318}.pay{border:2px solid #e9b949}.pay .cta{margin:0 8px 8px 0}
+button,.cta{display:inline-block;background:#e9b949;color:#101828;border:0;border-radius:8px;padding:11px 18px;font:700 15px system-ui;text-decoration:none;cursor:pointer}@media print{button,.cta,.pay{display:none}body{background:#fff}section{break-inside:avoid}}
 </style></head><body><main><header><span class="small">Royalman Cloud · Website report · ${day(r.created_at)}</span><h1>${esc(r.domain)}</h1>${r.client_name ? `<span class="small">Prepared for ${esc(r.client_name)}</span>` : ""}<div class="row" style="margin-top:12px">${big(d.score, "Website score out of 100")}</div></header>
+${pay}
 ${parts.join("\n")}
+${parts.length > 1 ? pay : ""}
 <section><h2>Want help?</h2><p>Email <a href="mailto:${esc(contact)}">${esc(contact)}</a> and we'll take care of it.</p><a class="cta" href="${esc(portal)}/services">See our services</a> <button onclick="print()">Save as PDF</button></section></main></body></html>`;
 }

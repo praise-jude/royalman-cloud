@@ -9,7 +9,7 @@ import { type ServicePackage } from "@/lib/services";
 // Order form for a done-for-you package (services page and SSL page): the customer tells us about the business,
 // the item goes in the cart, and it is paid with the rest of the order. SSL certificates also ask for the CAC
 // number and registered address (OV/EV) and an optional CSR.
-export function ServiceOrderForm({ pkg, onDone, defaultDomain }: { pkg: ServicePackage; onDone: () => void; defaultDomain?: string }) {
+export function ServiceOrderForm({ pkg, onDone, defaultDomain, onCancel }: { pkg: ServicePackage; onDone: () => void; defaultDomain?: string; onCancel?: () => void }) {
   const items = useCart();
   const toast = useToast();
   const ssl = pkg.category === "ssl";
@@ -61,7 +61,7 @@ export function ServiceOrderForm({ pkg, onDone, defaultDomain }: { pkg: ServiceP
         <textarea className="input" style={{ minHeight: 90 }} value={f.notes} onChange={set("notes")} maxLength={2000} />
       </label>
       {err && <div className="err" role="alert">{err}</div>}
-      <div className="row"><button className="btn primary">Add to cart</button><button type="button" className="btn ghost" onClick={onDone}>Cancel</button></div>
+      <div className="row"><button className="btn primary">Add to cart</button><button type="button" className="btn ghost" onClick={onCancel ?? onDone}>Cancel</button></div>
     </form>
   );
 }

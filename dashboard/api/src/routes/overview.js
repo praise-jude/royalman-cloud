@@ -33,7 +33,7 @@ export async function computeAlerts(ctx, appsWithStats) {
   const host = await getSetting(db, "host_report");
   if (host?.fail2ban?.recentBans) {
     const b = host.fail2ban.recentBans;
-    alerts.push({ level: "dim", title: `${b.attempts} failed SSH attempts from ${b.source}`, body: "Blocked by fail2ban. SSH is only reachable over WireGuard.", cta: "Review", link: { screen: "security" } });
+    alerts.push({ level: "dim", title: `${b.attempts} login attempts by internet robots, all blocked`, body: "Nothing to do. The server accepts only your private key, never a password, and repeat attempts are banned.", cta: "Review", link: { screen: "security" } });
   }
   alerts.push(...(await maintenanceAlerts(db)));
   return alerts;

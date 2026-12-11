@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ngn } from "@/lib/api";
 import { useServices, type Partner, type ServicePackage } from "@/lib/services";
@@ -17,12 +17,29 @@ export default function ServicesView({ initial }: { initial: { packages: Service
   const [open, setOpen] = useState<string | null>(null);
   const packages = (data?.packages ?? []).filter((p) => p.category !== "ssl");
   const seo = packages.find((p) => p.id === "seo-setup");
+  // The "pay to fix" button on a website report lands here with the service and website already chosen.
+  const [asked, setAsked] = useState<{ pay: string; domain: string } | null>(null);
+  const [added, setAdded] = useState(false);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("pay")) setAsked({ pay: q.get("pay")!, domain: q.get("domain") ?? "" });
+  }, []);
+  const chosen = asked ? packages.find((p) => p.id === asked.pay) : undefined;
   return (
     <div className="wrap section stack" style={{ gap: 24 }}>
       <div className="stack" style={{ gap: 8, maxWidth: 760 }}>
         <h1 style={{ fontSize: 36 }}>Get your business online — we do it for you</h1>
         <p className="soft">Business email, a website, and a Google Maps listing, set up by our team on your own domain. Pay once with Korapay, send us your details, and we'll keep you updated on WhatsApp and in your account.</p>
       </div>
+      {asked && chosen && (
+        <section className="card stack" style={{ gap: 10, border: "2px solid var(--gold)", maxWidth: 640 }}>
+          <h2 style={{ margin: 0, fontSize: 24 }}>{chosen.name}{asked.domain ? ` for ${asked.domain}` : ""}</h2>
+          <div><span className="price" style={{ fontSize: 28 }}>{ngn(chosen.price)}</span><span className="muted small"> {chosen.billing === "yearly" ? "/ year" : chosen.billing === "monthly" ? "/ month" : "one-off"}</span></div>
+          {added
+            ? <Link className="btn primary" href="/cart">Pay now →</Link>
+            : <><span className="soft small">Tell us your business name and WhatsApp number, then pay.</span><ServiceOrderForm pkg={chosen} defaultDomain={asked.domain} onDone={() => setAdded(true)} onCancel={() => setAsked(null)} /></>}
+        </section>
+      )}
       <section className="card stack" aria-labelledby="seo-ad" style={{ gap: 14, padding: "clamp(22px, 5vw, 40px)", border: "2px solid var(--gold)" }}>
         <span className="tag gold" style={{ alignSelf: "flex-start" }}>SEO · Get found on Google</span>
         <h2 id="seo-ad" style={{ fontSize: "clamp(28px, 5.5vw, 46px)", lineHeight: 1.08, margin: 0 }}>Can customers find your website on <span style={{ color: "var(--gold)" }}>Google?</span></h2>
