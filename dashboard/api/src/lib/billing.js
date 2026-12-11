@@ -315,7 +315,7 @@ export function createBilling(ctx) {
       await t.query("INSERT INTO payments (invoice_id, event, reference, amount_kobo, raw, status, provider_txn_id, verified_at) VALUES ($1,$2,$3,$4,$5,'verified',$6, now()) ON CONFLICT DO NOTHING",
         [inv.id, `${source}:charge.success`, reference, amount, JSON.stringify(raw ?? {}), providerTxnId ?? null]);
       if (inv.order_id) {
-        await t.query("UPDATE orders SET status = 'paid', paid_at = now() WHERE id = $1 AND status = 'pending_payment'", [inv.order_id]);
+        await t.query("UPDATE orders SET status = 'paid', paid_at = now() WHERE id = $1 AND status IN ('pending_payment', 'cancelled')", [inv.order_id]);
         await payCommission(t, inv.order_id);
         await payReferral(t, inv.order_id);
         const { rows: items } = await t.query("SELECT i.*, o.customer_id FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.order_id = $1", [inv.order_id]);

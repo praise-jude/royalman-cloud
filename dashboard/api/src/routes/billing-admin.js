@@ -56,6 +56,21 @@ export default async function billingAdminRoutes(app, { ctx }) {
     return { ...o, jobs, providerTransactions: tx, payments: pays };
   });
 
+  // Cancel an order nobody has paid for. If their money arrives later anyway, confirmPayment() reopens it.
+  app.post("/api/billing/orders/:id/cancel", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const number = await db.tx(async (t) => {
+      // The invoice is locked first, the same way a payment locks it, so a payment arriving now can't be overtaken.
+      const { rows: [inv] } = await t.query("SELECT id, status FROM invoices WHERE order_id::text = $1 FOR UPDATE", [String(req.params.id)]);
+      if (inv?.status === "paid") return null;
+      const { rows: [o] } = await t.query("UPDATE orders SET status = 'cancelled' WHERE id::text = $1 AND status = 'pending_payment' RETURNING number", [String(req.params.id)]);
+      if (o && inv) await t.query("UPDATE invoices SET status = 'cancelled' WHERE id = $1", [inv.id]);
+      return o?.number ?? null;
+    });
+    if (!number) return reply.code(409).send({ error: "only an unpaid order can be cancelled" });
+    await audit(db, req, "billing.order_cancel", req.params.id, { number });
+    return { ok: true };
+  });
+
   // Retry a failed/uncertain item. Safe: the worker reconciles with the registrar before acting again.
   app.post("/api/billing/items/:id/retry", { config: { perm: "billing.manage" } }, async (req, reply) => {
     const { rowCount } = await db.query("UPDATE provisioning_jobs SET status = 'queued', next_run_at = now(), updated_at = now() WHERE order_item_id = $1 AND status IN ('failed','uncertain')", [req.params.id]);

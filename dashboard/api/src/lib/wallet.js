@@ -30,6 +30,7 @@ export async function payOrderFromWallet(ctx, customerId, order) {
   const inv = order.invoice;
   if (!inv) throw bad("this order has no invoice");
   if (inv.status === "paid") return { alreadyPaid: true };
+  if (inv.status === "cancelled") throw bad("this order was cancelled — please place a new one");
   const amount = Number(inv.amount_kobo);
   const charged = await ctx.db.tx(async (t) => {
     await t.query("INSERT INTO wallets (customer_id) VALUES ($1) ON CONFLICT DO NOTHING", [customerId]);

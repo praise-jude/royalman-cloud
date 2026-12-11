@@ -32,6 +32,11 @@ export default function Business() {
     run: async (v) => { await api("POST", `/api/billing/tickets/${td.id}/reply`, { body: v.body, close: v.close === "yes" }); toast("Reply sent"); reloadTicket(); reloadTickets(); },
   });
 
+  const cancelOrder = (o: { id: string; number: string; total: number | string }) => setModal({
+    title: `Cancel order ${o.number}?`, danger: true, cta: "Cancel order", body: `${ngn(o.total)}, not paid. The customer will no longer be asked to pay it.`,
+    run: async () => { await api("POST", `/api/billing/orders/${o.id}/cancel`, {}); toast(`Order ${o.number} cancelled`); reloadOrders(); reloadOrder(); },
+  });
+
   return (
     <div className="screen">
       {ov.registrar.mode !== "live" && <div className="banner">Test mode: registrar <b>{ov.registrar.provider}</b> ({ov.registrar.mode ?? "off"}) · payments <b>{ov.payments.provider ?? "off"}</b>{ov.payments.testMode ? " (test)" : ""} · email {ov.mail.configured ? "on" : "not configured — emails are recorded but not sent"}.</div>}
@@ -65,19 +70,22 @@ export default function Business() {
           {!orders && <Loading />}
           {orders?.length === 0 && <div className="empty">No orders yet.</div>}
           {orders?.map((o) => (
-            <button key={o.id} className="trow collapse" onClick={() => setOrder(o.id)} style={{ gridTemplateColumns: "100px minmax(0,1.6fr) minmax(0,2fr) 110px 130px 80px", width: "100%", background: "none", border: 0, borderBottom: "1px solid var(--line)", color: "var(--text)", textAlign: "left" }}>
+            <div key={o.id} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderBottom: "1px solid var(--line)" }}>
+            <button className="trow collapse" onClick={() => setOrder(o.id)} style={{ gridTemplateColumns: "100px minmax(0,1.6fr) minmax(0,2fr) 110px 130px 80px", flex: "1 1 320px", background: "none", border: 0, color: "var(--text)", textAlign: "left" }}>
               <span className="mono">{o.number}</span>
               <span className="small">{o.customer_name}<span className="note" style={{ display: "block" }}>{o.email}</span></span>
               <span className="small" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{(o.items ?? []).map((i: any) => i.description).join(", ")}</span>
               <span className="mono">{ngn(o.total)}</span><S s={o.status} /><span className="note" style={{ marginTop: 0 }}>{ago(o.created_at)}</span>
             </button>
+            {o.status === "pending_payment" && can("billing.manage") && <button className="btn sm red" style={{ margin: "0 12px 0 0" }} onClick={() => cancelOrder(o)}>Cancel</button>}
+            </div>
           ))}
         </Card>
       )}
 
       {tab === "orders" && order && (!od ? <Loading /> : <>
         <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => { setOrder(null); reloadOrders(); }}>← All orders</button>
-        <Card title={<>Order <span className="mono">{od.number}</span> <S s={od.status} /></>} note={`${ngn(od.total)} · invoice ${od.invoice?.number} ${od.invoice?.status} · placed ${ago(od.created_at)}`}>
+        <Card title={<>Order <span className="mono">{od.number}</span> <S s={od.status} /></>} note={`${ngn(od.total)} · invoice ${od.invoice?.number} ${od.invoice?.status} · placed ${ago(od.created_at)}`} action={od.status === "pending_payment" && can("billing.manage") && <button className="btn sm red" onClick={() => cancelOrder(od)}>Cancel order</button>}>
           {od.items.map((i: any) => {
             const job = od.jobs.find((j: any) => j.order_item_id === i.id);
             return (
