@@ -1,14 +1,14 @@
 "use client";
 import { useState } from "react";
 import { api, ago, useApi } from "@/lib/api";
-import { C, Card, Loading, Rules, Tag, useActions } from "@/components/ui";
+import { C, Card, Loading, Rules, Tag, Toggle, useActions } from "@/components/ui";
 import { useCan } from "@/components/shell";
 
 type Finding = { path: string; type: "changed" | "extra" | "upload" | "suspicious"; why: string };
 type Report = { wordpress: string; php: string; hiddenFromGoogle: boolean; seo?: { title: string; description: string } | null;
   scan?: { at: string; files: number; coreChecked: boolean; found: Finding[] } | null; quarantine: { id: string; path: string; at: string }[]; referrers: Record<string, number> };
 type Job = { id: string; kind: string; args: { path?: string }; ok: boolean | null; detail: string | null; done_at: string | null; created_at: string };
-type Site = { id: string; domain: string; report: Report | null; lastSeenAt: string | null; fixes: { title: string; description: string } | null; jobs: Job[] };
+type Site = { id: string; auto: boolean; domain: string; report: Report | null; lastSeenAt: string | null; fixes: { title: string; description: string } | null; jobs: Job[] };
 
 const JOB: Record<string, string> = { scan: "Virus check", seo: "Google wording", quarantine: "Move file to quarantine", restore: "Put file back", repair: "Repair WordPress file" };
 
@@ -67,7 +67,8 @@ export default function WordPress() {
         return (
           <Card key={s.id} title={s.domain}
             note={s.lastSeenAt ? `Connected · last contact ${ago(s.lastSeenAt)} · WordPress ${r?.wordpress}` : "Waiting for the plugin to be installed"}
-            action={<div style={{ display: "flex", gap: 6 }}>
+            action={<div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <Toggle on={s.auto} label={s.auto ? "Auto repair on" : "Auto repair off"} onClick={async () => { await run(() => api("POST", `/api/wordpress/${s.id}/auto`, { on: !s.auto }), s.auto ? "Auto repair off" : "Auto repair on"); reload(); }} />
               <button className="btn sm" onClick={() => setModal({ title: `New code for ${s.domain}?`, cta: "Make a new code", body: "The old code stops working. Paste the new one into the website.", run: async () => { await connect(s.domain); } })}>New code</button>
               <button className="btn sm red" onClick={() => setModal({ title: `Remove ${s.domain}?`, danger: true, cta: "Remove", body: "It stops taking jobs from you. The plugin stays on their website until it is deleted there.", run: async () => { await api("DELETE", `/api/wordpress/${s.id}`); reload(); } })}>Remove</button>
             </div>}>
@@ -123,6 +124,7 @@ export default function WordPress() {
       })}
 
       <Rules title="Be honest with clients" items={[
+        "Auto repair checks each website every day. It puts back changed WordPress files and moves program files out of the pictures folder, then emails you. Anything else waits for you.",
         "The virus check catches the common signs: strange program files, changed WordPress files and hidden code. No tool catches everything.",
         "It doesn't look inside the database. After cleaning, change every password and update WordPress, plugins and themes.",
         "Ask the client to take a backup before you remove anything.",

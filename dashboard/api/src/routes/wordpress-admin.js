@@ -15,12 +15,12 @@ export default async function wordpressAdminRoutes(app, { ctx }) {
   };
 
   app.get("/api/wordpress", PERM, async () => {
-    const { rows: sites } = await db.query("SELECT id, domain, report, last_seen_at, created_at FROM wp_sites ORDER BY created_at DESC");
+    const { rows: sites } = await db.query("SELECT id, domain, report, auto, last_seen_at, created_at FROM wp_sites ORDER BY created_at DESC");
     const { rows: jobs } = await db.query("SELECT id, site_id, kind, args, ok, detail, done_at, created_at FROM wp_commands WHERE created_at > now() - interval '7 days' ORDER BY created_at DESC LIMIT 300");
     const { rows: fixes } = await db.query("SELECT domain, data FROM seo_fixes");
     return {
       plugin: `${String(ctx.cfg.portalUrl).replace(/\/$/, "")}/api/public/wp/royalman-care.zip`,
-      sites: sites.map((s) => ({ id: s.id, domain: s.domain, report: s.report, lastSeenAt: s.last_seen_at, fixes: fixes.find((f) => f.domain === s.domain)?.data ?? null,
+      sites: sites.map((s) => ({ id: s.id, domain: s.domain, report: s.report, auto: s.auto, lastSeenAt: s.last_seen_at, fixes: fixes.find((f) => f.domain === s.domain)?.data ?? null,
         jobs: jobs.filter((j) => j.site_id === s.id).slice(0, 8).map(({ site_id, ...j }) => j) })),
     };
   });
@@ -48,6 +48,9 @@ export default async function wordpressAdminRoutes(app, { ctx }) {
     } else if (b.kind === "restore") {
       if (!s.report?.quarantine?.some((q) => q.id === b.file)) return reply.code(409).send({ error: "That file isn't in quarantine" });
       args = { id: b.file };
+      // The owner wants this file where it is: auto repair leaves it alone from now on.
+      const path = s.report.quarantine.find((q) => q.id === b.file).path;
+      await db.query("UPDATE wp_sites SET keep = $2 WHERE id = $1", [s.id, JSON.stringify([...new Set([...s.keep, path])])]);
     } else if (b.kind === "seo") {
       let fixes = (await db.query("SELECT data FROM seo_fixes WHERE domain = $1", [s.domain])).rows[0]?.data;
       try { fixes ??= await writeFixes(ctx, s.domain); } catch (e) { if (!e.statusCode) throw e; return reply.code(e.statusCode).send({ error: e.message }); }
@@ -57,6 +60,17 @@ export default async function wordpressAdminRoutes(app, { ctx }) {
     const { rows: [same] } = await db.query("SELECT 1 FROM wp_commands WHERE site_id = $1 AND kind = $2 AND args = $3::jsonb AND done_at IS NULL AND created_at > now() - interval '1 day'", [s.id, b.kind, JSON.stringify(args)]);
     if (!same) await db.query("INSERT INTO wp_commands (site_id, kind, args) VALUES ($1, $2, $3)", [s.id, b.kind, JSON.stringify(args)]);
     await audit(db, req, `wordpress.${b.kind}`, s.domain, args);
+    return { ok: true };
+  });
+
+  app.post("/api/wordpress/:id/auto", PERM, async (req, reply) => {
+    const s = await site(req);
+    if (!s) return reply.code(404).send({ error: "Website not found" });
+    const { on } = z.object({ on: z.boolean() }).parse(req.body);
+    await db.query("UPDATE wp_sites SET auto = $2 WHERE id = $1", [s.id, on]);
+    // Switching it off also cancels fixes it queued that haven't been sent yet.
+    if (!on) await db.query("DELETE FROM wp_commands WHERE site_id = $1 AND auto AND sent_at IS NULL", [s.id]);
+    await audit(db, req, "wordpress.auto", s.domain, { on });
     return { ok: true };
   });
 
