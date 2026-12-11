@@ -70,7 +70,7 @@ export function QuickCheck() {
             <a className="btn sm primary" target="_blank" rel="noreferrer" href={`https://wa.me/${digits}?text=${encodeURIComponent(text)}`}>Send on WhatsApp</a>
             <button className="btn sm" onClick={() => navigator.clipboard.writeText(text).then(() => toast("Copied"))}>Copy</button>
           </div>
-          {sentTo && <span className="small" style={{ color: C.ok }}>Sent to {sentTo}. It&apos;s saved in Sent emails on the SEO engine page.</span>}
+          {sentTo && <span className="small" style={{ color: C.ok }}>Sent to {sentTo}. It&apos;s saved under Sent emails.</span>}
         </>}
       </div>
     </Card>

@@ -98,6 +98,7 @@ export default function DoctorAdmin() {
             <span><b style={{ color: s.status === "offline" ? C.bad : undefined }}>{s.domain}</b> <span className="small" style={{ color: C.dim }}>· {s.customer} · {s.hosted ? "hosted" : s.verified ? "external, verified" : "external"} · health {s.health ?? "—"} · {s.open_issues} open · {s.response_ms != null ? `${(s.response_ms / 1000).toFixed(1)} s` : "—"} · scanned {s.last_full_at ? ago(s.last_full_at) : "never"}</span> <EmailedTag emails={outreach.emails} domain={s.domain} /></span>
             {mayEdit && <span style={{ display: "flex", gap: 6 }}>
               <button className="btn sm" onClick={() => setMsgFor(msgFor === s.id ? null : s.id)}>{msgFor === s.id ? "Close message" : "Email client"}</button>
+              {s.hosted && s.open_issues > 0 && <button className="btn sm primary" onClick={() => act(`/api/doctor/sites/${s.id}/fix`, `Repairing ${s.domain}`)}>Fix now</button>}
               <button className="btn sm" onClick={() => act(`/api/doctor/sites/${s.id}/scan`, `Scanned ${s.domain}`)}>Scan now</button>
             </span>}
             {msgFor === s.id && <div style={{ flexBasis: "100%", paddingBottom: 10 }}><EmailClient key={s.id} defaultTo={s.customer} defaultSubject={`Your website ${s.domain}`} defaultBody={about(s, data.portalUrl)} domain={s.domain} onSent={outreach.reload} /></div>}

@@ -38,6 +38,14 @@ export async function safetyCheck(ctx, domain) {
   } catch { return null; }
 }
 
+// What's recorded when Google lists a website as dangerous (Website Doctor and the free scan).
+export const DANGEROUS = {
+  code: "google_dangerous", severity: "critical", title: "Google lists this website as dangerous",
+  description: "Google's safety list says this website is harmful. Visitors may see a red warning before it opens. This usually means it has been hacked.",
+  cause: "Harmful files or links were most likely added to the website, often through an old plugin or a stolen password.",
+  advice: "Change every password, restore a clean backup or remove the harmful files, update all plugins, then ask Google to review the website in Search Console.",
+};
+
 // Positions come from Google Search Console, which the client shares with us (they add our robot address as a user).
 export async function positions(ctx, domain) {
   try {

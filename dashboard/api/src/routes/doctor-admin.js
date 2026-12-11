@@ -61,6 +61,26 @@ export default async function doctorAdminRoutes(app, { ctx }) {
     await audit(db, req, "doctor.repair_rollback", "doctor_repair", { id: req.params.id });
     return { ok: true };
   });
+  // "Fix now": every safe repair for a website we host, started by the owner. Websites hosted elsewhere can't be
+  // changed from here.
+  app.post("/api/doctor/sites/:id/fix", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const { rows: [s] } = await db.query("SELECT id, domain, hosting_site_id FROM doctor_sites WHERE id = $1", [req.params.id]).catch(() => ({ rows: [] }));
+    if (!s) return reply.code(404).send({ error: "website not found" });
+    if (!s.hosting_site_id) return reply.code(409).send({ error: "this website is hosted elsewhere — move it to Royalman Cloud to repair it from here" });
+    const { rows } = await db.query("SELECT id, repair FROM doctor_issues WHERE site_id = $1 AND status = 'open' AND repair IS NOT NULL", [s.id]);
+    let started = 0;
+    for (const i of rows.filter((x) => REPAIRS[x.repair]?.risk === "low")) {
+      try {
+        const id = await doc().request(i.id, { by: `owner ${req.user?.email ?? ""}`.trim(), approved: true });
+        await db.query("UPDATE doctor_repairs SET status = 'queued', stage = 'queued' WHERE id = $1 AND status = 'needs_approval'", [id]);
+        started++;
+      } catch { /* switched off, or no longer open */ }
+    }
+    if (!started) return reply.code(409).send({ error: "nothing here can be repaired automatically — open the website's problems and fix them by hand" });
+    await audit(db, req, "doctor.fix_now", "doctor_site", { domain: s.domain, repairs: started });
+    doc().runRepairs(5).catch(() => {});
+    return { started };
+  });
   app.post("/api/doctor/sites/:id/scan", { config: { perm: "billing.manage" } }, async (req, reply) => {
     try { const r = await doc().scanSite(req.params.id, "full"); return { health: r.health, status: r.status, issues: r.issues.length }; }
     catch (e) { return reply.code(400).send({ error: e.message }); }

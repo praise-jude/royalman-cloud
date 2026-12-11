@@ -5,7 +5,7 @@ import { llmsTxt, seoSettings } from "../lib/seo-engine.js";
 import { lockResult, normaliseDomain, runSeoScan } from "../lib/seo-scan.js";
 import { sha256 } from "../lib/crypto.js";
 import { recordCrawl } from "../lib/seo-data.js";
-import { renderClientReport } from "../lib/client-reports.js";
+import { DANGEROUS, renderClientReport, safetyCheck } from "../lib/client-reports.js";
 
 export default async function seoRoutes(app, { ctx }) {
   const { db } = ctx;
@@ -70,6 +70,10 @@ export default async function seoRoutes(app, { ctx }) {
     const job = (async () => {
       try {
         const r = await Promise.race([runSeoScan(domain, { net: ctx.seoScanNet }), new Promise((_, no) => setTimeout(() => no(new Error("The website took too long to check")), 150_000).unref?.())]);
+        if ((await safetyCheck(ctx, domain)) === "flagged") {
+          r.issues.unshift({ code: DANGEROUS.code, severity: "critical", level: "critical", area: "Security", title: DANGEROUS.title, description: DANGEROUS.description, advice: DANGEROUS.advice });
+          r.counts.critical += 1; r.areas.Security = 0; r.score = Math.min(r.score, 20);
+        }
         await db.query("UPDATE seo_scans SET status = 'done', score = $2, result = $3, finished_at = now() WHERE id = $1", [row.id, r.score, JSON.stringify(r)]);
       } catch (e) {
         await db.query("UPDATE seo_scans SET status = 'failed', error = $2, finished_at = now() WHERE id = $1", [row.id, String(e.message).slice(0, 300)]).catch(() => {});

@@ -5,6 +5,7 @@ import { buildPortalApp } from "../src/portal/app.js";
 import { createContext } from "../src/context.js";
 import { seedCatalog } from "../src/seed.js";
 import { createMonthlyReports, safetyCheck } from "../src/lib/client-reports.js";
+import { createDoctor } from "../src/lib/doctor/index.js";
 
 let admin, portal, staff;
 const sent = [];
@@ -77,6 +78,27 @@ test("website reports: speed and hack buttons each run just their own check", as
   const hack = (await staff("POST", "/api/website-reports/quick", { website: "client.com.ng", kind: "hack" })).json();
   assert.deepEqual([hack.safety, hack.speed], ["clean", null]);
   assert.deepEqual(asked, ["www.googleapis.com", "webrisk.googleapis.com"]);
+});
+
+test("doctor: a website Google calls dangerous becomes a critical problem, and stays until Google says it's clean", async () => {
+  const { db } = admin.ctx;
+  const { rows: [c] } = await db.query("INSERT INTO customers (email, name) VALUES ('hacked@example.com', 'Bola') RETURNING id");
+  const { rows: [s] } = await db.query("INSERT INTO doctor_sites (customer_id, domain, verify_token) VALUES ($1, 'hacked.example.com', 't') RETURNING id", [c.id]);
+  let verdict = "flagged";
+  const told = [];
+  const doctor = createDoctor({ db, cfg: { portalUrl: "http://portal.test" }, notify: async (...a) => told.push(a), safety: async () => verdict,
+    runner: async () => ({ status: "online", responseMs: 100, health: 100, issues: [], facts: {} }) });
+  const open = async () => (await db.query("SELECT code FROM doctor_issues WHERE site_id = $1 AND status = 'open'", [s.id])).rows.map((x) => x.code);
+  await doctor.scanSite(s.id, "full");
+  assert.deepEqual(await open(), ["google_dangerous"]);
+  assert.equal(told.length, 1);
+  verdict = null;
+  await doctor.scanSite(s.id, "full");
+  assert.deepEqual(await open(), ["google_dangerous"], "Google didn't answer: still open");
+  verdict = "clean";
+  await doctor.scanSite(s.id, "full");
+  assert.deepEqual(await open(), []);
+  assert.equal((await staff("POST", `/api/doctor/sites/${s.id}/fix`)).statusCode, 409, "hosted elsewhere: can't be repaired from here");
 });
 
 test("website reports: a hacked-site check that Google refuses is 'not checked', never 'clean'", async () => {

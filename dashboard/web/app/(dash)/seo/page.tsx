@@ -4,6 +4,7 @@ import { api, ago, useApi } from "@/lib/api";
 import { C, Card, Loading, Rules, Tag, Toggle, useActions } from "@/components/ui";
 import { useCan } from "@/components/shell";
 import { EmailedTag, OutreachHistory, useOutreach } from "@/components/outreach";
+import { QuickCheck } from "@/components/quick-check";
 
 type Article = { id: number; slug: string; keyword: string | null; title: string; description: string; body: string; faq: { q: string; a: string }[]; status: string; note: string | null; created_at: string; published_at: string | null; link: string };
 type Keyword = { id: number; keyword: string; page: string | null; source: string; status: string };
@@ -217,6 +218,8 @@ export default function Seo() {
           </div>
         </div>
       </Card>
+
+      <QuickCheck />
 
       <OutreachHistory {...outreach} />
 

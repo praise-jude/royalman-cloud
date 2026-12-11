@@ -11,13 +11,14 @@ import { scan as runScan, normaliseDomain } from "./scan.js";
 import { ACTIONS, REPAIRS, UNDO } from "./repairs.js";
 import { createDoctorAI } from "./ai.js";
 import { ALWAYS_AUTO, doctorPlan, enforceDoctorLimits } from "./plans.js";
+import { DANGEROUS, safetyCheck } from "../client-reports.js";
 
 export const INTERVALS = [5, 15, 30, 60, 1440];
 const QUICK_CODES = new Set(["dns_missing", "dns_private", "site_down", "redirect_loop", "no_https", "home_4xx", "slow_response", "ssl_invalid", "ssl_expiring"]);
 export const DEFAULT_SETTINGS = { repairs: Object.fromEntries(Object.entries(REPAIRS).map(([k, r]) => [k, r.mode])), maxSites: 20, scansPerDay: 30, defaultInterval: 15, enabled: true };
 export const newVerifyToken = () => crypto.randomBytes(12).toString("hex");
 
-export function createDoctor({ db, cfg, log, queue = null, jobs = null, cdn = null, notify = null, ai = createDoctorAI(cfg), net = undefined, now = () => Date.now() }) {
+export function createDoctor({ db, cfg, log, queue = null, jobs = null, cdn = null, notify = null, ai = createDoctorAI(cfg), net = undefined, now = () => Date.now(), runner = runScan, safety = (domain) => safetyCheck({ cfg }, domain) }) {
   const at = () => new Date(now()).toISOString();
   async function settings() {
     const v = (await db.query("SELECT value FROM settings WHERE key = 'doctor'")).rows[0]?.value ?? {};
@@ -49,7 +50,14 @@ export function createDoctor({ db, cfg, log, queue = null, jobs = null, cdn = nu
           inspect: queue?.enabled ? async () => { const r = await queue.run({ action: "doctor_inspect", user: h.svc.account, domain: h.site.domain }); return { ...r, diskPct: h.site && r.diskMb != null ? Math.round((r.diskMb / (Number(h.site.storage_gb || 10) * 1024)) * 100) : 0 }; } : null };
       }
       const { rows: [dom] } = await db.query("SELECT expires_at FROM customer_domains WHERE customer_id = $1 AND name = $2", [site.customer_id, site.domain.replace(/^www\./, "")]).catch(() => ({ rows: [] }));
-      const r = await runScan(site.domain, { full: kind === "full", allowPrivate: !!h || !!site.verified_at, hosted, extra: { domainExpiresAt: dom?.expires_at ?? null }, ...(net ? { net } : {}) });
+      const r = await runner(site.domain, { full: kind === "full", allowPrivate: !!h || !!site.verified_at, hosted, extra: { domainExpiresAt: dom?.expires_at ?? null }, ...(net ? { net } : {}) });
+      // Every full scan asks Google whether the website is on its dangerous list. No answer isn't "safe": a warning
+      // already open stays open until Google says the website is clean.
+      if (kind === "full") {
+        const verdict = await safety(site.domain);
+        const open = verdict === null && (await db.query("SELECT 1 FROM doctor_issues WHERE site_id = $1 AND code = $2 AND status = 'open'", [site.id, DANGEROUS.code])).rows.length > 0;
+        if (verdict === "flagged" || open) { r.issues.unshift({ ...DANGEROUS }); r.health = Math.min(r.health ?? 20, 20); }
+      }
       await record(site, r, kind);
       await db.query("UPDATE doctor_scans SET status = 'done', health = $2, summary = $3, finished_at = now() WHERE id = $1", [sc.id, kind === "full" ? r.health : null, JSON.stringify({ status: r.status, responseMs: r.responseMs, issues: r.issues.map((i) => ({ code: i.code, severity: i.severity })), facts: r.facts })]);
       if (kind === "full") await autoRepairs(site.id);
