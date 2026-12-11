@@ -5,6 +5,7 @@ import { llmsTxt, seoSettings } from "../lib/seo-engine.js";
 import { lockResult, normaliseDomain, runSeoScan } from "../lib/seo-scan.js";
 import { sha256 } from "../lib/crypto.js";
 import { recordCrawl } from "../lib/seo-data.js";
+import { renderSample } from "../lib/sample-site.js";
 import { DANGEROUS, paid, renderClientReport, safetyCheck } from "../lib/client-reports.js";
 
 export default async function seoRoutes(app, { ctx }) {
@@ -53,6 +54,15 @@ export default async function seoRoutes(app, { ctx }) {
     const { rows: offers } = await db.query("SELECT id, name, price, billing FROM service_packages WHERE id IN ('seo-setup', 'seo-monthly') AND active ORDER BY sort, id DESC");
     return reply.header("cache-control", "private, no-store").type("text/html; charset=utf-8")
       .send(renderClientReport(r, { offers, paidNow: await paid(db, r.domain), contact: ctx.cfg.mail?.contactAddress || "info@royalmancloud.com", portal: String(ctx.cfg.portalUrl ?? "").replace(/\/$/, "") }));
+  });
+
+  // A sample website made for a business in Find clients (lib/sample-site.js): the long random link is the key.
+  app.get("/api/public/sample/:token", { config: { public: true } }, async (req, reply) => {
+    const { rows: [lead] } = await db.query("SELECT name, kind, address, phone, maps_url FROM client_leads WHERE sample_token = $1", [String(req.params.token).slice(0, 60)]);
+    if (!lead) return reply.code(404).send({ error: "That sample is no longer available" });
+    const { rows: [p] } = await db.query("SELECT price FROM service_packages WHERE id = 'website-starter' AND active");
+    return reply.header("cache-control", "private, no-store").header("x-robots-tag", "noindex, nofollow").type("text/html; charset=utf-8")
+      .send(renderSample(lead, { price: p ? Number(p.price) : null, contact: ctx.cfg.mail?.contactAddress || "info@royalmancloud.com", portal: String(ctx.cfg.portalUrl ?? "").replace(/\/$/, "") }));
   });
 
   // ---- Free website SEO scan (royalmancloud.com/seo-scan) ----

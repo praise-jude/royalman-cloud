@@ -2,9 +2,11 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { makeApp, login } from "./helpers.js";
 import { seedCatalog } from "../src/seed.js";
-import { DAILY_SEARCHES, emailIn, ownDomain } from "../src/lib/leads.js";
+import { DAILY_SEARCHES, createFollowUpReminder, emailIn, ownDomain } from "../src/lib/leads.js";
+import { buildPortalApp } from "../src/portal/app.js";
+import { createContext } from "../src/context.js";
 
-let admin, staff;
+let admin, portal, staff;
 const places = [
   { id: "p1", displayName: { text: "Good Hotel" }, nationalPhoneNumber: "0803 123 4567", websiteUri: "https://www.goodhotel.com.ng/?ref=maps" },
   { id: "p2", displayName: { text: "No Site Suites" }, nationalPhoneNumber: "0805 000 1111" },
@@ -12,16 +14,22 @@ const places = [
   { id: "p4", displayName: { text: "Shut Lodge" }, businessStatus: "CLOSED_PERMANENTLY" },
 ];
 before(async () => {
-  const { app } = await makeApp({ portalUrl: "http://portal.test" });
+  const { app, cfg } = await makeApp({ portalUrl: "http://portal.test" });
   admin = app;
   await seedCatalog(admin.ctx.db);
+  const pctx = await createContext({ ...cfg, service: "portal", portalUrl: "http://portal.test" }, { db: admin.ctx.db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
+  pctx.ownsDb = false;
+  portal = await buildPortalApp({ ...cfg, portalUrl: "http://portal.test" }, { ctx: pctx });
+  await admin.ctx.db.query(`INSERT INTO service_packages (id, name, tagline, description, price, billing, needs_domain, delivery_days, active, sort, category)
+    VALUES ('website-starter', 'One-page website', 'x', 'x', 3500000, 'once', true, 5, true, 1, 'service')
+    ON CONFLICT (id) DO UPDATE SET price = 3500000, active = true`);
   admin.ctx.cfg.google = { placesKey: "k", apiKey: "k" };
   admin.ctx.placesFetch = async () => ({ ok: true, json: async () => ({ places }) });
   admin.ctx.leadScan = async () => ({ score: 55, areas: { Google: 40 }, counts: { critical: 1, important: 0, minor: 0 }, issues: [{ code: "seo_h1_missing" }] });
   admin.ctx.leadFetch = async () => ({ text: async () => '<img src="logo@2x.png"><a href="mailto:Info@goodhotel.com.ng">mail</a>' });
   staff = await login(admin, "praise@royalman.ng");
 });
-after(async () => { await admin.close(); });
+after(async () => { await portal.close(); await admin.close(); });
 
 test("find clients: lists businesses, checks their websites, remembers who was contacted, limits searches", async () => {
   const found = await staff("POST", "/api/leads/search", { query: "hotels in Abuja" });
@@ -35,6 +43,30 @@ test("find clients: lists businesses, checks their websites, remembers who was c
   assert.equal(d.used, 1);
 
   assert.equal((await staff("POST", "/api/leads/p1/contacted", { on: true })).statusCode, 200);
+  // Three days with no reply: due for a follow-up, and the owner is told once.
+  await admin.ctx.db.query("UPDATE client_leads SET last_contact_at = now() - interval '4 days' WHERE place_id = 'p1'");
+  assert.equal((await staff("GET", "/api/leads")).json().leads.find((l) => l.id === "p1").due, true);
+  const remind = createFollowUpReminder(admin.ctx);
+  await remind(); await remind();
+  assert.equal((await admin.ctx.db.query("SELECT count(*)::int AS n FROM notifications WHERE kind = 'follow_up'")).rows[0].n, 1);
+  await staff("POST", "/api/leads/p1/contacted", { on: true });
+  let p1 = (await staff("GET", "/api/leads")).json().leads.find((l) => l.id === "p1");
+  assert.deepEqual([p1.due, p1.followUps, p1.stage], [false, 1, "contacted"]);
+  await staff("POST", "/api/leads/p1/stage", { stage: "replied" });
+  p1 = (await staff("GET", "/api/leads")).json().leads.find((l) => l.id === "p1");
+  assert.equal(p1.stage, "replied");
+
+  // A sample website: same link each time, marked as a sample, hidden from search engines, text escaped.
+  await admin.ctx.db.query("UPDATE client_leads SET name = 'No Site <Suites>' WHERE place_id = 'p2'");
+  const { link } = (await staff("POST", "/api/leads/p2/sample", {})).json();
+  assert.equal((await staff("POST", "/api/leads/p2/sample", {})).json().link, link);
+  const page = await portal.inject({ method: "GET", url: new URL(link).pathname });
+  assert.equal(page.statusCode, 200);
+  assert.match(page.headers["x-robots-tag"], /noindex/);
+  assert.match(page.body, /This is a sample[\s\S]*No Site &lt;Suites&gt;[\s\S]*wa\.me\/2348050001111/);
+  assert.match(page.body, /₦35,000/);
+  assert.equal((await portal.inject({ method: "GET", url: "/api/public/sample/nope" })).statusCode, 404);
+
   assert.equal((await staff("POST", "/api/leads/p3/hide", {})).statusCode, 200);
   assert.equal((await staff("POST", "/api/leads/nope/hide", {})).statusCode, 404);
   d = (await staff("GET", "/api/leads")).json();

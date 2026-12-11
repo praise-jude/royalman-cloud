@@ -4,6 +4,8 @@ import { publicNet, runSeoScan, normaliseDomain } from "./seo-scan.js";
 
 export const DAILY_SEARCHES = 20;
 const SCAN_AT_ONCE = 2;
+// Messaged three or more days ago, no reply yet, and not already followed up twice.
+export const FOLLOW_UP_DUE = "stage = 'contacted' AND follow_ups < 2 AND last_contact_at < now() - interval '3 days'";
 
 const FIELDS = ["places.id", "places.displayName", "places.formattedAddress", "places.nationalPhoneNumber", "places.websiteUri", "places.rating",
   "places.userRatingCount", "places.businessStatus", "places.googleMapsUri", "places.primaryTypeDisplayName"].join(",");
@@ -102,4 +104,19 @@ export function checkWaiting(ctx) {
     })().finally(() => running.delete(ctx)));
   }
   return running.get(ctx);
+}
+
+// Once a day, tells the owner how many businesses are waiting for a follow-up.
+export function createFollowUpReminder(ctx) {
+  return async () => {
+    const { db } = ctx;
+    const { rows: [c] } = await db.query(`SELECT count(*)::int AS n FROM client_leads WHERE NOT hidden AND ${FOLLOW_UP_DUE}`);
+    if (!c.n) return [];
+    const { rows } = await db.query(`INSERT INTO settings (key, value) VALUES ('lead_reminder', jsonb_build_object('day', $1::text))
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value WHERE settings.value->>'day' IS DISTINCT FROM $1 RETURNING 1`, [today()]);
+    if (!rows.length) return [];
+    await db.query("INSERT INTO notifications (kind, subject, body, channel) VALUES ('follow_up', $1, $2, 'staff')",
+      [`${c.n} business${c.n === 1 ? "" : "es"} to follow up today`, "Open Admin → Find clients. The message is ready: press Follow up."]);
+    return []; // nothing for the Control Center to approve
+  };
 }

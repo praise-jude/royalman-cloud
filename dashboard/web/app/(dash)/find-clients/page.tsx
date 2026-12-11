@@ -7,20 +7,28 @@ import { EmailedTag, OutreachHistory, useOutreach } from "@/components/outreach"
 
 type Lead = { id: string; name: string; kind: string | null; address: string | null; phone: string | null; whatsapp: string | null; email: string | null; website: string | null; domain: string | null;
   rating: number | null; reviews: number; mapsUrl: string | null; search: string; status: "none" | "waiting" | "done" | "failed"; score: number | null;
-  counts: { critical: number; important: number; minor: number } | null; areas: Record<string, number> | null; down: boolean; report: string | null; contactedAt: string | null; foundAt: string };
+  counts: { critical: number; important: number; minor: number } | null; areas: Record<string, number> | null; down: boolean; report: string | null; contactedAt: string | null; foundAt: string; stage: "new" | "contacted" | "replied" | "paid" | "no"; due: boolean; lastContactAt: string | null; followUps: number; sample: string | null };
 type Data = { ready: boolean; used: number; limit: number; seoPrice: number | null; websitePrice: number | null; servicesLink: string; leads: Lead[] };
 
 const naira = (k: number) => `₦${(k / 100).toLocaleString("en-NG")}`;
 const PLAIN: Record<string, string> = { Google: "showing up on Google", Speed: "how fast it opens", Security: "security", Mobile: "how it works on phones", Website: "pages that don't work properly" };
 const problems = (l: Lead) => (l.counts ? l.counts.critical + l.counts.important + l.counts.minor : 0);
 
+function followUp(l: Lead) {
+  return [`Hello ${l.name}, it's Royalman Cloud again.`,
+    !l.domain ? "I sent you a message about a website for your business." : `I sent you a message about your website ${l.domain}.`,
+    !l.domain && l.sample ? `The sample I made for you is still here: ${l.sample}` : l.report ? `Your score is here: ${l.report}` : "",
+    "Would you like us to do it for you? A simple yes or no is fine."].filter(Boolean).join("\n\n");
+}
+
 // Only what we actually found about this business.
 function message(l: Lead, d: Data) {
   const hello = `Hello ${l.name}, I'm from Royalman Cloud.`;
   if (!l.domain) return [hello,
     "I found your business on Google Maps and didn't see a website for it. A website helps new customers find you, see what you offer and message you.",
+    l.sample ? `I made a sample to show you what yours could look like: ${l.sample}` : "",
     `We can build you a one-page website with your services, photos, location and a WhatsApp button${d.websitePrice ? ` for ${naira(d.websitePrice)}, paid once` : ""}.`,
-    `Details: ${d.servicesLink}`, "Should I go ahead?"].join("\n\n");
+    l.sample ? "" : `Details: ${d.servicesLink}`, "Should I go ahead?"].filter(Boolean).join("\n\n");
   if (l.down) return [hello, `I tried to open your website ${l.domain} and it didn't load. Customers who try may think you've closed.`, "We can get it working again for you. Should I take a look?"].join("\n\n");
   const n = problems(l);
   const weak = Object.entries(l.areas ?? {}).filter(([, v]) => v < 100).sort((a, b) => a[1] - b[1]).slice(0, 3).map(([a]) => PLAIN[a] ?? a);
@@ -32,14 +40,19 @@ function message(l: Lead, d: Data) {
     "Should I go ahead?"].join("\n\n");
 }
 
-// Best chances first: website down, then no website, then the weakest websites. Contacted ones go to the bottom.
-const rank = (l: Lead) => (l.contactedAt ? 1000 : 0) + (l.down ? -2 : !l.domain ? -1 : l.status === "done" ? l.score ?? 100 : 500);
+// Follow-ups due and replies first; then the best chances: website down, no website, the weakest websites.
+const rank = (l: Lead) => (l.due ? -2000 : l.stage === "replied" ? -1000 : l.stage === "contacted" ? 1000 : l.stage === "paid" ? 2000 : l.stage === "no" ? 3000 : 0)
+  + (l.down ? -2 : !l.domain ? -1 : l.status === "done" ? l.score ?? 100 : 500);
 
 const FILTERS: [string, string, (l: Lead) => boolean][] = [
   ["all", "All", () => true],
   ["nosite", "No website", (l) => !l.domain],
   ["weak", "Weak website", (l) => !!l.domain && (l.down || (l.score != null && l.score < 80))],
-  ["todo", "Not contacted yet", (l) => !l.contactedAt],
+  ["todo", "Not contacted yet", (l) => l.stage === "new"],
+  ["due", "Follow up today", (l) => l.due],
+  ["waiting", "Waiting for reply", (l) => l.stage === "contacted"],
+  ["replied", "Replied", (l) => l.stage === "replied"],
+  ["paid", "Paid", (l) => l.stage === "paid"],
 ];
 
 export default function FindClients() {
@@ -66,6 +79,16 @@ export default function FindClients() {
     setBusy(false); reload();
   };
   const mark = async (l: Lead, on: boolean) => { await run(() => api("POST", `/api/leads/${encodeURIComponent(l.id)}/contacted`, { on }), on ? "Marked as contacted" : "Marked as not contacted"); reload(); };
+  const setStage = async (l: Lead, stage: string, done: string) => { await run(() => api("POST", `/api/leads/${encodeURIComponent(l.id)}/stage`, { stage }), done); reload(); };
+  const openMessage = async (l: Lead) => {
+    let lead = l;
+    // A business with no website gets a sample to look at.
+    if (!l.domain && !l.sample) {
+      try { lead = { ...l, sample: (await api<{ link: string }>("POST", `/api/leads/${encodeURIComponent(l.id)}/sample`, {})).link }; reload(); } catch (e: any) { toast(e.message, true); }
+    }
+    setPitch({ id: l.id, text: l.stage === "contacted" ? followUp(lead) : message(lead, data), phone: l.phone ?? "", email: l.email ?? "" });
+  };
+  const due = data.leads.filter((l) => l.due).length;
   const waiting = data.leads.filter((l) => l.status === "waiting").length;
   const shown = data.leads.filter(FILTERS.find((f) => f[0] === filter)![2]).sort((a, b) => rank(a) - rank(b));
 
@@ -82,6 +105,12 @@ export default function FindClients() {
         )}
       </Card>
 
+      {due > 0 && (
+        <Card title={`Follow up today · ${due}`} note="You messaged them 3 or more days ago and they haven't replied. The message is ready.">
+          <button className="btn primary sm" onClick={() => setFilter("due")}>Show them</button>
+        </Card>
+      )}
+
       <Card title={`Businesses (${shown.length})`} note={waiting ? `Checking ${waiting} website${waiting === 1 ? "" : "s"}… this page updates by itself.` : "Best chances are at the top. Ones you haven't contacted are removed after 30 days."}>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
           {FILTERS.map(([key, label, test]) => <button key={key} className={`btn sm${filter === key ? " primary" : ""}`} onClick={() => setFilter(key)}>{label} · {data.leads.filter(test).length}</button>)}
@@ -90,24 +119,31 @@ export default function FindClients() {
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             {shown.map((l) => {
               const open = pitch?.id === l.id;
-              const canMessage = !l.domain || l.down || (l.status === "done" && problems(l) > 0);
+              const canMessage = l.stage === "contacted" || !l.domain || l.down || (l.status === "done" && problems(l) > 0);
               return (
-                <div key={l.id} style={{ display: "flex", flexDirection: "column", gap: 6, paddingBottom: 12, borderBottom: "1px solid rgba(255,255,255,.06)", opacity: l.contactedAt ? 0.65 : 1 }}>
+                <div key={l.id} style={{ display: "flex", flexDirection: "column", gap: 6, paddingBottom: 12, borderBottom: "1px solid rgba(255,255,255,.06)", opacity: l.stage === "no" || (l.stage === "contacted" && !l.due) ? 0.65 : 1 }}>
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <b>{l.name}</b>
                     {!l.domain ? <Tag kind="bad">no website</Tag> : l.down ? <Tag kind="bad">website not opening</Tag> : l.status === "waiting" ? <Tag>checking…</Tag> : l.status === "failed" ? <Tag>couldn&apos;t check</Tag>
                       : <Tag kind={l.score! >= 80 ? "ok" : l.score! >= 50 ? "warn" : "bad"}>website {l.score}/100</Tag>}
-                    {l.contactedAt && <Tag kind="ok">contacted {ago(l.contactedAt)}</Tag>}
+                    {l.stage === "paid" ? <Tag kind="ok">paid 🎉</Tag> : l.stage === "replied" ? <Tag kind="ok">replied</Tag> : l.stage === "no" ? <Tag>not interested</Tag>
+                      : l.due ? <Tag kind="warn">follow up today</Tag> : l.lastContactAt ? <Tag kind="ok">messaged {ago(l.lastContactAt)}</Tag> : null}
                     {l.domain && <EmailedTag emails={outreach.emails} domain={l.domain} />}
                   </div>
                   <span className="small" style={{ color: C.dim }}>
                     {[l.phone ?? "no phone", l.email, l.rating ? `★ ${l.rating} (${l.reviews})` : null, l.address].filter(Boolean).join(" · ")}
                   </span>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                    {canMessage && <button className="btn sm primary" onClick={() => setPitch(open ? null : { id: l.id, text: message(l, data), phone: l.phone ?? "", email: l.email ?? "" })}>{open ? "Close" : "Message"}</button>}
+                    {canMessage && <button className="btn sm primary" onClick={() => (open ? setPitch(null) : openMessage(l))}>{open ? "Close" : l.stage === "contacted" ? "Follow up" : "Message"}</button>}
+                    {!l.domain && l.sample && <a className="btn sm" href={l.sample} target="_blank" rel="noreferrer">See sample ↗</a>}
                     {l.website && <a className="btn sm" href={l.website} target="_blank" rel="noreferrer">{l.domain ? "Website" : "Their page"} ↗</a>}
                     {l.mapsUrl && <a className="btn sm" href={l.mapsUrl} target="_blank" rel="noreferrer">Google Maps ↗</a>}
-                    <button className="btn sm" onClick={() => mark(l, !l.contactedAt)}>{l.contactedAt ? "Not contacted" : "Mark contacted"}</button>
+                    {l.stage === "new" ? <button className="btn sm" onClick={() => mark(l, true)}>Mark contacted</button> : <>
+                      {l.stage === "contacted" && <button className="btn sm" onClick={() => setStage(l, "replied", "Marked as replied")}>They replied</button>}
+                      {l.stage !== "paid" && <button className="btn sm" onClick={() => setStage(l, "paid", "Well done! Marked as paid")}>They paid</button>}
+                      {(l.stage === "contacted" || l.stage === "replied") && <button className="btn sm" onClick={() => setStage(l, "no", "Marked as not interested")}>Not interested</button>}
+                      <button className="btn sm" onClick={() => mark(l, false)}>Undo</button>
+                    </>}
                     <button className="btn sm" onClick={async () => { await run(() => api("POST", `/api/leads/${encodeURIComponent(l.id)}/hide`, {}), "Removed"); reload(); }}>Remove</button>
                   </div>
                   {open && (() => {
