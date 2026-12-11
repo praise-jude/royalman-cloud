@@ -91,3 +91,17 @@ test("find clients: social pages aren't websites; emails are read from the page"
   assert.equal(emailIn("hi@wixpress.com me.shop@gmail.com", "myshop.com.ng"), "me.shop@gmail.com");
   assert.equal(emailIn("no address here", "myshop.com.ng"), null);
 });
+
+test("AI fix writer: writes from the client's own page, and says so when it can't", async () => {
+  let asked = "";
+  admin.ctx.fixFetch = async () => ({ ok: true, text: async () => `<html><head><title>Home</title></head><body><h1>Ada Bakery</h1><p>${"We bake fresh bread and cakes in Wuse, Abuja. ".repeat(4)}</p><script>secret()</script></body></html>` });
+  admin.ctx.seoAi = { provider: "claude", json: async (system, user) => { asked = user; return { title: "Ada Bakery: fresh bread and cakes in Wuse, Abuja", description: "Fresh bread and cakes baked in Wuse, Abuja. Visit Ada Bakery or message us to order today.", heading: "Fresh bread and cakes in Wuse", about: "Ada Bakery bakes fresh bread and cakes in Wuse, Abuja. ".repeat(3) }; } };
+  const r = await staff("POST", "/api/seo-fixes", { website: "https://adabakery.com.ng/" });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal(r.json().was.title, "Home");
+  assert.match(asked, /fresh bread and cakes in Wuse/);
+  assert.ok(!asked.includes("secret()"));
+  assert.equal((await admin.ctx.db.query("SELECT count(*)::int AS n FROM seo_fixes WHERE domain = 'adabakery.com.ng'")).rows[0].n, 1);
+  admin.ctx.fixFetch = async () => ({ ok: true, text: async () => "<html><body>Hi</body></html>" });
+  assert.equal((await staff("POST", "/api/seo-fixes", { website: "empty.com.ng" })).statusCode, 422);
+});

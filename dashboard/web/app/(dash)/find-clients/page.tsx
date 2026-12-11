@@ -4,6 +4,7 @@ import { api, ago, useApi } from "@/lib/api";
 import { C, Card, Loading, Tag, useActions } from "@/components/ui";
 import { useCan } from "@/components/shell";
 import { EmailedTag, OutreachHistory, useOutreach } from "@/components/outreach";
+import { FixWriter } from "@/components/fix-writer";
 
 type Lead = { id: string; name: string; kind: string | null; address: string | null; phone: string | null; whatsapp: string | null; email: string | null; website: string | null; domain: string | null;
   rating: number | null; reviews: number; mapsUrl: string | null; search: string; status: "none" | "waiting" | "done" | "failed"; score: number | null;
@@ -64,6 +65,7 @@ export default function FindClients() {
   const [town, setTown] = useState("");
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("all");
+  const [fixing, setFixing] = useState<string | null>(null);
   const [pitch, setPitch] = useState<{ id: string; text: string; phone: string; email: string } | null>(null);
   if (!can("billing.manage")) return <Card title="Find clients">Only the owner&apos;s account can use this.</Card>;
   if (!data) return <Loading error={error} />;
@@ -135,6 +137,7 @@ export default function FindClients() {
                   </span>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                     {canMessage && <button className="btn sm primary" onClick={() => (open ? setPitch(null) : openMessage(l))}>{open ? "Close" : l.stage === "contacted" ? "Follow up" : "Message"}</button>}
+                    {l.domain && !l.down && can("ai.manage") && <button className="btn sm" onClick={() => setFixing(fixing === l.id ? null : l.id)}>{fixing === l.id ? "Close fixes" : "AI fixes"}</button>}
                     {!l.domain && l.sample && <a className="btn sm" href={l.sample} target="_blank" rel="noreferrer">See sample ↗</a>}
                     {l.website && <a className="btn sm" href={l.website} target="_blank" rel="noreferrer">{l.domain ? "Website" : "Their page"} ↗</a>}
                     {l.mapsUrl && <a className="btn sm" href={l.mapsUrl} target="_blank" rel="noreferrer">Google Maps ↗</a>}
@@ -146,6 +149,7 @@ export default function FindClients() {
                     </>}
                     <button className="btn sm" onClick={async () => { await run(() => api("POST", `/api/leads/${encodeURIComponent(l.id)}/hide`, {}), "Removed"); reload(); }}>Remove</button>
                   </div>
+                  {fixing === l.id && l.domain && <FixWriter website={l.domain} />}
                   {open && (() => {
                     const digits = pitch!.phone.replace(/\D/g, "").replace(/^0/, "234");
                     return (

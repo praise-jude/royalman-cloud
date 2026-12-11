@@ -5,6 +5,8 @@ import { audit } from "../lib/audit.js";
 import { getSetting, setSetting } from "./overview.js";
 import { DEFAULT_SITES, PAGES, addKeywords, checkAllSites, createSeoAI, createSeoFreshPinger, createSeoWorker, indexNow, publicPaths, runAudit, saveSeoSettings, seedKeywords, seoSettings, suggestKeywords, unknownPrices, writeArticle } from "../lib/seo-engine.js";
 import { ENGINES, crawlSummary, syncSearchData, weeklyReport } from "../lib/seo-data.js";
+import { writeFixes } from "../lib/seo-fixes.js";
+import { normaliseDomain } from "../lib/seo-scan.js";
 import { checkClient, clientReport, createSeoClientWorker, normaliseUrl, sendClientReport, syncClients, writeClientArticle } from "../lib/seo-clients.js";
 
 const CHECKLIST = ["google", "bing", "business"];
@@ -159,6 +161,18 @@ export default async function seoAdminRoutes(app, { ctx }) {
     return r;
   });
   app.post("/api/seo/audit", OWNER, async (req, reply) => (await runAudit(ctx)) ?? reply.code(400).send({ error: "The website address isn't set" }));
+
+  // The AI fix writer (lib/seo-fixes.js): new wording for a client's home page.
+  app.post("/api/seo-fixes", OWNER, async (req, reply) => {
+    const { website } = z.object({ website: z.string().min(3).max(300) }).parse(req.body ?? {});
+    const domain = normaliseDomain(website);
+    if (!domain) return reply.code(400).send({ error: "Enter a website, like mybusiness.com.ng" });
+    try {
+      const fixes = await writeFixes(ctx, domain);
+      await audit(db, req, "seo.fixes", domain, null);
+      return fixes;
+    } catch (e) { if (!e.statusCode) throw e; return reply.code(e.statusCode).send({ error: e.message }); }
+  });
 
   // ---- Paying SEO clients ----
   const findClient = async (id) => (await db.query("SELECT * FROM seo_clients WHERE id = $1", [z.string().uuid().parse(id)])).rows[0];
