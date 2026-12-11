@@ -38,7 +38,7 @@ export default async function doctorRoutes(app, { ctx }) {
     const p = await doctorPlan(db, customerId);
     const { rows: products } = await db.query("SELECT id, name, description, price_monthly, price_annual, limits, on_sale FROM dev_products WHERE id IN ('doctor_basic','doctor_pro') ORDER BY sort");
     const { rows: [{ n }] } = await db.query("SELECT count(*)::int AS n FROM doctor_sites WHERE customer_id = $1 AND hosting_site_id IS NULL AND NOT paused", [customerId]);
-    return { current: p.plan, name: p.name, paidUntil: p.paidUntil, limits: { sites: p.sites, minInterval: p.minInterval, autoRepairs: p.autoRepairs, whatsapp: p.whatsapp, scansPerDay: p.scansPerDay },
+    return { current: p.plan, name: p.name, paidUntil: p.paidUntil, unlimited: Boolean(p.unlimited), limits: { sites: p.sites, minInterval: p.minInterval, autoRepairs: p.autoRepairs, whatsapp: p.whatsapp, scansPerDay: p.scansPerDay },
       externalUsed: n, products: products.map((x) => ({ id: x.id, name: x.name, description: x.description, monthly: Number(x.price_monthly), annual: Number(x.price_annual), limits: x.limits, onSale: x.on_sale })) };
   }
 
@@ -88,16 +88,16 @@ export default async function doctorRoutes(app, { ctx }) {
 
   // Add a website: one we host is linked (deeper checks and repairs); any other gets public checks until verified.
   app.post("/api/account/doctor/sites", { config: { customer: true } }, async (req, reply) => {
-    if (!(await limit(req, reply, "doctor-add", 10))) return;
+    const plan = await doctorPlan(db, req.customer.id);
+    if (!plan.unlimited && !(await limit(req, reply, "doctor-add", 10))) return;
     const b = z.object({ domain: z.string().max(300), name: z.string().trim().max(80).optional(), group: z.string().trim().max(40).optional(), interval: z.number().int().refine((n) => INTERVALS.includes(n)).optional() }).parse(req.body);
     const domain = doc().normaliseDomain(b.domain);
     if (!domain) return bad(reply, 400, "enter a website address like mybusiness.com.ng");
     const s = await doc().settings();
-    const plan = await doctorPlan(db, req.customer.id);
     const { rows: [h] } = await db.query("SELECT h.id FROM hosting_sites h JOIN hosting_services v ON v.id = h.service_id WHERE h.domain = $1 AND v.customer_id = $2 AND h.status = 'active'", [domain, req.customer.id]);
     if (!h) {
       const { rows: [{ n }] } = await db.query("SELECT count(*)::int AS n FROM doctor_sites WHERE customer_id = $1 AND hosting_site_id IS NULL AND NOT paused AND domain <> $2", [req.customer.id, domain]);
-      const cap = Math.min(plan.sites, s.maxSites);
+      const cap = plan.unlimited ? plan.sites : Math.min(plan.sites, s.maxSites);
       if (n >= cap) return bad(reply, 402, plan.sites === 0 ? "Watching websites hosted elsewhere is part of Website Doctor Basic (₦3,000/month) and Pro — choose a plan above. Websites hosted with us are watched free." : `Your ${plan.name} plan watches up to ${cap} websites hosted elsewhere — remove one, or move up to Pro (20 websites).`);
     }
     const { rows: [site] } = await db.query(`INSERT INTO doctor_sites (customer_id, domain, name, grp, hosting_site_id, verify_token, verified_at, interval_min) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
@@ -142,7 +142,7 @@ export default async function doctorRoutes(app, { ctx }) {
     const plan = await doctorPlan(db, req.customer.id);
     const { rows: [{ n }] } = await db.query("SELECT count(*)::int AS n FROM doctor_scans x JOIN doctor_sites d ON d.id = x.site_id WHERE d.customer_id = $1 AND x.kind = 'full' AND x.started_at > now() - interval '1 day'", [req.customer.id]);
     if (n >= plan.scansPerDay) return bad(reply, 429, `you've run ${plan.scansPerDay} scans today${plan.plan === "pro" ? "" : " — Pro allows 50 a day"}. The Doctor keeps checking by itself; try again tomorrow`);
-    if (!(await limit(req, reply, "doctor-scan", 6))) return;
+    if (!plan.unlimited && !(await limit(req, reply, "doctor-scan", 6))) return;
     const r = await doc().scanSite(s.id, "full");
     return { health: r.health, status: r.status, issues: r.issues.length };
   });

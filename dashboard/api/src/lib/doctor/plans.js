@@ -6,7 +6,12 @@ import { activePlan } from "../dev-plans.js";
 export const FREE_DOCTOR = { sites: 0, minInterval: 60, autoRepairs: false, whatsapp: false, scansPerDay: 3 };
 export const ALWAYS_AUTO = new Set(["restart_app"]);
 
+// An unlimited account (customers.unlimited): everything in Pro, with no cap on websites or scans.
+const NO_CAP = 1_000_000;
+
 export async function doctorPlan(db, customerId) {
+  const { rows: [c] } = await db.query("SELECT unlimited FROM customers WHERE id = $1", [customerId]);
+  if (c?.unlimited) return { plan: "pro", name: "Unlimited", paidUntil: null, sites: NO_CAP, minInterval: 5, autoRepairs: true, whatsapp: true, scansPerDay: NO_CAP, unlimited: true };
   const pro = await activePlan(db, customerId, "doctor_pro");
   if (pro) return { plan: "pro", name: pro.name, paidUntil: pro.paidUntil, ...FREE_DOCTOR, ...pro.limits };
   const basic = await activePlan(db, customerId, "doctor_basic");

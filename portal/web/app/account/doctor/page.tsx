@@ -7,7 +7,7 @@ import { useToast } from "@/components/site";
 type Site = { id: string; domain: string; name: string | null; group: string | null; hosted: boolean; provider: string; verified: boolean; verifyToken: string | null; interval: number;
   status: "unknown" | "online" | "offline" | "degraded"; health: number | null; responseMs: number | null; lastScan: string | null; lastCheck: string | null; openIssues: number; critical: number;
   approvals: number; deploy: string | null; cdn: boolean | null; uptime: number | null; paused: boolean };
-type Plan = { current: "free" | "basic" | "pro"; name: string; paidUntil: string | null; limits: { sites: number; minInterval: number; autoRepairs: boolean; whatsapp: boolean; scansPerDay: number }; externalUsed: number;
+type Plan = { current: "free" | "basic" | "pro"; name: string; paidUntil: string | null; limits: { sites: number; minInterval: number; autoRepairs: boolean; whatsapp: boolean; scansPerDay: number }; externalUsed: number; unlimited?: boolean;
   products: { id: string; name: string; description: string; monthly: number; annual: number; onSale: boolean; limits: any }[] };
 type Overview = { total: number; online: number; offline: number; critical: number; attention: number; issuesToday: number; autoRepaired: number; pendingApprovals: number; uptime: number | null; avgResponseMs: number | null };
 type Issue = { id: string; code: string; severity: "critical" | "high" | "medium" | "low"; title: string; description: string; cause: string | null; evidence: any; advice: string | null;
@@ -216,7 +216,7 @@ function PlanCard({ p }: { p: Plan }) {
         <span><b>Your plan: {p.name}</b>{p.paidUntil ? <span className="xs muted"> · until {new Date(p.paidUntil).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</span> : null}</span>
         <span className={`tag ${p.current === "free" ? "" : "ok"}`}>{p.current === "free" ? "Free" : p.current === "basic" ? "Basic" : "Pro"}</span>
       </div>
-      <span className="small soft">{p.current === "free"
+      <span className="small soft">{p.unlimited ? `Unlimited websites and scans (${p.externalUsed} hosted elsewhere) · checks as often as every 5 minutes · automatic repairs.` : p.current === "free"
         ? `Websites hosted with Royalman Cloud are watched free (checked every hour). To watch websites hosted anywhere else, check more often or let the Doctor repair by itself, choose a plan.`
         : `Up to ${p.limits.sites} websites hosted elsewhere (${p.externalUsed} used) · checks as often as every ${every(p.limits.minInterval)} · ${p.limits.scansPerDay} scans a day${p.limits.autoRepairs ? " · automatic repairs" : ""}${p.limits.whatsapp ? " · WhatsApp alerts" : ""}.`}</span>
       {p.current !== "pro" && (

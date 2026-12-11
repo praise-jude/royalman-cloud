@@ -1143,6 +1143,12 @@ test("Website Doctor engine: hosted sites watched by themselves; auto repair ver
     assert.equal((await call("POST", `/api/account/doctor/repairs/${rid}/rollback`, undefined, oc)).statusCode, 404);
     assert.equal((await call("GET", "/api/account/doctor", undefined, oc)).json().sites.length, 0);
     assert.equal((await call("DELETE", `/api/account/doctor/sites/${site.id}`)).statusCode, 400, "hosted sites are always watched");
+    // An unlimited account: past the Basic cap and the hourly limits.
+    await db.query("UPDATE customers SET unlimited = true WHERE id = $1", [cust.id]);
+    for (let i = 0; i < 25; i++) assert.equal((await call("POST", "/api/account/doctor/sites", { domain: `many${i}.example.com` })).statusCode, 201, `website ${i}`);
+    const view = (await call("GET", "/api/account/doctor")).json();
+    assert.equal(view.plan.unlimited, true);
+    assert.ok(view.sites.filter((s) => /^many/.test(s.domain)).every((s) => !s.paused));
   } finally { await p.close(); }
 });
 
