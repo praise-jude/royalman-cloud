@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { api, ago, useApi } from "@/lib/api";
 import { C, Card, Loading, useActions } from "@/components/ui";
+import { QuickCheck } from "@/components/quick-check";
 
 // Website reports (routes/client-reports-admin.js): check a client's website against a competitor and send them the result.
 type Report = { id: string; domain: string; competitor: string | null; client: string; email: string | null; status: "running" | "done" | "failed"; error: string | null; score: number | null;
@@ -30,6 +31,8 @@ export default function WebsiteReports() {
 
   return (
     <div className="screen" style={{ gap: 14 }}>
+      <QuickCheck />
+
       <Card title="New report" note="Type your client's website. Add a competitor to show them who is ahead. Takes about a minute.">
         <div style={{ display: "grid", gap: 8, maxWidth: 640 }}>
           <input className="input" placeholder="Client's website, e.g. mybusiness.com.ng" value={f.website} onChange={(e) => setF({ ...f, website: e.target.value })} />
@@ -73,7 +76,7 @@ export default function WebsiteReports() {
 
       <Card title="Extra checks" note="These come from Google. A report leaves a part out until it's set up.">
         <div className="small" style={{ display: "grid", gap: 6 }}>
-          <span><b>Speed test and hacked-website check:</b> {data.googleKey ? "a Google key is set. They appear when Google accepts it." : "need a Google API key on the server."}</span>
+          <span><b>Speed test and hacked-website check:</b> {data.googleKey ? "on. They're in every report, or use Quick check at the top." : "need a Google API key on the server."}</span>
           <span><b>Google positions:</b> the client adds {data.shareWith ? <b>{data.shareWith}</b> : "our Search Console robot address"} as a user in their Google Search Console.</span>
         </div>
       </Card>

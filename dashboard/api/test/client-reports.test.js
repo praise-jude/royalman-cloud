@@ -68,6 +68,17 @@ test("website reports: competitor, before and after, positions; problems stay un
   assert.equal((await portal.inject({ method: "GET", url: "/api/public/website-report/nope-nope-nope-nope" })).statusCode, 404);
 });
 
+test("website reports: speed and hack buttons each run just their own check", async () => {
+  admin.ctx.cfg.google = { apiKey: "k" };
+  const asked = [];
+  admin.ctx.reportFetch = async (url) => { asked.push(new URL(url).hostname); return new Response(/pagespeed/.test(url) ? '{"lighthouseResult":{"categories":{"performance":{"score":0.42}},"audits":{}}}' : "{}"); };
+  const speed = (await staff("POST", "/api/website-reports/quick", { website: "https://client.com.ng/", kind: "speed" })).json();
+  assert.deepEqual([speed.domain, speed.speed.score, speed.safety], ["client.com.ng", 42, null]);
+  const hack = (await staff("POST", "/api/website-reports/quick", { website: "client.com.ng", kind: "hack" })).json();
+  assert.deepEqual([hack.safety, hack.speed], ["clean", null]);
+  assert.deepEqual(asked, ["www.googleapis.com", "webrisk.googleapis.com"]);
+});
+
 test("website reports: a hacked-site check that Google refuses is 'not checked', never 'clean'", async () => {
   const ctx = { cfg: { google: { apiKey: "k" } }, reportFetch: async () => new Response("{}", { status: 403 }) };
   assert.equal(await safetyCheck(ctx, "a.com"), null);

@@ -1,7 +1,7 @@
 // Admin → Website reports (lib/client-reports.js).
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
-import { createMonthlyReports, emailReport, newReport, reportLink, runReport } from "../lib/client-reports.js";
+import { createMonthlyReports, emailReport, newReport, reportLink, runReport, safetyCheck, speedTest } from "../lib/client-reports.js";
 import { normaliseDomain } from "../lib/seo-scan.js";
 
 export default async function clientReportsAdminRoutes(app, { ctx }) {
@@ -38,6 +38,15 @@ export default async function clientReportsAdminRoutes(app, { ctx }) {
     if (ctx.cfg.env === "test") await job;
     await audit(db, req, "website_report.create", "client_reports", { domain, competitor });
     return reply.code(202).send({ id: row.id });
+  });
+
+  // One check on its own (nothing saved): Google's phone speed test, or Google's dangerous-site list.
+  app.post("/api/website-reports/quick", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const b = z.object({ website: z.string().min(3).max(300), kind: z.enum(["speed", "hack"]) }).parse(req.body);
+    const domain = normaliseDomain(b.website);
+    if (!domain) return reply.code(400).send({ error: "Enter a website, like mybusiness.com.ng" });
+    if (!ctx.cfg.google?.apiKey) return reply.code(409).send({ error: "the Google key isn't set on the server" });
+    return { domain, kind: b.kind, speed: b.kind === "speed" ? await speedTest(ctx, domain) : null, safety: b.kind === "hack" ? await safetyCheck(ctx, domain) : null };
   });
 
   app.post("/api/website-reports/:id/send", { config: { perm: "billing.manage" } }, async (req, reply) => {
