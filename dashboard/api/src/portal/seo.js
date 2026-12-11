@@ -64,7 +64,7 @@ export default async function seoRoutes(app, { ctx }) {
     const ip = sha256(`seo-scan:${req.ip}`);
     const { rows: [fresh] } = await db.query("SELECT id FROM seo_scans WHERE domain = $1 AND status IN ('running', 'done') AND created_at > now() - interval '30 minutes' ORDER BY created_at DESC LIMIT 1", [domain]);
     if (fresh) return { id: fresh.id };
-    const { rows: [n] } = await db.query("SELECT count(*) FILTER (WHERE ip_hash = $1 AND created_at > now() - interval '1 hour')::int AS mine, count(*) FILTER (WHERE status = 'running' AND created_at > now() - interval '5 minutes')::int AS running FROM seo_scans", [ip]);
+    const { rows: [n] } = await db.query("SELECT count(*) FILTER (WHERE ip_hash = $1 AND created_at > now() - interval '1 hour')::int AS mine, count(*) FILTER (WHERE status = 'running' AND ip_hash IS DISTINCT FROM 'finder' AND created_at > now() - interval '5 minutes')::int AS running FROM seo_scans", [ip]);
     if (n.mine >= (test ? 1000 : 6)) return reply.code(429).send({ error: "You've run a lot of scans in the last hour. Please try again a little later." });
     if (n.running >= (test ? 1000 : 4)) return reply.code(503).send({ error: "Our scanner is busy right now. Please try again in a minute." });
     const { rows: [row] } = await db.query("INSERT INTO seo_scans (domain, ip_hash) VALUES ($1, $2) RETURNING id", [domain, ip]);

@@ -46,6 +46,7 @@ import seoAdminRoutes from "./routes/seo-admin.js";
 import doctorAdminRoutes from "./routes/doctor-admin.js";
 import invoicesAdminRoutes from "./routes/invoices-admin.js";
 import clientReportsAdminRoutes from "./routes/client-reports-admin.js";
+import leadsAdminRoutes from "./routes/leads-admin.js";
 
 export const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -132,7 +133,7 @@ export async function buildApp(cfg, deps = {}) {
     return { ok: true };
   });
 
-  for (const r of [authRoutes, overviewRoutes, appRoutes, stackRoutes, infraRoutes, userRoutes, vpsRoutes, numbersAdminRoutes, analyticsRoutes, vtuAdminRoutes, walletsAdminRoutes, discountsAdminRoutes, followupsAdminRoutes, smsAdminRoutes, vpnRoutes, serviceRoutes, apiServiceRoutes, internalRoutes, controlRoutes, billingAdminRoutes, maintenanceRoutes, platformDeployRoutes, supportChatRoutes, clientServiceRoutes, reviewAdminRoutes, siteAdminRoutes, hostingAdminRoutes, doctorAdminRoutes, paymentLinksAdminRoutes, googleReviewsAdminRoutes, marketplaceAdminRoutes, seoAdminRoutes, invoicesAdminRoutes, clientReportsAdminRoutes]) {
+  for (const r of [authRoutes, overviewRoutes, appRoutes, stackRoutes, infraRoutes, userRoutes, vpsRoutes, numbersAdminRoutes, analyticsRoutes, vtuAdminRoutes, walletsAdminRoutes, discountsAdminRoutes, followupsAdminRoutes, smsAdminRoutes, vpnRoutes, serviceRoutes, apiServiceRoutes, internalRoutes, controlRoutes, billingAdminRoutes, maintenanceRoutes, platformDeployRoutes, supportChatRoutes, clientServiceRoutes, reviewAdminRoutes, siteAdminRoutes, hostingAdminRoutes, doctorAdminRoutes, paymentLinksAdminRoutes, googleReviewsAdminRoutes, marketplaceAdminRoutes, seoAdminRoutes, invoicesAdminRoutes, clientReportsAdminRoutes, leadsAdminRoutes]) {
     await app.register(r, { ctx });
   }
   await app.register(korapayWebhook, { ctx });
