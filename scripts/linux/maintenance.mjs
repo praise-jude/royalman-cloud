@@ -26,6 +26,16 @@ const sh = (cmd, args) => { try { return { ok: true, out: execFileSync(cmd, args
 const unitActive = (u) => sh("systemctl", ["is-active", u]).out === "active";
 const unitEnabled = (u) => sh("systemctl", ["is-enabled", u]).out === "enabled";
 const exists = (u) => sh("systemctl", ["cat", u]).ok;
+// Royal Chat's call relay (coturn) runs on this server: calls and lives go through it when two phones can't reach each
+// other directly, so these ports are meant to be open. Only when coturn is installed; it asks for a secret to be used.
+const RELAY_PORTS = exists("coturn") ? ["3478/tcp", "3478/udp", "49160-49400/udp"] : [];
+// One port as `ss` lists it (e.g. "49201/udp"): is it the relay's? Covers single ports and the relay's range.
+const isRelayPort = (port) => RELAY_PORTS.some((r) => {
+  const [range, proto] = r.split("/");
+  const [from, to = from] = range.split("-").map(Number);
+  const [number, p] = port.split("/");
+  return p === proto && Number(number) >= from && Number(number) <= to;
+});
 const now = () => new Date().toISOString();
 const readState = () => { try { return JSON.parse(fs.readFileSync(STATE, "utf8")); } catch { return {}; } };
 
@@ -399,7 +409,7 @@ if (exists("postgresql-customers")) {
   const updates = ["dnf-automatic.timer", "unattended-upgrades"].find((u) => exists(u) && unitActive(u));
   add("updates", "Security updates", updates ? "ok" : "warn", updates ? "Installed automatically" : "Automatic security updates are off");
   const fw = ["firewalld", "ufw"].find((u) => exists(u) && unitActive(u));
-  add("firewall", "Firewall", fw ? "ok" : "bad", fw ? "On — only SSH and the customer database port are open; websites are reached through the Cloudflare tunnel" : "Firewall is off");
+  add("firewall", "Firewall", fw ? "ok" : "bad", fw ? `On — only SSH, the customer database${RELAY_PORTS.length ? " and Royal Chat's call relay" : ""} are open; websites are reached through the Cloudflare tunnel` : "Firewall is off");
 
   // Security posture: anything weakened (by an update, a person or an attacker) shows here and is sent to Telegram.
   const problems = [];
@@ -409,7 +419,7 @@ if (exists("postgresql-customers")) {
   if (!(exists("fail2ban") && unitActive("fail2ban"))) problems.push("fail2ban (blocks password guessing) is not running");
   if (fw === "firewalld") {
     const open = sh("firewall-cmd", ["--list-ports"]).out.split(/\s+/).filter(Boolean);
-    const extra = open.filter((p) => !["51820/udp", "5433/tcp"].includes(p));
+    const extra = open.filter((p) => !["51820/udp", "5433/tcp", ...RELAY_PORTS].includes(p));
     if (extra.length) problems.push(`unexpected open ports: ${extra.join(", ")}`);
     const services = sh("firewall-cmd", ["--list-services"]).out.split(/\s+/).filter((s) => s && !["ssh", "dhcpv6-client"].includes(s));
     if (services.length) problems.push(`unexpected open services: ${services.join(", ")}`);
@@ -475,7 +485,10 @@ if (exists("postgresql-customers")) {
     const ports = [...new Set(sh("ss", ["-H", "-ltnu"]).out.split("\n").map((l) => l.trim().split(/\s+/)).filter((c) => c.length >= 5)
       .filter((c) => !/^(127\.|\[::1\]|::1)/.test(c[4])).map((c) => `${c[4].split(":").pop()}/${c[0].startsWith("udp") ? "udp" : "tcp"}`))]
       .sort((a, b) => parseInt(a) - parseInt(b))
-      .map((port) => ({ port, what: KNOWN[port] ?? (allowed.has(port) ? "check this" : parseInt(port) >= 32768 ? "Outgoing connection — blocked from outside" : "Blocked by the firewall"), state: allowed.has(port) ? (KNOWN[port] ? "Public" : "OPEN") : "Private" }));
+      .map((port) => {
+        if (isRelayPort(port)) return { port, what: "Royal Chat calls (relay)", state: "Public" };
+        return { port, what: KNOWN[port] ?? (allowed.has(port) ? "check this" : parseInt(port) >= 32768 ? "Outgoing connection — blocked from outside" : "Blocked by the firewall"), state: allowed.has(port) ? (KNOWN[port] ? "Public" : "OPEN") : "Private" };
+      });
     const ok = (t, d, v) => ({ title: t, detail: d, ok: !!v });
     const pw = /^passwordauthentication (\S+)$/m.exec(sshd)?.[1] ?? "?", root = /^permitrootlogin (\S+)$/m.exec(sshd)?.[1] ?? "?";
     const hostChecks = [
@@ -486,7 +499,7 @@ if (exists("postgresql-customers")) {
       ok("Automatic security updates", updates ? `${updates} on` : "off", updates),
       ok("Security updates installed", pending ? `${pending} waiting` : "none waiting", !pending),
       ok("Running the newest kernel", rebootNeeded ? `restart pending for ${newestKernel}${scheduled ? " (3am, automatic)" : ""}` : runningKernel, !rebootNeeded),
-      ok("No unexpected open ports", ports.filter((x) => x.state === "OPEN").map((x) => x.port).join(", ") || "only SSH, customer databases and VPN", !ports.some((x) => x.state === "OPEN")),
+      ok("No unexpected open ports", ports.filter((x) => x.state === "OPEN").map((x) => x.port).join(", ") || `only SSH, customer databases, VPN${RELAY_PORTS.length ? " and Royal Chat calls" : ""}`, !ports.some((x) => x.state === "OPEN")),
     ];
     const f = /Currently failed:\s+(\d+)/.exec(sh("fail2ban-client", ["status", "sshd"]).out)?.[1];
     await fetch(`${base}/host-report`, { method: "POST", headers, signal: AbortSignal.timeout(10000),
