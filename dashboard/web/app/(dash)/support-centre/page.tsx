@@ -41,6 +41,7 @@ export default function SupportCentre() {
   const [filter, setFilter] = useState<"all" | "leads" | Kind>("all");
   const [open, setOpen] = useState<{ id: string; what: "problems" | "send" } | null>(null);
   const [draft, setDraft] = useState("");
+  const [to, setTo] = useState({ phone: "", email: "" });
   if (!data) return <Loading error={error} />;
 
   const price = (k: Kind) => data.packages.find((p) => p.kind === k)?.price ?? null;
@@ -99,7 +100,7 @@ export default function SupportCentre() {
               {c.leadAt && <div className="small">{c.name} · {c.email}{c.phone ? ` · ${c.phone}` : ""}</div>}
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <button className="btn sm" onClick={() => setOpen(open?.id === c.id && open.what === "problems" ? null : { id: c.id, what: "problems" })}>Problems</button>
-                <button className="btn sm" onClick={() => { setOpen({ id: c.id, what: "send" }); setDraft(message(c, price(c.kind))); }}>Message</button>
+                <button className="btn sm" onClick={() => { setOpen({ id: c.id, what: "send" }); setDraft(message(c, price(c.kind))); setTo({ phone: c.phone ?? "", email: c.email ?? "" }); }}>Message</button>
                 <a className="btn sm" href={c.fullReport} target="_blank" rel="noreferrer">Open full report ↗</a>
               </div>
               {open?.id === c.id && open.what === "problems" && (
@@ -111,10 +112,14 @@ export default function SupportCentre() {
               {open?.id === c.id && open.what === "send" && (
                 <div style={{ display: "grid", gap: 6 }}>
                   <textarea className="input" rows={9} value={draft} onChange={(e) => setDraft(e.target.value)} style={{ width: "100%", height: "auto" }} aria-label="Message to the client" />
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    <a className="btn sm primary" href={`https://wa.me/${c.phone ? digits(c.phone) : ""}?text=${encodeURIComponent(draft)}`} target="_blank" rel="noreferrer">WhatsApp</a>
-                    {c.email && <button className="btn sm" onClick={() => run(() => api("POST", "/api/outreach/email", { to: c.email, subject: `Your ${WORDS[c.kind].subject} check: ${c.target}`, body: draft, domain: c.target.split("/")[0] }), `Emailed to ${c.email}`)}>Send email</button>}
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <input className="input" inputMode="tel" placeholder="WhatsApp number" value={to.phone} onChange={(e) => setTo({ ...to, phone: e.target.value })} style={{ flex: "1 1 180px" }} aria-label="WhatsApp number" />
+                    <a className="btn sm primary" href={`https://wa.me/${digits(to.phone)}?text=${encodeURIComponent(draft)}`} target="_blank" rel="noreferrer">Send on WhatsApp</a>
                     <button className="btn sm" onClick={() => navigator.clipboard.writeText(draft).then(() => toast("Copied"))}>Copy</button>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <input className="input" type="email" placeholder="Email address" value={to.email} onChange={(e) => setTo({ ...to, email: e.target.value })} style={{ flex: "1 1 180px" }} aria-label="Email address" />
+                    <button className="btn sm primary" disabled={!to.email.includes("@")} onClick={() => run(() => api("POST", "/api/outreach/email", { to: to.email.trim(), subject: `Your ${WORDS[c.kind].subject} check: ${c.target}`, body: draft, domain: c.target.split("/")[0] }), `Emailed to ${to.email.trim()}`)}>Send email</button>
                   </div>
                 </div>
               )}
