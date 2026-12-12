@@ -6,6 +6,7 @@ import { createContext } from "../src/context.js";
 import { runEmailDoctor } from "../src/lib/email-doctor.js";
 import { runApiDoctor, parseApiUrl } from "../src/lib/api-doctor.js";
 import { runWebGuard, runSpeedDoctor } from "../src/lib/web-doctors.js";
+import { sweepEmailFixes } from "../src/lib/email-fix.js";
 
 // A fake DNS: records by name, anything else is "not found".
 const dnsOf = (zone) => {
@@ -178,4 +179,27 @@ test("admin Support centre: lists checks and leads, runs checks without a limit,
   assert.equal((await staff("GET", "/api/support-centre")).json().packages.find((p) => p.id === "api-doctor-fix").active, true);
   assert.equal((await staff("POST", "/api/support-centre/packages/business-email", { on: true })).statusCode, 404, "only the two fixes can be switched here");
   assert.equal((await staff("POST", "/api/support-centre/run", { kind: "email", target: "not a domain" })).statusCode, 400);
+});
+
+test("paid email fix: instructions go out by themselves, and the job closes once the domain passes", async () => {
+  const { db } = admin.ctx;
+  const { rows: [c] } = await db.query("INSERT INTO customers (name, email) VALUES ('Ngozi Ade', 'ngozi@shop.ng') RETURNING id");
+  const { rows: [req] } = await db.query("INSERT INTO service_requests (customer_id, package_id, domain_name, details) VALUES ($1, 'email-doctor-fix', 'shop.ng', '{}') RETURNING id", [c.id]);
+  const base = { "MX:shop.ng": [{ exchange: "mx.zoho.com", priority: 1 }], "A:mx.zoho.com": ["1.1.1.1"], "NS:shop.ng": ["ns"] };
+  const t = Date.now();
+  admin.ctx.checkResolver = dnsOf(base);
+  assert.equal(await sweepEmailFixes(admin.ctx, { now: t }), 1);
+  const mail = async (kind) => (await db.query("SELECT body FROM notifications WHERE kind = $1 AND customer_id = $2", [kind, c.id])).rows;
+  const [start] = await mail("email_fix_start");
+  assert.match(start.body, /v=spf1 include:zoho\.com ~all/);
+  assert.match(start.body, /v=DMARC1; p=none; rua=mailto:ngozi@shop\.ng/);
+  assert.match(start.body, /DKIM/);
+  assert.equal(await sweepEmailFixes(admin.ctx, { now: t + 60_000 }), 0, "not checked again straight away");
+
+  admin.ctx.checkResolver = dnsOf({ ...base, "TXT:shop.ng": [["v=spf1 include:zoho.com ~all"]], "TXT:_dmarc.shop.ng": [["v=DMARC1; p=none; rua=mailto:ngozi@shop.ng"]], "TXT:zoho._domainkey.shop.ng": [["v=DKIM1; p=A"]] });
+  await sweepEmailFixes(admin.ctx, { now: t + 3_600_000 });
+  const { rows: [done] } = await db.query("SELECT status, customer_note FROM service_requests WHERE id = $1", [req.id]);
+  assert.equal(done.status, "done", done.customer_note);
+  assert.equal((await mail("email_fix_done")).length, 1);
+  assert.equal((await mail("email_fix_start")).length, 1);
 });

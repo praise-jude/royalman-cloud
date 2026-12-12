@@ -6,6 +6,7 @@ import { domainPrice, koboToBalanceCurrency, naira, validatePriceRow } from "../
 import { registrarName } from "../lib/registrar.js";
 import { startSalesAlerts } from "../lib/sales-alerts.js";
 import { startCustomerEmails } from "../lib/customer-emails.js";
+import { startEmailFixes } from "../lib/email-fix.js";
 
 const kobo = z.number().int().min(0).max(1e11);
 
@@ -332,6 +333,7 @@ export default async function billingAdminRoutes(app, { ctx }) {
   // 🛒 paid orders, ✅/❌ finished items and the 📊 daily summary on Telegram
   startSalesAlerts(ctx);
   startCustomerEmails(ctx);
+  startEmailFixes(ctx);
   // Email customers: send the next small batch of broadcast emails (within the daily allowance).
   automation.addCheck(async () => { await ctx.broadcasts.tick().catch((e) => ctx.log?.warn({ err: e.message }, "broadcast pass failed")); return []; });
   // Reseller balance: warn when low; pause domain sales when it can't cover the cheapest domain on sale.
