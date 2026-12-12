@@ -8,17 +8,19 @@ import { ServiceOrderForm } from "@/components/service-order";
 import { type ServicePackage } from "@/lib/services";
 
 type Issue = { code: string; level: "critical" | "important" | "minor"; area: string; locked?: boolean; title?: string; description?: string; advice?: string | null };
-type Result = { score: number; issues: Issue[]; counts: { critical: number; important: number; minor: number }; areas: Record<string, number>; facts: Record<string, unknown> };
-type Check = { id: string; kind: "email" | "api"; target: string; score: number; result: Result; locked: boolean; fix: ServicePackage | null; lead: boolean };
+type Result = { score: number; summary?: string; issues: Issue[]; counts: { critical: number; important: number; minor: number }; areas: Record<string, number>; facts: Record<string, unknown> };
+type Kind = "email" | "api" | "security" | "speed";
+type Check = { id: string; kind: Kind; target: string; score: number; result: Result; locked: boolean; fix: ServicePackage | null; lead: boolean };
 
 const TOOLS = {
   email: { name: "Email Doctor", icon: "✉️", placeholder: "yourbusiness.com.ng", label: "Your domain name", button: "Check my email", blurb: "Will your business email arrive, or land in spam? We check receiving, sending trust (SPF, DKIM, DMARC) and protection." },
   api: { name: "API Doctor", icon: "🔌", placeholder: "https://api.yourbusiness.com/v1/products", label: "An API address", button: "Check my API", blurb: "Is your API up, fast, answering properly and safe? We call it like your app would, read-only, and report what's wrong." },
+  security: { name: "WebGuard", icon: "🛡️", placeholder: "yourbusiness.com.ng", label: "Your website address", button: "Check my security", blurb: "Has your website been hacked, or could it be? We check encryption, protection settings, what it gives away and signs of a break-in." },
+  speed: { name: "Speed Booster", icon: "⚡", placeholder: "yourbusiness.com.ng", label: "Your website address", button: "Test my speed", blurb: "How long does your website take to open on a phone? We weigh the page, time the server and list what slows it down." },
 } as const;
 const OTHERS: [string, string, string, string, string][] = [
   ["🔎", "SEO & Google Visibility Doctor", "Why Google isn't showing you, with every problem listed and fixed.", "/seo-scan", "Free scan"],
-  ["🛡️", "WebGuard security scanner", "Hacked-website check, SSL, security settings and virus cleanup for WordPress.", "/website-doctor", "Protect my site"],
-  ["⚡", "Website Speed Booster", "How fast your site opens on phones, and what slows it down.", "/seo-scan", "Test my speed"],
+  ["🩺", "AI Website Doctor", "Watches your website every day and repairs common problems.", "/website-doctor", "Protect my site"],
   ["📱", "App Doctor (mobile)", "A health check for your app's store page, privacy policy and the server behind it. Coming soon.", "wa", "Ask us"],
 ];
 const LEVEL: Record<string, [string, string]> = { critical: ["Critical", "bad"], important: ["Important", "warn"], minor: ["Minor", "gold"] };
@@ -40,7 +42,8 @@ function Ring({ score }: { score: number }) {
 function Centre() {
   const params = useSearchParams(), router = useRouter();
   const id = params.get("id"), key = params.get("key");
-  const [tool, setTool] = useState<"email" | "api">(params.get("tool") === "api" ? "api" : "email");
+  const asked = params.get("tool");
+  const [tool, setTool] = useState<Kind>(asked && asked in TOOLS ? (asked as Kind) : "email");
   const [target, setTarget] = useState(""), [busy, setBusy] = useState(false), [err, setErr] = useState("");
   const [check, setCheck] = useState<Check | null>(null), [filter, setFilter] = useState("all"), [paying, setPaying] = useState(false);
   const [lead, setLead] = useState({ name: "", email: "", phone: "" }), [sent, setSent] = useState(false), [leadErr, setLeadErr] = useState("");
@@ -77,8 +80,8 @@ function Centre() {
         <p className="soft" style={{ fontSize: 18, margin: 0 }}>Your complete support centre for websites, business email, mobile apps and APIs. Run a free check, see your score, and our team fixes what's wrong.</p>
       </div>
 
-      <div className="grid g3" style={{ gap: 14 }}>
-        {(Object.keys(TOOLS) as ("email" | "api")[]).map((k) => (
+      <div className="grid" style={{ gap: 14, gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))" }}>
+        {(Object.keys(TOOLS) as Kind[]).map((k) => (
           <button key={k} className="card stack" style={{ gap: 6, textAlign: "left", cursor: "pointer", borderColor: tool === k ? "var(--gold)" : undefined }} onClick={() => { setTool(k); if (id) router.push(`/support-centre?tool=${k}`, { scroll: false }); }}>
             <span style={{ fontSize: 26 }}>{TOOLS[k].icon}</span><b>{TOOLS[k].name}</b><span className="soft small">{TOOLS[k].blurb}</span><span className="tag gold" style={{ alignSelf: "flex-start" }}>Free check</span>
           </button>
@@ -109,6 +112,7 @@ function Centre() {
             <span className="small muted">{TOOLS[check.kind].name} result for</span>
             <h2 style={{ margin: 0, fontSize: 26, overflowWrap: "anywhere" }}>{check.target}</h2>
             <b style={{ color: colour(res.score) }}>{verdict(res.score)}</b>
+            {res.summary && <span className="soft small">{res.summary}</span>}
             <div className="row" style={{ gap: 8 }}>{(["critical", "important", "minor"] as const).map((l) => <span key={l} className={`tag ${LEVEL[l][1]}`}>{res.counts[l]} {LEVEL[l][0]}</span>)}</div>
           </div>
           <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))", gap: 10, flex: "1 1 320px" }}>

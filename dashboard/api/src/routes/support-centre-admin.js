@@ -1,13 +1,11 @@
-// Admin → Support centre: every Email Doctor and API Doctor check (visitors' and the owner's own), the leads they
-// left, a button to run a check on any client, and the switch for the two paid fixes. Checks run like the public
-// ones (lib/email-doctor.js, lib/api-doctor.js) but without the hourly limit; the owner's links open unlocked.
+// Admin → Support centre: every doctor check (visitors' and the owner's own), the leads they
+// left, a button to run a check on any client, and the switch for the paid fixes. Checks run like the public
+// ones (lib/doctors.js) but without the hourly limit; the owner's links open unlocked.
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
-import { runEmailDoctor } from "../lib/email-doctor.js";
-import { runApiDoctor } from "../lib/api-doctor.js";
-import { publicNet } from "../lib/seo-scan.js";
+import { DOCTORS, KINDS, runDoctor } from "../lib/doctors.js";
 
-const FIXES = { "email-doctor-fix": "email", "api-doctor-fix": "api" };
+const FIXES = Object.fromEntries(KINDS.map((k) => [DOCTORS[k].fix, k]));
 
 export default async function supportCentreAdminRoutes(app, { ctx }) {
   const { db } = ctx;
@@ -31,13 +29,10 @@ export default async function supportCentreAdminRoutes(app, { ctx }) {
   });
 
   app.post("/api/support-centre/run", PERM, async (req, reply) => {
-    const b = z.object({ kind: z.enum(["email", "api"]), target: z.string().trim().min(3).max(300) }).parse(req.body ?? {});
+    const b = z.object({ kind: z.enum(KINDS), target: z.string().trim().min(3).max(300) }).parse(req.body ?? {});
     let r;
     try {
-      r = await Promise.race([
-        b.kind === "email" ? runEmailDoctor(b.target, { resolver: ctx.checkResolver }) : runApiDoctor(b.target, { net: ctx.checkNet ?? publicNet() }),
-        new Promise((_, no) => setTimeout(() => no(new Error("The check took too long. Please try again.")), 60_000).unref?.()),
-      ]);
+      r = await runDoctor(b.kind, b.target, ctx);
     } catch (e) { return reply.code(400).send({ error: String(e.message).slice(0, 300) }); }
     const { rows: [row] } = await db.query("INSERT INTO doctor_checks (kind, target, score, result, ip_hash) VALUES ($1, $2, $3, $4, 'owner') RETURNING id", [b.kind, r.target, r.score, JSON.stringify(r)]);
     return reply.code(201).send({ id: row.id, score: r.score });

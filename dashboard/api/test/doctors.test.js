@@ -5,6 +5,7 @@ import { buildPortalApp } from "../src/portal/app.js";
 import { createContext } from "../src/context.js";
 import { runEmailDoctor } from "../src/lib/email-doctor.js";
 import { runApiDoctor, parseApiUrl } from "../src/lib/api-doctor.js";
+import { runWebGuard, runSpeedDoctor } from "../src/lib/web-doctors.js";
 
 // A fake DNS: records by name, anything else is "not found".
 const dnsOf = (zone) => {
@@ -66,6 +67,52 @@ test("API Doctor: finds the real problems and never calls anything but GET", asy
   assert.throws(() => parseApiUrl("localhost"), /public address/);
 });
 
+// A fake website: path → [status, body, headers]; googlebot can be shown something else.
+const siteOf = (pages, { googlebot } = {}) => {
+  const seen = [];
+  return { seen, tls: async () => ({ validTo: new Date(Date.now() + 90 * 86_400_000).toISOString(), error: null }),
+    fetch: async (url, opts = {}) => {
+      const u = new URL(url); seen.push(opts.method ?? "GET");
+      if (u.protocol === "http:") return resp(301, "", { location: `https://${u.host}${u.pathname}` });
+      if (googlebot && /Googlebot/.test(opts.headers?.["user-agent"] ?? "")) return resp(200, googlebot);
+      const [status, body, headers] = pages[u.pathname] ?? [404, "no"];
+      return resp(status, body, headers);
+    } };
+};
+const safe = { "strict-transport-security": "max-age=1", "content-security-policy": "frame-ancestors 'self'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
+
+test("WebGuard: a tidy site is clean, a broken-into WordPress site is caught, and only GET is used", async () => {
+  const clean = await runWebGuard("good.ng", { net: siteOf({ "/": [200, "<html><head><title>Shop</title></head><body>Hello<noscript><iframe src=\"https://www.googletagmanager.com/ns.html\" height=\"0\" width=\"0\"></iframe></noscript></body></html>", safe] }) });
+  assert.deepEqual(clean.issues.map((i) => i.code), []);
+  assert.equal(clean.score, 100);
+
+  const net = siteOf({
+    "/": [200, `<meta name="generator" content="WordPress 5.1"><link rel="stylesheet" href="/wp-content/a.css"><div style="display:none"><a href="https://x.example">online casino</a></div><iframe src="https://evil.example/x" width="0"></iframe><script>eval(atob("YQ=="))</script>`, { "x-powered-by": "PHP/7.2" }],
+    "/wp-json/wp/v2/users": [200, '[{"slug":"admin"}]'], "/xmlrpc.php": [405, "XML-RPC server accepts POST requests only."], "/wp-content/uploads/": [200, "<title>Index of /wp-content/uploads</title>"],
+  }, { googlebot: "cheap viagra here" });
+  const bad = await runWebGuard("https://www.bad.ng/page", { net });
+  const codes = bad.issues.map((i) => i.code);
+  for (const c of ["hack_spam_hidden", "hack_hidden_frame", "hack_hidden_code", "wp_version", "wp_users", "wp_xmlrpc", "wp_listing", "leak_version", "headers_hsts"]) assert.ok(codes.includes(c), `${c} in ${codes}`);
+  assert.equal(bad.target, "www.bad.ng");
+  assert.ok(bad.score < 30);
+  assert.deepEqual([...new Set(net.seen)], ["GET"]);
+  await assert.rejects(runWebGuard("localhost", { net }), /website address/);
+  const missing = { fetch: async () => { throw Object.assign(new Error("x"), { code: "ENOTFOUND" }); } };
+  await assert.rejects(runWebGuard("nope.ng", { net: missing }), /doesn't seem to exist/);
+});
+
+test("Speed Booster: weighs the page and lists what slows it down", async () => {
+  const html = `<html><head><script src="/a.js"></script></head><body><img src="/big.jpg"><img src="/b.jpg"><img src="/c.png"><img src="/d.jpg"><img src="/e.jpg"><img src="/f.jpg"></body></html>`;
+  const heavy = "x".repeat(3_000_000);
+  const r = await runSpeedDoctor("slow.ng", { net: siteOf({ "/": [200, html], "/a.js": [200, "1"], "/big.jpg": [200, heavy, { "content-type": "image/jpeg" }] }) });
+  const codes = r.issues.map((i) => i.code);
+  for (const c of ["delivery_heavy", "image_big", "image_format", "image_lazy", "code_blocking"]) assert.ok(codes.includes(c), `${c} in ${codes}`);
+  assert.match(r.summary, /3\.0 MB/);
+  assert.ok(r.areas.Pictures < 100);
+  const fine = await runSpeedDoctor("fast.ng", { net: siteOf({ "/": [200, "<html><head></head><body>Hi</body></html>"] }) });
+  assert.equal(fine.score, 100);
+});
+
 let admin, portal, pctx;
 before(async () => {
   let cfg;
@@ -102,6 +149,16 @@ test("public check: details are locked until the fix is paid, leads reach the te
 
   const bad = await portal.inject({ method: "POST", url: "/api/public/doctor-check", payload: { kind: "email", target: "not a domain" } });
   assert.equal(bad.statusCode, 400);
+
+  // The two website doctors are stored and locked like the others.
+  pctx.checkNet = siteOf({ "/": [200, "<p>hi</p>"] });
+  for (const kind of ["security", "speed"]) {
+    const s = await portal.inject({ method: "POST", url: "/api/public/doctor-check", payload: { kind, target: "site.ng" } });
+    assert.equal(s.statusCode, 201, s.body);
+    const v = (await portal.inject({ method: "GET", url: `/api/public/doctor-check/${s.json().id}` })).json();
+    assert.equal(v.kind, kind);
+    assert.equal(v.locked, true);
+  }
 });
 
 test("admin Support centre: lists checks and leads, runs checks without a limit, switches the paid fixes", async () => {
@@ -115,7 +172,7 @@ test("admin Support centre: lists checks and leads, runs checks without a limit,
   assert.match(mine.fullReport, /key=/);
   assert.doesNotMatch(mine.report, /key=/);
   assert.ok(list.checks.some((c) => c.leadAt), "the lead from the public check is listed first");
-  assert.deepEqual(list.packages.map((p) => p.id).sort(), ["api-doctor-fix", "email-doctor-fix"]);
+  assert.deepEqual(list.packages.map((p) => p.id).sort(), ["api-doctor-fix", "email-doctor-fix", "speed-booster-fix", "webguard-fix"]);
 
   assert.equal((await staff("POST", "/api/support-centre/packages/api-doctor-fix", { on: true })).statusCode, 200);
   assert.equal((await staff("GET", "/api/support-centre")).json().packages.find((p) => p.id === "api-doctor-fix").active, true);
