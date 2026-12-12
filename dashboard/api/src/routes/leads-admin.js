@@ -7,6 +7,9 @@ import { intlPhone } from "../lib/reviews.js";
 
 export default async function leadsAdminRoutes(app, { ctx }) {
   const { db } = ctx;
+  // The ways a message can go out, and the column that records each one.
+  const SENT = { whatsapp: "sent_whatsapp_at", email: "sent_email_at", text: "sent_text_at" };
+  const via = z.enum(["whatsapp", "email", "text"]);
   const PERM = { config: { perm: "billing.manage" } };
   ctx.automation?.addCheck?.(createFollowUpReminder(ctx));
   const sampleLink = (token) => (token ? `${String(ctx.cfg.portalUrl).replace(/\/$/, "")}/api/public/sample/${token}` : null);
@@ -26,7 +29,7 @@ export default async function leadsAdminRoutes(app, { ctx }) {
       leads: rows.map((r) => ({ id: r.place_id, name: r.name, kind: r.kind, address: r.address, phone: r.phone, whatsapp: intlPhone(r.phone), email: r.email,
         website: r.website, domain: r.domain, rating: r.rating, reviews: r.reviews, mapsUrl: r.maps_url, search: r.search, status: r.scan_status, score: r.score,
         counts: r.result?.counts ?? null, areas: r.result?.areas ?? null, down: Boolean(r.result?.down),
-        report: r.scan_id ? `${base}/seo-scan?id=${r.scan_id}` : null, contactedAt: r.contacted_at, stage: r.stage, due: Boolean(r.due), lastContactAt: r.last_contact_at, followUps: r.follow_ups, sample: sampleLink(r.sample_token), foundAt: r.found_at })),
+        report: r.scan_id ? `${base}/seo-scan?id=${r.scan_id}` : null, contactedAt: r.contacted_at, stage: r.stage, due: Boolean(r.due), lastContactAt: r.last_contact_at, followUps: r.follow_ups, sent: { whatsapp: r.sent_whatsapp_at, email: r.sent_email_at, text: r.sent_text_at }, sample: sampleLink(r.sample_token), foundAt: r.found_at })),
     };
   });
 
@@ -41,13 +44,23 @@ export default async function leadsAdminRoutes(app, { ctx }) {
   });
 
   app.post("/api/leads/:id/contacted", PERM, async (req, reply) => {
-    const { on } = z.object({ on: z.boolean() }).parse(req.body);
+    const { on, via: by } = z.object({ on: z.boolean(), via: via.optional() }).parse(req.body);
     // A second message on a later day counts as a follow-up (WhatsApp and email on the same day count once).
     const { rows } = await db.query(on ? `UPDATE client_leads SET
         follow_ups = follow_ups + CASE WHEN stage = 'contacted' AND last_contact_at < now() - interval '20 hours' THEN 1 ELSE 0 END,
-        stage = CASE WHEN stage = 'new' THEN 'contacted' ELSE stage END, contacted_at = COALESCE(contacted_at, now()), last_contact_at = now()
+        stage = CASE WHEN stage = 'new' THEN 'contacted' ELSE stage END, contacted_at = COALESCE(contacted_at, now()), last_contact_at = now()${by ? `, ${SENT[by]} = now()` : ""}
       WHERE place_id = $1 RETURNING 1`
-      : "UPDATE client_leads SET contacted_at = NULL, last_contact_at = NULL, follow_ups = 0, stage = 'new', found_at = now() WHERE place_id = $1 RETURNING 1", [String(req.params.id)]);
+      : "UPDATE client_leads SET contacted_at = NULL, last_contact_at = NULL, follow_ups = 0, stage = 'new', sent_whatsapp_at = NULL, sent_email_at = NULL, sent_text_at = NULL, found_at = now() WHERE place_id = $1 RETURNING 1", [String(req.params.id)]);
+    return rows.length ? { ok: true } : reply.code(404).send({ error: "Business not found" });
+  });
+
+  // A tick set or cleared by hand (a message sent some other way, or ticked by mistake). It doesn't count as a new follow-up.
+  app.post("/api/leads/:id/sent", PERM, async (req, reply) => {
+    const { via: by, on } = z.object({ via, on: z.boolean() }).parse(req.body);
+    const col = SENT[by];
+    const { rows } = await db.query(on ? `UPDATE client_leads SET ${col} = COALESCE(${col}, now()), stage = CASE WHEN stage = 'new' THEN 'contacted' ELSE stage END,
+        contacted_at = COALESCE(contacted_at, now()), last_contact_at = COALESCE(last_contact_at, now()) WHERE place_id = $1 RETURNING 1`
+      : `UPDATE client_leads SET ${col} = NULL WHERE place_id = $1 RETURNING 1`, [String(req.params.id)]);
     return rows.length ? { ok: true } : reply.code(404).send({ error: "Business not found" });
   });
 

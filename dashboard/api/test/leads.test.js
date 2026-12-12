@@ -58,6 +58,18 @@ test("find clients: lists businesses, checks their websites, remembers who was c
 
   // A sample website: same link each time, marked as a sample, hidden from search engines, text escaped.
   await admin.ctx.db.query("UPDATE client_leads SET name = 'No Site <Suites>' WHERE place_id = 'p2'");
+  // A tick for each way a message went out; ticking by hand doesn't count as another follow-up.
+  const get = async (id) => (await staff("GET", "/api/leads")).json().leads.find((l) => l.id === id);
+  const before = (await get("p1")).followUps;
+  assert.equal((await staff("POST", "/api/leads/p1/contacted", { on: true, via: "whatsapp" })).statusCode, 200);
+  assert.equal((await staff("POST", "/api/leads/p1/sent", { via: "text", on: true })).statusCode, 200);
+  let ticked = await get("p1");
+  assert.ok(ticked.sent.whatsapp && ticked.sent.text && !ticked.sent.email);
+  assert.equal(ticked.followUps, before);
+  await staff("POST", "/api/leads/p1/sent", { via: "text", on: false });
+  ticked = await get("p1");
+  assert.ok(ticked.sent.whatsapp && !ticked.sent.text);
+  assert.equal((await staff("POST", "/api/leads/nope/sent", { via: "email", on: true })).statusCode, 404);
   const { link } = (await staff("POST", "/api/leads/p2/sample", {})).json();
   assert.equal((await staff("POST", "/api/leads/p2/sample", {})).json().link, link);
   const page = await portal.inject({ method: "GET", url: new URL(link).pathname });

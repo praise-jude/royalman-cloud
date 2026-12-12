@@ -6,9 +6,11 @@ import { useCan } from "@/components/shell";
 import { EmailedTag, OutreachHistory, useOutreach } from "@/components/outreach";
 import { FixWriter } from "@/components/fix-writer";
 
+type Via = "whatsapp" | "email" | "text";
+const WAYS: [Via, string][] = [["whatsapp", "WhatsApp"], ["email", "Email"], ["text", "Text"]];
 type Lead = { id: string; name: string; kind: string | null; address: string | null; phone: string | null; whatsapp: string | null; email: string | null; website: string | null; domain: string | null;
   rating: number | null; reviews: number; mapsUrl: string | null; search: string; status: "none" | "waiting" | "done" | "failed"; score: number | null;
-  counts: { critical: number; important: number; minor: number } | null; areas: Record<string, number> | null; down: boolean; report: string | null; contactedAt: string | null; foundAt: string; stage: "new" | "contacted" | "replied" | "paid" | "no"; due: boolean; lastContactAt: string | null; followUps: number; sample: string | null };
+  counts: { critical: number; important: number; minor: number } | null; areas: Record<string, number> | null; down: boolean; report: string | null; contactedAt: string | null; foundAt: string; stage: "new" | "contacted" | "replied" | "paid" | "no"; due: boolean; lastContactAt: string | null; followUps: number; sample: string | null; sent: Record<Via, string | null> };
 type Data = { ready: boolean; used: number; limit: number; seoPrice: number | null; websitePrice: number | null; servicesLink: string; leads: Lead[] };
 
 const naira = (k: number) => `₦${(k / 100).toLocaleString("en-NG")}`;
@@ -93,7 +95,8 @@ export default function FindClients() {
     } catch (e: any) { toast(e.message, true); }
     setBusy(false); reload();
   };
-  const mark = async (l: Lead, on: boolean) => { await run(() => api("POST", `/api/leads/${encodeURIComponent(l.id)}/contacted`, { on }), on ? "Marked as contacted" : "Marked as not contacted"); reload(); };
+  const mark = async (l: Lead, on: boolean, via?: Via) => { await run(() => api("POST", `/api/leads/${encodeURIComponent(l.id)}/contacted`, { on, via }), on ? "Marked as contacted" : "Marked as not contacted"); reload(); };
+  const tick = async (l: Lead, via: Via, on: boolean) => { await run(() => api("POST", `/api/leads/${encodeURIComponent(l.id)}/sent`, { via, on }), on ? "Ticked" : "Tick removed"); reload(); };
   const setStage = async (l: Lead, stage: string, done: string) => { await run(() => api("POST", `/api/leads/${encodeURIComponent(l.id)}/stage`, { stage }), done); reload(); };
   const openMessage = async (l: Lead, sms = false) => {
     let lead = l;
@@ -148,6 +151,15 @@ export default function FindClients() {
                   <span className="small" style={{ color: C.dim }}>
                     {[l.phone ?? "no phone", l.email, l.rating ? `★ ${l.rating} (${l.reviews})` : null, l.address].filter(Boolean).join(" · ")}
                   </span>
+                  <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center" }}>
+                    <span className="small" style={{ color: C.dim }}>Sent:</span>
+                    {WAYS.map(([via, label]) => (
+                      <label key={via} className="small" style={{ display: "flex", gap: 5, alignItems: "center", cursor: "pointer" }} title={l.sent[via] ? `Sent ${ago(l.sent[via]!)}` : "Not sent yet"}>
+                        <input type="checkbox" checked={!!l.sent[via]} onChange={(e) => tick(l, via, e.target.checked)} />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                     {canMessage && <button className="btn sm primary" onClick={() => (open && !pitch!.sms ? setPitch(null) : openMessage(l))}>{open && !pitch!.sms ? "Close" : l.stage === "contacted" ? "Follow up" : "Message"}</button>}
                     {l.phone && <a className="btn sm" href={`tel:+${intl(l.phone)}`}>📞 Call</a>}
@@ -170,7 +182,7 @@ export default function FindClients() {
                       <textarea className="input" rows={5} value={pitch!.text} onChange={(e) => setPitch({ ...pitch!, text: e.target.value })} aria-label="Text message to the business" style={{ width: "100%", height: "auto" }} />
                       <span className="small" style={{ color: C.dim }}>Opens the messages app on your phone, from your own line. {pitch!.text.length} letters.</span>
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                        <a className="btn sm primary" href={`sms:+${intl(pitch!.phone)}?body=${encodeURIComponent(pitch!.text)}`} onClick={() => mark(l, true)}>Open in Messages</a>
+                        <a className="btn sm primary" href={`sms:+${intl(pitch!.phone)}?body=${encodeURIComponent(pitch!.text)}`} onClick={() => mark(l, true, "text")}>Open in Messages</a>
                         <button className="btn sm" onClick={() => navigator.clipboard.writeText(pitch!.text).then(() => toast("Copied"))}>Copy</button>
                       </div>
                     </div>
@@ -182,13 +194,13 @@ export default function FindClients() {
                         <textarea className="input" rows={11} value={pitch!.text} onChange={(e) => setPitch({ ...pitch!, text: e.target.value })} aria-label="Message to the business" style={{ width: "100%", height: "auto" }} />
                         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                           <input className="input" inputMode="tel" placeholder="WhatsApp number" value={pitch!.phone} onChange={(e) => setPitch({ ...pitch!, phone: e.target.value })} style={{ flex: "1 1 180px" }} />
-                          <a className="btn sm primary" target="_blank" rel="noreferrer" href={`https://wa.me/${digits}?text=${encodeURIComponent(pitch!.text)}`} onClick={() => mark(l, true)}>Send on WhatsApp</a>
+                          <a className="btn sm primary" target="_blank" rel="noreferrer" href={`https://wa.me/${digits}?text=${encodeURIComponent(pitch!.text)}`} onClick={() => mark(l, true, "whatsapp")}>Send on WhatsApp</a>
                           <button className="btn sm" onClick={() => navigator.clipboard.writeText(pitch!.text).then(() => toast("Copied"))}>Copy</button>
                         </div>
                         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                           <input className="input" type="email" placeholder="Email address" value={pitch!.email} onChange={(e) => setPitch({ ...pitch!, email: e.target.value })} style={{ flex: "1 1 180px" }} />
                           <button className="btn sm primary" disabled={!pitch!.email.includes("@")} onClick={async () => {
-                            if (await run(() => api("POST", "/api/outreach/email", { to: pitch!.email.trim(), subject: l.domain ? `Your website ${l.domain}` : `A website for ${l.name}`.slice(0, 150), body: pitch!.text, domain: l.domain ?? "" }), `Emailed to ${pitch!.email.trim()}`)) { outreach.reload(); mark(l, true); }
+                            if (await run(() => api("POST", "/api/outreach/email", { to: pitch!.email.trim(), subject: l.domain ? `Your website ${l.domain}` : `A website for ${l.name}`.slice(0, 150), body: pitch!.text, domain: l.domain ?? "" }), `Emailed to ${pitch!.email.trim()}`)) { outreach.reload(); mark(l, true, "email"); }
                           }}>Send email</button>
                         </div>
                       </div>
