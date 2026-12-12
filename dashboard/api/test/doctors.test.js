@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { makeApp } from "./helpers.js";
+import { makeApp, login } from "./helpers.js";
 import { buildPortalApp } from "../src/portal/app.js";
 import { createContext } from "../src/context.js";
 import { runEmailDoctor } from "../src/lib/email-doctor.js";
@@ -102,4 +102,23 @@ test("public check: details are locked until the fix is paid, leads reach the te
 
   const bad = await portal.inject({ method: "POST", url: "/api/public/doctor-check", payload: { kind: "email", target: "not a domain" } });
   assert.equal(bad.statusCode, 400);
+});
+
+test("admin Support centre: lists checks and leads, runs checks without a limit, switches the paid fixes", async () => {
+  const staff = await login(admin, "praise@royalman.ng");
+  admin.ctx.checkResolver = dnsOf({ "MX:client.ng": [{ exchange: "mx.zoho.com", priority: 1 }], "A:mx.zoho.com": ["1.1.1.1"], "NS:client.ng": ["ns"] });
+  const run = await staff("POST", "/api/support-centre/run", { kind: "email", target: "client.ng" });
+  assert.equal(run.statusCode, 201, run.body);
+  const list = (await staff("GET", "/api/support-centre")).json();
+  const mine = list.checks.find((c) => c.target === "client.ng");
+  assert.ok(mine && mine.mine && mine.problems.length > 0 && mine.problems[0].title, "the owner sees the problems");
+  assert.match(mine.fullReport, /key=/);
+  assert.doesNotMatch(mine.report, /key=/);
+  assert.ok(list.checks.some((c) => c.leadAt), "the lead from the public check is listed first");
+  assert.deepEqual(list.packages.map((p) => p.id).sort(), ["api-doctor-fix", "email-doctor-fix"]);
+
+  assert.equal((await staff("POST", "/api/support-centre/packages/api-doctor-fix", { on: true })).statusCode, 200);
+  assert.equal((await staff("GET", "/api/support-centre")).json().packages.find((p) => p.id === "api-doctor-fix").active, true);
+  assert.equal((await staff("POST", "/api/support-centre/packages/business-email", { on: true })).statusCode, 404, "only the two fixes can be switched here");
+  assert.equal((await staff("POST", "/api/support-centre/run", { kind: "email", target: "not a domain" })).statusCode, 400);
 });

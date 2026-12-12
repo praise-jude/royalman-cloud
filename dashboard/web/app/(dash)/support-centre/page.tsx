@@ -1,0 +1,119 @@
+"use client";
+import { useState } from "react";
+import { api, ago, useApi } from "@/lib/api";
+import { C, Card, Loading, Tag, Toggle, useActions } from "@/components/ui";
+
+type Problem = { level: string; area: string; title: string; advice: string | null };
+type Check = { id: string; kind: "email" | "api"; target: string; score: number; mine: boolean; name: string | null; email: string | null; phone: string | null; leadAt: string | null; at: string;
+  counts: { critical: number; important: number; minor: number }; problems: Problem[]; report: string; fullReport: string };
+type Pkg = { id: string; name: string; price: number; active: boolean; kind: "email" | "api" };
+type Data = { stats: { week: number; leads: number; avg: number | null }; packages: Pkg[]; checks: Check[] };
+
+const KIND = { email: "Email Doctor", api: "API Doctor" } as const;
+const naira = (k: number) => `₦${(k / 100).toLocaleString("en-NG")}`;
+const colour = (n: number) => (n >= 80 ? C.ok : n >= 50 ? C.warn : C.bad);
+const total = (c: Check) => c.counts.critical + c.counts.important + c.counts.minor;
+
+// Only what the check found; the link opens the locked report, so paying is what shows them the problems.
+function message(c: Check, price: number | null) {
+  const what = c.kind === "email" ? `business email for ${c.target}` : `API at ${c.target}`;
+  const n = total(c);
+  return [`Hello${c.name ? ` ${c.name.split(" ")[0]}` : ""}, I'm from Royalman Cloud.`,
+    `I checked your ${what} and it scored ${c.score} out of 100.`,
+    n ? `I found ${n} problem${n === 1 ? "" : "s"}${c.counts.critical ? `, ${c.counts.critical} of them serious` : ""}. ${c.kind === "email" ? "Problems like this send your emails to spam or let others fake your address." : "Problems like this make apps and websites using it fail or run slowly."}` : "I found no problems, well done.",
+    `See your result here: ${c.report}`,
+    n ? `I can fix ${n === 1 ? "it" : "them all"} for you${price ? ` for ${naira(price)}, paid once` : ""}. Should I go ahead?` : ""].filter(Boolean).join("\n\n");
+}
+
+export default function SupportCentre() {
+  const { data, error, reload } = useApi<Data>("/api/support-centre", { interval: 20000 });
+  const { toast, run } = useActions();
+  const [kind, setKind] = useState<"email" | "api">("email");
+  const [target, setTarget] = useState(""), [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState<"all" | "leads" | "email" | "api">("all");
+  const [open, setOpen] = useState<{ id: string; what: "problems" | "send" } | null>(null);
+  const [draft, setDraft] = useState("");
+  if (!data) return <Loading error={error} />;
+
+  const price = (k: "email" | "api") => data.packages.find((p) => p.kind === k)?.price ?? null;
+  const go = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true);
+    try { await api("POST", "/api/support-centre/run", { kind, target }); setTarget(""); toast("Done: the result is in the list below"); reload(); }
+    catch (x: any) { toast(x.message, true); } finally { setBusy(false); }
+  };
+  const shown = data.checks.filter((c) => filter === "all" || (filter === "leads" ? c.leadAt : c.kind === filter));
+  const digits = (p: string) => p.replace(/\D/g, "").replace(/^0/, "234");
+
+  return (
+    <div className="screen">
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12 }}>
+        {[["Checks this week", data.stats.week], ["Leads this week", data.stats.leads], ["Average score", data.stats.avg ?? "–"]].map(([l, v]) => (
+          <Card key={String(l)}><div className="small" style={{ color: C.dim }}>{l}</div><div style={{ fontSize: 28, fontWeight: 800 }}>{v}</div></Card>
+        ))}
+      </div>
+
+      <Card title="Check any client's email or API" note="No limit. Send them the result link: they see the score, and pay to see what is wrong.">
+        <form onSubmit={go} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <select className="input" value={kind} onChange={(e) => setKind(e.target.value as "email" | "api")} aria-label="Which doctor"><option value="email">Email Doctor</option><option value="api">API Doctor</option></select>
+          <input className="input" required value={target} onChange={(e) => setTarget(e.target.value)} placeholder={kind === "email" ? "clientbusiness.com.ng" : "https://api.client.com/v1/products"} style={{ flex: "1 1 260px" }} aria-label="Domain or API address" />
+          <button className="btn primary" disabled={busy || target.trim().length < 3}>{busy ? "Checking…" : "Run check"}</button>
+        </form>
+      </Card>
+
+      <Card title="Fixes for sale" note="Switch a fix on and visitors get a Pay button on their result. Change the price in Client services.">
+        <div style={{ display: "grid", gap: 8 }}>
+          {data.packages.map((p) => (
+            <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <Toggle on={p.active} label={p.name} onClick={() => run(() => api("POST", `/api/support-centre/packages/${p.id}`, { on: !p.active }), p.active ? "Switched off" : "Switched on").then(reload)} />
+              <b>{p.name}</b><Tag kind={p.active ? "ok" : "dim"}>{p.active ? "On sale" : "Off"}</Tag><span className="small" style={{ color: C.dim }}>{naira(p.price)}</span>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card title="Checks and leads" note="People who asked for help come first.">
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+          {([["all", "All"], ["leads", "Asked for help"], ["email", "Email"], ["api", "API"]] as const).map(([k, l]) => <button key={k} className={`btn sm${filter === k ? " primary" : ""}`} onClick={() => setFilter(k)}>{l}</button>)}
+        </div>
+        {shown.length === 0 && <div className="small" style={{ color: C.dim }}>Nothing yet. Run a check above, or share royalmancloud.com/support-centre.</div>}
+        <div style={{ display: "grid", gap: 8 }}>
+          {shown.map((c) => (
+            <div key={c.id} style={{ border: "1px solid rgba(255,255,255,.08)", borderRadius: 10, padding: 10, display: "grid", gap: 6 }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <Tag kind="gold">{KIND[c.kind]}</Tag>
+                <b style={{ overflowWrap: "anywhere" }}>{c.target}</b>
+                <b style={{ color: colour(c.score) }}>{c.score}/100</b>
+                <span className="small" style={{ color: C.dim }}>{c.counts.critical} critical · {c.counts.important} important · {c.counts.minor} minor</span>
+                {c.leadAt && <Tag kind="ok">Asked for help</Tag>}
+                {c.mine && <Tag kind="dim">Yours</Tag>}
+                <span className="small" style={{ color: C.dim, marginLeft: "auto" }}>{ago(c.at)}</span>
+              </div>
+              {c.leadAt && <div className="small">{c.name} · {c.email}{c.phone ? ` · ${c.phone}` : ""}</div>}
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <button className="btn sm" onClick={() => setOpen(open?.id === c.id && open.what === "problems" ? null : { id: c.id, what: "problems" })}>Problems</button>
+                <button className="btn sm" onClick={() => { setOpen({ id: c.id, what: "send" }); setDraft(message(c, price(c.kind))); }}>Message</button>
+                <a className="btn sm" href={c.fullReport} target="_blank" rel="noreferrer">Open full report ↗</a>
+              </div>
+              {open?.id === c.id && open.what === "problems" && (
+                <div style={{ display: "grid", gap: 6 }}>
+                  {c.problems.length === 0 && <span className="small">No problems found.</span>}
+                  {c.problems.map((p, i) => <div key={i} className="small"><Tag kind={p.level === "critical" ? "bad" : p.level === "important" ? "warn" : "dim"}>{p.level}</Tag> <b>{p.title}</b>{p.advice ? <span style={{ color: C.dim }}> — {p.advice}</span> : null}</div>)}
+                </div>
+              )}
+              {open?.id === c.id && open.what === "send" && (
+                <div style={{ display: "grid", gap: 6 }}>
+                  <textarea className="input" rows={9} value={draft} onChange={(e) => setDraft(e.target.value)} style={{ width: "100%", height: "auto" }} aria-label="Message to the client" />
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <a className="btn sm primary" href={`https://wa.me/${c.phone ? digits(c.phone) : ""}?text=${encodeURIComponent(draft)}`} target="_blank" rel="noreferrer">WhatsApp</a>
+                    {c.email && <button className="btn sm" onClick={() => run(() => api("POST", "/api/outreach/email", { to: c.email, subject: `Your ${c.kind === "email" ? "business email" : "API"} check: ${c.target}`, body: draft, domain: c.target.split("/")[0] }), `Emailed to ${c.email}`)}>Send email</button>}
+                    <button className="btn sm" onClick={() => navigator.clipboard.writeText(draft).then(() => toast("Copied"))}>Copy</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
