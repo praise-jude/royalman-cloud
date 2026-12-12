@@ -114,7 +114,7 @@ test("Speed Booster: weighs the page and lists what slows it down", async () => 
   assert.equal(fine.score, 100);
 });
 
-let admin, portal, pctx;
+let admin, portal, pctx, staffSession;
 before(async () => {
   let cfg;
   ({ app: admin, cfg } = await makeApp({ serviceToken: "svc-test-token", portalUrl: "http://portal.test" }));
@@ -163,7 +163,7 @@ test("public check: details are locked until the fix is paid, leads reach the te
 });
 
 test("admin Support centre: lists checks and leads, runs checks without a limit, switches the paid fixes", async () => {
-  const staff = await login(admin, "praise@royalman.ng");
+  const staff = staffSession = await login(admin, "praise@royalman.ng");
   admin.ctx.checkResolver = dnsOf({ "MX:client.ng": [{ exchange: "mx.zoho.com", priority: 1 }], "A:mx.zoho.com": ["1.1.1.1"], "NS:client.ng": ["ns"] });
   const run = await staff("POST", "/api/support-centre/run", { kind: "email", target: "client.ng" });
   assert.equal(run.statusCode, 201, run.body);
@@ -202,4 +202,30 @@ test("paid email fix: instructions go out by themselves, and the job closes once
   assert.equal(done.status, "done", done.customer_note);
   assert.equal((await mail("email_fix_done")).length, 1);
   assert.equal((await mail("email_fix_start")).length, 1);
+});
+
+test("Repair now: only websites we host are repaired, through the Website Doctor", async () => {
+  const { db } = admin.ctx;
+  const staff = staffSession;
+  const check = async (domain) => (await db.query("INSERT INTO doctor_checks (kind, target, score, result) VALUES ('security', $1, 80, '{}') RETURNING id", [domain])).rows[0].id;
+  const away = await staff("POST", `/api/support-centre/repair/${await check("elsewhere.ng")}`);
+  assert.equal(away.statusCode, 409, away.body);
+
+  const { rows: [c] } = await db.query("INSERT INTO customers (name, email) VALUES ('Host Me', 'host@me.ng') RETURNING id");
+  await db.query(`INSERT INTO hosting_plans (id, name, description, sites, storage_gb, ram_mb, cpu, bandwidth_gb, backups, price_monthly, price_annual)
+    VALUES ('starter', 'Starter', 'd', 1, 10, 512, 1, 100, 'daily', 100, 1000) ON CONFLICT DO NOTHING`);
+  const { rows: [svc] } = await db.query("INSERT INTO hosting_services (customer_id, plan_id, domain_name, status, billing_cycle) VALUES ($1, 'starter', 'hosted.ng', 'active', 'monthly') RETURNING id", [c.id]);
+  await db.query("INSERT INTO hosting_sites (service_id, domain, status) VALUES ($1, 'hosted.ng', 'active')", [svc.id]);
+  const real = admin.ctx.doctor;
+  admin.ctx.doctor = { request: real.request, runRepairs: async () => 0, scanSite: async (siteId) => {
+    for (const [code, repair] of [["headers_missing", "security_headers"], ["deploy_broken", "rollback_deploy"]])
+      await db.query("INSERT INTO doctor_issues (site_id, code, severity, title, description, repair) VALUES ($1,$2,'medium','t','d',$3)", [siteId, code, repair]);
+  } };
+  try {
+    const ok = await staff("POST", `/api/support-centre/repair/${await check("www.hosted.ng")}`);
+    assert.equal(ok.statusCode, 200, ok.body);
+    assert.deepEqual(ok.json().started, ["Add security headers"], "risky repairs are never started from here");
+    const { rows } = await db.query("SELECT code, status FROM doctor_repairs");
+    assert.deepEqual(rows.map((r) => [r.code, r.status]), [["security_headers", "queued"]]);
+  } finally { admin.ctx.doctor = real; }
 });

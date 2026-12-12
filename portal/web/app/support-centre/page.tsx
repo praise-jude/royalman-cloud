@@ -168,6 +168,7 @@ function Centre() {
                   {leadErr && <span className="small" style={{ color: "var(--bad)" }}>{leadErr}</span>}
                 </form>
               )}
+              {(check.kind === "security" || check.kind === "speed") && <span className="small soft">Hosted with us? <Link href="/account/doctor">Repair it in your account →</Link><br />Hosted elsewhere? <Link href="/hosting">Move to Royalman hosting</Link> and many problems can be repaired automatically.</span>}
               <a className="btn" href={wa} target="_blank" rel="noopener noreferrer">Or chat on WhatsApp</a>
             </div>
           </div>

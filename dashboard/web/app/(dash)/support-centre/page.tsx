@@ -5,7 +5,7 @@ import { C, Card, Loading, Tag, Toggle, useActions } from "@/components/ui";
 
 type Problem = { level: string; area: string; title: string; advice: string | null };
 type Kind = "email" | "api" | "security" | "speed";
-type Check = { id: string; kind: Kind; target: string; score: number; mine: boolean; name: string | null; email: string | null; phone: string | null; leadAt: string | null; at: string;
+type Check = { hosted: boolean; id: string; kind: Kind; target: string; score: number; mine: boolean; name: string | null; email: string | null; phone: string | null; leadAt: string | null; at: string;
   counts: { critical: number; important: number; minor: number }; problems: Problem[]; report: string; fullReport: string };
 type Pkg = { id: string; name: string; price: number; active: boolean; kind: Kind };
 type Data = { stats: { week: number; leads: number; avg: number | null }; packages: Pkg[]; checks: Check[] };
@@ -42,6 +42,7 @@ export default function SupportCentre() {
   const [open, setOpen] = useState<{ id: string; what: "problems" | "send" } | null>(null);
   const [draft, setDraft] = useState("");
   const [to, setTo] = useState({ phone: "", email: "" });
+  const [repairing, setRepairing] = useState<string | null>(null);
   if (!data) return <Loading error={error} />;
 
   const price = (k: Kind) => data.packages.find((p) => p.kind === k)?.price ?? null;
@@ -49,6 +50,14 @@ export default function SupportCentre() {
     e.preventDefault(); setBusy(true);
     try { await api("POST", "/api/support-centre/run", { kind, target }); setTarget(""); toast("Done: the result is in the list below"); reload(); }
     catch (x: any) { toast(x.message, true); } finally { setBusy(false); }
+  };
+  const repair = async (c: Check) => {
+    if (!confirm(`Repair ${c.target} now?\n\nThis changes the live website. Safe repairs only${c.kind === "speed" ? ", plus smaller pictures (a backup is taken first)" : ""}.`)) return;
+    setRepairing(c.id);
+    try {
+      const r = await api<{ started: string[] }>("POST", `/api/support-centre/repair/${c.id}`, {});
+      toast(r.started.length ? `Repairing: ${r.started.join(", ")}. Watch it in AI Website Doctor.` : "Nothing here can be repaired automatically. Open Problems and fix them by hand.");
+    } catch (x: any) { toast(x.message, true); } finally { setRepairing(null); }
   };
   const shown = data.checks.filter((c) => filter === "all" || (filter === "leads" ? c.leadAt : c.kind === filter));
   const digits = (p: string) => p.replace(/\D/g, "").replace(/^0/, "234");
@@ -102,6 +111,8 @@ export default function SupportCentre() {
                 <button className="btn sm" onClick={() => setOpen(open?.id === c.id && open.what === "problems" ? null : { id: c.id, what: "problems" })}>Problems</button>
                 <button className="btn sm" onClick={() => { setOpen({ id: c.id, what: "send" }); setDraft(message(c, price(c.kind))); setTo({ phone: c.phone ?? "", email: c.email ?? "" }); }}>Message</button>
                 <a className="btn sm" href={c.fullReport} target="_blank" rel="noreferrer">Open full report ↗</a>
+                {c.hosted && total(c) > 0 && <button className="btn sm primary" disabled={repairing !== null} onClick={() => repair(c)}>{repairing === c.id ? "Scanning…" : "🔧 Repair now"}</button>}
+                {!c.hosted && (c.kind === "security" || c.kind === "speed") && total(c) > 0 && <span className="small" style={{ color: C.dim }}>Hosted elsewhere: no automatic repair</span>}
               </div>
               {open?.id === c.id && open.what === "problems" && (
                 <div style={{ display: "grid", gap: 6 }}>
