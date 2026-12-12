@@ -45,6 +45,15 @@ function message(l: Lead, d: Data) {
     "Should I go ahead?"].join("\n\n");
 }
 
+// Nigerian numbers as 234…; only mobiles can get a text.
+const intl = (p: string) => p.replace(/\D/g, "").replace(/^0/, "234");
+const isMobile = (p: string) => /^234[789]\d{9}$/.test(intl(p));
+// A text costs money per page, so it is much shorter than the WhatsApp message.
+const textMessage = (l: Lead) => [`Hello ${l.name}, I'm from Royalman Cloud.`,
+  l.stage === "contacted" ? "I'm following up on my message about your website." : "",
+  !l.domain ? (l.sample ? `I made a sample website for you: ${l.sample}` : "I can make a website for your business.") : l.report ? `I checked your website: ${l.report}` : "I can help with your website.",
+  "Reply with your WhatsApp number if you'd like to know more."].filter(Boolean).join(" ");
+
 // Follow-ups due and replies first; then the best chances: website down, no website, the weakest websites.
 const rank = (l: Lead) => (l.due ? -2000 : l.stage === "replied" ? -1000 : l.stage === "contacted" ? 1000 : l.stage === "paid" ? 2000 : l.stage === "no" ? 3000 : 0)
   + (l.down ? -2 : !l.domain ? -1 : l.status === "done" ? l.score ?? 100 : 500);
@@ -70,7 +79,7 @@ export default function FindClients() {
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("all");
   const [fixing, setFixing] = useState<string | null>(null);
-  const [pitch, setPitch] = useState<{ id: string; text: string; phone: string; email: string } | null>(null);
+  const [pitch, setPitch] = useState<{ id: string; text: string; phone: string; email: string; sms: boolean } | null>(null);
   if (!can("billing.manage")) return <Card title="Find clients">Only the owner&apos;s account can use this.</Card>;
   if (!data) return <Loading error={error} />;
 
@@ -86,13 +95,13 @@ export default function FindClients() {
   };
   const mark = async (l: Lead, on: boolean) => { await run(() => api("POST", `/api/leads/${encodeURIComponent(l.id)}/contacted`, { on }), on ? "Marked as contacted" : "Marked as not contacted"); reload(); };
   const setStage = async (l: Lead, stage: string, done: string) => { await run(() => api("POST", `/api/leads/${encodeURIComponent(l.id)}/stage`, { stage }), done); reload(); };
-  const openMessage = async (l: Lead) => {
+  const openMessage = async (l: Lead, sms = false) => {
     let lead = l;
     // A business with no website gets a sample to look at.
     if (!l.domain && !l.sample) {
       try { lead = { ...l, sample: (await api<{ link: string }>("POST", `/api/leads/${encodeURIComponent(l.id)}/sample`, {})).link }; reload(); } catch (e: any) { toast(e.message, true); }
     }
-    setPitch({ id: l.id, text: l.stage === "contacted" ? followUp(lead) : message(lead, data), phone: l.phone ?? "", email: l.email ?? "" });
+    setPitch({ id: l.id, text: sms ? textMessage(lead) : l.stage === "contacted" ? followUp(lead) : message(lead, data), phone: l.phone ?? "", email: l.email ?? "", sms });
   };
   const due = data.leads.filter((l) => l.due).length;
   const waiting = data.leads.filter((l) => l.status === "waiting").length;
@@ -140,7 +149,9 @@ export default function FindClients() {
                     {[l.phone ?? "no phone", l.email, l.rating ? `★ ${l.rating} (${l.reviews})` : null, l.address].filter(Boolean).join(" · ")}
                   </span>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                    {canMessage && <button className="btn sm primary" onClick={() => (open ? setPitch(null) : openMessage(l))}>{open ? "Close" : l.stage === "contacted" ? "Follow up" : "Message"}</button>}
+                    {canMessage && <button className="btn sm primary" onClick={() => (open && !pitch!.sms ? setPitch(null) : openMessage(l))}>{open && !pitch!.sms ? "Close" : l.stage === "contacted" ? "Follow up" : "Message"}</button>}
+                    {l.phone && <a className="btn sm" href={`tel:+${intl(l.phone)}`}>📞 Call</a>}
+                    {l.phone && isMobile(l.phone) && <button className="btn sm" onClick={() => (open && pitch!.sms ? setPitch(null) : openMessage(l, true))}>{open && pitch!.sms ? "Close text" : "💬 Text message"}</button>}
                     {l.domain && !l.down && can("ai.manage") && <button className="btn sm" onClick={() => setFixing(fixing === l.id ? null : l.id)}>{fixing === l.id ? "Close fixes" : "AI fixes"}</button>}
                     {!l.domain && l.sample && <a className="btn sm" href={l.sample} target="_blank" rel="noreferrer">See sample ↗</a>}
                     {l.website && <a className="btn sm" href={l.website} target="_blank" rel="noreferrer">{l.domain ? "Website" : "Their page"} ↗</a>}
@@ -154,8 +165,18 @@ export default function FindClients() {
                     <button className="btn sm" onClick={async () => { await run(() => api("POST", `/api/leads/${encodeURIComponent(l.id)}/hide`, {}), "Removed"); reload(); }}>Remove</button>
                   </div>
                   {fixing === l.id && l.domain && <FixWriter website={l.domain} />}
-                  {open && (() => {
-                    const digits = pitch!.phone.replace(/\D/g, "").replace(/^0/, "234");
+                  {open && pitch!.sms && (
+                    <div style={{ display: "grid", gap: 6 }}>
+                      <textarea className="input" rows={5} value={pitch!.text} onChange={(e) => setPitch({ ...pitch!, text: e.target.value })} aria-label="Text message to the business" style={{ width: "100%", height: "auto" }} />
+                      <span className="small" style={{ color: C.dim }}>Opens the messages app on your phone, from your own line. {pitch!.text.length} letters.</span>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <a className="btn sm primary" href={`sms:+${intl(pitch!.phone)}?body=${encodeURIComponent(pitch!.text)}`} onClick={() => mark(l, true)}>Open in Messages</a>
+                        <button className="btn sm" onClick={() => navigator.clipboard.writeText(pitch!.text).then(() => toast("Copied"))}>Copy</button>
+                      </div>
+                    </div>
+                  )}
+                  {open && !pitch!.sms && (() => {
+                    const digits = intl(pitch!.phone);
                     return (
                       <div style={{ display: "grid", gap: 6 }}>
                         <textarea className="input" rows={11} value={pitch!.text} onChange={(e) => setPitch({ ...pitch!, text: e.target.value })} aria-label="Message to the business" style={{ width: "100%", height: "auto" }} />
