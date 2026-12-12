@@ -6,6 +6,7 @@ import { findDiscount } from "../lib/discounts.js";
 import { burnPasswordCheck, hashPassword, newTotpSecret, otpauthUrl, randomToken, sha256, verifyPassword, verifyTotp } from "../lib/crypto.js";
 import { isDomainItem, parseDomain, promoActive } from "../lib/billing.js";
 import { receiptData, receiptPdf } from "../lib/receipts.js";
+import { sendWelcome } from "../lib/customer-emails.js";
 
 const email = z.string().email().max(200).transform((s) => s.toLowerCase());
 const password = z.string().min(10, "at least 10 characters").max(200);
@@ -141,6 +142,7 @@ export default async function portalRoutes(app, { ctx }) {
     const { rows: [t] } = await db.query("UPDATE customer_tokens SET used_at = now() WHERE token_hash = $1 AND kind = 'verify_email' AND used_at IS NULL AND expires_at > now() RETURNING customer_id", [sha256(token)]);
     if (!t) return reply.code(400).send({ error: "link expired or already used" });
     await db.query("UPDATE customers SET email_verified_at = now() WHERE id = $1", [t.customer_id]);
+    await sendWelcome(ctx, t.customer_id).catch(() => {});
     return { ok: true };
   });
 
