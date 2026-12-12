@@ -7,6 +7,7 @@ import { runEmailDoctor } from "../src/lib/email-doctor.js";
 import { runApiDoctor, parseApiUrl } from "../src/lib/api-doctor.js";
 import { runWebGuard, runSpeedDoctor } from "../src/lib/web-doctors.js";
 import { sweepEmailFixes } from "../src/lib/email-fix.js";
+import { sendWaiting } from "../src/lib/alert-sender.js";
 
 // A fake DNS: records by name, anything else is "not found".
 const dnsOf = (zone) => {
@@ -228,4 +229,17 @@ test("Repair now: only websites we host are repaired, through the Website Doctor
     const { rows } = await db.query("SELECT code, status FROM doctor_repairs");
     assert.deepEqual(rows.map((r) => [r.code, r.status]), [["security_headers", "queued"]]);
   } finally { admin.ctx.doctor = real; }
+});
+
+test("team alerts and failed emails are actually sent, once", async () => {
+  const { db } = admin.ctx;
+  await db.query("DELETE FROM notifications");
+  await db.query("INSERT INTO notifications (kind, subject, body, channel) VALUES ('email_fix', 'Needs you', 'Please help', 'staff')");
+  const told = [], delivered = [];
+  const ctx = { db, automation: { notify: async (t) => told.push(t) }, mailer: { deliver: async (id) => { delivered.push(id); } } };
+  await sendWaiting(ctx);
+  await sendWaiting(ctx);
+  assert.equal(told.length, 1, "Telegram once");
+  assert.match(told[0], /Needs you/);
+  assert.ok(delivered.length >= 1, "and by email");
 });

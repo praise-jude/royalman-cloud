@@ -118,7 +118,10 @@ export default async function maintenanceRoutes(app, { ctx }) {
       failures: seoS.failures ?? 0, lastError: seoS.lastError ?? null, searchAt: search.google?.at ?? search.bing?.at ?? null, searchErrors,
       clients: sq?.clients ?? 0, staleClients: sq?.stale_clients ?? 0, crawls3d: sq?.crawls3d ?? 0, crawlSince: sq?.crawl_since ?? null };
     const telegramBot = { configured: Boolean(ctx.cfg?.telegramBot?.token), status: await val("telegram_bot_status") };
-    return { ...(await settings(db)), hosting: { cdn: { enabled, status }, stuckDeploys: stuck?.n ?? 0, failedDeploys24h: failed?.n ?? 0 },
+    // Background jobs inside the API (email fix, customer emails, alerts) and whether messages are getting out.
+    const { rows: [mail] } = await db.query("SELECT count(*)::int AS n FROM notifications WHERE sent_at IS NULL AND error IS NOT NULL AND error <> 'sent by Telegram only' AND created_at > now() - interval '1 day'").catch(() => ({ rows: [{ n: 0 }] }));
+    const jobs = { workerAt: (await val("jobs_worker"))?.at ?? null, unsentMail: mail?.n ?? 0 };
+    return { jobs, ...(await settings(db)), hosting: { cdn: { enabled, status }, stuckDeploys: stuck?.n ?? 0, failedDeploys24h: failed?.n ?? 0 },
       doctor: { enabled: dset.enabled !== false, workerAt: worker?.at ?? null, done24h: dr?.done ?? 0, undone24h: dr?.undone ?? 0, offline: dr?.offline ?? 0 },
       seo, telegramBot };
   });

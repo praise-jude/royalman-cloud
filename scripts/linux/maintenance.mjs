@@ -185,6 +185,18 @@ const restartApiFor = (key, why) => {
 }
 
 {
+  // Automatic emails, the paid email fix and team alerts (lib/alert-sender.js keeps the heartbeat).
+  const j = settings.jobs;
+  if (j?.workerAt) {
+    const age = minsAgo(j.workerAt), stale = age > 30;
+    if (stale) restartApiFor("jobs", `the automatic emails and alerts had stopped (last ran ${Math.round(age)} min before)`);
+    add("jobs", "Automatic emails and alerts", stale ? "bad" : j.unsentMail >= 3 ? "warn" : "ok",
+      stale ? `Last ran ${Math.round(age)} minutes ago` : j.unsentMail >= 3 ? `${j.unsentMail} emails couldn't be sent today (they are retried)` : "Running",
+      stale ? "On the server: systemctl restart royalman-api" : j.unsentMail >= 3 ? "Check the email service (Resend) account: it may be over its limit or the key refused" : null);
+  }
+}
+
+{
   // SEO engine (Admin → SEO engine): its worker ticks every 10 minutes; writes articles, checks pages, fetches Google/Bing data.
   const s = settings.seo;
   if (s) {
