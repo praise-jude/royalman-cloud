@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { COMPANY } from "@/lib/company";
@@ -45,6 +45,7 @@ export function Centre({ id, secret: key, asked }: { id: string | null; secret: 
   const [tool, setTool] = useState<Kind>(asked && asked in TOOLS ? (asked as Kind) : "email");
   const [target, setTarget] = useState(""), [busy, setBusy] = useState(false), [err, setErr] = useState("");
   const [check, setCheck] = useState<Check | null>(null), [filter, setFilter] = useState("all"), [paying, setPaying] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
   const [lead, setLead] = useState({ name: "", email: "", phone: "" }), [sent, setSent] = useState(false), [leadErr, setLeadErr] = useState("");
 
   useEffect(() => {
@@ -81,8 +82,8 @@ export function Centre({ id, secret: key, asked }: { id: string | null; secret: 
 
       <div className="grid" style={{ gap: 14, gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))" }}>
         {(Object.keys(TOOLS) as Kind[]).map((k) => (
-          <button key={k} className="card stack" style={{ gap: 6, textAlign: "left", cursor: "pointer", borderColor: tool === k ? "var(--gold)" : undefined }} onClick={() => { setTool(k); if (id) router.push(`/support-centre?tool=${k}`, { scroll: false }); }}>
-            <span style={{ fontSize: 26 }}>{TOOLS[k].icon}</span><b>{TOOLS[k].name}</b><span className="soft small">{TOOLS[k].blurb}</span><span className="tag gold" style={{ alignSelf: "flex-start" }}>Free check</span>
+          <button key={k} className="card stack" style={{ gap: 6, textAlign: "left", cursor: "pointer", borderColor: tool === k ? "var(--gold)" : undefined }} onClick={() => { setTool(k); if (id) router.push(`/support-centre?tool=${k}`, { scroll: false }); box.current?.scrollIntoView({ behavior: "smooth", block: "center" }); box.current?.focus({ preventScroll: true }); }}>
+            <span style={{ fontSize: 26 }}>{TOOLS[k].icon}</span><b>{TOOLS[k].name}</b><span className="soft small">{TOOLS[k].blurb}</span><span className="tag gold" style={{ alignSelf: "flex-start" }}>Free check →</span>
           </button>
         ))}
         {OTHERS.map(([icon, name, text, href, cta]) => (
@@ -98,7 +99,7 @@ export function Centre({ id, secret: key, asked }: { id: string | null; secret: 
         <b style={{ fontSize: 18 }}>{T.icon} {T.name}</b>
         <span className="soft small">{T.blurb}</span>
         <form onSubmit={run} className="row" style={{ gap: 10 }}>
-          <input className="input" required value={target} onChange={(e) => setTarget(e.target.value)} placeholder={T.placeholder} aria-label={T.label} inputMode="url" style={{ flex: "1 1 260px", height: 50, fontSize: 16 }} />
+          <input ref={box} className="input" required value={target} onChange={(e) => setTarget(e.target.value)} placeholder={T.placeholder} aria-label={T.label} inputMode="url" style={{ flex: "1 1 260px", height: 50, fontSize: 16 }} />
           <button className="btn primary" disabled={busy} style={{ height: 50, padding: "0 22px", fontSize: 16 }}>{busy ? "Checking…" : `${T.button} →`}</button>
         </form>
         {err && <div className="banner warn">{err}</div>}
