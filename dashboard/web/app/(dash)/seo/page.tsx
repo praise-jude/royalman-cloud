@@ -241,6 +241,7 @@ export default function Seo() {
                 <EmailedTag emails={outreach.emails} domain={x.domain} />
                 {x.status === "done" && x.score < 100 && <button className="btn sm primary" onClick={() => setPitch(pitch?.id === x.id ? null : { id: x.id, domain: x.domain, phone: x.phone ?? "", email: x.email ?? "", text: clientMessage(x, data.packages.find((p: any) => p.id === "seo-setup")?.price ?? null) })}>Message client</button>}
                 {x.email && <button className="btn sm" onClick={() => act(`c${x.id}`, () => api("POST", `/api/seo/scans/${x.id}/contacted`), "Saved")}>{x.contacted ? "Contacted ✓" : "Mark contacted"}</button>}
+                <button className="btn sm" onClick={() => window.confirm(`Delete ${x.domain} from this list? Its report link will stop working.`) && act(`d${x.id}`, () => api("DELETE", `/api/seo/scans/${x.id}`), "Deleted")}>Delete</button>
                 {pitch?.id === x.id && (() => {
                   const digits = pitch!.phone.replace(/\D/g, "").replace(/^0/, "234");
                   return (

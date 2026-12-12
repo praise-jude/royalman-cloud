@@ -43,8 +43,15 @@ export default async function seoAdminRoutes(app, { ctx }) {
     const { rows: keywords } = await db.query("SELECT id, keyword, page, source, status, created_at FROM seo_keywords ORDER BY (status = 'waiting') DESC, created_at DESC LIMIT 300");
     const { rows: pings } = await db.query("SELECT urls, engine, ok, detail, at FROM seo_pings ORDER BY at DESC LIMIT 15");
     const sitesChecked = await getSetting(db, "seo_sites", null);
-    const { rows: scans } = await db.query(`SELECT id, domain, status, score, name, email, phone, lead_at, contacted, owner_key, created_at, result->'counts' AS counts, result->'areas' AS areas FROM seo_scans
-      WHERE COALESCE(ip_hash, '') NOT IN ('finder', 'owner') ORDER BY (lead_at IS NOT NULL AND NOT contacted) DESC, created_at DESC LIMIT 100`);
+    // One line for each website: the scan where they asked for help, otherwise the newest finished one. A website in
+    // the owner's own scans isn't listed again here unless its visitor asked for help.
+    const { rows: scans } = await db.query(`SELECT * FROM (
+        SELECT DISTINCT ON (domain) id, domain, status, score, name, email, phone, lead_at, bool_or(contacted) OVER (PARTITION BY domain) AS contacted, owner_key, created_at,
+          result->'counts' AS counts, result->'areas' AS areas
+        FROM seo_scans v WHERE COALESCE(ip_hash, '') NOT IN ('finder', 'owner')
+          AND (lead_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM seo_scans o WHERE o.ip_hash = 'owner' AND o.domain = v.domain))
+        ORDER BY domain, (lead_at IS NOT NULL) DESC, (status = 'done') DESC, created_at DESC) x
+      ORDER BY (lead_at IS NOT NULL AND NOT contacted) DESC, created_at DESC LIMIT 100`);
     const { rows: [sk] } = await db.query("SELECT count(*)::int AS scans, count(lead_at)::int AS leads FROM seo_scans WHERE created_at > now() - interval '30 days' AND COALESCE(ip_hash, '') NOT IN ('finder', 'owner')");
     const base = String(ctx.cfg.portalUrl).replace(/\/$/, "");
     await syncClients(ctx).catch(() => {});
@@ -130,6 +137,16 @@ export default async function seoAdminRoutes(app, { ctx }) {
   app.post("/api/seo/scans/:id/contacted", OWNER, async (req) => {
     const id = z.string().uuid().parse(req.params.id);
     await db.query("UPDATE seo_scans SET contacted = NOT contacted WHERE id = $1", [id]);
+    return { ok: true };
+  });
+
+  // Deletes every free scan of that website, so it doesn't come back as an older line. Their report links stop working.
+  app.delete("/api/seo/scans/:id", OWNER, async (req, reply) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const { rows } = await db.query(`DELETE FROM seo_scans WHERE COALESCE(ip_hash, '') NOT IN ('finder', 'owner')
+      AND domain = (SELECT domain FROM seo_scans WHERE id = $1) RETURNING domain`, [id]);
+    if (!rows.length) return reply.code(404).send({ error: "Scan not found" });
+    await audit(db, req, "seo.scan.delete", id, { domain: rows[0].domain, scans: rows.length });
     return { ok: true };
   });
 

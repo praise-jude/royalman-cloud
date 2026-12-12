@@ -149,6 +149,17 @@ test("free SEO scan: score out of 100 with Critical / Important / Minor; never r
   assert.equal(lead.domain, "www.shop-example.com.ng");
   assert.equal(g.scans[0].id, lead.id, "uncontacted leads first");
 
+  // A website scanned again is still one line; deleting it removes every free scan of it.
+  await portal.ctx.db.query("INSERT INTO seo_scans (domain, ip_hash, status, score) VALUES ('twice.example', 'v1', 'done', 50), ('twice.example', 'v2', 'done', 60), ('mine.example', 'v3', 'done', 70), ('mine.example', 'owner', 'done', 70)");
+  const list = async () => (await staff("GET", "/api/seo")).json().scans;
+  const twice = (await list()).filter((x) => x.domain === "twice.example");
+  assert.equal(twice.length, 1);
+  assert.equal((await list()).filter((x) => x.domain === "mine.example").length, 0, "the owner's own scans aren't listed again");
+  assert.equal((await staff("DELETE", `/api/seo/scans/${twice[0].id}`)).statusCode, 200);
+  assert.equal((await list()).filter((x) => x.domain === "twice.example").length, 0);
+  assert.equal((await staff("DELETE", `/api/seo/scans/${twice[0].id}`)).statusCode, 404);
+  await portal.ctx.db.query("DELETE FROM seo_scans WHERE domain = 'mine.example'");
+
   // The pay button appears once the package is on sale; paying for this website's SEO opens the report.
   const view = async () => (await portal.inject({ method: "GET", url: `/api/public/seo-scan/${r.json().id}?key=wrong` })).json();
   await portal.ctx.db.query("UPDATE service_packages SET active = true WHERE id = 'seo-setup'");
