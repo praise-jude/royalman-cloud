@@ -49,3 +49,10 @@ test("welcome, unpaid-order reminders and the review request go out once each, a
   assert.equal((await sent("order_unpaid")).length, 2);
   assert.equal((await sent("review_request")).length, 0, "reviewed customers are left alone");
 });
+
+test("amounts to pay are always whole naira (Korapay refuses kobo)", async () => {
+  const { topupFee, wholeNaira } = await import("../src/lib/billing.js");
+  assert.equal(await topupFee(admin.ctx.db, 100_000), 1700, "₦1,000 top-up: ₦16.13 becomes ₦17");
+  assert.equal(wholeNaira(1_234_501), 1_234_600);
+  assert.equal(wholeNaira(1_200_000), 1_200_000);
+});

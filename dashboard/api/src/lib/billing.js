@@ -19,8 +19,11 @@ import { MAX_TOPUP, MIN_TOPUP, creditTopup } from "./wallet.js";
 export async function topupFee(db, amount) {
   const f = { card_percent: 1.6125, cap_kobo: null, ...((await db.query("SELECT value FROM settings WHERE key = 'topup_fees'")).rows[0]?.value ?? {}) };
   const fee = Math.ceil((amount * Number(f.card_percent || 0)) / 100);
-  return f.cap_kobo ? Math.min(fee, Number(f.cap_kobo)) : fee;
+  return wholeNaira(f.cap_kobo ? Math.min(fee, Number(f.cap_kobo)) : fee);
 }
+
+// Korapay only takes whole naira, so every amount a customer is asked to pay is rounded up to the next naira.
+export const wholeNaira = (kobo) => Math.ceil(kobo / 100) * 100;
 
 // Wholesale costs are stored in kobo. Convert to the registrar balance's currency for float checks.
 export function koboToBalanceCurrency(kobo, currency, fx) {
@@ -267,6 +270,13 @@ export function createBilling(ctx) {
     // An agency's client pays the agency's price; the markup is the agency's commission (paid out once paid).
     const agency = await agencyOf(db, customer.id);
     const agencyCommission = agency ? applyMarkup(lines, agency.markup_pct) : 0;
+    // Percentages (discounts, tax, an agency's markup) can leave kobo behind, which card checkout refuses.
+    for (const l of lines) {
+      const amount = wholeNaira(l.amount);
+      if (discount) discount = Math.max(0, discount - (amount - l.amount));
+      l.amount = amount;
+      l.tax = wholeNaira(l.tax);
+    }
     const subtotal = lines.reduce((s, l) => s + l.amount, 0);
     const tax = lines.reduce((s, l) => s + l.tax, 0);
     const orderId = await db.tx(async (t) => {
