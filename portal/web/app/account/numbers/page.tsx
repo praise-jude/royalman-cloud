@@ -155,6 +155,13 @@ export default function Numbers() {
         <p className="soft small">Your virtual numbers and the texts they receive.</p>
       </div>
       {!data.numbers.length && <div className="card">You have no numbers yet. {data.onSale ? <Link href="/numbers">Get a US number</Link> : "Virtual numbers are launching soon."}</div>}
+      {!data.numbers.length && data.voicemail && (
+        <div className="card stack" style={{ gap: 8 }}>
+          <b>🎙️ Voicemail</b>
+          <span className="small soft">Callers leave a message that you play here. It comes with every US or Canada number, so get a number first. The switch then appears on this page, under your number.</span>
+          {data.onSale && <Link className="btn primary" href="/numbers" style={{ alignSelf: "flex-start" }}>Get a number with voicemail</Link>}
+        </div>
+      )}
       {data.numbers.map((n) => {
         const [label, tone] = STATUS[n.status] ?? [n.status, ""];
         const left = daysUntil(n.paidUntil);
