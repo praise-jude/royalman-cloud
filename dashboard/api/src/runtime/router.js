@@ -20,10 +20,9 @@ export function createRouter(cfg, { db, runtime, log, mailer }) {
   async function refresh() {
     const { rows } = await db.query("SELECT id, domain FROM apps WHERE status NOT IN ('draft','stopped')");
     const next = new Map();
-    for (const a of rows) {
-      if (cfg.appsBaseDomain && !RESERVED.has(a.id)) next.set(`${a.id}.${cfg.appsBaseDomain}`, a.id);
-      if (a.domain) next.set(a.domain.toLowerCase(), a.id);
-    }
+    for (const a of rows) if (cfg.appsBaseDomain && !RESERVED.has(a.id)) next.set(`${a.id}.${cfg.appsBaseDomain}`, a.id);
+    // Set second: an address given to an app wins over another app's automatic <id>.<base domain> one.
+    for (const a of rows) if (a.domain) next.set(a.domain.toLowerCase(), a.id);
     hosts = next;
     const { rows: hs } = await db.query("SELECT unnest(array_prepend(h.domain, h.aliases)) AS domain FROM hosting_sites h JOIN hosting_services s ON s.id = h.service_id WHERE h.status = 'active' AND s.status IN ('active', 'suspended')").catch(() => ({ rows: [] }));
     // Preview links of a branch (deploy from GitHub), once nginx has them.

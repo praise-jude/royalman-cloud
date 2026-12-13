@@ -34,6 +34,18 @@ test("admin.<base domain> reaches the dashboard; apps and unknown hosts are unch
   assert.equal((await get(port, "nothing.example.com")).status, 404);
 });
 
+test("an app's own address wins over another app's automatic one, whatever order they are listed in", async () => {
+  const ports = { old: await serve("old"), web: await serve("web") };
+  const rows = [{ id: "web", domain: "old.example.com" }, { id: "old", domain: "api.example.com" }];
+  for (const list of [rows, [...rows].reverse()]) {
+    const r = createRouter({ appsBaseDomain: "example.com", routerPort: 0 }, { db: { query: async () => ({ rows: list }) }, runtime: { portOf: (id) => ports[id] } });
+    await r.listen();
+    routers.push(r);
+    assert.equal((await get(r.address().port, "old.example.com")).body, "web old.example.com");
+    assert.equal((await get(r.address().port, "api.example.com")).body, "old api.example.com");
+  }
+});
+
 test("with admin authenticator codes off, the dashboard is not served through the router", async () => {
   const dashboardPort = await serve("dashboard");
   const port = await start({ appsBaseDomain: "example.com", adminHost: "admin.example.com", adminMfaRequired: false, dashboardPort, appPort: null });
