@@ -19,6 +19,7 @@ export default function Page() {
       <ul>
         <li>Your own US number, kept for as long as you renew it.</li>
         <li>Every text (SMS) sent to it shows in <b>Account → Phone numbers</b> and is emailed to you straight away.</li>
+        <li><b>Voicemail:</b> callers can leave a message that you play or download in your account, with an email alert, your own greeting and caller blocking.</li>
         <li>Choose an area code (like 212 New York or 305 Miami) or take any available one.</li>
         <li>Renewal reminders by email. If a renewal is missed, texts pause after 3 days and the number is given up 14 days later.</li>
       </ul>

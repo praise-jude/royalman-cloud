@@ -4,6 +4,7 @@
 //   paid order → 'queued' → worker orders a number → 'active'
 //   reminder 5 days before paid_until → 3-day grace → 'suspended' (texts not delivered) → released 14 days later
 import crypto from "node:crypto";
+import { cleanUpVoicemail } from "./voicemail.js";
 
 export const AREA_CODE_RE = /^[2-9]\d{2}$/;
 
@@ -52,6 +53,19 @@ export function telnyx({ apiKey, messagingProfileId, connectionId }) {
         ? { call_forwarding_enabled: true, forwards_to: to, forwarding_type: "always" }
         : { call_forwarding_enabled: false } } });
     },
+    // Voicemail: the number is answered by our call script (a TeXML application) instead of the plain connection.
+    // The application is created once, the first time anyone switches voicemail on.
+    async setVoicemail(providerId, on, voiceUrl) {
+      if (!on) return void (await api(`/phone_numbers/${providerId}`, { method: "PATCH", body: { connection_id: connectionId || null } }));
+      const app = (await api("/texml_applications?page[size]=50")).data?.find((a) => a.friendly_name === "royalman-voicemail");
+      const profile = app ? null : (await api("/outbound_voice_profiles?page[size]=1")).data?.[0]?.id;
+      const settings = { friendly_name: "royalman-voicemail", voice_url: voiceUrl, voice_method: "post" };
+      let appId = app?.id;
+      if (!app) appId = (await api("/texml_applications", { method: "POST", body: { ...settings, ...(profile ? { outbound: { outbound_voice_profile_id: profile } } : {}) } })).data.id;
+      else if (app.voice_url !== voiceUrl) await api(`/texml_applications/${app.id}`, { method: "PATCH", body: settings });
+      await api(`/phone_numbers/${providerId}/voice`, { method: "PATCH", body: { call_forwarding: { call_forwarding_enabled: false } } });
+      await api(`/phone_numbers/${providerId}`, { method: "PATCH", body: { connection_id: String(appId) } });
+    },
     // Finished calls since `since` (ISO), as { id, to, from, startedAt, seconds } — `to` is our number.
     async callRecords(since) {
       // A forwarded call gives two records (the leg into our number and the leg out to Nigeria) with the same
@@ -87,6 +101,9 @@ export function mockNumbers() {
     async balance() { return this.credit; },
     async setForwarding(id, to) { this.forwarding[id] = to; },
     async callRecords() { return this.calls; },
+    voicemail: {},
+    async setVoicemail(id, on, url) { this.voicemail[id] = on ? url : null; },
+    async downloadRecording() { return Buffer.from("ID3 pretend recording"); },
   };
 }
 
@@ -163,6 +180,7 @@ export function createNumberSales(ctx) {
   }
 
   async function tick() {
+    await cleanUpVoicemail(db).catch((e) => log?.warn?.({ err: e.message }, "voicemail cleanup"));
     const { rows: queued } = await db.query("SELECT * FROM phone_numbers WHERE status = 'queued' ORDER BY created_at LIMIT 5");
     for (const n of queued) await provisionOne(n).catch((e) => log?.warn?.({ err: e.message }, "number provision pass"));
 
@@ -202,6 +220,40 @@ export async function callSettings(db) {
   return (await db.query("SELECT value FROM settings WHERE key = 'number_calls'")).rows[0]?.value ?? { on_sale: false, per_minute_kobo: 50000 };
 }
 
+// Records a finished forwarded call once (by its id) and takes the minutes from the wallet. When the wallet can't
+// pay for another minute, forwarding is switched off.
+export async function chargeCall(ctx, n, r, price) {
+  const { db } = ctx;
+  const minutes = Math.ceil(r.seconds / 60);
+  const fresh = await db.query("INSERT INTO number_calls (id, number_id, from_number, started_at, seconds, minutes) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id",
+    [r.id, n.id, r.from, r.startedAt, r.seconds, minutes]);
+  if (!fresh.rows.length || n.customer_id === null) return;
+  const { walletMove } = await import("./vtu.js");
+  const cost = minutes * price;
+  const charged = await db.tx(async (t) => {
+    const { rows: [w] } = await t.query("SELECT balance FROM wallets WHERE customer_id = $1 FOR UPDATE", [n.customer_id]);
+    const amount = Math.min(cost, Number(w?.balance ?? 0));
+    if (amount > 0) await walletMove(t, n.customer_id, -amount, "charge", `Forwarded call to ${prettyNumber(n.e164)} · ${minutes} min`);
+    await t.query("UPDATE number_calls SET charged = $2 WHERE id = $1", [r.id, amount]);
+    return amount;
+  });
+  const { rows: [w] } = await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [n.customer_id]);
+  if (charged < cost || Number(w?.balance ?? 0) < price) {
+    // With voicemail on, the call script decides what happens, so the carrier's own forwarding is left alone.
+    if (!n.voicemail) { try { await ctx.numberProvider.setForwarding(n.provider_id, null); } catch { /* retried next pass */ } }
+    await db.query("UPDATE phone_numbers SET forwarding = false WHERE id = $1", [n.id]);
+    await notify(ctx, n.customer_id, "number_forwarding_off", `Call forwarding paused on ${prettyNumber(n.e164)}`,
+      `Your wallet doesn't have enough for more forwarded call minutes, so calls to ${prettyNumber(n.e164)} are no longer forwarded. Top up and switch forwarding back on at ${ctx.cfg.portalUrl}/account/numbers`, `fwd_off:${n.id}:${r.id}`);
+  }
+}
+
+// Calls answered by the voicemail script are charged as they end; the carrier's records must not charge them again.
+const scripted = (n, startedAt) => {
+  if (!n.voicemail_on_at || !startedAt) return !!n.voicemail;
+  const at = new Date(startedAt).getTime();
+  return at >= new Date(n.voicemail_on_at).getTime() - 60_000 && (n.voicemail || at <= new Date(n.voicemail_off_at ?? 0).getTime() + 60_000);
+};
+
 // Admin worker: bill finished forwarded calls from the carrier's records; switch forwarding off when the wallet
 // can't pay. Runs at most every 10 minutes; remembers where it got to.
 export function createCallBilling(ctx) {
@@ -220,29 +272,9 @@ export function createCallBilling(ctx) {
     try { records = await p.callRecords(since); } catch (e) { ctx.log?.warn?.({ err: e.message }, "call records"); return []; }
     const price = Number((await callSettings(db)).per_minute_kobo);
     const byNumber = new Map(live.map((n) => [n.e164, n]));
-    const { walletMove } = await import("./vtu.js");
     for (const r of records) {
       const n = byNumber.get(r.to);
-      if (!n || !r.seconds) continue;
-      const minutes = Math.ceil(r.seconds / 60);
-      const fresh = await db.query("INSERT INTO number_calls (id, number_id, from_number, started_at, seconds, minutes) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id",
-        [r.id, n.id, r.from, r.startedAt, r.seconds, minutes]);
-      if (!fresh.rows.length || n.customer_id === null) continue;
-      const cost = minutes * price;
-      const charged = await db.tx(async (t) => {
-        const { rows: [w] } = await t.query("SELECT balance FROM wallets WHERE customer_id = $1 FOR UPDATE", [n.customer_id]);
-        const amount = Math.min(cost, Number(w?.balance ?? 0));
-        if (amount > 0) await walletMove(t, n.customer_id, -amount, "charge", `Forwarded call to ${prettyNumber(n.e164)} · ${minutes} min`);
-        await t.query("UPDATE number_calls SET charged = $2 WHERE id = $1", [r.id, amount]);
-        return amount;
-      });
-      const { rows: [w] } = await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [n.customer_id]);
-      if (charged < cost || Number(w?.balance ?? 0) < price) {
-        try { await p.setForwarding(n.provider_id, null); } catch { /* retried next pass */ }
-        await db.query("UPDATE phone_numbers SET forwarding = false WHERE id = $1", [n.id]);
-        await notify(ctx, n.customer_id, "number_forwarding_off", `Call forwarding paused on ${prettyNumber(n.e164)}`,
-          `Your wallet doesn't have enough for more forwarded call minutes, so calls to ${prettyNumber(n.e164)} are no longer forwarded. Top up and switch forwarding back on at ${ctx.cfg.portalUrl}/account/numbers`, `fwd_off:${n.id}:${r.id}`);
-      }
+      if (n && r.seconds && !scripted(n, r.startedAt)) await chargeCall(ctx, n, r, price);
     }
     const newest = records.reduce((m, r) => (r.startedAt && r.startedAt > m ? r.startedAt : m), cursor);
     await db.query("INSERT INTO settings (key, value) VALUES ('number_calls_cursor', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ since: newest })]);

@@ -5,7 +5,9 @@ import { api, date, daysUntil, ngn, useApi } from "@/lib/api";
 import { cart, topupLabel, topupTotal } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
-type Num = { id: string; number: string | null; pretty: string; product: string; status: string; paidUntil: string | null; emailSms: boolean; texts: number; price: number; areaCode: string | null; forwardTo: string | null; forwarding: boolean };
+type Num = { id: string; number: string | null; pretty: string; product: string; status: string; paidUntil: string | null; emailSms: boolean; texts: number; price: number; areaCode: string | null; forwardTo: string | null; forwarding: boolean; voicemail: Vm };
+type Vm = { on: boolean; greeting: string; ringSeconds: number; email: boolean; unheard: number; blocked: string[] };
+type Message = { id: string; from: string | null; seconds: number; heard: boolean; at: string };
 type Call = { from: string | null; at: string | null; minutes: number; charged: number };
 type Text = { from: string; body: string; at: string };
 
@@ -65,8 +67,79 @@ function Forwarding({ n, perMinute, balance, reload }: { n: Num; perMinute: numb
   );
 }
 
+function Voicemail({ n, reload }: { n: Num; reload: () => void }) {
+  const toast = useToast();
+  const vm = n.voicemail;
+  const [greeting, setGreeting] = useState(vm.greeting);
+  const [busy, setBusy] = useState(false);
+  const base = `/api/account/numbers/${n.id}`;
+  const { data, reload: reloadList } = useApi<{ voicemails: Message[] }>(`${base}/voicemails`, 30000);
+  const run = async (method: string, path: string, body?: unknown, done?: string) => {
+    setBusy(true);
+    try { await api(method, path, body); if (done) toast(done); await Promise.all([reload(), reloadList()]); }
+    catch (x: any) { toast(x.message); } finally { setBusy(false); }
+  };
+  const save = (change: Partial<{ on: boolean; greeting: string; ringSeconds: number; email: boolean }>, done: string) =>
+    run("PUT", `${base}/voicemail`, { on: vm.on, ...change }, done);
+  const block = (caller: string, blocked: boolean) => run("PUT", `${base}/blocked`, { caller, blocked }, blocked ? "Caller blocked" : "Caller unblocked");
+
+  return (
+    <div className="stack" style={{ gap: 8, borderTop: "1px dashed var(--border)", paddingTop: 10 }}>
+      <b className="small">🎙️ Voicemail <span className={`tag ${vm.on ? "ok" : ""}`}>{vm.on ? "On" : "Off"}</span>{vm.unheard > 0 && <span className="tag gold" style={{ marginLeft: 6 }}>{vm.unheard} new</span>}</b>
+      <p className="muted xs" style={{ margin: 0 }}>
+        {n.forwarding ? "Your phone rings first. If you don't answer in time, the caller leaves a message." : "Callers to this number hear your greeting and leave a message. Switch on call forwarding to have your phone ring first."}
+      </p>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <button className={`btn sm ${vm.on ? "ghost" : "primary"}`} disabled={busy} onClick={() => save({ on: !vm.on }, vm.on ? "Voicemail off" : "Voicemail on")}>{vm.on ? "Switch off" : "Switch on voicemail"}</button>
+        {vm.on && <label className="row small" style={{ gap: 6, alignItems: "center" }}><input type="checkbox" checked={vm.email} disabled={busy} onChange={() => save({ email: !vm.email }, "Saved")} /> Email me about new messages</label>}
+      </div>
+      {vm.on && (
+        <>
+          <label className="small stack" style={{ gap: 4 }}>
+            Your greeting (read out to callers)
+            <textarea className="input" rows={2} maxLength={300} value={greeting} onChange={(e) => setGreeting(e.target.value)} placeholder="Sorry, I can't take your call right now. Please leave a message after the tone, then hang up." />
+          </label>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <button className="btn sm" disabled={busy || greeting === vm.greeting} onClick={() => save({ greeting }, "Greeting saved")}>Save greeting</button>
+            <label className="row small" style={{ gap: 6, alignItems: "center" }}>Ring my phone for
+              <select className="input" style={{ width: 130 }} value={vm.ringSeconds} disabled={busy} onChange={(e) => save({ ringSeconds: Number(e.target.value) }, "Saved")}>
+                {[10, 15, 20, 30, 40].map((s) => <option key={s} value={s}>{s} seconds</option>)}
+              </select>
+            </label>
+          </div>
+          <p className="muted xs" style={{ margin: 0 }}>If your mobile network&apos;s own voicemail or &quot;switched off&quot; message answers first, choose a shorter ring time.</p>
+        </>
+      )}
+      {!!data?.voicemails.length && (
+        <div className="stack" style={{ gap: 6 }}>
+          {data.voicemails.map((m) => (
+            <div key={m.id} className="stack" style={{ gap: 6, background: "var(--surface-2)", borderRadius: 10, padding: "8px 12px" }}>
+              <div className="row between xs muted" style={{ gap: 8, flexWrap: "wrap" }}>
+                <span>{!m.heard && <b>● New · </b>}From {m.from || "a hidden number"} · {m.seconds}s</span><span>{when(m.at)}</span>
+              </div>
+              <audio controls preload="none" src={`${base}/voicemails/${m.id}/audio`} style={{ width: "100%" }} onPlay={() => { if (!m.heard) void run("PATCH", `${base}/voicemails/${m.id}`, { heard: true }); }} />
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <a className="btn sm ghost" href={`${base}/voicemails/${m.id}/audio`} download={`voicemail-${m.at.slice(0, 10)}.mp3`}>Download</a>
+                {m.from && /^\+?\d{3,20}$/.test(m.from) && !vm.blocked.includes(m.from) && <button className="btn sm ghost" disabled={busy} onClick={() => block(m.from!, true)}>Block caller</button>}
+                <button className="btn sm ghost" disabled={busy} onClick={() => { if (window.confirm("Delete this message?")) void run("DELETE", `${base}/voicemails/${m.id}`, undefined, "Deleted"); }}>Delete</button>
+              </div>
+            </div>
+          ))}
+          <p className="muted xs" style={{ margin: 0 }}>Messages are deleted after 60 days. Download any you want to keep.</p>
+        </div>
+      )}
+      {!!vm.blocked.length && (
+        <div className="row xs" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          <span className="muted">Blocked:</span>
+          {vm.blocked.map((c) => <button key={c} className="btn sm ghost" disabled={busy} onClick={() => block(c, false)} title="Unblock">{c} ✕</button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Numbers() {
-  const { data, error, reload } = useApi<{ numbers: Num[]; onSale: boolean; calls: { perMinute: number } | null; balance: number }>("/api/account/numbers", 15000);
+  const { data, error, reload } = useApi<{ numbers: Num[]; onSale: boolean; calls: { perMinute: number } | null; balance: number; voicemail: boolean }>("/api/account/numbers", 15000);
   const toast = useToast();
   const [open, setOpen] = useState<string | null>(null);
   if (error && !data) return <div className="banner warn">{error}</div>;
@@ -101,6 +174,7 @@ export default function Numbers() {
             </div>
             {open === n.id && <Inbox id={n.id} />}
             {data.calls && n.status === "active" && <Forwarding n={n} perMinute={data.calls.perMinute} balance={data.balance} reload={reload} />}
+            {(data.voicemail || n.voicemail.on) && n.status === "active" && <Voicemail n={n} reload={reload} />}
             {n.status !== "failed" && (
               <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                 <button className="btn sm primary" onClick={() => renew(n)}>Renew 1 month · {ngn(n.price)}</button>
