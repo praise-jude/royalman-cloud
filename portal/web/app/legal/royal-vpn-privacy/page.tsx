@@ -26,6 +26,7 @@ export default function Page() {
 
       <h2>Permissions the app uses</h2>
       <p>On Android the app asks to create a VPN connection (Android&apos;s VpnService). It is used only to route your device&apos;s traffic through the Royal-VPN server you choose, encrypted with WireGuard. The app doesn&apos;t read your messages, contacts, photos or other apps&apos; data.</p>
+      <p>If you switch on the optional <b>Call blocker</b> (version 1.3.0 and later), Android asks you to make Royal-VPN your call-screening app. The app then sees the number of an incoming call so it can reject the ones you chose to block. Your block list and the record of blocked calls stay on your phone and are not sent to us.</p>
 
       <h2>Who we share with</h2>
       <p>Korapay (payments) and our email provider (account emails). We don&apos;t sell data or share it with advertisers. We hand over data to authorities only when Nigerian law requires it — and we can only give what we store (above), not browsing history, because we don&apos;t have it.</p>
@@ -44,7 +45,7 @@ export default function Page() {
 
       <h2>Contact</h2>
       <p>Questions about privacy: <a href="mailto:info@royalmancloud.com">info@royalmancloud.com</a>. We will update this page if anything changes; the date below shows the latest version.</p>
-      <p className="small muted">Last updated 24 November 2026.</p>
+      <p className="small muted">Last updated 13 December 2026.</p>
     </Info>
   );
 }
