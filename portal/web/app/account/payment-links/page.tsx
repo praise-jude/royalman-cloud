@@ -94,8 +94,8 @@ function Withdraw({ data, reload }: { data: Data; reload: () => void }) {
   const [banks, setBanks] = useState<{ code: string; name: string }[]>([]);
   const [w, setW] = useState({ bankCode: "", accountNumber: "", amount: "" });
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (data.onSale) api<{ banks: { code: string; name: string }[] }>("GET", "/api/account/banks").then((r) => setBanks(r.banks)).catch(() => {}); }, [data.onSale]);
-  if (!data.onSale && !data.withdrawals.length) return null;
+  useEffect(() => { if (data.onSale || data.withdrawable > 0) api<{ banks: { code: string; name: string }[] }>("GET", "/api/account/banks").then((r) => setBanks(r.banks)).catch(() => {}); }, [data.onSale, data.withdrawable]);
+  if (!data.onSale && !data.withdrawals.length && !data.withdrawable) return null;
   const max = Math.max(0, data.withdrawable - data.withdrawFee);
   const go = async (e: React.FormEvent) => {
     e.preventDefault();

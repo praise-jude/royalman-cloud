@@ -100,6 +100,11 @@ export async function checkResult(db, { slug, admissionNo, pin, termId }) {
      WHERE t.school_id = $1 AND t.published ORDER BY t.session DESC, t.term DESC`, [school.id, student.id]);
   const term = termId ? terms.find((x) => x.id === termId) : terms[0];
   if (!term) return { error: "Results for this student are not published yet.", code: 400 };
+  // The school may hold a term's result until that term's fees are paid (school_fee_bills.lock_results). Checked
+  // before the PIN is counted, so a held result costs the parent nothing.
+  const { rows: [owes] } = await db.query(`SELECT 1 FROM school_fee_items i JOIN school_fee_bills b ON b.id = i.bill_id
+    WHERE i.student_id = $1 AND b.school_id = $2 AND b.session = $3 AND b.term = $4 AND b.lock_results AND i.paid < i.amount LIMIT 1`, [student.id, school.id, term.session, term.term]);
+  if (owes) return { error: "This result is held until the school fees for the term are paid. Use your fee link or contact the school.", code: 402 };
   const used = await db.query("UPDATE result_pins SET uses = uses + 1, student_id = COALESCE(student_id, $2), first_used_at = COALESCE(first_used_at, now()) WHERE pin = $1 AND uses < $3 AND (student_id IS NULL OR student_id = $2) RETURNING uses", [cleanPin, student.id, school.pin_uses]);
   if (!used.rows[0]) return { error: "This PIN can't be used again.", code: 400 };
   const { rows: [sheet] } = await db.query("SELECT * FROM result_sheets WHERE term_id = $1 AND student_id = $2", [term.id, student.id]);

@@ -200,7 +200,7 @@ function PaymentLinksAdmin() {
   if (!data) return null;
   const edit = can("billing.manage");
   const n = (k: number) => `₦${(k / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
-  const L = data.links, R = data.referrals;
+  const L = data.links, R = data.referrals, F = data.fees, S = data.shop;
   const decide = async (w: any, approve: boolean) => {
     const note = approve ? undefined : prompt("Why not? (the customer sees this)") ?? undefined;
     if (approve && !confirm(`Send ${n(w.amount)} to ${w.bank} ${w.accountNumber} (${w.accountName}) now?`)) return;
@@ -220,6 +220,17 @@ function PaymentLinksAdmin() {
         <span style={{ color: R.on ? C.ok : C.dim, fontWeight: 800 }}>{R.on ? "● ON" : "○ OFF"}</span>
       </div>
       {edit && <ProductSettings k="referrals" onKey="on" on={!!R.on} reload={reload} values={{ reward_kobo: R.reward_kobo, min_order_kobo: R.min_order_kobo }} fields={[["reward_kobo", "Reward each ₦", "naira"], ["min_order_kobo", "Friend's first order ≥ ₦", "naira"]]} />}
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", padding: "10px 0", borderTop: "1px solid rgba(255,255,255,.06)" }}>
+        <span><b>School fees (online payment)</b> <span className="small" style={{ color: C.dim }}>· {F.fee_pct}% per payment (min {n(F.fee_min_kobo)}{F.fee_cap_kobo ? `, max ${n(F.fee_cap_kobo)}` : ""}) · last 30 days {n(F.volume30)} paid, {n(F.earned30)} earned · check with Korapay before turning on: you hold schools&apos; money</span></span>
+        <span style={{ color: F.on_sale ? C.ok : C.dim, fontWeight: 800 }}>{F.on_sale ? "● ON SALE" : "○ OFF"}</span>
+      </div>
+      {edit && <ProductSettings k="school_fees" on={!!F.on_sale} reload={reload} values={{ fee_pct: F.fee_pct, fee_min_kobo: F.fee_min_kobo, fee_cap_kobo: F.fee_cap_kobo }}
+        fields={[["fee_pct", "Fee %", "pct"], ["fee_min_kobo", "Min fee ₦", "naira"], ["fee_cap_kobo", "Max fee ₦ (0 = none)", "naira"]]} />}
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", padding: "10px 0", borderTop: "1px solid rgba(255,255,255,.06)" }}>
+        <span><b>Shop assistant</b> <span className="small" style={{ color: C.dim }}>· free to sellers, you earn the payment-link fee · up to {S.daily_cap} AI replies per shop per day · buyers pay only while Payment links are on</span></span>
+        <span style={{ color: S.on_sale ? C.ok : C.dim, fontWeight: 800 }}>{S.on_sale ? "● ON" : "○ OFF"}</span>
+      </div>
+      {edit && <ProductSettings k="shop_assistant" on={!!S.on_sale} reload={reload} values={{ daily_cap: S.daily_cap }} fields={[["daily_cap", "Replies per shop per day", "int"]]} />}
       <div style={{ borderTop: "1px solid rgba(255,255,255,.06)", paddingTop: 10 }}>
         <b>Withdrawals {pending.length ? <span style={{ color: C.warn }}>· {pending.length} waiting for you</span> : ""}</b>
         {!data.withdrawals.length && <div className="small" style={{ color: C.dim, padding: "6px 0" }}>None yet.</div>}
