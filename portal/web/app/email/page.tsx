@@ -1,5 +1,5 @@
 import { ComingSoon, Info } from "@/components/info";
-export const metadata = { title: "Business email" };
+export const metadata = { title: "Business email", description: "Email at your own domain (info@yourbusiness.com.ng), set up for you: up to 5 mailboxes working on your phone, with the delivery records done." };
 export default function Page() {
   return (
     <Info title="Business email" lead="Email at your own domain (you@yourbusiness.com.ng) with good delivery and spam protection.">

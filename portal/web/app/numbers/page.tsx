@@ -4,7 +4,7 @@ import NumberOrder from "@/components/number-order";
 
 export const metadata = {
   title: "Virtual US & Canada phone numbers in naira",
-  description: "Rent a real +1 United States or Canada phone number that receives texts (SMS), with optional call forwarding to your Nigerian phone. Pay monthly in naira.",
+  description: "Rent a real +1 United States or Canada phone number that receives texts (SMS), with voicemail and optional call forwarding to your Nigerian phone. Pay monthly in naira.",
 };
 
 export default function Page() {

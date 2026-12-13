@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Info } from "@/components/info";
-export const metadata = { title: "Website migration" };
+export const metadata = { title: "Website migration", description: "Move your website to Royalman Cloud without downtime: we copy it, you check it, then we switch your domain." };
 export default function Page() {
   return (
     <Info title="Website migration" lead="Moving an existing website to Royalman Cloud without downtime.">

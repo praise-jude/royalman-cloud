@@ -5,6 +5,7 @@ import { TestModeBanner, useCatalog } from "@/lib/catalog";
 import { SearchBox } from "@/components/search";
 import { HeroShapes } from "@/components/backdrop";
 import { Reviews } from "@/components/reviews";
+import { FEATURES } from "@/lib/features";
 
 export default function Home() {
   const { data: cat } = useCatalog();
@@ -45,6 +46,20 @@ export default function Home() {
             ["Pay in naira", "Card and bank transfer through Korapay. Receipts and PDF invoices in your account."],
             ["Real status", "Your account shows exactly what the registrar confirms — never a fake “active”."],
           ].map(([t, d]) => <div key={t}><h3 style={{ fontSize: 15 }}>{t}</h3><p className="muted small" style={{ marginTop: 6 }}>{d}</p></div>)}
+        </div>
+      </section>
+
+      <section className="section wrap">
+        <h2>Everything you can do with Royalman Cloud</h2>
+        <div className="grid g3" style={{ marginTop: 18 }}>
+          {FEATURES.map((f) => (
+            <div key={f.title} className="card stack">
+              <h3><Link href={f.href}>{f.title}</Link></h3>
+              <p className="soft">{f.blurb}</p>
+              <ul className="small soft" style={{ margin: 0, paddingLeft: 18 }}>{f.points.map((p) => <li key={p}>{p}</li>)}</ul>
+              <span className="small" style={{ fontWeight: 650 }}>{f.price}</span>
+            </div>
+          ))}
         </div>
       </section>
 

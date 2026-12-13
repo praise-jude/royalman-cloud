@@ -5,7 +5,7 @@ import { COMPANY } from "@/lib/company";
 
 export const metadata = {
   title: "Royal-VPN: fast, private VPN for Android",
-  description: "Download the Royal-VPN app for Android. Free plan, 3-day Pro trial, and Pro from ₦1,500 a week. WireGuard encryption, no activity logs, servers in the US and Europe.",
+  description: "Download the Royal-VPN app for Android. Free plan, 3-day Pro trial, and Pro from ₦1,500 a week. WireGuard encryption, no activity logs, a call blocker, servers in the US and Europe.",
 };
 export const revalidate = 600;
 

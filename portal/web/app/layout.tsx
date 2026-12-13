@@ -7,12 +7,14 @@ import { WhatsAppButton } from "@/components/whatsapp-button";
 import { ChatWidget } from "@/components/chat-widget";
 import { VisitTracker } from "@/components/visit-tracker";
 import { COMPANY } from "@/lib/company";
+import { FEATURES } from "@/lib/features";
 
 export const metadata: Metadata = {
   title: { default: "Royalman Cloud — Domains, Hosting & Cloud", template: "%s · Royalman Cloud" },
   openGraph: { title: "Royalman Cloud", description: "Your Domains. Your Hosting. Your Cloud.", url: "https://royalmancloud.com", siteName: "Royalman Cloud", images: [{ url: "/icon.png", width: 512, height: 512 }] },
   metadataBase: new URL("https://royalmancloud.com"),
-  description: "Your Domains. Your Hosting. Your Cloud. Register .com, .com.ng, .ng, .net and .org domains in naira, with clear renewal prices, and manage them in one place.",
+  description: "Domains, web hosting, websites, CAC registration, cloud servers, bulk SMS, US and Canada numbers with voicemail, Royal-VPN and payment links. Pay in naira.",
+  keywords: FEATURES.map((f) => f.title),
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 
@@ -23,6 +25,9 @@ const LD = JSON.stringify([
     address: { "@type": "PostalAddress", addressLocality: "Abuja", addressCountry: "NG" },
     contactPoint: [{ "@type": "ContactPoint", contactType: "customer support", telephone: COMPANY.whatsapp.replace(/\s/g, ""), email: COMPANY.email, areaServed: "NG", availableLanguage: ["English"] }] },
   { "@context": "https://schema.org", "@type": "WebSite", name: "Royalman Cloud", alternateName: "RoyalmanCloud", url: "https://royalmancloud.com" },
+  { "@context": "https://schema.org", "@type": "ItemList", name: "Royalman Cloud services",
+    itemListElement: FEATURES.map((f, i) => ({ "@type": "ListItem", position: i + 1,
+      item: { "@type": "Service", name: f.title, description: `${f.blurb} ${f.points.join(". ")}.`, url: `https://royalmancloud.com${f.href}`, provider: { "@type": "Organization", name: "Royalman Cloud" }, areaServed: "NG" } })) },
 ]).replace(/</g, "\\u003c");
 
 // Applies the saved theme before paint (no flash). Falls back to the system setting.
