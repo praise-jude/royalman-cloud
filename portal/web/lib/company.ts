@@ -8,9 +8,6 @@ export const COMPANY = {
   // Customers reach us on WhatsApp (chat), not by phone call.
   whatsapp: "+234 803 630 5562",
   whatsappHref: "https://wa.me/2348036305562",
-  // Our own US text (SMS) number, shown as a test line while virtual numbers are new.
-  usText: "+1 (380) 247-5850",
-  usTextHref: "sms:+13802475850",
 };
 
 export const companyLine = () => `${COMPANY.legalName}${COMPANY.registration ? ` (${COMPANY.registration})` : ""}, ${COMPANY.location}`;

@@ -23,7 +23,6 @@ function Contact() {
         <div className="card stack" style={{ gap: 6 }}>
           <div><b>Email</b><br /><a href={`mailto:${COMPANY.email}`}>{COMPANY.email}</a></div>
           <div><b>WhatsApp</b><br /><a href={COMPANY.whatsappHref} target="_blank" rel="noopener noreferrer">{COMPANY.whatsapp}</a> · chat with us</div>
-          <div><b>US text (SMS)</b> <span className="tag gold"><b>Testing only</b></span><br /><a href={COMPANY.usTextHref}>{COMPANY.usText}</a> · texts only, no calls. For urgent help use WhatsApp.</div>
           <div><b>Location</b><br />{COMPANY.location}</div>
         </div>
       </div>

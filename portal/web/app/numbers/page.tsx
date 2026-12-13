@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { Info } from "@/components/info";
 import NumberOrder from "@/components/number-order";
-import { COMPANY } from "@/lib/company";
 
 export const metadata = {
   title: "Virtual US & Canada phone numbers in naira",
@@ -11,9 +10,6 @@ export const metadata = {
 export default function Page() {
   return (
     <Info title="Virtual phone numbers" badge="New" lead="A real United States or Canada number for your business — receive texts in your account and by email, and have calls ring your Nigerian phone. Pay monthly in naira.">
-      <div className="banner" style={{ margin: "14px 0" }}>
-        <b>See it working:</b> text our own Royalman US number <a href={COMPANY.usTextHref}><b>{COMPANY.usText}</b></a> <span className="tag gold"><b>Testing only</b></span> — it arrives in our account and inbox within seconds, exactly as it will for your number.
-      </div>
       <NumberOrder />
       <h2>What you get</h2>
       <ul>
