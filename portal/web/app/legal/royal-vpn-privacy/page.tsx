@@ -34,7 +34,7 @@ export default function Page() {
       <p>You can delete your account and all its data at any time:</p>
       <ul>
         <li><b>In the app:</b> Settings → <b>Delete account</b>, then enter your password.</li>
-        <li><b>On the web:</b> sign in at <a href="https://vpn.royalmancloud.com">vpn.royalmancloud.com</a> → Settings → <b>Delete account</b>.</li>
+        <li><b>On the web:</b> sign in at <a href="https://royal-vpn.royalmancloud.com">royal-vpn.royalmancloud.com</a> → Settings → <b>Delete account</b>.</li>
         <li><b>By email:</b> write to <a href="mailto:info@royalmancloud.com?subject=Delete%20my%20Royal-VPN%20account">info@royalmancloud.com</a> from your account email; we delete it within 7 days.</li>
       </ul>
       <p>Deleting removes your account, devices and payment rows straight away and disconnects all your devices. Korapay keeps its own payment records as the law requires. Request logs expire within 30 days.</p>
