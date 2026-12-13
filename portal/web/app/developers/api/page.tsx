@@ -1,8 +1,8 @@
 import Link from "next/link";
 
 export const metadata = {
-  title: "Developer API docs — domains, SMS, website checks",
-  description: "REST APIs paid in naira from a wallet: register and renew domains, send SMS to Nigerian numbers, and check any website for downtime, SSL, security and SEO problems.",
+  title: "Developer API docs — domains, DNS and website checks",
+  description: "REST APIs paid in naira from a wallet: register and renew domains, and check any website for downtime, SSL, security and SEO problems.",
 };
 
 const BASE = "https://royalmancloud.com/api/v1";
@@ -39,7 +39,7 @@ export default function ApiDocs() {
     <div className="wrap section stack" style={{ gap: 18, maxWidth: 900 }}>
       <span className="tag gold" style={{ alignSelf: "flex-start" }}>Developers</span>
       <h1 style={{ fontSize: 36 }}>Developer API</h1>
-      <p className="soft" style={{ fontSize: 17 }}>Register domains, send SMS and WhatsApp messages, verify phone numbers with one-time codes and check websites from your own app. Pay per use from a naira wallet — no monthly fee, no dollar card. One key works for everything.</p>
+      <p className="soft" style={{ fontSize: 17 }}>Register domains, manage DNS and check websites from your own app. SMS, one-time codes and WhatsApp messages are coming soon. Pay per use from a naira wallet — no monthly fee, no dollar card. One key works for everything.</p>
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}><a className="tag" href="#domains">Domains & DNS</a><a className="tag" href="#sms">SMS</a><a className="tag" href="#otp">OTP codes</a><a className="tag" href="#whatsapp">WhatsApp</a><a className="tag" href="#checks">Website checks</a><a className="tag" href="#sandbox">Sandbox</a></div>
 
       <h2 style={{ fontSize: 22 }}>1. Get a key</h2>
@@ -72,7 +72,7 @@ const res = await fetch("${BASE}/domains/mybusiness.com.ng", {
 });
 const domain = await res.json(); // { name, status: "active", expiresAt, nameservers }`}</Code>
 
-      <h2 id="sms" style={{ fontSize: 22 }}>3. SMS</h2>
+      <h2 id="sms" style={{ fontSize: 22 }}>3. SMS (coming soon)</h2>
       <p>Send to any Nigerian number (<code>0803…</code> or <code>234803…</code>), up to 10,000 per request. Each 160 characters is one page; you pay per page per number before sending, and numbers the network refuses are refunded to your wallet. Use a sender name approved in <Link href="/account/sms">Account → Bulk SMS</Link> (<code>GET /sms/senders</code> lists them).</p>
       <Code>{`curl -X POST ${BASE}/sms \\
   -H "Authorization: Bearer $ROYALMAN_KEY" \\
@@ -98,7 +98,7 @@ const domain = await res.json(); // { name, status: "active", expiresAt, nameser
   "cost": 5000, "wallet": { "balance": 2445000 } }`}</Code>
       <p className="small muted">Good for agencies: check every client’s website each morning and send them a report. Prices: <code>GET /checks/prices</code>.</p>
 
-      <h2 id="otp" style={{ fontSize: 22 }}>5. OTP codes (phone verification)</h2>
+      <h2 id="otp" style={{ fontSize: 22 }}>5. OTP codes (phone verification) (coming soon)</h2>
       <p>Verify a user&apos;s phone in two calls — no sender name to register, no code storage on your side. We make the code, send it by SMS (or WhatsApp), keep only a scrambled copy, and tell you if what the user typed is right. A code works once, expires (10 minutes by default), and locks after 5 wrong tries. At most 5 codes an hour go to one number. You pay per code sent; a code that can&apos;t be sent isn&apos;t charged, and checking is free.</p>
       <Code>{`curl -X POST ${BASE}/otp \\
   -H "Authorization: Bearer $ROYALMAN_KEY" \\
@@ -116,7 +116,7 @@ curl -X POST ${BASE}/otp/verify \\
 { "valid": true, "to": "08031234567" }   // or { "valid": false, "reason": "wrong code", "attemptsLeft": 4 }`}</Code>
       <p className="small muted">Options: <code>channel</code> <code>&quot;sms&quot;</code> (Nigerian numbers) or <code>&quot;whatsapp&quot;</code> (any country — send the number with its country code), <code>length</code> 4–8 digits, <code>expiresIn</code> 1–30 minutes. With a test key nothing is sent and the answer includes the <code>code</code>, so you can test both calls.</p>
 
-      <h2 id="whatsapp" style={{ fontSize: 22 }}>6. WhatsApp messages</h2>
+      <h2 id="whatsapp" style={{ fontSize: 22 }}>6. WhatsApp messages (coming soon)</h2>
       <p>Send order updates, reminders and alerts to your customers on WhatsApp. Messages go through our verified WhatsApp Business number in a standard layout: <b>your business name</b> and <b>your message</b>. Paid per message; a message WhatsApp refuses isn&apos;t charged. Up to 1,000 messages a day per account (ask support for more).</p>
       <Code>{`curl -X POST ${BASE}/whatsapp \\
   -H "Authorization: Bearer $ROYALMAN_KEY" \\

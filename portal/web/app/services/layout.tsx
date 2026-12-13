@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Websites, email & Google Maps, done for you",
-  description: "We set up your business website, info@yourbusiness email and Google Maps listing on your own domain. Pay in naira with Korapay; we keep you updated on WhatsApp.",
+  title: "Website, email & API repairs, SEO and setup services",
+  description: "We repair business email, hacked or slow websites and APIs, do SEO, and set up websites, email and Google Maps. Fixed prices in naira, updates on WhatsApp.",
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) { return children; }
