@@ -39,7 +39,9 @@ public class MainActivity extends Activity {
       @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
         if (picker != null) picker.onReceiveValue(null);
         picker = cb;
-        Intent i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        String[] kinds = p.getAcceptTypes();
+        boolean pictures = kinds.length > 0 && kinds[0].startsWith("image/");
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType(pictures ? "image/*" : "*/*");
         startActivityForResult(i, OPEN);
         return true;
       }
@@ -50,7 +52,7 @@ public class MainActivity extends Activity {
 
   private WebResourceResponse asset(Uri url) {
     String path = url.getPath() == null ? "" : url.getPath().substring(1);
-    String type = path.endsWith(".js") ? "text/javascript" : path.endsWith(".png") ? "image/png" : "text/html";
+    String type = path.endsWith(".js") ? "text/javascript" : path.endsWith(".png") ? "image/png" : path.endsWith(".css") ? "text/css" : "text/html";
     try {
       if (!HOST.equals(url.getHost())) throw new IOException("outside");
       return new WebResourceResponse(type, "UTF-8", getAssets().open(path));

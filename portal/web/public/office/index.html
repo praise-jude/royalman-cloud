@@ -2,250 +2,37 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Royal Office</title>
 <meta name="description" content="Create documents, spreadsheets and presentations in your browser. Download as Word, Excel, PowerPoint or PDF.">
-<link rel="icon" href="/logo-icon.png"><style>
-:root{--bg:#eef0f6;--panel:#fff;--ink:#141a2e;--mute:#667;--line:#dde0ea}
-@media(prefers-color-scheme:dark){:root{--bg:#0b1020;--panel:#131a2f;--ink:#eef0f8;--mute:#9aa;--line:#26304d}}
-*{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-button,select,input,textarea{font:inherit;color:inherit}
-button,.file{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;min-height:38px}
-.primary{background:#3730a3;color:#fff;border-color:#3730a3}
-header{display:flex;gap:8px;align-items:center;padding:10px 12px;background:#1e1b4b;color:#fff}
-header b{flex:1}header button{background:transparent;color:#fff;border-color:#ffffff44}
-main{max-width:920px;margin:0 auto;padding:14px}
-input,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
-.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
-.doc{display:flex;gap:8px;margin-bottom:8px}.doc .open{flex:1;text-align:left;padding:12px;min-width:0;overflow:hidden}
-.doc small,#note,#status{display:block;color:var(--mute);font-size:13px}
-.bar{position:sticky;top:0;z-index:3;display:flex;gap:6px;overflow-x:auto;padding:8px 0;background:var(--bg)}
-.bar>*{flex:none}.bar select{border:1px solid var(--line);border-radius:8px;background:var(--panel)}
-#page{background:#fff;color:#111;border-radius:6px;padding:28px 22px;min-height:65vh;outline:none;overflow-wrap:anywhere}
-@media(min-width:700px){#page{padding:64px 72px}}
-#page table,#printarea table{border-collapse:collapse}#page td,#page th,#printarea td,#printarea th{border:1px solid #999;padding:4px 8px}
-#grid{overflow:auto;max-height:65vh;background:var(--panel);border:1px solid var(--line)}
-#grid table{border-collapse:collapse}#grid th{position:sticky;top:0;background:var(--bg);font-weight:600;min-width:36px;border:1px solid var(--line)}
-#grid td{border:1px solid var(--line);padding:0}#grid input{width:110px;border:0;border-radius:0;padding:6px}
-.slide{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px;background:var(--panel)}
-.slide input{font-weight:600;margin-bottom:6px}.slide textarea{min-height:90px;resize:vertical}
-#show{position:fixed;inset:0;z-index:10;background:#070b1a;color:#fff;display:flex;flex-direction:column;justify-content:center;padding:8vw;cursor:pointer}
-#show h1{font-size:clamp(28px,6vw,64px)}#show p{font-size:clamp(18px,3vw,32px);white-space:pre-wrap}
-#printarea{display:none}
-@media print{body{background:#fff;color:#000}body>*{display:none!important}#printarea{display:block!important}
-#printarea .pslide{break-after:page;padding:40px}#printarea p{white-space:pre-wrap}}
-</style></head><body>
+<link rel="icon" href="/logo-icon.png"><link rel="stylesheet" href="/office/office.css"></head><body>
 <header><b>♛ Royal Office</b><button id="back" hidden>All files</button></header>
 <main>
  <section id="home">
   <div class="row"><button class="primary" data-new="doc">+ Document</button><button class="primary" data-new="sheet">+ Spreadsheet</button><button class="primary" data-new="slides">+ Presentation</button>
-   <label class="file">Open Word or Excel<input id="import" type="file" accept=".docx,.xlsx,.xls,.csv" hidden></label></div>
-  <input id="search" placeholder="Search your files" aria-label="Search your files" style="margin-bottom:12px">
+   <label class="file">Open a file<input id="import" type="file" accept=".docx,.xlsx,.csv,.pptx" hidden></label></div>
+  <input id="search" placeholder="Search your files" aria-label="Search your files">
   <div id="list"></div>
   <p id="note">Your files are saved only in this browser on this device. Download copies of anything important.</p>
  </section>
  <section id="editor" hidden>
   <input id="title" placeholder="File name" aria-label="File name" maxlength="120">
   <div class="bar" id="bar"></div>
+  <div class="bar" id="tools"></div>
   <div id="docview"><div id="page" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document text"></div></div>
-  <div id="sheetview"><div id="grid"></div></div>
+  <div id="sheetview"><div id="tabs" class="bar"></div><input id="fx" placeholder="Cell value or formula, e.g. =SUM(A1:A5)" aria-label="Formula"><div id="grid"></div><div id="charts"></div></div>
   <div id="slideview"></div>
   <div id="status"></div>
  </section>
 </main>
-<div id="show" hidden><h1></h1><p></p><small></small></div>
+<div id="show" hidden><div><h1></h1><p></p></div><img alt="" hidden><small></small></div>
 <div id="printarea"></div>
+<input id="picture" type="file" accept="image/*" hidden>
 <script src="/office/lib/purify.min.js"></script>
 <script src="/office/lib/jszip.min.js"></script>
-<script src="/office/lib/xlsx.full.min.js"></script>
+<script src="/office/lib/exceljs.min.js"></script>
 <script src="/office/lib/mammoth.browser.min.js"></script>
 <script src="/office/lib/pptxgen.bundle.js"></script>
-<script>
-const $=id=>document.getElementById(id);
-const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
-let cur=null,timer=null,dirty=false;
-const KEY='royal-office';
-const load=()=>{try{return JSON.parse(localStorage.getItem(KEY)||'[]')}catch{return[]}};
-let files=load();
-const persist=()=>localStorage.setItem(KEY,JSON.stringify(files));
-const clean=h=>DOMPurify.sanitize(h,{ALLOWED_TAGS:['p','div','br','h1','h2','h3','b','strong','i','em','u','s','strike','ul','ol','li','span','table','thead','tbody','tr','td','th'],ALLOWED_ATTR:['style','align']});
-const NAMES={doc:'Document',sheet:'Spreadsheet',slides:'Presentation'};
-function blank(type){return{doc:{html:'<p><br></p>'},sheet:{rows:30,cols:8,cells:{}},slides:{slides:[{title:'',body:''}]}}[type]}
-function create(type,data,title=''){const f={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),type,title,data:data||blank(type),updated:Date.now()};show(f);changed()}
-function renderList(){
- const q=$('search').value.trim().toLowerCase(),list=$('list');list.textContent='';
- const found=files.filter(f=>(f.title+' '+JSON.stringify(f.data)).toLowerCase().includes(q)).sort((a,b)=>b.updated-a.updated);
- if(!found.length)list.textContent=files.length?'No file matches.':'No files yet. Create one above.';
- for(const f of found){
-  const open=el('button',{className:'open',textContent:f.title||'Untitled',onclick:()=>show(f)},el('small',{textContent:NAMES[f.type]+' · '+new Date(f.updated).toLocaleString()}));
-  const del=el('button',{textContent:'Delete'});
-  del.onclick=()=>{if(del.textContent==='Delete'){del.textContent='Tap again';setTimeout(()=>del.textContent='Delete',3000);return}files=files.filter(x=>x!==f);persist();renderList()};
-  list.append(el('div',{className:'doc'},open,del));
- }
-}
-function status(state){let n='';if(cur?.type==='doc'){const w=($('page').innerText.trim().match(/\S+/g)||[]).length;n=w+(w===1?' word · ':' words · ')}$('status').textContent=n+state}
-function changed(){dirty=true;status('Saving…');clearTimeout(timer);timer=setTimeout(save,600)}
-function save(){
- clearTimeout(timer);if(!cur||!dirty)return true;
- cur.title=$('title').value;if(cur.type==='doc')cur.data.html=clean($('page').innerHTML);cur.updated=Date.now();
- if(!files.includes(cur))files.push(cur);
- try{persist();dirty=false;status('Saved');return true}catch{status('Not saved: storage is full. Download this file now.');return false}
-}
-function btn(label,fn,cls){return el('button',{textContent:label,onclick:fn,className:cls||''})}
-function show(f){
- cur=f;dirty=false;$('title').value=f.title;$('home').hidden=true;$('editor').hidden=false;$('back').hidden=false;
- for(const [t,v] of [['doc','docview'],['sheet','sheetview'],['slides','slideview']])$(v).hidden=t!==f.type;
- const bar=$('bar');bar.textContent='';
- if(f.type==='doc'){
-  $('page').innerHTML=clean(f.data.html);
-  const style=el('select',{ariaLabel:'Text style'});for(const [v,t] of [['p','Normal'],['h1','Heading 1'],['h2','Heading 2']])style.append(el('option',{value:v,textContent:t}));
-  style.onchange=()=>{$('page').focus();document.execCommand('formatBlock',false,style.value);changed()};bar.append(style);
-  for(const [c,t] of [['bold','Bold'],['italic','Italic'],['underline','Underline'],['strikeThrough','Strike'],['insertUnorderedList','• List'],['insertOrderedList','1. List'],['justifyLeft','Left'],['justifyCenter','Centre'],['justifyRight','Right'],['undo','Undo'],['redo','Redo']]){
-   const b=btn(t,()=>{$('page').focus();document.execCommand(c);changed()});b.onmousedown=e=>e.preventDefault();bar.append(b)}
-  bar.append(btn('Word',()=>out('docx',makeDocx),'primary'),btn('PDF',pdf,'primary'));
- }
- if(f.type==='sheet'){bar.append(btn('+ Row',()=>{f.data.rows++;grid();changed()}),btn('+ Column',()=>{if(f.data.cols<26){f.data.cols++;grid();changed()}}),btn('Excel',()=>out('xlsx',makeXlsx),'primary'),btn('CSV',()=>out('csv',makeCsv),'primary'),btn('PDF',pdf,'primary'));grid()}
- if(f.type==='slides'){bar.append(btn('+ Slide',()=>{f.data.slides.push({title:'',body:''});slides();changed()}),btn('Present',()=>present(0)),btn('PowerPoint',()=>out('pptx',makePptx),'primary'),btn('PDF',pdf,'primary'));slides()}
- status('Saved');
-}
-/* spreadsheet: a small formula reader, so no code is ever run from a cell */
-const col=i=>String.fromCharCode(65+i);
-function value(ref,seen){
- const raw=(cur.data.cells[ref]??'').toString();
- if(raw[0]!=='='){const n=Number(raw);return raw.trim()!==''&&!Number.isNaN(n)?n:raw}
- if(seen.has(ref))throw 0;seen.add(ref);const v=formula(raw.slice(1),seen);seen.delete(ref);return v;
-}
-function formula(text,seen){
- const tk=text.toUpperCase().match(/[A-Z]+\d+|[A-Z]+|\d+(\.\d+)?|\S/g)||[];let i=0;
- const num=v=>{if(v==='')return 0;if(typeof v!=='number')throw 0;return v};
- const expr=()=>{let v=term();while(tk[i]==='+'||tk[i]==='-')v=tk[i++]==='+'?num(v)+num(term()):num(v)-num(term());return v};
- const term=()=>{let v=factor();while(tk[i]==='*'||tk[i]==='/')v=tk[i++]==='*'?num(v)*num(factor()):num(v)/num(factor());return v};
- const factor=()=>{const t=tk[i++];
-  if(t==='-')return -num(factor());
-  if(t==='('){const v=expr();if(tk[i++]!==')')throw 0;return v}
-  if(/^\d/.test(t))return Number(t);
-  if(/^[A-Z]+\d+$/.test(t))return value(t,seen);
-  if(['SUM','AVERAGE','MIN','MAX','COUNT'].includes(t)&&tk[i++]==='('){
-   const list=[];
-   do{if(/^[A-Z]\d+$/.test(tk[i])&&tk[i+1]===':'&&/^[A-Z]\d+$/.test(tk[i+2])){
-      const a=tk[i],b=tk[i+2];i+=3;const c=[a.charCodeAt(0),b.charCodeAt(0)].sort((x,y)=>x-y),r=[+a.slice(1),+b.slice(1)].sort((x,y)=>x-y);
-      if(r[1]-r[0]>2000)throw 0;
-      for(let y=r[0];y<=r[1];y++)for(let x=c[0];x<=c[1];x++){const v=value(String.fromCharCode(x)+y,seen);if(typeof v==='number')list.push(v)}
-     }else list.push(num(expr()))}while(tk[i]===','&&++i);
-   if(tk[i++]!==')')throw 0;const sum=list.reduce((a,b)=>a+b,0);
-   return t==='SUM'?sum:t==='COUNT'?list.length:!list.length?0:t==='AVERAGE'?sum/list.length:t==='MIN'?Math.min(...list):Math.max(...list)}
-  throw 0};
- const v=expr();if(i<tk.length)throw 0;return v;
-}
-function shown(ref){try{const v=value(ref,new Set());return typeof v==='number'?(Number.isFinite(v)?String(Math.round(v*1e10)/1e10):'#ERROR'):v}catch{return '#ERROR'}}
-function grid(){
- const d=cur.data,head=el('tr',{},el('th'));for(let c=0;c<d.cols;c++)head.append(el('th',{textContent:col(c)}));
- const t=el('table',{},head);
- for(let r=1;r<=d.rows;r++){const tr=el('tr',{},el('th',{textContent:r}));
-  for(let c=0;c<d.cols;c++){const ref=col(c)+r,inp=el('input',{value:shown(ref),ariaLabel:ref});inp.dataset.ref=ref;
-   inp.onfocus=()=>{inp.value=d.cells[ref]??''};
-   inp.oninput=()=>{if(inp.value)d.cells[ref]=inp.value;else delete d.cells[ref];changed()};
-   inp.onblur=()=>{for(const x of t.querySelectorAll('input'))if(x!==document.activeElement)x.value=shown(x.dataset.ref)};
-   inp.onkeydown=e=>{if(e.key==='Enter')t.querySelector(`[data-ref="${col(c)}${r+1}"]`)?.focus()};
-   tr.append(el('td',{},inp))}
-  t.append(tr)}
- $('grid').replaceChildren(t);
-}
-function used(){let r=0,c=0;for(const k in cur.data.cells){r=Math.max(r,+k.slice(1));c=Math.max(c,k.charCodeAt(0)-64)}return[r,c]}
-function book(){
- const ws={},[R,C]=used();
- for(const [ref,raw] of Object.entries(cur.data.cells)){
-  const s=shown(ref),n=Number(s),cell=s!==''&&!Number.isNaN(n)?{t:'n',v:n}:{t:'s',v:s};
-  if(String(raw)[0]==='='&&s!=='#ERROR')cell.f=String(raw).slice(1).toUpperCase();ws[ref]=cell}
- ws['!ref']='A1:'+col(Math.max(C,1)-1)+Math.max(R,1);
- const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Sheet1');return wb;
-}
-const makeXlsx=()=>new Blob([XLSX.write(book(),{type:'array',bookType:'xlsx'})]);
-/* text cells that start like a formula are quoted so another program will not run them */
-const makeCsv=()=>{const[R,C]=used();const rows=[];for(let r=1;r<=R;r++){const row=[];for(let c=0;c<C;c++){let s=shown(col(c)+r);if(/^[=+\-@\t\r]/.test(s)&&Number.isNaN(Number(s)))s="'"+s;row.push('"'+s.replace(/"/g,'""')+'"')}rows.push(row.join(','))}return new Blob(['﻿'+rows.join('\r\n')])};
-/* presentations */
-function slides(){
- const s=cur.data.slides,view=$('slideview');view.textContent='';
- s.forEach((sl,i)=>{
-  const t=el('input',{value:sl.title,placeholder:'Slide '+(i+1)+' title',oninput:()=>{sl.title=t.value;changed()}});
-  const b=el('textarea',{value:sl.body,placeholder:'Slide text',oninput:()=>{sl.body=b.value;changed()}});
-  const row=el('div',{className:'row'},btn('Move up',()=>{if(i){[s[i-1],s[i]]=[s[i],s[i-1]];slides();changed()}}),btn('Delete slide',()=>{if(s.length>1){s.splice(i,1);slides();changed()}}),btn('Present from here',()=>present(i)));
-  view.append(el('div',{className:'slide'},t,b,row))});
-}
-let at=0;
-function present(i){const s=cur.data.slides;if(i<0||i>=s.length){$('show').hidden=true;return}at=i;const v=$('show');v.hidden=false;v.querySelector('h1').textContent=s[i].title;v.querySelector('p').textContent=s[i].body;v.querySelector('small').textContent=(i+1)+' / '+s.length+' · tap for next'}
-$('show').onclick=()=>present(at+1);
-addEventListener('keydown',e=>{if($('show').hidden)return;if(e.key==='Escape')$('show').hidden=true;else if(e.key==='ArrowLeft')present(Math.max(0,at-1));else if(['ArrowRight',' ','Enter'].includes(e.key)){e.preventDefault();present(at+1)}});
-function makePptx(){
- const p=new PptxGenJS();
- for(const sl of cur.data.slides){const s=p.addSlide();if(sl.title)s.addText(sl.title,{x:0.5,y:0.4,w:9,h:1,fontSize:32,bold:true,color:'1E1B4B'});if(sl.body)s.addText(sl.body,{x:0.5,y:1.6,w:9,h:3.6,fontSize:18,valign:'top',fit:'shrink'})}
- return p.write({outputType:'blob'});
-}
-/* PDF: the browser's own "Save as PDF" keeps every character, the naira sign included */
-function fillPrint(){
- const a=$('printarea');a.textContent='';if(!cur)return;
- if(cur.type==='doc')a.innerHTML=clean($('page').innerHTML);
- if(cur.type==='slides')for(const s of cur.data.slides)a.append(el('div',{className:'pslide'},el('h1',{textContent:s.title}),el('p',{textContent:s.body})));
- if(cur.type==='sheet'){const[R,C]=used(),t=el('table');for(let r=1;r<=R;r++){const tr=el('tr');for(let c=0;c<C;c++)tr.append(el('td',{textContent:shown(col(c)+r)}));t.append(tr)}a.append(t)}
-}
-addEventListener('beforeprint',fillPrint);
-function pdf(){save();fillPrint();document.title=$('title').value||'Royal Office';print();document.title='Royal Office'}
-async function out(ext,make){
- try{save();const name=($('title').value.replace(/[^\p{L}\p{N} _.-]/gu,'').trim()||NAMES[cur.type])+'.'+ext;
-  const url=URL.createObjectURL(await make()),a=el('a',{href:url,download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
- catch(e){console.error(e);status('Download failed. Please try again.')}
-}
-const esc=s=>s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-function wordXml(root){
- const out=[];let runs='',para={};
- const flush=(force)=>{if(runs||force){const p=(para.h?`<w:pStyle w:val="Heading${para.h}"/>`:'')+(para.al?`<w:jc w:val="${para.al}"/>`:'');out.push(`<w:p><w:pPr>${p}</w:pPr>${runs}</w:p>`)}runs=''};
- const run=(t,f)=>{const r=(f.b?'<w:b/>':'')+(f.i?'<w:i/>':'')+(f.s?'<w:strike/>':'')+(f.u?'<w:u w:val="single"/>':'');runs+=`<w:r><w:rPr>${r}</w:rPr><w:t xml:space="preserve">${esc(t)}</w:t></w:r>`};
- function cell(td){const keep=out.length;runs='';td.childNodes.forEach(c=>walk(c,{}));flush(true);return out.splice(keep).join('')}
- function walk(n,f){
-  if(n.nodeType===3){if(n.textContent)run(n.textContent,f);return}
-  const t=n.tagName.toLowerCase(),g={...f},st=n.style;
-  if(t==='table'){flush();const b=['top','left','bottom','right','insideH','insideV'].map(s=>`<w:${s} w:val="single" w:sz="4"/>`).join('');out.push(`<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${b}</w:tblBorders></w:tblPr>`+[...n.rows].map(r=>'<w:tr>'+[...r.cells].map(c=>`<w:tc>${cell(c)}</w:tc>`).join('')+'</w:tr>').join('')+'</w:tbl>');return}
-  if(t==='br'){if(n.nextSibling)runs+='<w:r><w:br/></w:r>';return}
-  if(t==='b'||t==='strong'||st.fontWeight==='bold')g.b=1;if(t==='i'||t==='em'||st.fontStyle==='italic')g.i=1;
-  if(t==='u'||st.textDecoration.includes('underline'))g.u=1;if(t==='s'||t==='strike'||st.textDecoration.includes('line-through'))g.s=1;
-  const block=['p','div','h1','h2','h3','li','ul','ol'].includes(t);
-  if(!block){n.childNodes.forEach(c=>walk(c,g));return}
-  flush();const old=para;para={...para};
-  if(t[0]==='h')para.h=t[1];
-  const al=st.textAlign||n.getAttribute('align');if(al==='center'||al==='right')para.al=al;
-  if(t==='li'){const ol=n.parentElement.tagName==='OL';run(ol?([...n.parentElement.children].indexOf(n)+1)+'. ':'• ',{})}
-  n.childNodes.forEach(c=>walk(c,g));flush((t==='p'||t==='div')&&!n.querySelector('p,div,ul,ol,h1,h2,h3')&&!n.textContent);para=old;
- }
- root.childNodes.forEach(c=>walk(c,{}));flush();return out.join('');
-}
-async function makeDocx(){
- const w='xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"',h=(n,s)=>`<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:rPr><w:b/><w:sz w:val="${s}"/></w:rPr></w:style>`;
- const z=new JSZip();
- z.file('[Content_Types].xml','<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>');
- z.file('_rels/.rels','<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
- z.file('word/_rels/document.xml.rels','<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
- z.file('word/styles.xml',`<?xml version="1.0" encoding="UTF-8"?><w:styles ${w}>${h(1,36)}${h(2,28)}${h(3,24)}</w:styles>`);
- z.file('word/document.xml',`<?xml version="1.0" encoding="UTF-8"?><w:document ${w}><w:body>${wordXml($('page'))}<w:sectPr/></w:body></w:document>`);
- return z.generateAsync({type:'blob'});
-}
-
-$('import').onchange=async e=>{
- const f=e.target.files[0];e.target.value='';if(!f)return;
- const name=f.name.replace(/\.[^.]+$/,'');
- try{
-  if(f.size>5e6)throw new Error('big');
-  const buf=await f.arrayBuffer();
-  if(/\.docx$/i.test(f.name)){const r=await mammoth.convertToHtml({arrayBuffer:buf});create('doc',{html:clean(r.value)||'<p><br></p>'},name)}
-  else{const wb=XLSX.read(buf,{type:'array'}),ws=wb.Sheets[wb.SheetNames[0]],cells={};let rows=30,cols=8,cut=wb.SheetNames.length>1;
-   for(const [ref,c] of Object.entries(ws)){if(ref[0]==='!')continue;if(!/^[A-Z]\d+$/.test(ref)||+ref.slice(1)>500){cut=true;continue}
-    cells[ref]=c.f?'='+c.f:String(c.v??'');rows=Math.max(rows,+ref.slice(1));cols=Math.max(cols,ref.charCodeAt(0)-64)}
-   create('sheet',{rows,cols,cells},name);
-   if(cut)alert('Only the first sheet, columns A to Z and rows 1 to 500, was opened. Your original file is unchanged.')}
- }catch(err){alert(err.message==='big'?'That file is too large (over 5 MB).':'Could not open that file.')}
-};
-for(const b of document.querySelectorAll('[data-new]'))b.onclick=()=>create(b.dataset.new);
-$('back').onclick=()=>{if(!save())return;cur=null;$('editor').hidden=true;$('back').hidden=true;$('home').hidden=false;renderList()};
-$('search').oninput=renderList;$('title').oninput=changed;$('page').oninput=changed;
-document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
-addEventListener('pagehide',save);
-$('page').addEventListener('paste',e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))});
-renderList();
-</script></body></html>
+<script src="/office/app.js"></script>
+<script src="/office/docs.js"></script>
+<script src="/office/sheets.js"></script>
+<script src="/office/slides.js"></script>
+<script src="/office/start.js"></script>
+</body></html>

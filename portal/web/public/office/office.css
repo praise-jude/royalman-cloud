@@ -1,0 +1,46 @@
+:root{--bg:#eef0f6;--panel:#fff;--ink:#141a2e;--mute:#667;--line:#dde0ea}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1020;--panel:#131a2f;--ink:#eef0f8;--mute:#9aa;--line:#26304d}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+button,select,input,textarea{font:inherit;color:inherit}
+button,.file{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;min-height:38px}
+.primary{background:#3730a3;color:#fff;border-color:#3730a3}
+header{display:flex;gap:8px;align-items:center;padding:10px 12px;background:#1e1b4b;color:#fff}
+header b{flex:1}header button{background:transparent;color:#fff;border-color:#ffffff44}
+main{max-width:920px;margin:0 auto;padding:14px}
+input,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.doc{display:flex;gap:8px;margin-bottom:8px}.doc .open{flex:1;text-align:left;padding:12px;min-width:0;overflow:hidden}
+.doc small,#note,#status{display:block;color:var(--mute);font-size:13px}
+.bar{position:sticky;top:0;z-index:3;display:flex;gap:6px;overflow-x:auto;padding:8px 0;background:var(--bg)}
+.bar>*{flex:none}.bar select{border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+#page{background:#fff;color:#111;border-radius:6px;padding:28px 22px;min-height:65vh;outline:none;overflow-wrap:anywhere}
+@media(min-width:700px){#page{padding:64px 72px}}
+#page table,#printarea table{border-collapse:collapse}#page td,#page th,#printarea td,#printarea th{border:1px solid #999;padding:4px 8px}
+#grid{overflow:auto;max-height:65vh;background:var(--panel);border:1px solid var(--line)}
+#grid table{border-collapse:collapse}#grid th{position:sticky;top:0;background:var(--bg);font-weight:600;min-width:36px;border:1px solid var(--line)}
+#grid td{border:1px solid var(--line);padding:0}#grid input{width:110px;border:0;border-radius:0;padding:6px}
+.slide{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px;background:var(--panel)}
+.slide input{font-weight:600;margin-bottom:6px}.slide textarea{min-height:90px;resize:vertical}
+#show{position:fixed;inset:0;z-index:10;background:#070b1a;color:#fff;display:flex;flex-direction:column;justify-content:center;padding:8vw;cursor:pointer}
+#show h1{font-size:clamp(28px,6vw,64px)}#show p{font-size:clamp(18px,3vw,32px);white-space:pre-wrap}
+#printarea{display:none}
+@media print{body{background:#fff;color:#000}body>*{display:none!important}#printarea{display:block!important}
+#printarea .pslide{break-after:page;padding:40px}#printarea p{white-space:pre-wrap}}
+#search{margin-bottom:12px}
+.bar input[type=color]{width:44px;height:38px;padding:3px;margin:0;border-radius:8px}
+.bar label{display:flex;gap:4px;align-items:center;font-size:13px;color:var(--mute)}
+.bar input.small{width:150px;padding:6px}
+.on{outline:2px solid #6366f1}
+#tools:empty{display:none}
+#page img,#printarea img{max-width:100%;height:auto}
+#page img.sel{outline:3px solid #6366f1}
+#fx{margin-bottom:6px}
+#grid td.sel{outline:2px solid #6366f1;outline-offset:-2px}
+#charts canvas,#printarea canvas,#printarea img.chart{max-width:100%;background:#fff;border-radius:8px;margin-top:10px}
+.slide img{max-width:160px;max-height:110px;display:block;margin:6px 0;border-radius:6px}
+#show{flex-direction:row;align-items:center;gap:4vw}#show>div{flex:1;min-width:0}#show img{max-width:42%;max-height:70vh}#show small{position:absolute;bottom:16px;left:8vw;opacity:.7}
+@media(max-width:600px){#show{flex-direction:column;justify-content:center}#show>div{flex:none}#show img{max-width:100%;max-height:40vh}}
+.th-royal{background:#1e1b4b!important;color:#fff!important}.th-sunset{background:#7c2d12!important;color:#fff7ed!important}.th-green{background:#064e3b!important;color:#ecfdf5!important}.th-plain{background:#fff!important;color:#141a2e!important}
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+#printarea .pslide{min-height:60vh}#printarea td,#printarea th{white-space:pre-wrap}

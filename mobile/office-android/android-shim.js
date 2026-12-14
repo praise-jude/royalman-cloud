@@ -2,7 +2,7 @@
 out = async function (ext, make) {
   try {
     save();
-    const name = ($('title').value.replace(/[^\p{L}\p{N} _.-]/gu, '').trim() || NAMES[cur.type]) + '.' + ext;
+    const name = fileName() + '.' + ext;
     const reader = new FileReader();
     reader.onload = () => Android.save(name, reader.result.split(',')[1] || '');
     reader.readAsDataURL(await make());
