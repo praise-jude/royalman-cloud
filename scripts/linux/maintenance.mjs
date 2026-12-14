@@ -444,7 +444,9 @@ if (exists("postgresql-customers")) {
   }
   if (pending > 0) problems.push(`${pending} security update${pending === 1 ? "" : "s"} waiting to install`);
   // A new kernel is installed by the automatic updates but only used after a restart.
-  const newestKernel = sh("rpm", ["-q", "--last", "kernel-core"]).out.split("\n")[0]?.split(/\s+/)[0]?.replace(/^kernel-core-/, "");
+  // Only when rpm really answered: on a very busy server it times out, and its error text must not be read as a kernel.
+  const rpm = sh("rpm", ["-q", "--last", "kernel-core"]);
+  const newestKernel = rpm.ok ? rpm.out.split("\n")[0]?.split(/\s+/)[0]?.replace(/^kernel-core-/, "") : undefined;
   const runningKernel = sh("uname", ["-r"]).out.trim();
   const rebootNeeded = !!(newestKernel && runningKernel && newestKernel !== runningKernel);
   // Owner, 2026-12-02: restart by itself for a new kernel — at the next 3:00am Lagos time, when traffic is lowest
