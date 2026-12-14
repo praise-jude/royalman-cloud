@@ -111,7 +111,7 @@ export async function siteFacts(ctx) {
   const { db, cfg } = ctx;
   const prices = new Set();
   const p = (kobo) => { const n = naira(kobo); prices.add(n); return fmt(n); };
-  const lines = ["Company: Royalman Cloud (Royalman Digital Concepts), Abuja, Nigeria. Website royalmancloud.com. Customers pay in naira by card, bank transfer or USSD (Korapay). Support by WhatsApp, live chat and email."];
+  const lines = ["Company: Royalman Cloud (Royalman Digital Concepts). Office: Angwan Lamu Junction, vi und Ado, Karu, Nasarawa State, Nigeria. Website royalmancloud.com. Customers pay in naira by card, bank transfer or USSD (Korapay). Support by WhatsApp, live chat and email."];
   const q = async (sql) => (await db.query(sql).catch(() => ({ rows: [] }))).rows;
   const tlds = await q("SELECT e.tld, p.retail_register, p.retail_renew FROM domain_extensions e JOIN domain_prices p ON p.tld = e.tld WHERE e.enabled ORDER BY e.sort, e.tld");
   if (tlds.length) lines.push(`Domain prices per year (register / renew): ${tlds.map((t) => `.${t.tld} ${p(t.retail_register)} / ${p(t.retail_renew)}`).join("; ")}.`);
@@ -422,7 +422,7 @@ export async function llmsTxt(ctx) {
   return [
     "# Royalman Cloud",
     "",
-    "> Nigerian company (Royalman Digital Concepts, Abuja) for domain names (.ng, .com.ng, .com, .net, .org), web hosting, business email, SSL certificates, websites and online business services. Prices in naira.",
+    "> Nigerian company (Royalman Digital Concepts, Karu, Nasarawa State, near Abuja) for domain names (.ng, .com.ng, .com, .net, .org), web hosting, business email, SSL certificates, websites and online business services. Prices in naira.",
     "",
     ...factLines.map((l) => `- ${l}`),
     "",

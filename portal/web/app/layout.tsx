@@ -22,7 +22,7 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 const LD = JSON.stringify([
   { "@context": "https://schema.org", "@type": "Organization", name: "Royalman Cloud", alternateName: ["RoyalmanCloud", "royalmancloud.com"], legalName: COMPANY.legalName, url: "https://royalmancloud.com",
     logo: "https://royalmancloud.com/icon.png", email: COMPANY.email, ...(COMPANY.registration ? { identifier: COMPANY.registration } : {}),
-    address: { "@type": "PostalAddress", addressLocality: "Abuja", addressCountry: "NG" },
+    address: { "@type": "PostalAddress", streetAddress: "Angwan Lamu Junction, vi und Ado", addressLocality: "Karu", addressRegion: "Nasarawa State", addressCountry: "NG" },
     contactPoint: [{ "@type": "ContactPoint", contactType: "customer support", telephone: COMPANY.whatsapp.replace(/\s/g, ""), email: COMPANY.email, areaServed: "NG", availableLanguage: ["English"] }] },
   { "@context": "https://schema.org", "@type": "WebSite", name: "Royalman Cloud", alternateName: "RoyalmanCloud", url: "https://royalmancloud.com" },
   { "@context": "https://schema.org", "@type": "ItemList", name: "Royalman Cloud services",

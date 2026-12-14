@@ -18,7 +18,7 @@ const STEPS: [string, string, string, string][] = [
   ["bing", "Bing Webmaster Tools (ChatGPT search uses Bing)", "https://www.bing.com/webmasters",
     "Sign in → Import from Google Search Console (one click once step 1 is done). The engine already tells Bing about every new page through IndexNow, so ChatGPT and Copilot see them within days."],
   ["business", "Google Business Profile (shows you on Google Maps)", "https://business.google.com",
-    "Add Royalman Cloud with your Abuja address, WhatsApp number and royalmancloud.com. Ask happy customers for a Google review: reviews are the biggest reason a business shows up for \"near me\" searches."],
+    "Add Royalman Cloud with your office address (Angwan Lamu Junction, Karu), WhatsApp number and royalmancloud.com. Ask happy customers for a Google review: reviews are the biggest reason a business shows up for \"near me\" searches."],
 ];
 
 // The message to send a business owner after scanning their website. Only what the scan found; the link opens the

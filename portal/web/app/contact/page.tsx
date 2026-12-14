@@ -23,7 +23,7 @@ function Contact() {
         <div className="card stack" style={{ gap: 6 }}>
           <div><b>Email</b><br /><a href={`mailto:${COMPANY.email}`}>{COMPANY.email}</a></div>
           <div><b>WhatsApp</b><br /><a href={COMPANY.whatsappHref} target="_blank" rel="noopener noreferrer">{COMPANY.whatsapp}</a> · chat with us</div>
-          <div><b>Location</b><br />{COMPANY.location}</div>
+          <div><b>Office address</b><br />{COMPANY.location}</div>
         </div>
       </div>
       <form className="card stack" onSubmit={submit} style={{ gridColumn: "span 2" }}>
