@@ -26,4 +26,6 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
 addEventListener('pagehide',save);
 $('page').addEventListener('paste',e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))});
 renderList();
-refreshOnline().then(openShared);
+renderList();
+syncAll().then(openShared);
+if('serviceWorker' in navigator&&!window.Android)navigator.serviceWorker.register('/office-sw.js',{scope:'/office'}).catch(e=>console.warn(e));

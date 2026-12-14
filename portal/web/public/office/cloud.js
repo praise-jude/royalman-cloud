@@ -24,10 +24,21 @@ async function sync(){
  }
  uploading=null;if(again){again=false;sync()}
 }
+const ME='royal-office-me';
+const remembered=()=>{try{return JSON.parse(localStorage.getItem(ME))}catch{return null}};
+me=remembered();
 async function refreshOnline(){
- try{const r=await call('GET','/api/account/office');me=r.customer;online=r.files}catch{me=null;online=[]}
+ try{const r=await call('GET','/api/account/office');me=r.customer;online=r.files;localStorage.setItem(ME,JSON.stringify(me))}
+ catch(e){online=[];if(e.status===401){me=null;localStorage.removeItem(ME)}else me=remembered()}
  account();if(!cur)renderList();
 }
+/* changes made without internet go up when it returns */
+async function syncAll(){
+ await refreshOnline();
+ for(const f of files.filter(f=>mine(f)&&f.synced!==f.updated&&f!==cur)){try{await upload(f)}catch(e){console.warn(e.message)}}
+ sync();refreshOnline();
+}
+addEventListener('online',syncAll);
 function account(){
  const box=$('account');box.textContent='';
  if(me)box.append('Signed in as '+me.name+'. Tap “Save online” on a file to keep it in your account.');
@@ -36,6 +47,8 @@ function account(){
 async function openOnline(entry){
  try{const got=await call('GET','/api/account/office/'+entry.id);
   const f={id:got.id,type:got.type,title:got.title,data:got.data,version:got.version,owner:me.id,updated:Date.now()};f.synced=f.updated;
+  const local=files.find(x=>x.id===f.id&&mine(x));
+  if(local&&local.synced!==local.updated){Object.assign(local,{id:newId(),version:0,title:((local.title||'Untitled')+' (this device)').slice(0,120)});delete local.synced}
   files=files.filter(x=>!(x.id===f.id&&x.owner===me.id));files.push(f);persist();show(f)}
  catch(e){alert(e.message)}
 }
