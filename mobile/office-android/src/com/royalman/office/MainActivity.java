@@ -3,6 +3,9 @@ package com.royalman.office;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
+import org.json.JSONObject;
 import android.net.Uri;
 import android.os.Bundle;
 import android.print.PrintAttributes;
@@ -19,6 +22,8 @@ public class MainActivity extends Activity {
   private WebView web;
   private byte[] pending;
   private ValueCallback<Uri[]> picker;
+  private boolean ready;
+  private Uri incoming;
 
   @Override protected void onCreate(Bundle state) {
     super.onCreate(state);
@@ -28,6 +33,7 @@ public class MainActivity extends Activity {
     web.getSettings().setAllowFileAccess(false);
     web.addJavascriptInterface(new Bridge(), "Android");
     web.setWebViewClient(new WebViewClient() {
+      @Override public void onPageFinished(WebView v, String url) { ready = true; openIncoming(); }
       @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
         return asset(req.getUrl());
       }
@@ -47,7 +53,60 @@ public class MainActivity extends Activity {
       }
     });
     setContentView(web);
+    // reopening from the recent apps list must not import the same file again
+    if (state == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) take(getIntent());
     web.loadUrl("https://" + HOST + "/office/index.html");
+  }
+
+  @Override protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    take(intent);
+    openIncoming();
+  }
+
+  /* only files another app hands over through Android; never a path of our own choosing */
+  private void take(Intent intent) {
+    Uri uri = intent == null ? null : intent.getData();
+    if (uri != null && Intent.ACTION_VIEW.equals(intent.getAction()) && "content".equals(uri.getScheme())) incoming = uri;
+  }
+
+  private void openIncoming() {
+    if (!ready || incoming == null) return;
+    final Uri uri = incoming;
+    incoming = null;
+    new Thread(new Runnable() { public void run() {
+      try {
+        String name = nameOf(uri);
+        InputStream in = getContentResolver().openInputStream(uri);
+        ByteArrayOutputStream all = new ByteArrayOutputStream();
+        try {
+          byte[] part = new byte[65536];
+          for (int n; (n = in.read(part)) > 0; ) {
+            all.write(part, 0, n);
+            if (all.size() > 15 * 1024 * 1024) throw new IOException("too large");
+          }
+        } finally { in.close(); }
+        final String js = "openIncoming(" + JSONObject.quote(name) + ",'" + Base64.encodeToString(all.toByteArray(), Base64.NO_WRAP) + "')";
+        runOnUiThread(new Runnable() { public void run() { web.evaluateJavascript(js, null); } });
+      } catch (Exception e) {
+        runOnUiThread(new Runnable() { public void run() {
+          Toast.makeText(MainActivity.this, "Could not open that file (15 MB at most)", Toast.LENGTH_LONG).show();
+        }});
+      }
+    }}).start();
+  }
+
+  private String nameOf(Uri uri) {
+    String name = null;
+    Cursor c = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null);
+    if (c != null) {
+      try { if (c.moveToFirst()) name = c.getString(0); } finally { c.close(); }
+    }
+    if (name == null) name = "File";
+    String type = String.valueOf(getContentResolver().getType(uri));
+    String ext = type.contains("wordprocessing") ? "docx" : type.contains("spreadsheetml") ? "xlsx"
+        : type.contains("presentationml") ? "pptx" : type.contains("csv") || type.contains("comma") ? "csv" : "txt";
+    return name.matches("(?i).*\\.(docx|xlsx|pptx|csv|txt)") ? name : name + "." + ext;
   }
 
   private WebResourceResponse asset(Uri url) {
