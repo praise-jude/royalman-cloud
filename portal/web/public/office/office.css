@@ -44,3 +44,5 @@ input,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radiu
 .th-royal{background:#1e1b4b!important;color:#fff!important}.th-sunset{background:#7c2d12!important;color:#fff7ed!important}.th-green{background:#064e3b!important;color:#ecfdf5!important}.th-plain{background:#fff!important;color:#141a2e!important}
 *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 #printarea .pslide{min-height:60vh}#printarea td,#printarea th{white-space:pre-wrap}
+#account{font-size:14px;color:var(--mute)}#account a{color:inherit;font-weight:600}
+.doc{flex-wrap:wrap}.doc .open{flex-basis:100%}

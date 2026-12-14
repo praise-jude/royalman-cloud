@@ -20,19 +20,23 @@ function shrink(blob,max=1000){return new Promise((ok,no)=>{const reader=new Fil
 let pictureDone=null;
 function choosePicture(done){pictureDone=done;$('picture').value='';$('picture').click()}
 
-function create(type,data,title=''){const f={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),type,title,data:data||TYPES[type].blank(),updated:Date.now()};show(f);changed()}
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+function create(type,data,title=''){const f={id:newId(),type,title,data:data||TYPES[type].blank(),updated:Date.now()};show(f);changed()}
 function renderList(){
  const q=$('search').value.trim().toLowerCase(),list=$('list');list.textContent='';
  const words=f=>(f.title+' '+JSON.stringify(f.data,(k,v)=>typeof v==='string'&&v.startsWith('data:')?'':v)).replace(/data:image[^"\\]*/g,'').toLowerCase();
- const found=files.filter(f=>!q||words(f).includes(q)).sort((a,b)=>b.updated-a.updated);
+ const found=files.filter(f=>visible(f)&&(!q||words(f).includes(q))).sort((a,b)=>b.updated-a.updated);
  if(!found.length)list.textContent=files.length?'No file matches.':'No files yet. Create one above.';
  for(const f of found){
   const open=el('button',{className:'open',textContent:f.title||'Untitled',onclick:()=>show(f)},el('small',{textContent:TYPES[f.type].name+' · '+new Date(f.updated).toLocaleString()}));
-  const copy=btn('Copy',()=>{files.push({...structuredClone(f),id:f.id+'c'+Date.now().toString(36),title:(f.title||'Untitled')+' copy',updated:Date.now()});try{persist()}catch{files.pop();alert('Storage is full.')}renderList()});
+  const copy=btn('Copy',()=>{files.push({type:f.type,data:structuredClone(f.data),id:newId(),title:(f.title||'Untitled')+' copy',updated:Date.now()});try{persist()}catch{files.pop();alert('Storage is full.')}renderList()});
   const del=el('button',{textContent:'Delete'});
-  del.onclick=()=>{if(del.textContent==='Delete'){del.textContent='Tap again';setTimeout(()=>del.textContent='Delete',3000);return}files=files.filter(x=>x!==f);persist();renderList()};
-  list.append(el('div',{className:'doc'},open,copy,del));
+  del.onclick=()=>{if(del.textContent==='Delete'){del.textContent='Tap again';setTimeout(()=>del.textContent='Delete',3000);return}
+   if(mine(f))call('DELETE','/api/account/office/'+f.id).then(()=>{files=files.filter(x=>x!==f);online=online.filter(x=>x.id!==f.id);persist();renderList()}).catch(e=>alert(e.message));
+   else{files=files.filter(x=>x!==f);persist();renderList()}};
+  list.append(el('div',{className:'doc'},open,...cloudButtons(f),copy,del));
  }
+ onlineRows(list,q);
 }
 function status(state){$('status').textContent=(cur?TYPES[cur.type].info?.()||'':'')+state}
 function changed(){dirty=true;status('Saving…');clearTimeout(timer);timer=setTimeout(save,600)}
@@ -40,7 +44,7 @@ function save(){
  clearTimeout(timer);if(!cur||!dirty)return true;
  cur.title=$('title').value;TYPES[cur.type].collect?.();cur.updated=Date.now();
  if(!files.includes(cur))files.push(cur);
- try{persist();dirty=false;status('Saved');return true}catch{status('Not saved: storage is full. Download this file now.');return false}
+ try{persist();dirty=false;status('Saved');sync();return true}catch{status('Not saved: storage is full. Download this file now.');return false}
 }
 function btn(label,fn,cls){const b=el('button',{type:'button',textContent:label,onclick:fn,className:cls||''});b.onmousedown=e=>e.preventDefault();return b}
 function pick(label,options,fn){const s=el('select',{ariaLabel:label});s.append(el('option',{value:'',textContent:label}));for(const [v,t] of options)s.append(el('option',{value:v,textContent:t}));s.onchange=()=>{const v=s.value;s.value='';if(v)fn(v)};return s}

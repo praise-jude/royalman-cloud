@@ -39,6 +39,7 @@ import appRoutes, { promoRoutes } from "./apps.js";
 import resultRoutes from "./results.js";
 import vtuRoutes from "./vtu.js";
 import smsRoutes from "./sms.js";
+import officeRoutes from "./office.js";
 
 export async function buildPortalApp(cfg, deps = {}) {
   cfg = { ...cfg, service: "portal" };
@@ -95,6 +96,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(resultRoutes, { ctx });
   await app.register(vtuRoutes, { ctx });
   await app.register(smsRoutes, { ctx });
+  await app.register(officeRoutes, { ctx });
   await app.register(walletRoutes, { ctx });
   await app.register(whatsappRoutes, { ctx });
   await app.register(telegramRoutes, { ctx });

@@ -9,8 +9,9 @@
   <div class="row"><button class="primary" data-new="doc">+ Document</button><button class="primary" data-new="sheet">+ Spreadsheet</button><button class="primary" data-new="slides">+ Presentation</button>
    <label class="file">Open a file<input id="import" type="file" accept=".docx,.xlsx,.csv,.pptx" hidden></label></div>
   <input id="search" placeholder="Search your files" aria-label="Search your files">
+  <p id="account"></p>
   <div id="list"></div>
-  <p id="note">Your files are saved only in this browser on this device. Download copies of anything important.</p>
+  <p id="note">Files are saved in this browser. Download copies of anything important.</p>
  </section>
  <section id="editor" hidden>
   <input id="title" placeholder="File name" aria-label="File name" maxlength="120">
@@ -34,5 +35,6 @@
 <script src="/office/docs.js"></script>
 <script src="/office/sheets.js"></script>
 <script src="/office/slides.js"></script>
+<script src="/office/cloud.js"></script>
 <script src="/office/start.js"></script>
 </body></html>
