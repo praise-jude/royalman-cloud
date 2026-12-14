@@ -7,6 +7,7 @@
 <main>
  <section id="home">
   <div class="row"><button class="primary" data-new="doc">+ Document</button><button class="primary" data-new="sheet">+ Spreadsheet</button><button class="primary" data-new="slides">+ Presentation</button>
+   <select id="template" aria-label="Start from a template"><option value="">Templates…</option><option value="cv">CV / Resume</option><option value="letter">Letter</option><option value="invoice">Invoice</option></select>
    <label class="file">Open a file<input id="import" type="file" accept=".docx,.xlsx,.csv,.pptx" hidden></label></div>
   <input id="search" placeholder="Search your files" aria-label="Search your files">
   <p id="account"></p>
@@ -17,7 +18,7 @@
   <input id="title" placeholder="File name" aria-label="File name" maxlength="120">
   <div class="bar" id="bar"></div>
   <div class="bar" id="tools"></div>
-  <div id="docview"><div id="page" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document text"></div></div>
+  <div id="docview"><div id="panel"></div><div id="page" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document text"></div><div id="notes"></div></div>
   <div id="sheetview"><div id="tabs" class="bar"></div><input id="fx" placeholder="Cell value or formula, e.g. =SUM(A1:A5)" aria-label="Formula"><div id="grid"></div><div id="charts"></div></div>
   <div id="slideview"></div>
   <div id="status"></div>
@@ -33,6 +34,7 @@
 <script src="/office/lib/pptxgen.bundle.js"></script>
 <script src="/office/app.js"></script>
 <script src="/office/docs.js"></script>
+<script src="/office/docs-more.js"></script>
 <script src="/office/sheets.js"></script>
 <script src="/office/slides.js"></script>
 <script src="/office/cloud.js"></script>

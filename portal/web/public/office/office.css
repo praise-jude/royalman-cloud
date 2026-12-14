@@ -46,3 +46,12 @@ input,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radiu
 #printarea .pslide{min-height:60vh}#printarea td,#printarea th{white-space:pre-wrap}
 #account{font-size:14px;color:var(--mute)}#account a{color:inherit;font-weight:600}
 .doc{flex-wrap:wrap}.doc .open{flex-basis:100%}
+#template{border:1px solid var(--line);border-radius:8px;background:var(--panel);min-height:38px;padding:6px}
+#panel:not(:empty){border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:10px;margin-bottom:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#panel input,#panel select{width:auto;flex:1;min-width:130px;padding:7px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+#panel .diff{flex-basis:100%;white-space:pre-wrap;max-height:40vh;overflow:auto;background:#fff;color:#111;padding:10px;border-radius:6px}
+.diff ins{background:#d6f5d6}.diff del{background:#ffd9d9}
+#page a{color:#0563c1}#page sup[data-fn]{color:#3730a3;cursor:pointer}#page [data-c]{background:#fff3b0}
+#page [data-break]{border-top:2px dashed #999;height:14px;margin:10px 0}#page [data-toc]{border:1px dashed #bbb;padding:6px 10px}
+#notes .note{display:flex;gap:8px;align-items:center;font-size:13px;margin-top:6px}#notes .note span{flex:1}
+#printarea [data-break]{break-after:page}#printarea a{color:#0563c1}#printarea .pnotes{border-top:1px solid #999;margin-top:24px;font-size:12px}

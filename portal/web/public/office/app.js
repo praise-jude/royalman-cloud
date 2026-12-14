@@ -10,7 +10,8 @@ const TYPES={};/* doc, sheet and slides register here */
 
 /* pictures are only ever kept as data inside the file: a remote address is dropped */
 DOMPurify.addHook('afterSanitizeAttributes',n=>{if(n.nodeName==='IMG'&&!/^data:image\/(png|jpe?g|gif);/i.test(n.getAttribute('src')||''))n.remove()});
-const clean=h=>DOMPurify.sanitize(h,{ALLOWED_TAGS:['p','div','br','h1','h2','h3','b','strong','i','em','u','s','strike','ul','ol','li','span','font','img','table','thead','tbody','tr','td','th'],ALLOWED_ATTR:['style','align','color','face','size','src','width','alt']});
+DOMPurify.addHook('afterSanitizeAttributes',n=>{if(n.nodeName==='A'&&n.hasAttribute('href')&&!/^(https?:|mailto:|tel:)/i.test(n.getAttribute('href')))n.removeAttribute('href')});
+const clean=h=>DOMPurify.sanitize(h,{ALLOWED_TAGS:['p','div','br','h1','h2','h3','b','strong','i','em','u','s','strike','ul','ol','li','span','font','img','table','thead','tbody','tr','td','th','a','sup'],ALLOWED_ATTR:['style','align','color','face','size','src','width','alt','href']});
 
 /* shrink a picture so that it fits in the browser's storage */
 function shrink(blob,max=1000){return new Promise((ok,no)=>{const reader=new FileReader();reader.onerror=no;reader.onload=()=>{const img=new Image();img.onerror=no;img.onload=()=>{
