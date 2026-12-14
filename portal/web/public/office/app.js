@@ -6,6 +6,7 @@ const KEY='royal-office';
 const load=()=>{try{return JSON.parse(localStorage.getItem(KEY)||'[]')}catch{return[]}};
 let files=load();
 const persist=()=>localStorage.setItem(KEY,JSON.stringify(files));
+let showLink=(message,link)=>{prompt(message,link)};/* the phone app opens its share list instead */
 const TYPES={};/* doc, sheet and slides register here */
 
 /* pictures are only ever kept as data inside the file: a remote address is dropped */

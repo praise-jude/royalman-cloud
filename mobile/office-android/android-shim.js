@@ -25,3 +25,10 @@ function openIncoming(name, base64) {
   $('import').files = hand.files;
   $('import').dispatchEvent(new Event('change'));
 }
+/* sharing a link opens the phone's share list */
+showLink = (message, link) => Android.share(link);
+/* a link someone sent: paste it here to open the file inside the app */
+$('openpdf').after(btn('Open a shared link', () => {
+  const m = (prompt('Paste the Royal Office link you were sent') || '').match(/[?&]([se])=([A-Za-z0-9_-]+)/);
+  if (m) location.href = '/office?' + m[1] + '=' + m[2];
+}));

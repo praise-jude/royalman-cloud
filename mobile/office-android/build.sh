@@ -8,6 +8,8 @@ mkdir -p "$T/assets/office" "$T/classes"
 cp -r "$HERE/../../portal/web/public/office/." "$T/assets/office/"
 cp "$HERE/../../portal/web/public/logo-icon.png" "$T/assets/logo-icon.png"
 cp "$HERE/android-shim.js" "$T/assets/office/"
+# the PDF reader runs on the page itself here, so it also works without internet
+sed -i 's#<script src="/office/pdftools.js">#<script src="/office/lib/pdf.worker.min.js"></script><script src="/office/pdftools.js">#' "$T/assets/office/index.html"
 sed -i 's#</body></html>#<script src="/office/android-shim.js"></script></body></html>#' "$T/assets/office/index.html"
 grep -q android-shim "$T/assets/office/index.html"
 javac --release 8 -cp "$JAR" -d "$T/classes" "$HERE"/src/com/royalman/office/*.java

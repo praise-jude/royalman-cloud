@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.royalman.office" android:versionCode="5" android:versionName="0.5-test">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.royalman.office.app" android:versionCode="6" android:versionName="0.6-test">
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
   <uses-permission android:name="android.permission.INTERNET"/>
-  <application android:label="Royal Office" android:icon="@mipmap/ic_launcher" android:allowBackup="true">
-    <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize" android:launchMode="singleTask"
+  <application android:label="Royal Office 6" android:icon="@mipmap/ic_launcher" android:allowBackup="true">
+    <activity android:name="com.royalman.office.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize" android:launchMode="singleTask"
       android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|uiMode|smallestScreenSize"
       android:theme="@android:style/Theme.Material.Light.NoActionBar">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>

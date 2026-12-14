@@ -43,7 +43,7 @@ addEventListener('online',syncAll);
 function account(){
  const box=$('account');box.textContent='';
  if(me)box.append('Signed in as '+me.name+'. Tap “Save online” on a file to keep it in your account.');
- else if(location.protocol==='https:'&&!window.Android||location.hostname==='localhost')box.append(el('a',{href:'/login?next=%2Foffice',textContent:'Sign in'}),' to save files to your account and share them.');
+ else if(location.protocol==='https:'||location.hostname==='localhost')box.append(el('a',{href:'/login?next=%2Foffice',textContent:'Sign in'}),' to save files to your account and share them.');
 }
 async function openOnline(entry){
  try{const got=await call('GET','/api/account/office/'+entry.id);
@@ -64,7 +64,7 @@ async function share(f){
   const known=online.find(x=>x.id===f.id)?.shared;
   if(known&&confirm('This file has a view link. OK stops sharing it. Cancel shows the link.')){await call('POST',`/api/account/office/${f.id}/share`,{on:false});alert('Sharing stopped.');return refreshOnline()}
   const{token}=await call('POST',`/api/account/office/${f.id}/share`,{on:true}),link=location.origin+'/office?s='+token;
-  prompt('Anyone with this link can view and copy this file. Copy it:',link);refreshOnline()}
+  showLink('Anyone with this link can view and copy this file. Copy it:',link);refreshOnline()}
  catch(e){alert(e.message)}
 }
 /* files saved online from another device, or changed there */

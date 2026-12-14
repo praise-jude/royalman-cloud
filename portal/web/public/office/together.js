@@ -116,12 +116,12 @@ function markLive(){
 async function inviteLink(f){
  try{save();if(!f.live){await upload(f);f.base=snapshot(f)}
   const{token}=await call('POST',`/api/account/office/${f.id}/together`,{on:true});f.live=true;persist();
-  prompt('Anyone signed in to Royalman Cloud with this link can change this file. Send it only to people you trust:',location.origin+'/office?e='+token);
+  showLink('Anyone signed in to Royalman Cloud with this link can change this file. Send it only to people you trust:',location.origin+'/office?e='+token);
   if(cur===f)show(f)}
  catch(e){alert(e.message)}
 }
 function liveButtons(f){
- if(!me||f.together||f.owner&&f.owner!==me.id||location.protocol==='file:'||window.Android)return[];
+ if(!me||f.together||f.owner&&f.owner!==me.id)return[];
  const invite=btn('Edit together',()=>inviteLink(f),f.live?'on':'');
  return f.live?[invite,btn('Stop editing together',async()=>{if(!confirm('Stop others from changing this file? Their link will stop working.'))return;
   try{await liveSync();await call('POST',`/api/account/office/${f.id}/together`,{on:false});f.live=false;delete f.base;persist();show(f)}catch(e){alert(e.message)}})]:[invite];
