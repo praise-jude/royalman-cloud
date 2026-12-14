@@ -21,7 +21,7 @@ export default async function invoicesAdminRoutes(app, { ctx }) {
   const pdf = (i) => invoicePdf({
     title: i.paid_at ? "RECEIPT" : "INVOICE", number: numberOf(i), status: i.paid_at ? "paid" : "unpaid",
     issued: new Date(i.created_at).toDateString(), due: i.paid_at ? `Paid ${new Date(i.paid_at).toDateString()}` : "Due on receipt",
-    seller: { line1: "Royalman Digital Concepts (BN 8040965)", line2: "Angwan Lamu Junction, vi und Ado, Karu, Nasarawa State, Nigeria", email: contact() },
+    seller: { line1: "Royalman Digital Concepts (BN 8040965)", line2: "Angwan Lamu Junction, Ado, Karu, Nasarawa State, Nigeria", email: contact() },
     buyer: { name: i.client_name, email: i.client_email },
     lines: i.items.map((x) => ({ description: x.description, amount: amount(x.amount) })),
     subtotal: amount(i.total), tax: amount(0), total: `NGN ${amount(i.total)}`, reference: numberOf(i),

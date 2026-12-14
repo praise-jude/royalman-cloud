@@ -111,7 +111,7 @@ export async function siteFacts(ctx) {
   const { db, cfg } = ctx;
   const prices = new Set();
   const p = (kobo) => { const n = naira(kobo); prices.add(n); return fmt(n); };
-  const lines = ["Company: Royalman Cloud (Royalman Digital Concepts). Office: Angwan Lamu Junction, vi und Ado, Karu, Nasarawa State, Nigeria. Website royalmancloud.com. Customers pay in naira by card, bank transfer or USSD (Korapay). Support by WhatsApp, live chat and email."];
+  const lines = ["Company: Royalman Cloud (Royalman Digital Concepts). Office: Angwan Lamu Junction, Ado, Karu, Nasarawa State, Nigeria. Website royalmancloud.com. Customers pay in naira by card, bank transfer or USSD (Korapay). Support by WhatsApp, live chat and email."];
   const q = async (sql) => (await db.query(sql).catch(() => ({ rows: [] }))).rows;
   const tlds = await q("SELECT e.tld, p.retail_register, p.retail_renew FROM domain_extensions e JOIN domain_prices p ON p.tld = e.tld WHERE e.enabled ORDER BY e.sort, e.tld");
   if (tlds.length) lines.push(`Domain prices per year (register / renew): ${tlds.map((t) => `.${t.tld} ${p(t.retail_register)} / ${p(t.retail_renew)}`).join("; ")}.`);

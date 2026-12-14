@@ -3,7 +3,7 @@
 import { invoicePdf } from "./pdf.js";
 import { naira } from "./billing.js";
 
-const SELLER = { name: "Royalman Digital Concepts", registration: "BN 8040965", location: "Angwan Lamu Junction, vi und Ado, Karu, Nasarawa State, Nigeria", web: "royalmancloud.com" };
+const SELLER = { name: "Royalman Digital Concepts", registration: "BN 8040965", location: "Angwan Lamu Junction, Ado, Karu, Nasarawa State, Nigeria", web: "royalmancloud.com" };
 
 export async function receiptData(db, invoiceId, customerId = null) {
   const { rows: [inv] } = await db.query("SELECT * FROM invoices WHERE id = $1 AND ($2::uuid IS NULL OR customer_id = $2)", [invoiceId, customerId]).catch(() => ({ rows: [] }));
