@@ -10,7 +10,7 @@ export default {
   poweredByHeader: false,
   reactStrictMode: true,
   async rewrites() {
-    return [{ source: "/api/:path*", destination: `${API_URL}/api/:path*` }];
+    return [{ source: "/api/:path*", destination: `${API_URL}/api/:path*` }, { source: "/office", destination: "/office/index.html" }];
   },
   async headers() {
     return [{
