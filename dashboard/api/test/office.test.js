@@ -42,3 +42,23 @@ test("office files are saved per customer, never overwritten by a stale copy, an
   await ada("POST", "/api/account/office/abc123def/share", { on: false });
   assert.equal((await portal.inject({ method: "GET", url: `/api/public/office/${token}` })).statusCode, 404);
 });
+
+test("an edit link lets a signed-in customer change one file; the recycle bin and switching it off close it", async () => {
+  const owner = await customer("eve-office@example.com"), guest = await customer("gus-office@example.com");
+  await owner("PUT", "/api/account/office/live123456", { type: "doc", title: "Plan", data: { html: "<p>a</p>", _folder: "Private" }, version: 0 });
+  const { token } = (await owner("POST", "/api/account/office/live123456/together", { on: true })).json();
+  const url = `/api/account/office-together/${token}`;
+  assert.equal((await portal.inject({ method: "GET", url })).statusCode, 401);
+  const seen = (await guest("GET", url)).json();
+  assert.equal(seen.data._folder, undefined);
+  assert.equal((await guest("GET", `${url}?since=1`)).json().same, true);
+  assert.equal((await guest("PUT", url, { title: "Plan", data: { html: "<p>b</p>", _trash: 1 }, version: 1 })).json().version, 2);
+  assert.equal((await guest("PUT", url, { title: "Plan", data: { html: "<p>c</p>" }, version: 1 })).statusCode, 409);
+  const kept = (await owner("GET", "/api/account/office/live123456")).json();
+  assert.deepEqual(kept.data, { html: "<p>b</p>", _folder: "Private" });
+  assert.equal((await owner("GET", "/api/account/office")).json().files[0].live, true);
+  await owner("PUT", "/api/account/office/live123456", { type: "doc", title: "Plan", data: { html: "<p>b</p>", _trash: 5 }, version: 2 });
+  assert.equal((await guest("GET", url)).statusCode, 404);
+  await owner("POST", "/api/account/office/live123456/together", { on: false });
+  assert.equal((await guest("GET", url)).statusCode, 404);
+});

@@ -22,20 +22,16 @@ let pictureDone=null;
 function choosePicture(done){pictureDone=done;$('picture').value='';$('picture').click()}
 
 const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-function create(type,data,title=''){const f={id:newId(),type,title,data:data||TYPES[type].blank(),updated:Date.now()};show(f);changed()}
+function create(type,data,title=''){const f={id:newId(),type,title,data:data||TYPES[type].blank(),updated:Date.now()};if(view&&view!==BIN)f.data._folder=view;show(f);changed()}
 function renderList(){
  const q=$('search').value.trim().toLowerCase(),list=$('list');list.textContent='';
  const words=f=>(f.title+' '+JSON.stringify(f.data,(k,v)=>typeof v==='string'&&v.startsWith('data:')?'':v)).replace(/data:image[^"\\]*/g,'').toLowerCase();
- const found=files.filter(f=>visible(f)&&(!q||words(f).includes(q))).sort((a,b)=>b.updated-a.updated);
- if(!found.length)list.textContent=files.length?'No file matches.':'No files yet. Create one above.';
+ drawFolders();
+ const found=files.filter(f=>visible(f)&&inView(f.data._folder,f.data._trash)&&(!q||words(f).includes(q))).sort((a,b)=>b.updated-a.updated);
+ if(!found.length)list.textContent=view===BIN?'The recycle bin is empty.':files.length?'No file here.':'No files yet. Create one above.';
  for(const f of found){
   const open=el('button',{className:'open',textContent:f.title||'Untitled',onclick:()=>show(f)},el('small',{textContent:TYPES[f.type].name+' · '+new Date(f.updated).toLocaleString()}));
-  const copy=btn('Copy',()=>{files.push({type:f.type,data:structuredClone(f.data),id:newId(),title:(f.title||'Untitled')+' copy',updated:Date.now()});try{persist()}catch{files.pop();alert('Storage is full.')}renderList()});
-  const del=el('button',{textContent:'Delete'});
-  del.onclick=()=>{if(del.textContent==='Delete'){del.textContent='Tap again';setTimeout(()=>del.textContent='Delete',3000);return}
-   if(mine(f))call('DELETE','/api/account/office/'+f.id).then(()=>{files=files.filter(x=>x!==f);online=online.filter(x=>x.id!==f.id);persist();renderList()}).catch(e=>alert(e.message));
-   else{files=files.filter(x=>x!==f);persist();renderList()}};
-  list.append(el('div',{className:'doc'},open,...cloudButtons(f),copy,del));
+  list.append(el('div',{className:'doc'},open,...fileButtons(f)));
  }
  onlineRows(list,q);
 }
@@ -45,7 +41,7 @@ function save(){
  clearTimeout(timer);if(!cur||!dirty)return true;
  cur.title=$('title').value;TYPES[cur.type].collect?.();cur.updated=Date.now();
  if(!files.includes(cur))files.push(cur);
- try{persist();dirty=false;status('Saved');sync();return true}catch{status('Not saved: storage is full. Download this file now.');return false}
+ try{persist();dirty=false;status('Saved');remember(cur);sync();return true}catch{status('Not saved: storage is full. Download this file now.');return false}
 }
 function btn(label,fn,cls){const b=el('button',{type:'button',textContent:label,onclick:fn,className:cls||''});b.onmousedown=e=>e.preventDefault();return b}
 function pick(label,options,fn){const s=el('select',{ariaLabel:label});s.append(el('option',{value:'',textContent:label}));for(const [v,t] of options)s.append(el('option',{value:v,textContent:t}));s.onchange=()=>{const v=s.value;s.value='';if(v)fn(v)};return s}
@@ -53,8 +49,10 @@ function colour(label,value,fn){const i=el('input',{type:'color',value,ariaLabel
 function show(f){
  cur=f;dirty=false;$('title').value=f.title;$('home').hidden=true;$('editor').hidden=false;$('back').hidden=false;
  for(const [t,v] of [['doc','docview'],['sheet','sheetview'],['slides','slideview']])$(v).hidden=t!==f.type;
- $('bar').textContent='';$('tools').textContent='';
+ $('bar').textContent='';$('tools').textContent='';$('sheetpanel').textContent='';$('pdftools').hidden=true;document.querySelector('.history')?.remove();
  TYPES[f.type].open();
+ $('bar').append(btn('History',showHistory),...liveButtons(f));
+ if(files.includes(f))remember(f,true);
  status('Saved');
 }
 /* PDF: the browser's own "Save as PDF" keeps every character, the naira sign included */

@@ -8,7 +8,9 @@
  <section id="home">
   <div class="row"><button class="primary" data-new="doc">+ Document</button><button class="primary" data-new="sheet">+ Spreadsheet</button><button class="primary" data-new="slides">+ Presentation</button>
    <select id="template" aria-label="Start from a template"><option value="">Templates…</option><option value="cv">CV / Resume</option><option value="letter">Letter</option><option value="invoice">Invoice</option></select>
+   <button id="openpdf">PDF tools</button>
    <label class="file">Open a file<input id="import" type="file" accept=".docx,.xlsx,.csv,.pptx" hidden></label></div>
+  <div class="row" id="folders"></div>
   <input id="search" placeholder="Search your files" aria-label="Search your files">
   <p id="account"></p>
   <div id="list"></div>
@@ -19,12 +21,13 @@
   <div class="bar" id="bar"></div>
   <div class="bar" id="tools"></div>
   <div id="docview"><div id="panel"></div><div id="page" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document text"></div><div id="notes"></div></div>
-  <div id="sheetview"><div id="tabs" class="bar"></div><input id="fx" placeholder="Cell value or formula, e.g. =SUM(A1:A5)" aria-label="Formula"><div id="grid"></div><div id="charts"></div></div>
+  <div id="sheetview"><div id="sheetpanel"></div><div id="tabs" class="bar"></div><input id="fx" placeholder="Cell value or formula, e.g. =SUM(A1:A5)" aria-label="Formula"><div id="grid"></div><div id="charts"></div></div>
   <div id="slideview"></div>
   <div id="status"></div>
  </section>
+ <section id="pdftools" hidden></section>
 </main>
-<div id="show" hidden><div><h1></h1><p></p></div><img alt="" hidden><small></small></div>
+<div id="show" hidden><div><h1></h1><p></p><aside hidden></aside></div><img alt="" hidden><small></small></div>
 <div id="printarea"></div>
 <input id="picture" type="file" accept="image/*" hidden>
 <script src="/office/lib/purify.min.js"></script>
@@ -38,5 +41,11 @@
 <script src="/office/sheets.js"></script>
 <script src="/office/slides.js"></script>
 <script src="/office/cloud.js"></script>
+<script src="/office/together.js"></script>
+<script src="/office/files.js"></script>
+<script src="/office/sheets-more.js"></script>
+<script src="/office/lib/pdf-lib.min.js"></script>
+<script src="/office/lib/pdf.min.js"></script>
+<script src="/office/pdftools.js"></script>
 <script src="/office/start.js"></script>
 </body></html>

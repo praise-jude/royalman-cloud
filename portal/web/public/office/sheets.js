@@ -3,9 +3,9 @@ const letter=i=>String.fromCharCode(65+i);
 const at=ref=>({c:ref.charCodeAt(0)-65,r:+ref.slice(1)});
 let tab=0,sel=['A1','A1'],picking=false,filter='';
 const sheet=()=>cur.data.sheets[tab];
-const newSheet=name=>({name,rows:30,cols:8,cells:{},styles:{},charts:[]});
+const newSheet=name=>({id:newId(),name,rows:30,cols:8,cells:{},styles:{},charts:[]});
 /* files made by the first version had one sheet only */
-function upgrade(d){if(!d.sheets){d.sheets=[{...newSheet('Sheet1'),rows:d.rows,cols:d.cols,cells:d.cells}];delete d.rows;delete d.cols;delete d.cells}return d}
+function upgrade(d){if(!d.sheets){d.sheets=[{...newSheet('Sheet1'),rows:d.rows,cols:d.cols,cells:d.cells}];delete d.rows;delete d.cols;delete d.cells}d.sheets.forEach((s,i)=>s.id||=('s'+i));return d}
 
 function parse(text){
  const tk=text.match(/"(?:[^"]|"")*"|\$?[A-Za-z]\$?\d+(?![A-Za-z0-9_])|[A-Za-z]+|\d+(?:\.\d+)?|<=|>=|<>|\S/g)||[];let i=0;
@@ -92,7 +92,7 @@ function selected(){const{c,r}=area(),list=[];for(let y=r[0];y<=r[1];y++)for(let
 function styleCell(inp,st={}){Object.assign(inp.style,{fontWeight:st.b?'700':'',fontStyle:st.i?'italic':'',color:st.color||'',background:st.fill||'',textAlign:st.align||''})}
 function restyle(change){const s=sheet();for(const ref of selected()){const st={...s.styles[ref]};change(st);for(const k in st)if(!st[k])delete st[k];if(Object.keys(st).length)s.styles[ref]=st;else delete s.styles[ref]}grid();changed()}
 function markSel(){const inside=new Set(selected());for(const inp of $('grid').querySelectorAll('input'))inp.parentNode.classList.toggle('sel',inside.has(inp.dataset.ref))}
-function refresh(){const s=sheet(),done=new Map();for(const x of $('grid').querySelectorAll('input'))if(x!==document.activeElement)x.value=pretty(x.dataset.ref,s,done);drawCharts()}
+function refresh(){const s=sheet(),done=new Map();for(const x of $('grid').querySelectorAll('input'))if(x!==document.activeElement)x.value=pretty(x.dataset.ref,s,done);paintRules();drawCharts()}
 function grid(){
  const s=sheet(),done=new Map(),head=el('tr',{},el('th'));for(let c=0;c<s.cols;c++)head.append(el('th',{textContent:letter(c),onclick:()=>{sel=[letter(c)+'1',letter(c)+s.rows];markSel()}}));
  const t=el('table',{},head),q=filter.toLowerCase();
@@ -106,7 +106,7 @@ function grid(){
    inp.onkeydown=e=>{if(e.key==='Enter')t.querySelector(`[data-ref="${letter(c)}${r+1}"]`)?.focus()};
    tr.append(el('td',{},inp))}
   t.append(tr)}
- $('grid').replaceChildren(t);markSel();drawCharts();
+ $('grid').replaceChildren(t);markSel();drawCharts();paintRules();freeze();
 }
 function set(ref,text){const s=sheet();if(text)s.cells[ref]=text;else delete s.cells[ref];changed()}
 /* sorting moves whole rows; row numbers inside their formulas move with them */
@@ -163,6 +163,7 @@ async function makeXlsx(){
    if(st.fmt)cell.numFmt=FORMATS[st.fmt];
   }
   for(let c=1;c<=C;c++)ws.getColumn(c).width=16;
+  exportExtras(ws,s);
   s.charts.forEach((ch,i)=>{const id=wb.addImage({base64:drawChart(ch,s).toDataURL('image/png'),extension:'png'});ws.addImage(id,{tl:{col:0,row:R+1+i*20},ext:{width:640,height:380}})});
  }
  return new Blob([await wb.xlsx.writeBuffer()]);
@@ -223,11 +224,11 @@ TYPES.sheet={
    btn('Clear format',()=>restyle(st=>{for(const k in st)delete st[k]})),
    pick('Chart',[['bar','Bar chart'],['line','Line chart'],['pie','Pie chart']],type=>{if(sel[0]===sel[1]){status('Select the cells first: tap the first, then "Select to…", then the last.');return}sheet().charts.push({type,range:[...sel]});drawCharts();changed()}),
    pick('Sort by this column',[['1','Smallest first / A to Z'],['-1','Largest first / Z to A']],v=>sort(+v)),el('label',{},heads,'Row 1 is headings'),find);
-  tabs();grid();
+  sheetExtras();tabs();grid();
  },
  print(a){
   for(const s of cur.data.sheets){const done=new Map(),[R,C]=used(s);if(!R&&!s.charts.length)continue;
-   const t=el('table');for(let r=1;r<=R;r++){const tr=el('tr');for(let c=0;c<C;c++){const ref=letter(c)+r,td=el('td',{textContent:pretty(ref,s,done)});styleCell(td,s.styles[ref]);tr.append(td)}t.append(tr)}
+   const t=el('table');for(let r=1;r<=R;r++){const tr=el('tr');for(let c=0;c<C;c++){const ref=letter(c)+r,td=el('td',{textContent:pretty(ref,s,done)});styleCell(td,s.styles[ref]);ruleStyle(td,ref,s,done);tr.append(td)}t.append(tr)}
    a.append(el('div',{},el('h3',{textContent:s.name}),t,...s.charts.map(ch=>el('img',{className:'chart',src:drawChart(ch,s).toDataURL()}))))}
  }
 };

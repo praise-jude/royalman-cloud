@@ -19,7 +19,7 @@ $('import').onchange=async e=>{
 /* reads a data: picture without a network request, which the site's security rules do not allow */
 function dataBlob(src){const[head,body]=src.split(','),bytes=Uint8Array.from(atob(body),c=>c.charCodeAt(0));return new Blob([bytes],{type:head.slice(5).split(';')[0]})}
 for(const b of document.querySelectorAll('[data-new]'))b.onclick=()=>create(b.dataset.new);
-$('back').onclick=()=>{if(!save())return;cur=null;$('editor').hidden=true;$('back').hidden=true;$('home').hidden=false;renderList();refreshOnline()};
+$('back').onclick=()=>{if(!save())return;cur=null;$('editor').hidden=true;$('pdftools').hidden=true;$('back').hidden=true;$('home').hidden=false;renderList();refreshOnline()};
 $('search').oninput=renderList;$('title').oninput=changed;$('page').oninput=changed;
 $('page').addEventListener('click',e=>{if(e.target.nodeName==='IMG')selectPicture(e.target);else if(pic)selectPicture(null)});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
