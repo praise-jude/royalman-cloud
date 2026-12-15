@@ -86,12 +86,20 @@ async function xToken(ctx, app, form) {
 }
 
 // Admin pressed "Connect X": remember a one-time state and PKCE verifier, and give back X's sign-in address.
-export async function xStart(ctx, userId) {
+// Where to send the admin afterwards: the address they pressed Connect X on, if it belongs to our own domain.
+export function xReturnTo(cfg, origin) {
+  try {
+    const o = new URL(String(origin)), portal = new URL(cfg.portalUrl);
+    if (o.protocol === "https:" && (o.hostname === portal.hostname || o.hostname.endsWith(`.${portal.hostname}`))) return o.origin;
+  } catch { /* not a usable address */ }
+  return String(cfg.dashboardUrl || "").replace(/\/$/, "");
+}
+export async function xStart(ctx, userId, origin = "") {
   const app = await xApp(ctx);
   if (!app.configured) throw new Error("Save the X Client ID and Client Secret first.");
   await ctx.db.query("DELETE FROM marketing_oauth WHERE created_at < now() - interval '10 minutes'");
   const state = b64url(crypto.randomBytes(24)), verifier = b64url(crypto.randomBytes(48));
-  await ctx.db.query("INSERT INTO marketing_oauth (state, user_id, verifier_enc) VALUES ($1, $2, $3)", [state, userId ?? null, await ctx.sealer.seal(verifier)]);
+  await ctx.db.query("INSERT INTO marketing_oauth (state, user_id, verifier_enc, return_to) VALUES ($1, $2, $3, $4)", [state, userId ?? null, await ctx.sealer.seal(verifier), xReturnTo(ctx.cfg, origin)]);
   const q = new URLSearchParams({ response_type: "code", client_id: app.clientId, redirect_uri: xCallbackUrl(ctx.cfg), scope: X_SCOPES, state,
     code_challenge: b64url(crypto.createHash("sha256").update(verifier).digest()), code_challenge_method: "S256" });
   return `${X_AUTHORIZE}?${q.toString().replace(/\+/g, "%20")}`;
@@ -99,8 +107,16 @@ export async function xStart(ctx, userId) {
 
 // X sent the browser back with ?code&state. The state must be one we made, unused and under 10 minutes old.
 export async function xFinish(ctx, { code, state }) {
-  const { rows: [st] } = await ctx.db.query("DELETE FROM marketing_oauth WHERE state = $1 AND created_at > now() - interval '10 minutes' RETURNING verifier_enc", [String(state ?? "")]);
+  const { rows: [st] } = await ctx.db.query("DELETE FROM marketing_oauth WHERE state = $1 AND created_at > now() - interval '10 minutes' RETURNING verifier_enc, return_to", [String(state ?? "")]);
   if (!st || !code) throw new Error("This connect link has expired or was already used. Press Connect X again.");
+  try { return await xExchange(ctx, st, code); } catch (e) { e.returnTo = st.return_to; throw e; }
+}
+// The admin pressed Cancel on X: forget the attempt and say where to send them back.
+export async function xAbort(ctx, state) {
+  const { rows: [st] } = await ctx.db.query("DELETE FROM marketing_oauth WHERE state = $1 RETURNING return_to", [String(state ?? "")]);
+  return st?.return_to ?? null;
+}
+async function xExchange(ctx, st, code) {
   const app = await xApp(ctx);
   if (!app.configured) throw new Error("The X Client ID and Client Secret are not saved.");
   const tok = await xToken(ctx, app, { grant_type: "authorization_code", code: String(code), redirect_uri: xCallbackUrl(ctx.cfg), code_verifier: await ctx.sealer.open(st.verifier_enc) });
@@ -111,7 +127,7 @@ export async function xFinish(ctx, { code, state }) {
   await ctx.db.query(`INSERT INTO marketing_accounts (platform, token_enc, account_id, account_name, expires_at) VALUES ('x', $1, $2, $3, NULL)
     ON CONFLICT (platform) DO UPDATE SET token_enc = EXCLUDED.token_enc, account_id = EXCLUDED.account_id, account_name = EXCLUDED.account_name, expires_at = NULL, updated_at = now()`,
   [await ctx.sealer.seal(JSON.stringify(tok)), j.data.id, name]);
-  return { name };
+  return { name, returnTo: st.return_to };
 }
 
 // A working access token: the saved one, or a renewed one (the new refresh token is saved at once; one renewal at a time).

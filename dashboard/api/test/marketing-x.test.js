@@ -106,6 +106,21 @@ test("X: Connect X sends the admin to X with PKCE, and the callback checks state
   assert.match((await portal.inject({ method: "GET", url: "/api/hooks/x/callback?error=access_denied" })).headers.location, /X\+said%3A\+access_denied|X\+said:\+access_denied/);
 });
 
+test("X: the admin is sent back to the address they started from, and only to our own domain", async () => {
+  // staff() adds the session cookie; pass the origin as a header
+  const mk = async (origin) => {
+    const u = new URL((await staff("POST", "/api/marketing/x/connect", undefined, origin ? { origin } : {})).json().url);
+    return u.searchParams.get("state");
+  };
+  await admin.ctx.db.query("DELETE FROM marketing_accounts WHERE platform = 'x'");
+  const s1 = await mk("https://admin.royalmancloud.com");
+  assert.match((await portal.inject({ method: "GET", url: `/api/hooks/x/callback?error=access_denied&state=${s1}` })).headers.location, /^https:\/\/admin\.royalmancloud\.com\/marketing\?x=error/);
+  const s2 = await mk("https://evil.example.com");
+  assert.match((await portal.inject({ method: "GET", url: `/api/hooks/x/callback?error=access_denied&state=${s2}` })).headers.location, /^https:\/\/admin\.royalmancloud\.com\/marketing/, "falls back to the dashboard address");
+  const { rows } = await admin.ctx.db.query("SELECT 1 FROM marketing_oauth");
+  assert.equal(rows.length, 0, "cancelled attempts are forgotten");
+});
+
 test("X: wrong verifier is refused by X and nothing is saved", async () => {
   await admin.ctx.db.query("DELETE FROM marketing_accounts WHERE platform = 'x'");
   const u = new URL((await staff("POST", "/api/marketing/x/connect")).json().url);

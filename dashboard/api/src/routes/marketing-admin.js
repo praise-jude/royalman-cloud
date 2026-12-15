@@ -99,7 +99,7 @@ export default async function marketingAdminRoutes(app, { ctx }) {
     return xView();
   });
   app.post("/api/marketing/x/connect", WRITE, async (req, reply) => {
-    try { return { url: await xStart(ctx, req.user?.id) }; } catch (e) { return reply.code(400).send({ error: e.message }); }
+    try { return { url: await xStart(ctx, req.user?.id, req.headers.origin) }; } catch (e) { return reply.code(400).send({ error: e.message }); }
   });
   app.delete("/api/marketing/accounts/:platform", WRITE, async (req) => {
     const p = auto.parse(req.params.platform);
