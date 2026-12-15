@@ -11,6 +11,7 @@ import portalRoutes from "./routes.js";
 import korapayWebhook from "../routes/korapay-webhook.js";
 import walletRoutes from "./wallet.js";
 import whatsappRoutes from "./whatsapp.js";
+import xCallbackRoutes from "./x-callback.js";
 import telegramRoutes from "./telegram.js";
 import agencyRoutes from "./agency.js";
 import agencyReportRoutes from "./agency-reports.js";
@@ -99,6 +100,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(officeRoutes, { ctx });
   await app.register(walletRoutes, { ctx });
   await app.register(whatsappRoutes, { ctx });
+  await app.register(xCallbackRoutes, { ctx });
   await app.register(telegramRoutes, { ctx });
   await app.register(agencyRoutes, { ctx });
   await app.register(agencyReportRoutes, { ctx });

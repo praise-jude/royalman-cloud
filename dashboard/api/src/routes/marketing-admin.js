@@ -2,7 +2,7 @@
 // (lib/marketing.js). The posting check runs with the other automation checks.
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
-import { PLATFORMS, createMarketingCheck, lagosNow, markPosted, marketingSettings, nextCard, nextSlot, postNow, verifyAccount } from "../lib/marketing.js";
+import { PLATFORMS, createMarketingCheck, lagosNow, markPosted, marketingSettings, nextCard, nextSlot, postNow, verifyAccount, xApp, xCallbackUrl, xStart } from "../lib/marketing.js";
 
 const IMAGE = { png: [[0x89, 0x50, 0x4e, 0x47], "image/png"], jpg: [[0xff, 0xd8, 0xff], "image/jpeg"], webp: [[0x52, 0x49, 0x46, 0x46], "image/webp"] };
 const mimeOf = (buf) => Object.values(IMAGE).find(([sig]) => sig.every((b, i) => buf[i] === b))?.[1] ?? null;
@@ -23,7 +23,7 @@ export default async function marketingAdminRoutes(app, { ctx }) {
     for (const p of Object.keys(PLATFORMS)) next[p] = await nextCard(db, p, PLATFORMS[p].auto ? settings[p].brands : null);
     const { rows: brands } = await db.query("SELECT brand, count(*)::int AS cards, count(*) FILTER (WHERE auto AND active)::int AS auto FROM marketing_cards GROUP BY brand ORDER BY brand");
     const { rows: recent } = await db.query(`SELECT p.id, p.platform, p.how, p.status, p.error, p.at, c.title, c.brand, p.card_id FROM marketing_posts p JOIN marketing_cards c ON c.id = p.card_id ORDER BY p.at DESC LIMIT 40`);
-    return { settings, accounts, next, brands, recent, nextAt: { facebook: nextSlot(settings.facebook.times, now), linkedin: nextSlot(settings.linkedin.times, now), x: nextSlot(settings.x.times, now) } };
+    return { xApp: await xView(), settings, accounts, next, brands, recent, nextAt: { facebook: nextSlot(settings.facebook.times, now), linkedin: nextSlot(settings.linkedin.times, now), x: nextSlot(settings.x.times, now) } };
   });
 
   app.get("/api/marketing/cards", READ, async () => (await db.query(`SELECT c.id, c.brand, c.title, c.caption, c.position, c.auto, c.active,
@@ -75,10 +75,8 @@ export default async function marketingAdminRoutes(app, { ctx }) {
   // Connect an account: the token is checked with the platform first, then kept sealed.
   app.post("/api/marketing/accounts/:platform", WRITE, async (req, reply) => {
     const p = auto.parse(req.params.platform);
-    const b = z.object({ token: z.string().trim().min(20).max(4000).optional(), accountId: z.string().trim().max(60).optional(), days: z.number().int().min(1).max(365).optional(),
-      keys: z.object({ ck: z.string().trim().min(10).max(200), cs: z.string().trim().min(10).max(200), at: z.string().trim().min(10).max(200), ats: z.string().trim().min(10).max(200) }).optional() }).parse(req.body);
-    if (p === "x" ? !b.keys : !b.token) return reply.code(400).send({ error: p === "x" ? "Paste all four keys from your X app." : "Paste the access token." });
-    if (p === "x") b.token = JSON.stringify(b.keys); // the four keys are kept together, sealed
+    if (p === "x") return reply.code(400).send({ error: "X is connected with the Connect X button." });
+    const b = z.object({ token: z.string().trim().min(20).max(4000), accountId: z.string().trim().max(60).optional(), days: z.number().int().min(1).max(365).optional() }).parse(req.body);
     let who;
     try { who = await verifyAccount(ctx, p, b.token, b.accountId); } catch (e) { return reply.code(400).send({ error: e.message }); }
     const expires = p === "linkedin" ? new Date(Date.now() + (b.days ?? 58) * 86400000) : null;
@@ -87,6 +85,21 @@ export default async function marketingAdminRoutes(app, { ctx }) {
     [p, await ctx.sealer.seal(b.token), who.id, who.name, expires]);
     await audit(db, req, "marketing.connect", "marketing_accounts", { platform: p, account: who.name });
     return { ok: true, name: who.name };
+  });
+  // X: the app's Client ID and Client Secret are saved here once (the secret sealed, never sent back), then Connect X.
+  const xView = async () => { const a = await xApp(ctx); return { configured: a.configured, clientId: a.clientId, hasSecret: !!a.clientSecret, source: a.source, callbackUrl: xCallbackUrl(ctx.cfg) }; };
+  app.get("/api/marketing/x/app", READ, xView);
+  app.post("/api/marketing/x/app", WRITE, async (req) => {
+    const b = z.object({ clientId: z.string().trim().min(5).max(200), clientSecret: z.string().trim().max(300).optional() }).parse(req.body);
+    const old = (await db.query("SELECT value FROM settings WHERE key = 'x_app'")).rows[0]?.value;
+    const secretEnc = b.clientSecret ? await ctx.sealer.seal(b.clientSecret) : old?.secretEnc;
+    if (!secretEnc && !ctx.cfg.x?.clientSecret) throw Object.assign(new Error("Paste the Client Secret too."), { statusCode: 400 });
+    await db.query("INSERT INTO settings (key, value) VALUES ('x_app', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ clientId: b.clientId, secretEnc })]);
+    await audit(db, req, "marketing.x_app", "settings", { clientId: b.clientId });
+    return xView();
+  });
+  app.post("/api/marketing/x/connect", WRITE, async (req, reply) => {
+    try { return { url: await xStart(ctx, req.user?.id) }; } catch (e) { return reply.code(400).send({ error: e.message }); }
   });
   app.delete("/api/marketing/accounts/:platform", WRITE, async (req) => {
     const p = auto.parse(req.params.platform);

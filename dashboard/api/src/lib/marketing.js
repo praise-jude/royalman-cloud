@@ -47,19 +47,89 @@ export async function nextCard(db, platform, brands = null) {
   return c ?? null;
 }
 
-// ---- X (Twitter): the four keys of the app (API key and secret, access token and secret) sign each request (OAuth 1.0a).
-// They never expire, so the connection has no end date. The keys are kept together, sealed, in token_enc as JSON.
-const pct = (s) => encodeURIComponent(String(s)).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-export function oauth1Header(method, url, keys, { nonce = crypto.randomBytes(12).toString("hex"), timestamp = String(Math.floor(Date.now() / 1000)) } = {}) {
-  const u = new URL(url);
-  const oauth = { oauth_consumer_key: keys.ck, oauth_nonce: nonce, oauth_signature_method: "HMAC-SHA1", oauth_timestamp: timestamp, oauth_token: keys.at, oauth_version: "1.0" };
-  // JSON and multipart bodies are not part of the signature; only the query and the oauth fields are
-  const all = [...[...u.searchParams.entries()].map(([k, v]) => [pct(k), pct(v)]), ...Object.entries(oauth).map(([k, v]) => [pct(k), pct(v)])].sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : 1) : a[0] < b[0] ? -1 : 1));
-  const base = [method.toUpperCase(), pct(`${u.origin}${u.pathname}`), pct(all.map(([k, v]) => `${k}=${v}`).join("&"))].join("&");
-  oauth.oauth_signature = crypto.createHmac("sha1", `${pct(keys.cs)}&${pct(keys.ats)}`).update(base).digest("base64");
-  return "OAuth " + Object.entries(oauth).map(([k, v]) => `${pct(k)}="${pct(v)}"`).join(", ");
-}
+// ---- X (Twitter): OAuth 2.0 Authorization Code with PKCE, as a confidential (web app) client.
+// The app's Client ID and Client Secret stay on the server (settings 'x_app', secret sealed, or X_CLIENT_ID / X_CLIENT_SECRET).
+// The admin presses Connect X, X sends them back to the callback on the portal, and the access and refresh tokens are kept
+// sealed in marketing_accounts. The access token lasts 2 hours; it is renewed when used and the new refresh token is saved.
 const X_API = "https://api.x.com/2";
+const X_AUTHORIZE = "https://x.com/i/oauth2/authorize";
+const X_TOKEN = `${X_API}/oauth2/token`;
+export const X_SCOPES = "tweet.read tweet.write users.read offline.access media";
+export const xCallbackUrl = (cfg) => `${String(cfg.portalUrl || "").replace(/\/$/, "")}/api/hooks/x/callback`;
+const b64url = (buf) => Buffer.from(buf).toString("base64url");
+
+export async function xApp(ctx) {
+  const v = (await ctx.db.query("SELECT value FROM settings WHERE key = 'x_app'")).rows[0]?.value;
+  const clientId = v?.clientId || ctx.cfg.x?.clientId || "";
+  const clientSecret = v?.secretEnc ? await ctx.sealer.open(v.secretEnc) : ctx.cfg.x?.clientSecret || "";
+  return { clientId, clientSecret, configured: !!(clientId && clientSecret), source: v ? "admin" : clientId ? "server" : null };
+}
+
+// What X said, in plain words. "No credits" and "too many posts" get their own clear sentence.
+const xFail = (what, r, j) => {
+  const msg = String(j?.detail ?? j?.error_description ?? j?.errors?.[0]?.message ?? j?.message ?? j?.title ?? j?.error ?? `error ${r.status}`);
+  if (r.status === 402 || /credit/i.test(`${j?.title} ${j?.detail} ${msg}`)) throw new Error(`${what} said this app has no API credits left (${msg.slice(0, 120)}). Add credits in the X developer console, then try again.`);
+  if (r.status === 429) throw new Error(`${what} said too many requests. Wait a little and try again.`);
+  throw new Error(`${what} said: ${msg.slice(0, 300)}`);
+};
+
+async function xToken(ctx, app, form) {
+  const r = await fetcher(ctx)(X_TOKEN, { method: "POST", signal: AbortSignal.timeout(30000),
+    headers: { "content-type": "application/x-www-form-urlencoded", authorization: `Basic ${Buffer.from(`${app.clientId}:${app.clientSecret}`).toString("base64")}` },
+    body: new URLSearchParams({ client_id: app.clientId, ...form }).toString() });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) {
+    if (form.grant_type === "refresh_token") throw new Error("The X connection has ended. Press Connect X again.");
+    xFail("X", r, j);
+  }
+  return { access: j.access_token, refresh: j.refresh_token ?? form.refresh_token ?? "", exp: Date.now() + (Number(j.expires_in) || 7200) * 1000, scope: j.scope ?? "" };
+}
+
+// Admin pressed "Connect X": remember a one-time state and PKCE verifier, and give back X's sign-in address.
+export async function xStart(ctx, userId) {
+  const app = await xApp(ctx);
+  if (!app.configured) throw new Error("Save the X Client ID and Client Secret first.");
+  await ctx.db.query("DELETE FROM marketing_oauth WHERE created_at < now() - interval '10 minutes'");
+  const state = b64url(crypto.randomBytes(24)), verifier = b64url(crypto.randomBytes(48));
+  await ctx.db.query("INSERT INTO marketing_oauth (state, user_id, verifier_enc) VALUES ($1, $2, $3)", [state, userId ?? null, await ctx.sealer.seal(verifier)]);
+  const q = new URLSearchParams({ response_type: "code", client_id: app.clientId, redirect_uri: xCallbackUrl(ctx.cfg), scope: X_SCOPES, state,
+    code_challenge: b64url(crypto.createHash("sha256").update(verifier).digest()), code_challenge_method: "S256" });
+  return `${X_AUTHORIZE}?${q.toString().replace(/\+/g, "%20")}`;
+}
+
+// X sent the browser back with ?code&state. The state must be one we made, unused and under 10 minutes old.
+export async function xFinish(ctx, { code, state }) {
+  const { rows: [st] } = await ctx.db.query("DELETE FROM marketing_oauth WHERE state = $1 AND created_at > now() - interval '10 minutes' RETURNING verifier_enc", [String(state ?? "")]);
+  if (!st || !code) throw new Error("This connect link has expired or was already used. Press Connect X again.");
+  const app = await xApp(ctx);
+  if (!app.configured) throw new Error("The X Client ID and Client Secret are not saved.");
+  const tok = await xToken(ctx, app, { grant_type: "authorization_code", code: String(code), redirect_uri: xCallbackUrl(ctx.cfg), code_verifier: await ctx.sealer.open(st.verifier_enc) });
+  const me = await fetcher(ctx)(`${X_API}/users/me`, { headers: { authorization: `Bearer ${tok.access}` }, signal: AbortSignal.timeout(20000) });
+  const j = await me.json().catch(() => ({}));
+  if (!me.ok || !j?.data?.id) xFail("X", me, j);
+  const name = j.data.username ? `@${j.data.username}` : j.data.name ?? "";
+  await ctx.db.query(`INSERT INTO marketing_accounts (platform, token_enc, account_id, account_name, expires_at) VALUES ('x', $1, $2, $3, NULL)
+    ON CONFLICT (platform) DO UPDATE SET token_enc = EXCLUDED.token_enc, account_id = EXCLUDED.account_id, account_name = EXCLUDED.account_name, expires_at = NULL, updated_at = now()`,
+  [await ctx.sealer.seal(JSON.stringify(tok)), j.data.id, name]);
+  return { name };
+}
+
+// A working access token: the saved one, or a renewed one (the new refresh token is saved at once; one renewal at a time).
+async function xAccess(ctx, acct) {
+  let tok = JSON.parse(await ctx.sealer.open(acct.token_enc));
+  if (tok.exp - 60000 > Date.now()) return tok.access;
+  return (ctx.xRenewing ??= (async () => {
+    const { rows: [fresh] } = await ctx.db.query("SELECT token_enc FROM marketing_accounts WHERE platform = 'x'");
+    tok = JSON.parse(await ctx.sealer.open(fresh.token_enc));
+    if (tok.exp - 60000 > Date.now()) return tok.access;
+    if (!tok.refresh) throw new Error("The X connection has ended. Press Connect X again.");
+    const app = await xApp(ctx);
+    const next = await xToken(ctx, app, { grant_type: "refresh_token", refresh_token: tok.refresh });
+    await ctx.db.query("UPDATE marketing_accounts SET token_enc = $1, updated_at = now() WHERE platform = 'x'", [await ctx.sealer.seal(JSON.stringify(next))]);
+    return next.access;
+  })().finally(() => { ctx.xRenewing = null; }));
+}
+
 // 280 characters, cut at a word end. The first paragraph is used when it already fits.
 export function tweetText(caption) {
   const clean = String(caption ?? "").replace(/\r/g, "").trim();
@@ -69,25 +139,21 @@ export function tweetText(caption) {
   const cut = t.slice(0, 276), sp = cut.lastIndexOf(" ");
   return `${(sp > 200 ? cut.slice(0, sp) : cut).trimEnd()}…`;
 }
-const xKeys = async (ctx, acct) => JSON.parse(await ctx.sealer.open(acct.token_enc));
-async function xCall(ctx, method, url, keys, init = {}) {
-  const r = await fetcher(ctx)(url, { method, ...init, headers: { ...(init.headers ?? {}), authorization: oauth1Header(method, url, keys) }, signal: AbortSignal.timeout(60000) });
-  const j = await r.json().catch(() => ({}));
-  return { r, j };
-}
-const xFail = (what, r, j) => { throw new Error(`${what} said: ${(j?.detail ?? j?.errors?.[0]?.message ?? j?.title ?? j?.error ?? `error ${r.status}`).toString().slice(0, 300)}`); };
 
-async function postX(ctx, acct, keys, card) {
+async function postX(ctx, acct, card) {
+  const access = await xAccess(ctx, acct), f = fetcher(ctx), auth = { authorization: `Bearer ${access}` };
   const fd = new FormData();
   fd.set("media", new Blob([card.image], { type: card.mime }), `card.${ext(card.mime)}`);
   fd.set("media_category", "tweet_image");
-  fd.set("media_type", card.mime);
-  const up = await xCall(ctx, "POST", `${X_API}/media/upload`, keys, { body: fd });
-  const mediaId = up.j?.data?.id ?? up.j?.id ?? up.j?.media_id_string;
-  if (!up.r.ok || !mediaId) xFail("X (picture upload)", up.r, up.j);
-  const tw = await xCall(ctx, "POST", `${X_API}/tweets`, keys, { headers: { "content-type": "application/json" }, body: JSON.stringify({ text: tweetText(card.caption), media: { media_ids: [String(mediaId)] } }) });
-  if (!tw.r.ok || !tw.j?.data?.id) xFail("X", tw.r, tw.j);
-  return String(tw.j.data.id);
+  const up = await f(`${X_API}/media/upload`, { method: "POST", headers: auth, body: fd, signal: AbortSignal.timeout(60000) });
+  const uj = await up.json().catch(() => ({}));
+  const mediaId = uj?.data?.id;
+  if (!up.ok || !mediaId) xFail("X (picture upload)", up, uj);
+  const tw = await f(`${X_API}/tweets`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, signal: AbortSignal.timeout(30000),
+    body: JSON.stringify({ text: tweetText(card.caption), media: { media_ids: [String(mediaId)] } }) });
+  const tj = await tw.json().catch(() => ({}));
+  if (!tw.ok || !tj?.data?.id) xFail("X", tw, tj);
+  return String(tj.data.id);
 }
 
 const fetcher = (ctx) => ctx.marketingFetch ?? fetch;
@@ -96,12 +162,6 @@ const fail = (what, r, j) => { throw new Error(`${what} said: ${(j?.error?.messa
 // Checks a token and returns who it belongs to: {id, name}. Used when connecting an account.
 export async function verifyAccount(ctx, platform, token, accountId) {
   const f = fetcher(ctx);
-  if (platform === "x") { // `token` is the four keys as JSON
-    const keys = JSON.parse(token);
-    const { r, j } = await xCall(ctx, "GET", `${X_API}/users/me`, keys);
-    if (!r.ok || !j?.data?.id) xFail("X", r, j);
-    return { id: String(j.data.id), name: `@${j.data.username ?? ""}`.replace(/^@$/, j.data.name ?? "") };
-  }
   if (platform === "facebook") {
     if (!accountId) throw new Error("Type the Facebook Page ID.");
     const r = await f(`${GRAPH}/${encodeURIComponent(accountId)}?fields=id,name&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(20000) });
@@ -180,8 +240,8 @@ export async function postNow(ctx, platform, cardId, { slot = null } = {}) {
   if (!row) return { ok: false, skipped: true };
   try {
     if (acct.expires_at && new Date(acct.expires_at) < new Date()) throw new Error(`The ${PLATFORMS[platform].name} connection has expired. Connect it again.`);
-    const token = await ctx.sealer.open(acct.token_enc);
-    const id = platform === "x" ? await postX(ctx, acct, JSON.parse(token), card)
+    const token = platform === "x" ? "" : await ctx.sealer.open(acct.token_enc);
+    const id = platform === "x" ? await postX(ctx, acct, card)
       : platform === "facebook" ? await postFacebook(ctx, acct, token, card) : await postLinkedIn(ctx, acct, token, card);
     await db.query("UPDATE marketing_posts SET status = 'posted', external_id = $2, at = now() WHERE id = $1", [row.id, id]);
     return { ok: true, id };

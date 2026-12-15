@@ -134,6 +134,8 @@ export function loadConfig(overrides = {}) {
     // Claude when ANTHROPIC_API_KEY is set, otherwise Groq's free plan with GROQ_API_KEY.
     supportAi: { apiKey: env.ANTHROPIC_API_KEY || "", model: env.SUPPORT_AI_MODEL || "claude-opus-5-5", groqKey: env.GROQ_API_KEY || "", groqModel: env.GROQ_MODEL || "openai/gpt-oss-120b", perHour: int(env.SUPPORT_AI_PER_HOUR, 30), name: env.SUPPORT_AI_NAME || "Ada from Royalman" },
     dashboardUrl: env.DASHBOARD_URL || "",
+    // X (Twitter) app for the Marketing page; the same two values can be saved from Admin → Marketing instead (sealed in the database)
+    x: { clientId: env.X_CLIENT_ID || "", clientSecret: env.X_CLIENT_SECRET || "" },
     automationIntervalMs: int(env.AUTOMATION_INTERVAL_MS, 60_000),
 
     // Which service this process runs: "admin" (VPN-only dashboard API), "portal" (public customer API),

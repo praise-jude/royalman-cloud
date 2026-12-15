@@ -1,12 +1,14 @@
 "use client";
 // Marketing: your cards, posted to Facebook and LinkedIn by themselves, and ready to send to WhatsApp and TikTok with one tap.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, ago, useApi } from "@/lib/api";
 import { C, Card, Loading, Tag, Toggle, useActions } from "@/components/ui";
 
 type Next = { id: string; brand: string; title: string; caption: string; posted: number } | null;
 type Cfg = { enabled: boolean; times: string[]; brands: string[] };
+type XApp = { configured: boolean; clientId: string; hasSecret: boolean; source: string | null; callbackUrl: string };
 type Data = {
+  xApp: XApp;
   settings: { facebook: Cfg; linkedin: Cfg; x: Cfg };
   accounts: Record<string, { name: string; id: string; expiresAt: string | null } | undefined>;
   next: Record<"facebook" | "linkedin" | "x" | "whatsapp" | "tiktok", Next>;
@@ -61,10 +63,11 @@ function ByHand({ platform, card, reload }: { platform: "whatsapp" | "tiktok"; c
 
 const HELP: Record<string, string[]> = {
   x: [
-    "Go to developer.x.com and sign in with your normal Chrome (not Incognito). Create a project and an app inside it.",
-    "Open the app → Settings → User authentication settings → Set up. Choose App permissions: Read and write. Type of app: Web App. Callback URL and Website: https://royalmancloud.com. Save.",
-    "Open Keys and tokens. Under Consumer Keys press Regenerate and copy the API Key and API Key Secret. Under Authentication Tokens, Access Token and Secret, press Generate and copy both. (Do it after you set Read and write, or the token will be read-only.)",
-    "Paste the four keys in the boxes below. They are kept sealed and never shown again.",
+    "Go to developer.x.com and sign in in a normal Chrome window (not Incognito). Create a project and an app inside it.",
+    "Open the app → Settings → User authentication settings → Set up. App permissions: Read and write. Type of app: Web App, Automated App or Bot (a confidential client). Save.",
+    "In the same form, Callback URI / Redirect URL: copy the address shown below (“Callback URL”) exactly. Website URL: https://royalmancloud.com. Save.",
+    "Open Keys and tokens → OAuth 2.0 Client ID and Client Secret. Copy both and paste them in the two boxes below. They are kept sealed on the server and never shown again.",
+    "Press Connect X, sign in to X, and press Authorize app. You come back here connected.",
   ],
   facebook: [
     "Go to developers.facebook.com → My Apps → Create app (type: Business). Add yourself as an admin.",
@@ -81,17 +84,28 @@ const HELP: Record<string, string[]> = {
 };
 
 function Autopilot({ platform, data, reload }: { platform: "facebook" | "linkedin" | "x"; data: Data; reload: () => void }) {
-  const { run } = useActions();
+  const { run, toast } = useActions();
   const cfg = data.settings[platform], acct = data.accounts[platform];
   const [token, setToken] = useState(""), [pageId, setPageId] = useState("");
-  const [xk, setXk] = useState({ ck: "", cs: "", at: "", ats: "" });
+  const [xId, setXId] = useState(""), [xSecret, setXSecret] = useState("");
   const [times, setTimes] = useState(cfg.times.join(", "));
   const left = daysLeft(acct?.expiresAt ?? null);
   const save = async (patch: Partial<Cfg>) => {
     const t = (patch.times ?? times.split(/[,\s]+/).filter(Boolean)) as string[];
     if (await run(() => api("POST", "/api/marketing/settings", { [platform]: { ...cfg, times: t, ...patch } }), "Saved")) reload();
   };
-  const connect = async () => { if (await run(() => api("POST", `/api/marketing/accounts/${platform}`, platform === "x" ? { keys: xk } : { token, accountId: pageId || undefined }), `${NAME[platform]} connected`)) { setToken(""); setXk({ ck: "", cs: "", at: "", ats: "" }); reload(); } };
+  const connect = async () => { if (await run(() => api("POST", `/api/marketing/accounts/${platform}`, { token, accountId: pageId || undefined }), `${NAME[platform]} connected`)) { setToken(""); reload(); } };
+  const xApp = data.xApp;
+  const saveXApp = async () => { if (await run(() => api("POST", "/api/marketing/x/app", { clientId: xId || xApp.clientId, clientSecret: xSecret || undefined }), "Saved")) { setXSecret(""); setXId(""); reload(); } };
+  const connectX = async () => { try { const r = await api<{ url: string }>("POST", "/api/marketing/x/connect"); window.location.href = r.url; } catch (e: any) { toast(e.message, true); } };
+  useEffect(() => { // X sends the admin back to this page with the result in the address
+    if (platform !== "x") return;
+    const q = new URLSearchParams(window.location.search), r = q.get("x");
+    if (!r) return;
+    if (r === "connected") toast(`X connected${q.get("name") ? ` as ${q.get("name")}` : ""}`); else toast(q.get("msg") || "X did not connect", true);
+    window.history.replaceState(null, "", window.location.pathname);
+    reload();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const next = data.next[platform];
   return (
     <Card title={`${NAME[platform]} autopilot`} note={acct ? <>Connected as <b>{acct.name || acct.id}</b>{left !== null && <span style={{ color: left <= 7 ? C.warn : C.dim }}> · connection ends in {left} day{left === 1 ? "" : "s"}</span>}</> : "Not connected yet"}
@@ -122,11 +136,20 @@ function Autopilot({ platform, data, reload }: { platform: "facebook" | "linkedi
           <ol className="small" style={{ margin: "8px 0 10px 18px", display: "grid", gap: 4, color: "rgba(236,237,239,.8)" }}>{HELP[platform].map((s) => <li key={s}>{s}</li>)}</ol>
           <div style={{ display: "grid", gap: 8, maxWidth: 560 }}>
             {platform === "facebook" && <input className="input" name="fb-page-id" autoComplete="off" placeholder="Facebook Page ID" value={pageId} onChange={(e) => setPageId(e.target.value.trim())} />}
-            {platform === "x" ? (["ck", "cs", "at", "ats"] as const).map((k) => (
-              <input key={k} className="input" name={`x-${k}`} type="text" autoComplete="off" spellCheck={false} data-lpignore="true" data-1p-ignore style={{ WebkitTextSecurity: "disc" } as React.CSSProperties}
-                placeholder={{ ck: "API Key", cs: "API Key Secret", at: "Access Token", ats: "Access Token Secret" }[k]} value={xk[k]} onChange={(e) => setXk({ ...xk, [k]: e.target.value.trim() })} />
-            )) : <input className="input" name={`${platform}-token`} type="text" autoComplete="off" spellCheck={false} data-lpignore="true" data-1p-ignore style={{ WebkitTextSecurity: "disc" } as React.CSSProperties} placeholder={`${NAME[platform]} access token`} value={token} onChange={(e) => setToken(e.target.value.trim())} />}
-            <div><button className="btn sm primary" disabled={platform === "x" ? Object.values(xk).some((v) => v.length < 10) : token.length < 20 || (platform === "facebook" && !pageId)} onClick={connect}>Connect {NAME[platform]}</button></div>
+            {platform === "x" ? <>
+              <div className="small" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>Callback URL
+                <code className="mono" style={{ wordBreak: "break-all" }}>{xApp.callbackUrl}</code>
+                <button className="btn sm" onClick={() => navigator.clipboard?.writeText(xApp.callbackUrl).then(() => toast("Copied"))}>Copy</button></div>
+              <input className="input mono" name="x-client-id" type="text" autoComplete="off" spellCheck={false} data-lpignore="true" data-1p-ignore placeholder={xApp.clientId ? `Client ID (saved: ${xApp.clientId.slice(0, 6)}…)` : "Client ID"} value={xId} onChange={(e) => setXId(e.target.value.trim())} />
+              <input className="input mono" name="x-client-secret" type="text" autoComplete="off" spellCheck={false} data-lpignore="true" data-1p-ignore style={{ WebkitTextSecurity: "disc" } as React.CSSProperties} placeholder={xApp.hasSecret ? "Client Secret (saved — leave empty to keep it)" : "Client Secret"} value={xSecret} onChange={(e) => setXSecret(e.target.value.trim())} />
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button className="btn sm" disabled={(!xId && !xApp.clientId) || (!xSecret && !xApp.hasSecret) || (!xId && !xSecret)} onClick={saveXApp}>Save the X app keys</button>
+                <button className="btn sm primary" disabled={!xApp.configured} onClick={connectX}>Connect X</button>
+              </div>
+            </> : <>
+              <input className="input" name={`${platform}-token`} type="text" autoComplete="off" spellCheck={false} data-lpignore="true" data-1p-ignore style={{ WebkitTextSecurity: "disc" } as React.CSSProperties} placeholder={`${NAME[platform]} access token`} value={token} onChange={(e) => setToken(e.target.value.trim())} />
+              <div><button className="btn sm primary" disabled={token.length < 20 || (platform === "facebook" && !pageId)} onClick={connect}>Connect {NAME[platform]}</button></div>
+            </>}
           </div>
         </details>
       )}
