@@ -1,5 +1,6 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { PasswordInput } from "./password-input";
 
 export const C = { gold: "#E9B949", ok: "#3DDC97", warn: "#F5A524", bad: "#FF6B5B", dim: "rgba(236,237,239,.45)", goldDim: "rgba(233,185,73,.6)" };
@@ -90,7 +91,8 @@ export function ConfirmModal({ spec, onClose }: { spec: ConfirmSpec | null; onCl
     setBusy(true); setErr(null);
     try { await spec.run({ ...vals, confirm: typed }); onClose(); } catch (e: any) { setErr(e.message); setBusy(false); }
   };
-  return (
+  // Drawn on the page itself, not inside the card that opened it: a tall card made the box appear far below the screen.
+  return createPortal(
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={spec.title}>
         <h2>{spec.title}</h2>
@@ -119,7 +121,8 @@ export function ConfirmModal({ spec, onClose }: { spec: ConfirmSpec | null; onCl
           <button className={`btn ${spec.danger ? "red" : "primary"}`} disabled={!ready} onClick={go}>{busy ? "Working…" : spec.cta}</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
