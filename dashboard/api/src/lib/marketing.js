@@ -7,7 +7,7 @@
 
 import crypto from "node:crypto";
 
-export const PLATFORMS = { facebook: { auto: true, name: "Facebook" }, linkedin: { auto: true, name: "LinkedIn" }, x: { auto: true, name: "X" }, whatsapp: { auto: false, name: "WhatsApp" }, tiktok: { auto: false, name: "TikTok" } };
+export const PLATFORMS = { facebook: { auto: true, name: "Facebook" }, linkedin: { auto: true, name: "LinkedIn" }, x: { auto: true, name: "X" }, telegram: { auto: true, name: "Telegram" }, whatsapp: { auto: false, name: "WhatsApp" }, tiktok: { auto: false, name: "TikTok" } };
 const GRAPH = "https://graph.facebook.com/v21.0";
 const WINDOW_MIN = 180; // a scheduled time is still posted up to 3 hours late (the server may have been restarting), never later
 
@@ -15,11 +15,12 @@ const DEFAULTS = {
   facebook: { enabled: false, times: ["09:00", "17:00"], brands: ["royalman", "inventra"] },
   linkedin: { enabled: false, times: ["10:00"], brands: ["royalman", "inventra"] },
   x: { enabled: false, times: ["12:00"], brands: ["royalman", "inventra"] },
+  telegram: { enabled: false, times: ["11:00", "19:00"], brands: ["royalman", "inventra"] },
 };
 
 export async function marketingSettings(db) {
   const v = (await db.query("SELECT value FROM settings WHERE key = 'marketing'")).rows[0]?.value ?? {};
-  return { facebook: { ...DEFAULTS.facebook, ...(v.facebook ?? {}) }, linkedin: { ...DEFAULTS.linkedin, ...(v.linkedin ?? {}) }, x: { ...DEFAULTS.x, ...(v.x ?? {}) } };
+  return { facebook: { ...DEFAULTS.facebook, ...(v.facebook ?? {}) }, linkedin: { ...DEFAULTS.linkedin, ...(v.linkedin ?? {}) }, x: { ...DEFAULTS.x, ...(v.x ?? {}) }, telegram: { ...DEFAULTS.telegram, ...(v.telegram ?? {}) } };
 }
 
 // "2026-12-15" and "13:05" in Lagos
@@ -172,12 +173,41 @@ async function postX(ctx, acct, card) {
   return String(tj.data.id);
 }
 
+// ---- Telegram: the bot posts to a channel it administers. The bot token is the only secret.
+async function tgCall(ctx, token, method, fields, file = null) {
+  const url = `https://api.telegram.org/bot${token}/${method}`;
+  const init = { method: "POST", signal: AbortSignal.timeout(60000) };
+  if (file) { const fd = new FormData(); for (const [k, v] of Object.entries(fields)) fd.set(k, String(v)); fd.set(file.name, file.blob, file.filename); init.body = fd; }
+  else { init.headers = { "content-type": "application/json" }; init.body = JSON.stringify(fields); }
+  const r = await fetcher(ctx)(url, init);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) throw new Error(`Telegram said: ${String(j.description ?? `error ${r.status}`).slice(0, 300)}`);
+  return j.result;
+}
+async function postTelegram(ctx, acct, token, card) {
+  const blob = new Blob([card.image], { type: card.mime }), filename = `card.${ext(card.mime)}`;
+  const text = String(card.caption ?? "").trim();
+  // a picture's caption holds 1024 characters; a longer text goes in a message right under the picture
+  const short = text.length <= 1024;
+  const sent = await tgCall(ctx, token, "sendPhoto", { chat_id: acct.account_id, ...(short && text ? { caption: text } : {}) }, { name: "photo", blob, filename });
+  if (!short) await tgCall(ctx, token, "sendMessage", { chat_id: acct.account_id, text: text.slice(0, 4000), link_preview_options: { is_disabled: true } });
+  return String(sent.message_id ?? "");
+}
+
 const fetcher = (ctx) => ctx.marketingFetch ?? fetch;
 const fail = (what, r, j) => { throw new Error(`${what} said: ${(j?.error?.message ?? j?.message ?? j?.error_description ?? `error ${r.status}`).toString().slice(0, 300)}`); };
 
 // Checks a token and returns who it belongs to: {id, name}. Used when connecting an account.
 export async function verifyAccount(ctx, platform, token, accountId) {
   const f = fetcher(ctx);
+  if (platform === "telegram") { // the bot's token and the channel (@name or number); the bot has to be an admin of the channel
+    if (!accountId) throw new Error("Type the channel, like @royalmancloud.");
+    const chat = await tgCall(ctx, token, "getChat", { chat_id: accountId.startsWith("@") || /^-?\d+$/.test(accountId) ? accountId : `@${accountId}` });
+    const me = await tgCall(ctx, token, "getMe", {});
+    const m = await tgCall(ctx, token, "getChatMember", { chat_id: chat.id, user_id: me.id });
+    if (!["administrator", "creator"].includes(m.status) || m.can_post_messages === false) throw new Error(`Add @${me.username} to the channel as an administrator who can post messages.`);
+    return { id: String(chat.id), name: chat.title ?? chat.username ?? "" };
+  }
   if (platform === "facebook") {
     if (!accountId) throw new Error("Type the Facebook Page ID.");
     const r = await f(`${GRAPH}/${encodeURIComponent(accountId)}?fields=id,name&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(20000) });
@@ -258,6 +288,7 @@ export async function postNow(ctx, platform, cardId, { slot = null } = {}) {
     if (acct.expires_at && new Date(acct.expires_at) < new Date()) throw new Error(`The ${PLATFORMS[platform].name} connection has expired. Connect it again.`);
     const token = platform === "x" ? "" : await ctx.sealer.open(acct.token_enc);
     const id = platform === "x" ? await postX(ctx, acct, card)
+      : platform === "telegram" ? await postTelegram(ctx, acct, token, card)
       : platform === "facebook" ? await postFacebook(ctx, acct, token, card) : await postLinkedIn(ctx, acct, token, card);
     await db.query("UPDATE marketing_posts SET status = 'posted', external_id = $2, at = now() WHERE id = $1", [row.id, id]);
     return { ok: true, id };
@@ -280,7 +311,7 @@ export async function markPosted(db, platform, cardId) {
 export function createMarketingCheck(ctx) {
   return async () => {
     const s = await marketingSettings(ctx.db), now = lagosNow();
-    for (const platform of ["facebook", "linkedin", "x"]) {
+    for (const platform of ["facebook", "linkedin", "x", "telegram"]) {
       const cfg = s[platform];
       if (!cfg.enabled) continue;
       const { rows: [acct] } = await ctx.db.query("SELECT 1 FROM marketing_accounts WHERE platform = $1", [platform]);

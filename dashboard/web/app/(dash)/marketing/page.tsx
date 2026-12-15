@@ -9,15 +9,15 @@ type Cfg = { enabled: boolean; times: string[]; brands: string[] };
 type XApp = { configured: boolean; clientId: string; hasSecret: boolean; source: string | null; callbackUrl: string };
 type Data = {
   xApp: XApp;
-  settings: { facebook: Cfg; linkedin: Cfg; x: Cfg };
+  settings: { facebook: Cfg; linkedin: Cfg; x: Cfg; telegram: Cfg };
   accounts: Record<string, { name: string; id: string; expiresAt: string | null } | undefined>;
-  next: Record<"facebook" | "linkedin" | "x" | "whatsapp" | "tiktok", Next>;
-  nextAt: { facebook: string | null; linkedin: string | null; x: string | null };
+  next: Record<"facebook" | "linkedin" | "x" | "telegram" | "whatsapp" | "tiktok", Next>;
+  nextAt: { facebook: string | null; linkedin: string | null; x: string | null; telegram: string | null };
   brands: { brand: string; cards: number; auto: number }[];
   recent: { id: string; platform: string; how: string; status: string; error: string | null; at: string; title: string; brand: string }[];
 };
 type CardRow = { id: string; brand: string; title: string; caption: string; auto: boolean; active: boolean; posts: Record<string, number> | null };
-const NAME: Record<string, string> = { facebook: "Facebook", linkedin: "LinkedIn", x: "X", whatsapp: "WhatsApp", tiktok: "TikTok" };
+const NAME: Record<string, string> = { facebook: "Facebook", linkedin: "LinkedIn", x: "X", telegram: "Telegram", whatsapp: "WhatsApp", tiktok: "TikTok" };
 const img = (id: string) => `/api/marketing/cards/${id}/image`;
 const daysLeft = (iso: string | null) => (iso ? Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000) : null);
 
@@ -62,6 +62,12 @@ function ByHand({ platform, card, reload }: { platform: "whatsapp" | "tiktok"; c
 }
 
 const HELP: Record<string, string[]> = {
+  telegram: [
+    "In Telegram, open the chat with @BotFather and send /newbot. Choose a name and a username ending in bot. BotFather gives you a token (long text with a colon). Keep it private.",
+    "Make your channel: Telegram → New Channel. Choose Public and pick an address like royalmancloud (people can find it).",
+    "Open the channel → Administrators → Add administrator → search for your bot → allow “Post messages” → Save.",
+    "Type the channel below (like @royalmancloud) and paste the bot token. We check both with Telegram before saving.",
+  ],
   x: [
     "Go to developer.x.com and sign in in a normal Chrome window (not Incognito). Create a project and an app inside it.",
     "Open the app → Settings → User authentication settings → Set up. App permissions: Read and write. Type of app: Web App, Automated App or Bot (a confidential client). Save.",
@@ -83,7 +89,7 @@ const HELP: Record<string, string[]> = {
   ],
 };
 
-function Autopilot({ platform, data, reload }: { platform: "facebook" | "linkedin" | "x"; data: Data; reload: () => void }) {
+function Autopilot({ platform, data, reload }: { platform: "facebook" | "linkedin" | "x" | "telegram"; data: Data; reload: () => void }) {
   const { run, toast } = useActions();
   const cfg = data.settings[platform], acct = data.accounts[platform];
   const [token, setToken] = useState(""), [pageId, setPageId] = useState("");
@@ -135,7 +141,7 @@ function Autopilot({ platform, data, reload }: { platform: "facebook" | "linkedi
           <summary style={{ cursor: "pointer" }}><b>How to connect {NAME[platform]}</b> (about 10 minutes, once)</summary>
           <ol className="small" style={{ margin: "8px 0 10px 18px", display: "grid", gap: 4, color: "rgba(236,237,239,.8)" }}>{HELP[platform].map((s) => <li key={s}>{s}</li>)}</ol>
           <div style={{ display: "grid", gap: 8, maxWidth: 560 }}>
-            {platform === "facebook" && <input className="input" name="fb-page-id" autoComplete="off" placeholder="Facebook Page ID" value={pageId} onChange={(e) => setPageId(e.target.value.trim())} />}
+            {(platform === "facebook" || platform === "telegram") && <input className="input" name={platform === "telegram" ? "tg-channel" : "fb-page-id"} autoComplete="off" placeholder={platform === "telegram" ? "Telegram channel, like @royalmancloud" : "Facebook Page ID"} value={pageId} onChange={(e) => setPageId(e.target.value.trim())} />}
             {platform === "x" ? <>
               <div className="small" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>Callback URL
                 <code className="mono" style={{ wordBreak: "break-all" }}>{xApp.callbackUrl}</code>
@@ -148,7 +154,7 @@ function Autopilot({ platform, data, reload }: { platform: "facebook" | "linkedi
               </div>
             </> : <>
               <input className="input" name={`${platform}-token`} type="text" autoComplete="off" spellCheck={false} data-lpignore="true" data-1p-ignore style={{ WebkitTextSecurity: "disc" } as React.CSSProperties} placeholder={`${NAME[platform]} access token`} value={token} onChange={(e) => setToken(e.target.value.trim())} />
-              <div><button className="btn sm primary" disabled={token.length < 20 || (platform === "facebook" && !pageId)} onClick={connect}>Connect {NAME[platform]}</button></div>
+              <div><button className="btn sm primary" disabled={token.length < 20 || ((platform === "facebook" || platform === "telegram") && !pageId)} onClick={connect}>Connect {NAME[platform]}</button></div>
             </>}
           </div>
         </details>
@@ -229,7 +235,7 @@ export default function Marketing() {
   if (!data) return <Loading error={error} />;
   return (
     <div className="screen">
-      <div className="note">Facebook, LinkedIn and X post your cards by themselves once connected. WhatsApp and TikTok can&apos;t be automated, so each shows the next card with a <b>Share</b> button: open this page on your phone, tap Share, post, then tap <b>I posted it</b>.</div>
+      <div className="note">Facebook, LinkedIn, X and Telegram post your cards by themselves once connected. WhatsApp and TikTok can&apos;t be automated, so each shows the next card with a <b>Share</b> button: open this page on your phone, tap Share, post, then tap <b>I posted it</b>.</div>
       <div className="grid g2">
         <ByHand platform="whatsapp" card={data.next.whatsapp} reload={reload} />
         <ByHand platform="tiktok" card={data.next.tiktok} reload={reload} />
@@ -240,6 +246,7 @@ export default function Marketing() {
       </div>
       <div className="grid g2">
         <Autopilot platform="x" data={data} reload={reload} />
+        <Autopilot platform="telegram" data={data} reload={reload} />
       </div>
       <Library data={data} reload={reload} />
       <Card title="What was posted" flush>

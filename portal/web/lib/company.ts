@@ -9,6 +9,8 @@ export const COMPANY = {
   // Customers reach us on WhatsApp (chat), not by phone call.
   whatsapp: "+234 803 630 5562",
   whatsappHref: "https://wa.me/2348036305562",
+  // Our Telegram channel, e.g. "https://t.me/royalmancloud". Empty = not shown anywhere yet; once set it appears in the footer and in Google's company details.
+  telegramHref: "" as string,
 };
 
 export const companyLine = () => `${COMPANY.legalName}${COMPANY.registration ? ` (${COMPANY.registration})` : ""}, ${COMPANY.location}`;

@@ -6,8 +6,8 @@ import { PLATFORMS, createMarketingCheck, lagosNow, markPosted, marketingSetting
 
 const IMAGE = { png: [[0x89, 0x50, 0x4e, 0x47], "image/png"], jpg: [[0xff, 0xd8, 0xff], "image/jpeg"], webp: [[0x52, 0x49, 0x46, 0x46], "image/webp"] };
 const mimeOf = (buf) => Object.values(IMAGE).find(([sig]) => sig.every((b, i) => buf[i] === b))?.[1] ?? null;
-const platform = z.enum(["facebook", "linkedin", "x", "whatsapp", "tiktok"]);
-const auto = z.enum(["facebook", "linkedin", "x"]);
+const platform = z.enum(["facebook", "linkedin", "x", "telegram", "whatsapp", "tiktok"]);
+const auto = z.enum(["facebook", "linkedin", "x", "telegram"]);
 const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 export default async function marketingAdminRoutes(app, { ctx }) {
@@ -23,7 +23,7 @@ export default async function marketingAdminRoutes(app, { ctx }) {
     for (const p of Object.keys(PLATFORMS)) next[p] = await nextCard(db, p, PLATFORMS[p].auto ? settings[p].brands : null);
     const { rows: brands } = await db.query("SELECT brand, count(*)::int AS cards, count(*) FILTER (WHERE auto AND active)::int AS auto FROM marketing_cards GROUP BY brand ORDER BY brand");
     const { rows: recent } = await db.query(`SELECT p.id, p.platform, p.how, p.status, p.error, p.at, c.title, c.brand, p.card_id FROM marketing_posts p JOIN marketing_cards c ON c.id = p.card_id ORDER BY p.at DESC LIMIT 40`);
-    return { xApp: await xView(), settings, accounts, next, brands, recent, nextAt: { facebook: nextSlot(settings.facebook.times, now), linkedin: nextSlot(settings.linkedin.times, now), x: nextSlot(settings.x.times, now) } };
+    return { xApp: await xView(), settings, accounts, next, brands, recent, nextAt: { facebook: nextSlot(settings.facebook.times, now), linkedin: nextSlot(settings.linkedin.times, now), x: nextSlot(settings.x.times, now), telegram: nextSlot(settings.telegram.times, now) } };
   });
 
   app.get("/api/marketing/cards", READ, async () => (await db.query(`SELECT c.id, c.brand, c.title, c.caption, c.position, c.auto, c.active,
@@ -65,7 +65,7 @@ export default async function marketingAdminRoutes(app, { ctx }) {
   // When Facebook / LinkedIn post by themselves, and which brands they take cards from.
   app.post("/api/marketing/settings", WRITE, async (req) => {
     const one = z.object({ enabled: z.boolean(), times: z.array(hm).max(4), brands: z.array(z.string().trim().toLowerCase().max(30)).min(1).max(10) });
-    const b = z.object({ facebook: one.optional(), linkedin: one.optional(), x: one.optional() }).parse(req.body);
+    const b = z.object({ facebook: one.optional(), linkedin: one.optional(), x: one.optional(), telegram: one.optional() }).parse(req.body);
     const next = { ...(await marketingSettings(db)), ...b };
     await db.query("INSERT INTO settings (key, value) VALUES ('marketing', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(next)]);
     await audit(db, req, "marketing.settings", "settings", b);

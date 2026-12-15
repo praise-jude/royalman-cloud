@@ -22,7 +22,7 @@ const TITLE: Record<string, [string, string]> = {
   "/control": ["Control Center", "Approvals, automation and what ran without you"],
   "/follow-ups": ["Follow-ups", "Unpaid orders and new sign-ups to message on WhatsApp"],
   "/whatsapp": ["WhatsApp setup", "Customer alerts and WhatsApp commands through Meta's WhatsApp Cloud API"],
-  "/marketing": ["Marketing", "Your cards: posted to Facebook and LinkedIn by themselves, one tap for WhatsApp and TikTok"],
+  "/marketing": ["Marketing", "Your cards: posted to Facebook, LinkedIn, X and Telegram by themselves, one tap for WhatsApp and TikTok"],
   "/discounts": ["Discount codes", "Codes for ads and promotions, and what each one sold"],
   "/wallets": ["Customer wallets", "Balances and history · credit a customer who paid you directly"],
   "/analytics": ["Visitors & usage", "Who is on the website today and right now, and who uses each service"],
