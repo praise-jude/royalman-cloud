@@ -3,8 +3,10 @@ import { z } from "zod";
 import { burnPasswordCheck, hashPassword, newTotpSecret, otpauthUrl, randomToken, sha256, verifyPassword, verifyTotp } from "../lib/crypto.js";
 import { PERMS, can } from "../lib/rbac.js";
 import { audit } from "../lib/audit.js";
+import { emailProvider } from "../lib/email-send.js";
 
 const LOCK_AFTER = 10, LOCK_WINDOW_MS = 15 * 60 * 1000;
+const RESET_MINUTES = 30, RESET_REQUESTS_PER_HOUR = 5;
 
 export function publicUser(u) {
   return {
@@ -102,6 +104,41 @@ export default async function authRoutes(app, { ctx }) {
       server: { name: cfg.server.name, description: cfg.server.description, os: cfg.server.os },
       demo: cfg.demo,
     };
+  });
+
+  // "Forgot password?": always answers the same, so nobody can find out which emails have an account. The link works once,
+  // for 30 minutes. Signing in still asks for the 2-step code, so the email alone is not enough to get in.
+  const asked = new Map(); // ip → { n, first }
+  app.post("/api/auth/forgot", { config: { public: true } }, async (req) => {
+    const { email } = z.object({ email: z.string().email().max(200) }).parse(req.body);
+    const answer = { ok: true, message: "If that email has an account, a reset link is on its way. It works for 30 minutes." };
+    const a = asked.get(req.ip), fresh = a && Date.now() - a.first < 3600000 ? a : { n: 0, first: Date.now() };
+    fresh.n++; asked.set(req.ip, fresh);
+    if (fresh.n > RESET_REQUESTS_PER_HOUR) return answer;
+    const { rows: [u] } = await db.query("SELECT id, email, disabled FROM users WHERE email = $1", [email.toLowerCase()]);
+    if (!u || u.disabled) return answer;
+    const token = randomToken();
+    await db.query("UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL", [u.id]); // an older link stops working
+    await db.query("INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1, $2, now() + make_interval(mins => $3))", [u.id, sha256(token), RESET_MINUTES]);
+    const base = (cfg.dashboardUrl || "").replace(/\/$/, "");
+    const r = await (ctx.sendMail ?? emailProvider(cfg.mail).send)({ to: u.email, subject: "Reset your Royalman Cloud admin password",
+      text: `Someone asked to reset the password for the Royalman Cloud admin panel.\n\nOpen this link within ${RESET_MINUTES} minutes to choose a new password:\n${base}/reset-password?token=${token}\n\nIf this wasn't you, ignore this email and nothing changes.\n` }).catch((e) => ({ ok: false, error: e.message }));
+    await audit(db, req, "auth.password_reset_requested", u.email, { sent: !!r.ok });
+    return answer;
+  });
+
+  const resetTries = new Map();
+  app.post("/api/auth/reset", { config: { public: true } }, async (req, reply) => {
+    const b = z.object({ token: z.string().min(20).max(200), password: z.string().min(12, "Use at least 12 characters").max(500) }).parse(req.body);
+    const t = resetTries.get(req.ip), cur = t && Date.now() - t.first < LOCK_WINDOW_MS ? t : { n: 0, first: Date.now() };
+    if (cur.n >= LOCK_AFTER) return reply.code(429).header("retry-after", "900").send({ error: "too many attempts, try again in 15 minutes" });
+    const { rows: [r] } = await db.query(`UPDATE password_resets SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING user_id`, [sha256(b.token)]);
+    if (!r) { cur.n++; resetTries.set(req.ip, cur); return reply.code(400).send({ error: "This link has expired or was already used. Ask for a new one." }); }
+    const { rows: [u] } = await db.query("UPDATE users SET password_hash = $2 WHERE id = $1 AND NOT disabled RETURNING email", [r.user_id, await hashPassword(b.password)]);
+    if (!u) return reply.code(400).send({ error: "This account can't be reset." });
+    await db.query("DELETE FROM sessions WHERE user_id = $1", [r.user_id]);
+    await audit(db, req, "auth.password_reset", u.email);
+    return { ok: true };
   });
 
   app.post("/api/auth/password", { config: { perm: "self" } }, async (req, reply) => {

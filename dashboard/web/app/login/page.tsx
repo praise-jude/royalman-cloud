@@ -77,6 +77,7 @@ function Login() {
         </>}
         {err && <div className="small" style={{ color: "#FF8A7D" }}>{err}</div>}
         <button className="btn primary" style={{ height: 38 }} disabled={busy}>{busy ? "…" : step === "password" ? "Sign in" : step === "enrol" ? "Turn on two-factor" : "Verify"}</button>
+        {step === "password" && <a href="/forgot" className="small muted" style={{ textAlign: "center" }}>Forgot password?</a>}
         {step !== "password" && <button type="button" className="btn sm" onClick={() => api("POST", "/api/auth/logout").finally(() => { setStep("password"); setCode(""); setEnrol(null); })}>Use a different account</button>}
       </form>
     </div>
