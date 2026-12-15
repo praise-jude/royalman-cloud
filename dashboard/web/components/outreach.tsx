@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
-import { ago, useApi } from "@/lib/api";
-import { C, Card } from "@/components/ui";
+import { ago, api, useApi } from "@/lib/api";
+import { C, Card, useActions } from "@/components/ui";
 import { EmailClient } from "@/components/email-client";
 
 // The emails sent to clients (from the SEO engine and the Website Doctor alike), with a ready-written follow-up.
@@ -26,6 +26,34 @@ const followUp = (e: Sent) => [
   "Royalman Cloud", "info@royalmancloud.com",
 ].join("\n");
 
+type FollowUps = { due: number; waiting: number; finished: number; stopped: number; perPress: number; minDays: number; maxEmails: number; run: { running: boolean; queued: number; sent: number; failed: number; error: string | null } | null };
+
+// One press sends the follow-up to everyone who is due. The server decides who (see lib/outreach-followup.js).
+function FollowUpAll({ reload }: { reload: () => void }) {
+  const { data, reload: refresh } = useApi<FollowUps>("/api/outreach/followups", { interval: 8000 });
+  const { run, setModal, modalEl } = useActions();
+  if (!data) return null;
+  const running = !!data.run?.running;
+  const go = () => setModal({
+    title: `Follow up ${Math.min(data.due, data.perPress)} people?`, cta: "Send the follow-ups",
+    body: <>The ready-written follow-up goes to <b>{Math.min(data.due, data.perPress)}</b> {data.due === 1 ? "person" : "people"} who haven&apos;t replied. One email every 2 seconds, in the background, so you can leave this page.{data.due > data.perPress && <> The other {data.due - data.perPress} are sent next time you press.</>}</>,
+    run: async () => { await run(() => api("POST", "/api/outreach/follow-up-all"), "Sending the follow-ups"); refresh(); reload(); },
+  });
+  return (
+    <div style={{ display: "grid", gap: 6, marginBottom: 14, padding: 12, border: `1px solid ${C.goldDim}`, borderRadius: 10 }}>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+        <b>{running ? `Sending… ${data.run!.sent} of ${data.run!.queued} done` : `${data.due} due for a follow-up`}</b>
+        <button className="btn primary" disabled={running || data.due === 0} onClick={go}>{running ? "Sending…" : `Follow up all · ${data.due}`}</button>
+      </div>
+      <div className="small" style={{ color: C.dim }}>
+        {data.waiting} emailed in the last {data.minDays} days (not yet) · {data.finished} already had {data.maxEmails} emails · {data.stopped} replied, said no or are customers.
+        {!running && data.run && <> Last press: {data.run.sent} sent{data.run.failed ? `, ${data.run.failed} failed${data.run.error ? ` (${data.run.error})` : ""}` : ""}.</>}
+      </div>
+      {modalEl}
+    </div>
+  );
+}
+
 export function OutreachHistory({ emails, reload }: { emails: Sent[]; reload: () => void }) {
   const [open, setOpen] = useState<{ id: string; what: "follow" | "read" } | null>(null);
   // One line for each person and website, newest first (the list arrives newest first).
@@ -37,6 +65,7 @@ export function OutreachHistory({ emails, reload }: { emails: Sent[]; reload: ()
   const toggle = (id: string, what: "follow" | "read") => setOpen(open?.id === id && open.what === what ? null : { id, what });
   return (
     <Card title={`Sent emails · ${people.size}`} note="Everyone you've emailed about their website. Press 'Follow up' if they haven't replied.">
+      {!!people.size && <FollowUpAll reload={reload} />}
       {!people.size && <div className="small" style={{ color: C.dim }}>No emails sent yet.</div>}
       <div style={{ display: "grid", gap: 10, maxHeight: 620, overflow: "auto" }}>
         {[...people.entries()].map(([k, list]) => {

@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { emailProvider } from "../lib/email-send.js";
+import { followUpSummary, startFollowUps, MIN_DAYS, MAX_EMAILS } from "../lib/outreach-followup.js";
 import { REPAIRS, REPAIR_CODES } from "../lib/doctor/repairs.js";
 
 export default async function doctorAdminRoutes(app, { ctx }) {
@@ -32,6 +33,14 @@ export default async function doctorAdminRoutes(app, { ctx }) {
     await db.query("INSERT INTO outreach_emails (to_email, domain, subject, body) VALUES (lower($1), $2, $3, $4)", [b.to, b.domain.toLowerCase().replace(/^www\./, ""), b.subject, b.body]);
     await audit(db, req, "outreach.email", "email", { to: b.to, subject: b.subject });
     return { ok: true };
+  });
+  // How many are due a follow-up, and one press to send them all (see lib/outreach-followup.js for the safeguards).
+  app.get("/api/outreach/followups", { config: { perm: "billing.manage" } }, async () => followUpSummary(ctx));
+  app.post("/api/outreach/follow-up-all", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const r = await startFollowUps(ctx, { audit: (n) => audit(db, req, "outreach.follow_up_all", "email", { queued: n }) });
+    if (r.already) return reply.code(409).send({ error: "A follow-up run is already sending. Wait for it to finish." });
+    if (!r.queued) return reply.code(409).send({ error: `Nobody is due. People are only written to again ${MIN_DAYS} days after the last email, up to ${MAX_EMAILS} emails each, and never after they reply or become a customer.` });
+    return { ok: true, queued: r.queued };
   });
   app.get("/api/outreach/history", { config: { perm: "billing.manage" } }, async () =>
     (await db.query('SELECT id, to_email AS "to", domain, subject, body, sent_at AS at FROM outreach_emails ORDER BY sent_at DESC LIMIT 500')).rows);
