@@ -114,8 +114,8 @@ function Autopilot({ platform, data, reload }: { platform: "facebook" | "linkedi
           <summary style={{ cursor: "pointer" }}><b>How to connect {NAME[platform]}</b> (about 10 minutes, once)</summary>
           <ol className="small" style={{ margin: "8px 0 10px 18px", display: "grid", gap: 4, color: "rgba(236,237,239,.8)" }}>{HELP[platform].map((s) => <li key={s}>{s}</li>)}</ol>
           <div style={{ display: "grid", gap: 8, maxWidth: 560 }}>
-            {platform === "facebook" && <input className="input" placeholder="Facebook Page ID" value={pageId} onChange={(e) => setPageId(e.target.value.trim())} />}
-            <input className="input" type="password" autoComplete="off" placeholder={`${NAME[platform]} access token`} value={token} onChange={(e) => setToken(e.target.value.trim())} />
+            {platform === "facebook" && <input className="input" name="fb-page-id" autoComplete="off" placeholder="Facebook Page ID" value={pageId} onChange={(e) => setPageId(e.target.value.trim())} />}
+            <input className="input" name={`${platform}-token`} type="text" autoComplete="off" spellCheck={false} data-lpignore="true" data-1p-ignore style={{ WebkitTextSecurity: "disc" } as React.CSSProperties} placeholder={`${NAME[platform]} access token`} value={token} onChange={(e) => setToken(e.target.value.trim())} />
             <div><button className="btn sm primary" disabled={token.length < 20 || (platform === "facebook" && !pageId)} onClick={connect}>Connect {NAME[platform]}</button></div>
           </div>
         </details>

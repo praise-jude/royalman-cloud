@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { makeApp, login } from "./helpers.js";
 import { seedCatalog } from "../src/seed.js";
-import { createMarketingCheck, lagosNow, nextSlot } from "../src/lib/marketing.js";
+import { createMarketingCheck, lagosNow, linkedInVersions, nextSlot } from "../src/lib/marketing.js";
 
 let admin, staff;
 const calls = [];
@@ -14,7 +14,8 @@ const fake = async (url, init = {}) => {
   if (u.includes("graph.facebook.com") && !u.includes("/photos")) return u.includes("BADPAGE") ? json({ error: { message: "Unsupported get request" } }, 400) : json({ id: "123", name: "Royalman Cloud" });
   if (u.includes("/photos")) return json({ id: "photo1", post_id: "123_456" });
   if (u.endsWith("/v2/userinfo")) return json({ sub: "abc123", name: "Jude Ewah" });
-  if (u.includes("initializeUpload")) return json({ value: { uploadUrl: "https://upload.linkedin.test/x", image: "urn:li:image:1" } });
+  const ver = init.headers?.["linkedin-version"];
+  if (u.includes("initializeUpload")) return ver === linkedInVersions()[2] ? json({ value: { uploadUrl: "https://upload.linkedin.test/x", image: "urn:li:image:1" } }) : json({ status: 426, code: "NONEXISTENT_VERSION", message: `Requested version ${ver}01 is not active` }, 426);
   if (u.startsWith("https://upload.linkedin.test")) return json({}, 201);
   if (u.endsWith("/rest/posts")) return json({}, 201, { "x-restli-id": "urn:li:share:77" });
   throw new Error(`unexpected request ${u}`);
@@ -100,8 +101,12 @@ test("marketing: LinkedIn goes in three steps with the formatting characters esc
   calls.length = 0;
   const r = await staff("POST", "/api/marketing/post", { cardId: id, platform: "linkedin" });
   assert.equal(r.statusCode, 200, r.body);
-  assert.deepEqual(calls.map((c) => c.method + " " + c.url.replace(/^https:\/\/[^/]+/, "")), ["POST /rest/images?action=initializeUpload", "PUT /x", "POST /rest/posts"]);
-  const body = JSON.parse(calls[2].init.body);
+  const steps = calls.map((c) => c.method + " " + c.url.replace(/^https:\/\/[^/]+/, ""));
+  // two versions are refused ("not active") before the third works; then the same version is used for the post
+  assert.deepEqual(steps, ["POST /rest/images?action=initializeUpload", "POST /rest/images?action=initializeUpload", "POST /rest/images?action=initializeUpload", "PUT /x", "POST /rest/posts"]);
+  assert.equal(calls[4].init.headers["linkedin-version"], linkedInVersions()[2]);
+  assert.equal(admin.ctx.liVersion, linkedInVersions()[2], "remembered for next time");
+  const body = JSON.parse(calls[4].init.body);
   assert.equal(body.author, "urn:li:person:abc123");
   assert.equal(body.commentary, "Hello #Tag \\(see\\) \\_this\\_ https://royalmancloud.com");
   assert.equal(body.content.media.id, "urn:li:image:1");

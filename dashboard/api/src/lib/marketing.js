@@ -7,7 +7,6 @@
 
 export const PLATFORMS = { facebook: { auto: true, name: "Facebook" }, linkedin: { auto: true, name: "LinkedIn" }, whatsapp: { auto: false, name: "WhatsApp" }, tiktok: { auto: false, name: "TikTok" } };
 const GRAPH = "https://graph.facebook.com/v21.0";
-const LI_VERSION = "202411";
 const WINDOW_MIN = 180; // a scheduled time is still posted up to 3 hours late (the server may have been restarting), never later
 
 const DEFAULTS = {
@@ -79,15 +78,31 @@ async function postFacebook(ctx, acct, token, card) {
   return String(j.post_id ?? j.id ?? "");
 }
 
+// LinkedIn switches old API versions off about a year after they appear. The newest ones are tried first (last month, then
+// back a year) and the one that works is remembered, so this keeps working without anyone changing a number.
+export function linkedInVersions(now = new Date()) {
+  return Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1 - i, 1));
+    return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  });
+}
+const versionOff = (j) => /version/i.test(String(j?.message ?? j?.error ?? "")) && /(not active|invalid|unsupported|not found)/i.test(String(j?.message ?? j?.error ?? ""));
+
 async function postLinkedIn(ctx, acct, token, card) {
   const f = fetcher(ctx), owner = `urn:li:person:${acct.account_id}`;
-  const h = { authorization: `Bearer ${token}`, "linkedin-version": LI_VERSION, "x-restli-protocol-version": "2.0.0", "content-type": "application/json" };
-  const r1 = await f("https://api.linkedin.com/rest/images?action=initializeUpload", { method: "POST", headers: h, body: JSON.stringify({ initializeUploadRequest: { owner } }), signal: AbortSignal.timeout(30000) });
-  const j1 = await r1.json().catch(() => ({}));
-  if (!r1.ok || !j1.value?.uploadUrl) fail("LinkedIn", r1, j1);
+  const headers = (v) => ({ authorization: `Bearer ${token}`, "linkedin-version": v, "x-restli-protocol-version": "2.0.0", "content-type": "application/json" });
+  // step 1 also finds the working version (nothing is posted yet, so trying again is safe)
+  let version, j1;
+  for (const v of ctx.liVersion ? [ctx.liVersion, ...linkedInVersions()] : linkedInVersions()) {
+    const r1 = await f("https://api.linkedin.com/rest/images?action=initializeUpload", { method: "POST", headers: headers(v), body: JSON.stringify({ initializeUploadRequest: { owner } }), signal: AbortSignal.timeout(30000) });
+    j1 = await r1.json().catch(() => ({}));
+    if (r1.ok && j1.value?.uploadUrl) { version = v; ctx.liVersion = v; break; }
+    if (!versionOff(j1)) fail("LinkedIn", r1, j1);
+  }
+  if (!version) throw new Error("LinkedIn said: none of its recent API versions is active. Tell your developer.");
   const r2 = await f(j1.value.uploadUrl, { method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" }, body: card.image, signal: AbortSignal.timeout(90000) });
   if (!r2.ok) fail("LinkedIn (picture upload)", r2, {});
-  const r3 = await f("https://api.linkedin.com/rest/posts", { method: "POST", headers: h, signal: AbortSignal.timeout(30000), body: JSON.stringify({
+  const r3 = await f("https://api.linkedin.com/rest/posts", { method: "POST", headers: headers(version), signal: AbortSignal.timeout(30000), body: JSON.stringify({
     author: owner, commentary: liText(card.caption), visibility: "PUBLIC", lifecycleState: "PUBLISHED", isReshareDisabledByAuthor: false,
     distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
     content: { media: { id: j1.value.image, altText: card.title.slice(0, 120) } } }) });
