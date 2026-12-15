@@ -90,7 +90,7 @@ export function OutreachHistory({ emails, reload }: { emails: Sent[]; reload: ()
                 </div>
               ))}
               {open?.id === k && open.what === "follow" && (
-                <EmailClient key={last.id} defaultTo={last.to} domain={last.domain} defaultSubject={/^Following up/i.test(last.subject) ? last.subject : `Following up: ${last.subject}`.slice(0, 150)} defaultBody={followUp(last)} onSent={reload} />
+                <EmailClient key={last.id} defaultTo={last.to} domain={last.domain} defaultSubject={/^Following up/i.test(last.subject) ? last.subject : `Following up: ${last.subject}`.slice(0, 150)} defaultBody={followUp(last)} onSent={() => { reload(); setTimeout(() => setOpen(null), 1200); }} />
               )}
             </div>
           );
