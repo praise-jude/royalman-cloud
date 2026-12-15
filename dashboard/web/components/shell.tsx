@@ -21,6 +21,7 @@ export const useCan = () => {
 const TITLE: Record<string, [string, string]> = {
   "/control": ["Control Center", "Approvals, automation and what ran without you"],
   "/follow-ups": ["Follow-ups", "Unpaid orders and new sign-ups to message on WhatsApp"],
+  "/whatsapp": ["WhatsApp setup", "Customer alerts and WhatsApp commands through Meta's WhatsApp Cloud API"],
   "/marketing": ["Marketing", "Your cards: posted to Facebook and LinkedIn by themselves, one tap for WhatsApp and TikTok"],
   "/discounts": ["Discount codes", "Codes for ads and promotions, and what each one sold"],
   "/wallets": ["Customer wallets", "Balances and history · credit a customer who paid you directly"],
@@ -69,6 +70,7 @@ const NAV: { href: string; label: string; badge?: string; sep?: boolean }[] = [
   { href: "/invoices", label: "Invoices" },
   { href: "/follow-ups", label: "Follow-ups" },
   { href: "/marketing", label: "Marketing" },
+  { href: "/whatsapp", label: "WhatsApp setup" },
   { href: "/discounts", label: "Discount codes" },
   { href: "/wallets", label: "Customer wallets" },
   { href: "/live-chat", label: "Live chat", badge: "chat" },

@@ -15,10 +15,24 @@ const WINDOW_MS = 24 * 3600_000;
 export const newLinkCode = () => String(crypto.randomInt(100000, 1000000));
 const digits = (s) => String(s ?? "").replace(/\D/g, "");
 
-export function createWhatsApp(cfg, { db, log, fetchImpl = fetch, hostQueue = null, cdn = null, now = () => Date.now() } = {}) {
-  const w = cfg.whatsapp ?? {};
-  const configured = !!(w.token && w.phoneNumberId && w.appSecret && w.verifyToken);
-  const businessNumber = digits(w.displayNumber);
+export function createWhatsApp(cfg, { db, log, sealer = null, fetchImpl = fetch, hostQueue = null, cdn = null, now = () => Date.now() } = {}) {
+  // Values saved in Admin → WhatsApp (settings key 'whatsapp', secrets sealed) win over the WHATSAPP_* server settings.
+  // Both the admin and the portal process read them again every minute, so a save reaches the portal without a restart.
+  let w = { ...(cfg.whatsapp ?? {}) }, configured = false, businessNumber = "";
+  const apply = () => { configured = !!(w.token && w.phoneNumberId && w.appSecret && w.verifyToken); businessNumber = digits(w.displayNumber); };
+  async function reload() {
+    if (!db || !sealer) return;
+    const v = (await db.query("SELECT value FROM settings WHERE key = 'whatsapp'")).rows[0]?.value;
+    const base = { ...(cfg.whatsapp ?? {}) };
+    if (v) {
+      w = { ...base, phoneNumberId: v.phoneNumberId || base.phoneNumberId, verifyToken: v.verifyToken || base.verifyToken, displayNumber: v.displayNumber || base.displayNumber,
+        template: v.template ?? base.template, templateLang: v.templateLang || base.templateLang,
+        token: v.tokenEnc ? await sealer.open(v.tokenEnc) : base.token, appSecret: v.appSecretEnc ? await sealer.open(v.appSecretEnc) : base.appSecret };
+    } else w = base;
+    apply();
+  }
+  apply();
+  let reloader = null;
 
   async function post(body) {
     const res = await fetchImpl(`${GRAPH}/${w.phoneNumberId}/messages`, { method: "POST", headers: { authorization: `Bearer ${w.token}`, "content-type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", ...body }), signal: AbortSignal.timeout(20000) });
@@ -96,9 +110,14 @@ export function createWhatsApp(cfg, { db, log, fetchImpl = fetch, hostQueue = nu
   }
   async function reply(waId, message) { if (configured) await text(waId, message).catch((e) => log?.warn({ err: e.message }, "WhatsApp reply not sent")); return message; }
   let timer = null;
-  return { configured, businessNumber, flush, verifySignature, handle, sendTo, sendTemplate, verifyToken: w.verifyToken,
-    start(ms = 20_000) { if (!configured) return; timer = setInterval(() => flush().catch((e) => log?.warn({ err: e.message }, "WhatsApp alerts failed")), ms); timer.unref?.(); },
-    stop() { clearInterval(timer); } };
+  if (db && sealer) {
+    reload().catch((e) => log?.warn({ err: e.message }, "WhatsApp settings not read"));
+    reloader = setInterval(() => reload().catch(() => {}), 60_000); reloader.unref?.();
+  }
+  return { get configured() { return configured; }, get businessNumber() { return businessNumber; }, get verifyToken() { return w.verifyToken; }, reload,
+    flush, verifySignature, handle, sendTo, sendTemplate,
+    start(ms = 20_000) { if (timer) return; timer = setInterval(() => flush().catch((e) => log?.warn({ err: e.message }, "WhatsApp alerts failed")), ms); timer.unref?.(); },
+    stop() { clearInterval(timer); clearInterval(reloader); } };
 }
 
 export const HELP = "Reply with:\n• *STATUS* — your websites, wallet and what's due\n• *RENEW* — pay what's due\n• *RESTART* — restart your websites' apps and PHP\n• *CLEAR CACHE* — show visitors your newest version now\n• *STOP* — no more alerts";

@@ -99,7 +99,7 @@ export async function createContext(cfg, deps = {}, log) {
   // WhatsApp (lib/whatsapp.js): the portal answers customers' messages; the admin worker sends alerts (index.js).
   {
     const queue = deps.hostQueue ?? hostQueueFor(cfg.hostingJobsDir), cdn = createCdn(cfg, { db, log });
-    ctx.whatsapp = createWhatsApp(cfg, { db, log });
+    ctx.whatsapp = createWhatsApp(cfg, { db, log, sealer });
     ctx.whatsappActions = whatsappActions({ db, cfg, hostQueue: queue, cdn });
     ctx.telegramBot = deps.telegramBot ?? createTelegramBot(cfg, { db, log });
     // SSL certificates from GoGetSSL (lib/ssl-orders.js); the admin worker runs it (index.js), once GOGETSSL_* is set.
