@@ -6,8 +6,8 @@ import { PLATFORMS, createMarketingCheck, lagosNow, markPosted, marketingSetting
 
 const IMAGE = { png: [[0x89, 0x50, 0x4e, 0x47], "image/png"], jpg: [[0xff, 0xd8, 0xff], "image/jpeg"], webp: [[0x52, 0x49, 0x46, 0x46], "image/webp"] };
 const mimeOf = (buf) => Object.values(IMAGE).find(([sig]) => sig.every((b, i) => buf[i] === b))?.[1] ?? null;
-const platform = z.enum(["facebook", "linkedin", "whatsapp", "tiktok"]);
-const auto = z.enum(["facebook", "linkedin"]);
+const platform = z.enum(["facebook", "linkedin", "x", "whatsapp", "tiktok"]);
+const auto = z.enum(["facebook", "linkedin", "x"]);
 const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 export default async function marketingAdminRoutes(app, { ctx }) {
@@ -23,7 +23,7 @@ export default async function marketingAdminRoutes(app, { ctx }) {
     for (const p of Object.keys(PLATFORMS)) next[p] = await nextCard(db, p, PLATFORMS[p].auto ? settings[p].brands : null);
     const { rows: brands } = await db.query("SELECT brand, count(*)::int AS cards, count(*) FILTER (WHERE auto AND active)::int AS auto FROM marketing_cards GROUP BY brand ORDER BY brand");
     const { rows: recent } = await db.query(`SELECT p.id, p.platform, p.how, p.status, p.error, p.at, c.title, c.brand, p.card_id FROM marketing_posts p JOIN marketing_cards c ON c.id = p.card_id ORDER BY p.at DESC LIMIT 40`);
-    return { settings, accounts, next, brands, recent, nextAt: { facebook: nextSlot(settings.facebook.times, now), linkedin: nextSlot(settings.linkedin.times, now) } };
+    return { settings, accounts, next, brands, recent, nextAt: { facebook: nextSlot(settings.facebook.times, now), linkedin: nextSlot(settings.linkedin.times, now), x: nextSlot(settings.x.times, now) } };
   });
 
   app.get("/api/marketing/cards", READ, async () => (await db.query(`SELECT c.id, c.brand, c.title, c.caption, c.position, c.auto, c.active,
@@ -65,7 +65,7 @@ export default async function marketingAdminRoutes(app, { ctx }) {
   // When Facebook / LinkedIn post by themselves, and which brands they take cards from.
   app.post("/api/marketing/settings", WRITE, async (req) => {
     const one = z.object({ enabled: z.boolean(), times: z.array(hm).max(4), brands: z.array(z.string().trim().toLowerCase().max(30)).min(1).max(10) });
-    const b = z.object({ facebook: one.optional(), linkedin: one.optional() }).parse(req.body);
+    const b = z.object({ facebook: one.optional(), linkedin: one.optional(), x: one.optional() }).parse(req.body);
     const next = { ...(await marketingSettings(db)), ...b };
     await db.query("INSERT INTO settings (key, value) VALUES ('marketing', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(next)]);
     await audit(db, req, "marketing.settings", "settings", b);
@@ -75,7 +75,10 @@ export default async function marketingAdminRoutes(app, { ctx }) {
   // Connect an account: the token is checked with the platform first, then kept sealed.
   app.post("/api/marketing/accounts/:platform", WRITE, async (req, reply) => {
     const p = auto.parse(req.params.platform);
-    const b = z.object({ token: z.string().trim().min(20).max(4000), accountId: z.string().trim().max(60).optional(), days: z.number().int().min(1).max(365).optional() }).parse(req.body);
+    const b = z.object({ token: z.string().trim().min(20).max(4000).optional(), accountId: z.string().trim().max(60).optional(), days: z.number().int().min(1).max(365).optional(),
+      keys: z.object({ ck: z.string().trim().min(10).max(200), cs: z.string().trim().min(10).max(200), at: z.string().trim().min(10).max(200), ats: z.string().trim().min(10).max(200) }).optional() }).parse(req.body);
+    if (p === "x" ? !b.keys : !b.token) return reply.code(400).send({ error: p === "x" ? "Paste all four keys from your X app." : "Paste the access token." });
+    if (p === "x") b.token = JSON.stringify(b.keys); // the four keys are kept together, sealed
     let who;
     try { who = await verifyAccount(ctx, p, b.token, b.accountId); } catch (e) { return reply.code(400).send({ error: e.message }); }
     const expires = p === "linkedin" ? new Date(Date.now() + (b.days ?? 58) * 86400000) : null;

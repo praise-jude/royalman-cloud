@@ -5,18 +5,21 @@
 // last post when it can, then the one not posted for the longest. One try for each scheduled time (a failed try is
 // reported to the owner, never retried in a loop). Money and tokens are not involved; the tokens are sealed.
 
-export const PLATFORMS = { facebook: { auto: true, name: "Facebook" }, linkedin: { auto: true, name: "LinkedIn" }, whatsapp: { auto: false, name: "WhatsApp" }, tiktok: { auto: false, name: "TikTok" } };
+import crypto from "node:crypto";
+
+export const PLATFORMS = { facebook: { auto: true, name: "Facebook" }, linkedin: { auto: true, name: "LinkedIn" }, x: { auto: true, name: "X" }, whatsapp: { auto: false, name: "WhatsApp" }, tiktok: { auto: false, name: "TikTok" } };
 const GRAPH = "https://graph.facebook.com/v21.0";
 const WINDOW_MIN = 180; // a scheduled time is still posted up to 3 hours late (the server may have been restarting), never later
 
 const DEFAULTS = {
   facebook: { enabled: false, times: ["09:00", "17:00"], brands: ["royalman", "inventra"] },
   linkedin: { enabled: false, times: ["10:00"], brands: ["royalman", "inventra"] },
+  x: { enabled: false, times: ["12:00"], brands: ["royalman", "inventra"] },
 };
 
 export async function marketingSettings(db) {
   const v = (await db.query("SELECT value FROM settings WHERE key = 'marketing'")).rows[0]?.value ?? {};
-  return { facebook: { ...DEFAULTS.facebook, ...(v.facebook ?? {}) }, linkedin: { ...DEFAULTS.linkedin, ...(v.linkedin ?? {}) } };
+  return { facebook: { ...DEFAULTS.facebook, ...(v.facebook ?? {}) }, linkedin: { ...DEFAULTS.linkedin, ...(v.linkedin ?? {}) }, x: { ...DEFAULTS.x, ...(v.x ?? {}) } };
 }
 
 // "2026-12-15" and "13:05" in Lagos
@@ -44,12 +47,61 @@ export async function nextCard(db, platform, brands = null) {
   return c ?? null;
 }
 
+// ---- X (Twitter): the four keys of the app (API key and secret, access token and secret) sign each request (OAuth 1.0a).
+// They never expire, so the connection has no end date. The keys are kept together, sealed, in token_enc as JSON.
+const pct = (s) => encodeURIComponent(String(s)).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+export function oauth1Header(method, url, keys, { nonce = crypto.randomBytes(12).toString("hex"), timestamp = String(Math.floor(Date.now() / 1000)) } = {}) {
+  const u = new URL(url);
+  const oauth = { oauth_consumer_key: keys.ck, oauth_nonce: nonce, oauth_signature_method: "HMAC-SHA1", oauth_timestamp: timestamp, oauth_token: keys.at, oauth_version: "1.0" };
+  // JSON and multipart bodies are not part of the signature; only the query and the oauth fields are
+  const all = [...[...u.searchParams.entries()].map(([k, v]) => [pct(k), pct(v)]), ...Object.entries(oauth).map(([k, v]) => [pct(k), pct(v)])].sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : 1) : a[0] < b[0] ? -1 : 1));
+  const base = [method.toUpperCase(), pct(`${u.origin}${u.pathname}`), pct(all.map(([k, v]) => `${k}=${v}`).join("&"))].join("&");
+  oauth.oauth_signature = crypto.createHmac("sha1", `${pct(keys.cs)}&${pct(keys.ats)}`).update(base).digest("base64");
+  return "OAuth " + Object.entries(oauth).map(([k, v]) => `${pct(k)}="${pct(v)}"`).join(", ");
+}
+const X_API = "https://api.x.com/2";
+// 280 characters, cut at a word end. The first paragraph is used when it already fits.
+export function tweetText(caption) {
+  const clean = String(caption ?? "").replace(/\r/g, "").trim();
+  const first = clean.split(/\n\s*\n/)[0].trim();
+  const t = first.length >= 40 && first.length <= 280 ? first : clean;
+  if (t.length <= 280) return t;
+  const cut = t.slice(0, 276), sp = cut.lastIndexOf(" ");
+  return `${(sp > 200 ? cut.slice(0, sp) : cut).trimEnd()}…`;
+}
+const xKeys = async (ctx, acct) => JSON.parse(await ctx.sealer.open(acct.token_enc));
+async function xCall(ctx, method, url, keys, init = {}) {
+  const r = await fetcher(ctx)(url, { method, ...init, headers: { ...(init.headers ?? {}), authorization: oauth1Header(method, url, keys) }, signal: AbortSignal.timeout(60000) });
+  const j = await r.json().catch(() => ({}));
+  return { r, j };
+}
+const xFail = (what, r, j) => { throw new Error(`${what} said: ${(j?.detail ?? j?.errors?.[0]?.message ?? j?.title ?? j?.error ?? `error ${r.status}`).toString().slice(0, 300)}`); };
+
+async function postX(ctx, acct, keys, card) {
+  const fd = new FormData();
+  fd.set("media", new Blob([card.image], { type: card.mime }), `card.${ext(card.mime)}`);
+  fd.set("media_category", "tweet_image");
+  fd.set("media_type", card.mime);
+  const up = await xCall(ctx, "POST", `${X_API}/media/upload`, keys, { body: fd });
+  const mediaId = up.j?.data?.id ?? up.j?.id ?? up.j?.media_id_string;
+  if (!up.r.ok || !mediaId) xFail("X (picture upload)", up.r, up.j);
+  const tw = await xCall(ctx, "POST", `${X_API}/tweets`, keys, { headers: { "content-type": "application/json" }, body: JSON.stringify({ text: tweetText(card.caption), media: { media_ids: [String(mediaId)] } }) });
+  if (!tw.r.ok || !tw.j?.data?.id) xFail("X", tw.r, tw.j);
+  return String(tw.j.data.id);
+}
+
 const fetcher = (ctx) => ctx.marketingFetch ?? fetch;
 const fail = (what, r, j) => { throw new Error(`${what} said: ${(j?.error?.message ?? j?.message ?? j?.error_description ?? `error ${r.status}`).toString().slice(0, 300)}`); };
 
 // Checks a token and returns who it belongs to: {id, name}. Used when connecting an account.
 export async function verifyAccount(ctx, platform, token, accountId) {
   const f = fetcher(ctx);
+  if (platform === "x") { // `token` is the four keys as JSON
+    const keys = JSON.parse(token);
+    const { r, j } = await xCall(ctx, "GET", `${X_API}/users/me`, keys);
+    if (!r.ok || !j?.data?.id) xFail("X", r, j);
+    return { id: String(j.data.id), name: `@${j.data.username ?? ""}`.replace(/^@$/, j.data.name ?? "") };
+  }
   if (platform === "facebook") {
     if (!accountId) throw new Error("Type the Facebook Page ID.");
     const r = await f(`${GRAPH}/${encodeURIComponent(accountId)}?fields=id,name&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(20000) });
@@ -129,7 +181,8 @@ export async function postNow(ctx, platform, cardId, { slot = null } = {}) {
   try {
     if (acct.expires_at && new Date(acct.expires_at) < new Date()) throw new Error(`The ${PLATFORMS[platform].name} connection has expired. Connect it again.`);
     const token = await ctx.sealer.open(acct.token_enc);
-    const id = platform === "facebook" ? await postFacebook(ctx, acct, token, card) : await postLinkedIn(ctx, acct, token, card);
+    const id = platform === "x" ? await postX(ctx, acct, JSON.parse(token), card)
+      : platform === "facebook" ? await postFacebook(ctx, acct, token, card) : await postLinkedIn(ctx, acct, token, card);
     await db.query("UPDATE marketing_posts SET status = 'posted', external_id = $2, at = now() WHERE id = $1", [row.id, id]);
     return { ok: true, id };
   } catch (e) {
@@ -151,7 +204,7 @@ export async function markPosted(db, platform, cardId) {
 export function createMarketingCheck(ctx) {
   return async () => {
     const s = await marketingSettings(ctx.db), now = lagosNow();
-    for (const platform of ["facebook", "linkedin"]) {
+    for (const platform of ["facebook", "linkedin", "x"]) {
       const cfg = s[platform];
       if (!cfg.enabled) continue;
       const { rows: [acct] } = await ctx.db.query("SELECT 1 FROM marketing_accounts WHERE platform = $1", [platform]);
