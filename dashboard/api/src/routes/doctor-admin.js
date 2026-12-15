@@ -37,7 +37,8 @@ export default async function doctorAdminRoutes(app, { ctx }) {
   // How many are due a follow-up, and one press to send them all (see lib/outreach-followup.js for the safeguards).
   app.get("/api/outreach/followups", { config: { perm: "billing.manage" } }, async () => followUpSummary(ctx));
   app.post("/api/outreach/follow-up-all", { config: { perm: "billing.manage" } }, async (req, reply) => {
-    const r = await startFollowUps(ctx, { audit: (n) => audit(db, req, "outreach.follow_up_all", "email", { queued: n }) });
+    const only = z.object({ people: z.array(z.object({ email: z.string().max(200), domain: z.string().max(200).optional() })).min(1).max(200).optional() }).parse(req.body ?? {}).people ?? null;
+    const r = await startFollowUps(ctx, { only, audit: (n) => audit(db, req, "outreach.follow_up_all", "email", { queued: n, picked: !!only }) });
     if (r.already) return reply.code(409).send({ error: "A follow-up run is already sending. Wait for it to finish." });
     if (!r.queued) return reply.code(409).send({ error: `Nobody is due. People are only written to again ${MIN_DAYS} days after the last email, up to ${MAX_EMAILS} emails each, and never after they reply or become a customer.` });
     return { ok: true, queued: r.queued };

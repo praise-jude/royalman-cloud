@@ -29,21 +29,21 @@ const followUp = (e: Sent) => [
 type FollowUps = { due: number; waiting: number; finished: number; stopped: number; perPress: number; minDays: number; maxEmails: number; run: { running: boolean; queued: number; sent: number; failed: number; error: string | null } | null };
 
 // One press sends the follow-up to everyone who is due. The server decides who (see lib/outreach-followup.js).
-function FollowUpAll({ reload }: { reload: () => void }) {
+function FollowUpAll({ reload, picked, clearPicked }: { reload: () => void; picked: { email: string; domain: string }[]; clearPicked: () => void }) {
   const { data, reload: refresh } = useApi<FollowUps>("/api/outreach/followups", { interval: 8000 });
   const { run, setModal, modalEl } = useActions();
   if (!data) return null;
   const running = !!data.run?.running;
   const go = () => setModal({
-    title: `Follow up ${Math.min(data.due, data.perPress)} people?`, cta: "Send the follow-ups",
+    title: `Follow up ${picked.length ? picked.length : Math.min(data.due, data.perPress)} people?`, cta: "Send the follow-ups",
     body: <>The ready-written follow-up goes to <b>{Math.min(data.due, data.perPress)}</b> {data.due === 1 ? "person" : "people"} who haven&apos;t replied. One email every 2 seconds, in the background, so you can leave this page.{data.due > data.perPress && <> The other {data.due - data.perPress} are sent next time you press.</>}</>,
-    run: async () => { await run(() => api("POST", "/api/outreach/follow-up-all"), "Sending the follow-ups"); refresh(); reload(); },
+    run: async () => { await run(() => api("POST", "/api/outreach/follow-up-all", picked.length ? { people: picked } : {}), "Sending the follow-ups"); clearPicked(); refresh(); reload(); },
   });
   return (
     <div style={{ display: "grid", gap: 6, marginBottom: 14, padding: 12, border: `1px solid ${C.goldDim}`, borderRadius: 10 }}>
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
         <b>{running ? `Sending… ${data.run!.sent} of ${data.run!.queued} done` : `${data.due} due for a follow-up`}</b>
-        <button className="btn primary" disabled={running || data.due === 0} onClick={go}>{running ? "Sending…" : `Follow up all · ${data.due}`}</button>
+        <button className="btn primary" disabled={running || (!picked.length && data.due === 0)} onClick={go}>{running ? "Sending…" : picked.length ? `Follow up selected · ${picked.length}` : `Follow up all · ${data.due}`}</button>
       </div>
       <div className="small" style={{ color: C.dim }}>
         {data.waiting} emailed in the last {data.minDays} days (not yet) · {data.finished} already had {data.maxEmails} emails · {data.stopped} replied, said no or are customers.
@@ -62,10 +62,14 @@ export function OutreachHistory({ emails, reload }: { emails: Sent[]; reload: ()
     const k = `${e.to} ${e.domain}`;
     people.set(k, [...(people.get(k) ?? []), e]);
   }
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const tick = (k: string) => setTicked((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const pickedList = [...people.entries()].filter(([k]) => ticked.has(k)).map(([, l]) => ({ email: l[0].to, domain: l[0].domain ?? "" }));
   const toggle = (id: string, what: "follow" | "read") => setOpen(open?.id === id && open.what === what ? null : { id, what });
   return (
     <Card title={`Sent emails · ${people.size}`} note="Everyone you've emailed about their website. Press 'Follow up' if they haven't replied.">
-      {!!people.size && <FollowUpAll reload={reload} />}
+      {!!people.size && <FollowUpAll reload={reload} picked={pickedList} clearPicked={() => setTicked(new Set())} />}
+      {!!people.size && <label className="small" style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}><input type="checkbox" checked={ticked.size === people.size} onChange={(e) => setTicked(e.target.checked ? new Set(people.keys()) : new Set())} /> Select all ({people.size}) · or tick the people you want, then press the gold button</label>}
       {!people.size && <div className="small" style={{ color: C.dim }}>No emails sent yet.</div>}
       <div style={{ display: "grid", gap: 10, maxHeight: 620, overflow: "auto" }}>
         {[...people.entries()].map(([k, list]) => {
@@ -73,7 +77,7 @@ export function OutreachHistory({ emails, reload }: { emails: Sent[]; reload: ()
           return (
             <div key={k} style={{ display: "grid", gap: 6, borderTop: "1px solid rgba(255,255,255,.06)", paddingTop: 8 }}>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
-                <span><b>{last.to}</b>{last.domain && <> · {last.domain}</>} <span className="small" style={{ color: C.dim }}>· sent {list.length === 1 ? "once" : `${list.length} times`} · last {ago(last.at)}</span></span>
+                <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><input type="checkbox" checked={ticked.has(k)} onChange={() => tick(k)} aria-label={`Select ${last.to}`} /><b>{last.to}</b>{last.domain && <> · {last.domain}</>} <span className="small" style={{ color: C.dim }}>· sent {list.length === 1 ? "once" : `${list.length} times`} · last {ago(last.at)}</span></span>
                 <span style={{ display: "flex", gap: 6 }}>
                   <button className="btn sm" onClick={() => toggle(k, "read")}>See emails</button>
                   <button className="btn sm primary" onClick={() => toggle(k, "follow")}>Follow up</button>

@@ -40,9 +40,18 @@ export const followUpBody = (at, domain) => [
 ].join("\n");
 
 // Starts the run and returns at once; the emails go out in the background. Returns how many are queued.
-export async function startFollowUps(ctx, { audit } = {}) {
+// `only` = people the owner ticked ([{ email, domain }]): they get it now even if the 3 days or the 3 emails are not reached yet,
+// but never someone who replied, said no or is a customer.
+export async function startFollowUps(ctx, { audit, only = null } = {}) {
   if (ctx.outreachRun?.running) return { already: true, ...ctx.outreachRun };
-  const { rows: due } = await ctx.db.query(`SELECT * FROM (${PEOPLE}) p WHERE state = 'due' ORDER BY last_at ASC LIMIT ${PER_PRESS}`, [MAX_EMAILS, MIN_DAYS]);
+  let due;
+  if (only) {
+    const want = new Set(only.map((p) => `${String(p.email).toLowerCase()}|${p.domain ?? ""}`));
+    const { rows } = await ctx.db.query(`SELECT * FROM (${PEOPLE}) p WHERE state <> 'stopped' ORDER BY last_at ASC`, [MAX_EMAILS, MIN_DAYS]);
+    due = rows.filter((p) => want.has(`${p.to_email}|${p.domain ?? ""}`)).slice(0, PER_PRESS);
+  } else {
+    ({ rows: due } = await ctx.db.query(`SELECT * FROM (${PEOPLE}) p WHERE state = 'due' ORDER BY last_at ASC LIMIT ${PER_PRESS}`, [MAX_EMAILS, MIN_DAYS]));
+  }
   if (!due.length) return { queued: 0 };
   const run = (ctx.outreachRun = { running: true, queued: due.length, sent: 0, failed: 0, startedAt: new Date().toISOString(), finishedAt: null, error: null });
   await audit?.(due.length);

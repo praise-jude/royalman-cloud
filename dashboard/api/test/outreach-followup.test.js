@@ -67,3 +67,19 @@ test("follow up all: stops after three failures in a row and says why", async ()
   assert.deepEqual([s.run.sent, s.run.failed, s.run.error], [0, 3, "rate limited"]);
   assert.equal(s.due, 5, "nobody was marked as written to");
 });
+
+test("follow up selected: the people you tick get it now, but never someone who replied or is a customer", async () => {
+  await emailed("pick@one.test", "one.test", 1, 0);              // emailed today: not due, but ticked
+  await emailed("pick@two.test", "two.test", 1, 4);
+  await emailed("stop@three.test", "three.test", 1, 9);          // ticked, but said no
+  await admin.ctx.db.query("INSERT INTO client_leads (place_id, name, email, domain, stage) VALUES ('p-three', 'Three', 'stop@three.test', 'three.test', 'no')");
+  await emailed("other@four.test", "four.test", 1, 9);           // due but not ticked: left alone
+  await admin.ctx.db.query("UPDATE outreach_emails SET sent_at = now() - interval '2 hours' WHERE to_email = 'pick@one.test'");
+  admin.ctx.sendMail = async (m) => { sent.push(m); return { ok: true }; }; // the test before this one made it fail
+  sent.length = 0;
+  const r = await staff("POST", "/api/outreach/follow-up-all", { people: [
+    { email: "pick@one.test", domain: "one.test" }, { email: "PICK@two.test", domain: "two.test" }, { email: "stop@three.test", domain: "three.test" }] });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal(r.json().queued, 2);
+  assert.deepEqual(sent.map((m) => m.to).sort(), ["pick@one.test", "pick@two.test"]);
+});
