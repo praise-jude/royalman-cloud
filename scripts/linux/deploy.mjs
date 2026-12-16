@@ -186,9 +186,16 @@ try {
   // the deploy takes about as long as the slower of the two instead of both added together. Nothing goes live
   // unless the tests pass; the websites are built one after the other to keep memory use down.
   saveEntry({ step: "testing and building" });
-  step("API: running the test suite (the websites build at the same time)");
-  if (skipTests) step("API: unchanged since the last passing test run, so the tests are not repeated");
-  const tests = (skipTests ? Promise.resolve() : run(null, "NODE_ENV=test npm test", { cwd: `${STAGE}/dashboard/api`, asApp: true }).then(() => writeState({ testedId: testId })))
+  step("API: testing (the websites build at the same time)");
+  // The full suite takes about 8 minutes on this 2-CPU server (2 on the developer's machine, where it runs before every push) and
+  // slows the website builds down. So the server runs a quick check (both apps start on a fresh database, an admin signs in, the
+  // site answers: under a minute), then the health check below, with the rollback if either fails. [full-tests] in the commit
+  // message, or --full-tests, runs everything here too.
+  const fullTests = /\[full-tests\]/i.test(message) || process.argv.includes("--full-tests");
+  if (fullTests && skipTests) step("API: unchanged since the last passing test run, so the tests are not repeated");
+  if (!fullTests) step("API: quick check (the full test suite runs on the developer's machine before every push)");
+  const tests = (fullTests ? (skipTests ? Promise.resolve() : run(null, "NODE_ENV=test npm test", { cwd: `${STAGE}/dashboard/api`, asApp: true }).then(() => writeState({ testedId: testId })))
+    : run(null, "NODE_ENV=test npm run test:smoke", { cwd: `${STAGE}/dashboard/api`, asApp: true }))
     .then(() => run(null, "npm prune --omit=dev --no-audit --no-fund", { cwd: `${STAGE}/dashboard/api`, asApp: true }));
   const builds = (async () => {
     for (const [web, name] of WEBS) {
