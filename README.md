@@ -1,3 +1,5 @@
+<p align="center"><img src="design/brand/royalman-cloud-logo.png" alt="Royalman Cloud — Web Hosting &amp; Domains" width="280"></p>
+
 # Royalman Private Cloud — Handoff for Claude Code
 
 ## Build status (2026-10-20)
