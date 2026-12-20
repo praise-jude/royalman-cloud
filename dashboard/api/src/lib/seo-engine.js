@@ -41,6 +41,8 @@ export const PAGES = [
   ["/price-calculator", "Website cost calculator"],
   ["/royal-vpn", "Royal VPN app"],
   ["/developers", "Developer API"],
+  ["/leadfinder", "LeadFinder AI: checked business leads for web developers and agencies, first lead free"],
+  ["/reviews", "Customer reviews of Royalman Cloud"],
   ["/kb", "Help: answers to common questions"],
   ["/contact", "Contact Royalman Cloud"],
   ["/about", "About Royalman Cloud"],

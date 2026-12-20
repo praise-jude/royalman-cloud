@@ -297,9 +297,11 @@ export function createLeadfinderWorker(ctx) {
   return async () => {
     if (busy) return [];
     busy = true;
+    const { db } = ctx;
+    const beat = (v) => db.query("INSERT INTO settings (key, value) VALUES ('leadfinder_worker', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ at: new Date().toISOString(), ...v })]).catch(() => {});
     try {
-      const { db } = ctx;
       const s = await lfSettings(db);
+      await beat({ on: s.on });
       if (!s.on) return [];
       // Claims nobody acted on go back to the pool; the developer is told.
       const { rows: expired } = await db.query("UPDATE lf_claims SET status = 'expired', updated_at = now() WHERE status = 'claimed' AND expires_at < now() RETURNING customer_id, lead_id");
@@ -332,6 +334,9 @@ export function createLeadfinderWorker(ctx) {
         await discover(ctx).catch((e) => { if (e.statusCode !== 429) ctx.log?.warn?.({ err: e.message }, "leadfinder search"); });
       }
       return [];
+    } catch (e) {
+      await beat({ on: true, error: String(e.message).slice(0, 200) });
+      throw e;
     } finally { busy = false; }
   };
 }

@@ -7,6 +7,7 @@
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { getSetting, setSetting } from "./overview.js";
+import { moneySummary } from "../lib/money-in.js";
 
 const PLATFORM = process.platform === "win32" ? "windows" : "linux";
 
@@ -26,6 +27,8 @@ const LINUX_REPAIRS = {
   security: "Install security updates within the hour of their release, and switch the firewall, fail2ban and automatic updates back on if they stop",
   forex: "Restart Forex AI's MetaAPI connection to the broker if it has been down over 15 minutes (at most once an hour)",
   kernel: "Restart the server at 3:00am (Lagos) after a new Linux kernel is installed (about 2 minutes offline)",
+  leadfinder: "Restart the API if LeadFinder AI's worker stops (releases, claim expiry, reminders, website checks), at most once every 2 hours",
+  pages: "Restart the shop website if the Reviews or LeadFinder page stops answering",
 };
 const WINDOWS_REPAIRS = {
   supervisor: "Start the supervisor again if it stops (watchdog, every 5 minutes)",
@@ -121,7 +124,17 @@ export default async function maintenanceRoutes(app, { ctx }) {
     // Background jobs inside the API (email fix, customer emails, alerts) and whether messages are getting out.
     const { rows: [mail] } = await db.query("SELECT count(*)::int AS n FROM notifications WHERE sent_at IS NULL AND error IS NOT NULL AND error <> 'sent by Telegram only' AND created_at > now() - interval '1 day'").catch(() => ({ rows: [{ n: 0 }] }));
     const jobs = { workerAt: (await val("jobs_worker"))?.at ?? null, unsentMail: mail?.n ?? 0 };
-    return { jobs, ...(await settings(db)), hosting: { cdn: { enabled, status }, stuckDeploys: stuck?.n ?? 0, failedDeploys24h: failed?.n ?? 0 },
+    // LeadFinder AI: its worker ticks every minute inside the API (releases, expiries, website checks).
+    const lfw = await val("leadfinder_worker");
+    const { rows: [lfq] } = await db.query(`SELECT count(*) FILTER (WHERE status = 'checking' AND created_at < now() - interval '2 hours')::int AS stuck,
+      count(*) FILTER (WHERE status = 'review' AND check_error IS NOT NULL AND checked_at > now() - interval '1 day')::int AS check_errors FROM lf_leads`).catch(() => ({ rows: [{}] }));
+    const leadfinder = { on: Boolean(lfw?.on), workerAt: lfw?.at ?? null, error: lfw?.error ?? null, stuck: lfq?.stuck ?? 0, checkErrors: lfq?.check_errors ?? 0 };
+    // Reviews: the public list must load, and reviews shouldn't wait for approval for days.
+    const { rows: [rv] } = await db.query(`SELECT count(*) FILTER (WHERE status = 'approved')::int AS live, count(*) FILTER (WHERE status = 'pending')::int AS pending,
+      count(*) FILTER (WHERE status = 'pending' AND updated_at < now() - interval '3 days')::int AS old FROM reviews`).catch((e) => ({ rows: [{ error: e.message }] }));
+    // Money in: the page's sums must still add up (a table change elsewhere would break its query).
+    const money = await moneySummary(db).then(() => ({ ok: true }), (e) => ({ ok: false, error: String(e.message).slice(0, 200) }));
+    return { jobs, leadfinder, reviews: rv ?? {}, money, ...(await settings(db)), hosting: { cdn: { enabled, status }, stuckDeploys: stuck?.n ?? 0, failedDeploys24h: failed?.n ?? 0 },
       doctor: { enabled: dset.enabled !== false, workerAt: worker?.at ?? null, done24h: dr?.done ?? 0, undone24h: dr?.undone ?? 0, offline: dr?.offline ?? 0 },
       seo, telegramBot };
   });

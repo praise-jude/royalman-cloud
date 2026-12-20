@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useApi } from "@/lib/api";
 
 type Pub = { count: number; average: number | null; reviews: { rating: number; body: string; name: string; business: string | null }[] };
@@ -15,7 +16,7 @@ export function Reviews() {
     <section className="section wrap stack" style={{ gap: 18 }}>
       <div className="row between" style={{ flexWrap: "wrap", gap: 8 }}>
         <h2 style={{ fontSize: 28 }}>What our customers say</h2>
-        {data.average !== null && <span className="soft small"><Stars n={Math.round(data.average)} /> {data.average} from {data.count} review{data.count === 1 ? "" : "s"}</span>}
+        {data.average !== null && <Link href="/reviews" className="soft small"><Stars n={Math.round(data.average)} /> {data.average} from {data.count} review{data.count === 1 ? "" : "s"} · see all</Link>}
       </div>
       <div className="grid g3">
         {data.reviews.slice(0, 6).map((r, i) => (

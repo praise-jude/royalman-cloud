@@ -499,8 +499,9 @@ ${cfg.portalUrl || ""}` })?.catch?.(() => {});
   });
 
   // Reviews (migration 011_reviews.sql): paying customers write one each; public only after the owner approves it.
-  app.get("/api/public/reviews", { config: { public: true } }, async () => {
-    const { rows } = await db.query("SELECT rating, body, display_name, business, approved_at FROM reviews WHERE status = 'approved' ORDER BY approved_at DESC LIMIT 12");
+  app.get("/api/public/reviews", { config: { public: true } }, async (req) => {
+    const n = Math.min(100, Math.max(1, Number.parseInt(req.query?.limit, 10) || 12)); // the /reviews page shows up to 100
+    const { rows } = await db.query("SELECT rating, body, display_name, business, approved_at FROM reviews WHERE status = 'approved' ORDER BY approved_at DESC LIMIT $1", [n]);
     const { rows: [s] } = await db.query("SELECT count(*)::int AS n, round(avg(rating)::numeric, 1)::float AS avg FROM reviews WHERE status = 'approved'");
     return { count: s.n, average: s.n ? s.avg : null, reviews: rows.map((r) => ({ rating: r.rating, body: r.body, name: r.display_name, business: r.business, date: r.approved_at })) };
   });
@@ -523,6 +524,44 @@ ${cfg.portalUrl || ""}` })?.catch?.(() => {});
       [req.customer.id, b.rating, b.body, b.displayName, b.business || null]);
     await db.query("INSERT INTO notifications (kind, subject, body, channel) VALUES ('review', $1, $2, 'staff')",
       [`New review (${b.rating}★) from ${b.displayName}`, `${b.body}\n\nApprove or hide it in Admin → Reviews.`]);
+    return { ok: true, status: "pending" };
+  });
+
+  // A personal review link (migration 092): anyone the owner invited can leave a review without signing in. One
+  // review per link (they can change it until it's approved); an invited customer's review replaces their earlier one.
+  const invite = async (token) => (/^[A-Za-z0-9_-]{16,64}$/.test(String(token))
+    ? (await db.query("SELECT * FROM review_invites WHERE token = $1", [token])).rows[0] : null);
+  app.get("/api/public/review-invite/:token", { config: { public: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "review-invite", 30))) return;
+    const i = await invite(req.params.token);
+    if (!i) return reply.code(404).send({ error: "this review link doesn't exist" });
+    if (!i.opened_at) await db.query("UPDATE review_invites SET opened_at = now() WHERE id = $1", [i.id]);
+    const { rows: [r] } = await db.query("SELECT rating, body, display_name, business, status FROM reviews WHERE invite_id = $1", [i.id]);
+    return { name: i.name, expired: new Date(i.expires_at) < new Date(), review: r ? { rating: r.rating, body: r.body, displayName: r.display_name, business: r.business, status: r.status } : null };
+  });
+  app.post("/api/public/review-invite/:token", { config: { public: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "review-invite-post", 5))) return;
+    const i = await invite(req.params.token);
+    if (!i) return reply.code(404).send({ error: "this review link doesn't exist" });
+    if (new Date(i.expires_at) < new Date()) return reply.code(410).send({ error: "this review link has expired — ask us for a new one" });
+    const b = z.object({
+      rating: z.number().int().min(1).max(5), body: z.string().trim().min(10, "please write a sentence or two").max(1000),
+      displayName: z.string().trim().min(2).max(60), business: z.string().trim().max(80).optional(),
+    }).safeParse(req.body ?? {});
+    if (!b.success) return reply.code(400).send({ error: b.error.issues[0]?.message ?? "check your review and try again" });
+    const v = b.data;
+    const { rows: [old] } = await db.query("SELECT id, status, invite_id FROM reviews WHERE invite_id = $1 OR ($2::uuid IS NOT NULL AND customer_id = $2) ORDER BY (invite_id IS NOT DISTINCT FROM $1) DESC LIMIT 1", [i.id, i.customer_id]);
+    if (old && old.invite_id === i.id && old.status === "approved") return reply.code(409).send({ error: "thanks — your review is already on our website" });
+    if (old) {
+      await db.query(`UPDATE reviews SET rating = $2, body = $3, display_name = $4, business = $5, status = 'pending', source = 'invite', invite_id = $6, updated_at = now() WHERE id = $1`,
+        [old.id, v.rating, v.body, v.displayName, v.business || null, i.id]);
+    } else {
+      await db.query("INSERT INTO reviews (customer_id, rating, body, display_name, business, source, invite_id) VALUES ($1,$2,$3,$4,$5,'invite',$6)",
+        [i.customer_id, v.rating, v.body, v.displayName, v.business || null, i.id]);
+    }
+    await db.query("UPDATE review_invites SET used_at = COALESCE(used_at, now()) WHERE id = $1", [i.id]);
+    await db.query("INSERT INTO notifications (kind, subject, body, channel) VALUES ('review', $1, $2, 'staff')",
+      [`New review (${v.rating}★) from ${v.displayName}`, `${v.body}\n\nApprove, edit or hide it in Admin → Reviews.`]);
     return { ok: true, status: "pending" };
   });
 

@@ -207,6 +207,39 @@ const restartApiFor = (key, why) => {
 }
 
 {
+  // LeadFinder AI (Admin → LeadFinder): its worker runs every minute inside royalman-api — releases batches, expires claims,
+  // sends reminders and checks businesses' websites. One that stops is fixed by restarting the API.
+  const l = settings.leadfinder;
+  if (l?.workerAt) {
+    const age = minsAgo(l.workerAt), stale = age > 30;
+    if (stale) restartApiFor("leadfinder", `LeadFinder's worker had stopped (last ran ${Math.round(age)} min before)`);
+    add("leadfinder", "LeadFinder AI", stale ? "bad" : !l.on ? "off" : l.error || l.stuck ? "warn" : "ok",
+      stale ? `Its worker last ran ${Math.round(age)} minutes ago — it should run every minute`
+        : !l.on ? "Switched off in Admin → LeadFinder"
+        : l.error ? `Last run failed: ${l.error}` : l.stuck ? `${l.stuck} lead(s) waiting over 2 hours for their website check`
+        : `Running${l.checkErrors ? ` · ${l.checkErrors} website(s) couldn't be checked today (sent to you to review)` : ""}`,
+      stale ? "On the server: systemctl restart royalman-api" : l.error || l.stuck ? "Open Admin → LeadFinder; if it keeps failing, journalctl -u royalman-api -n 100 | grep -i leadfinder" : null);
+  }
+}
+
+{
+  // Customer reviews: the website's list and the review-link page must answer; pending reviews shouldn't wait for days.
+  const r = settings.reviews;
+  if (r) {
+    const pageOk = async () => { for (const f of ["/reviews", "/leadfinder"]) { try { if ((await fetch(`http://127.0.0.1:3100${f}`, { headers: { host: "royalmancloud.com" }, signal: AbortSignal.timeout(15000) })).status !== 200) return f; } catch { return f; } } return null; };
+    let bad = exists("royalman-storefront") ? await pageOk() : null;
+    if (bad && repair("pages", `Restarted royalman-storefront — ${bad} wasn't answering`, () => sh("systemctl", ["restart", "royalman-storefront"]))) { await sleep(20000); bad = await pageOk(); }
+    add("reviews", "Customer reviews", r.error || bad ? "bad" : r.old ? "warn" : "ok",
+      r.error ? `Reviews can't be read: ${r.error}` : bad ? `The ${bad} page isn't answering` : r.old ? `${r.old} review(s) waiting over 3 days for your approval`
+        : `${r.live ?? 0} on the website${r.pending ? ` · ${r.pending} waiting for approval` : ""}`,
+      r.error || bad ? "On the server: journalctl -u royalman-storefront -n 50; journalctl -u royalman-api -n 50" : r.old ? "Admin → Reviews: approve, edit or hide them" : null);
+  }
+  // Money in (Admin → Money in): its totals must still add up across every payment table.
+  const mo = settings.money;
+  if (mo) add("money", "Money in (payments page)", mo.ok ? "ok" : "bad", mo.ok ? "Totals add up" : `The page can't load: ${mo.error}`, mo.ok ? null : "A payment table changed — tell Claude the error shown here");
+}
+
+{
   // SEO engine (Admin → SEO engine): its worker ticks every 10 minutes; writes articles, checks pages, fetches Google/Bing data.
   const s = settings.seo;
   if (s) {
