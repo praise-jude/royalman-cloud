@@ -4,7 +4,7 @@ import { Footer, Header, ToastProvider } from "@/components/site";
 
 export const metadata: Metadata = {
   title: { default: "Royalman Cloud — Domains, Hosting & Cloud", template: "%s · Royalman Cloud" },
-  openGraph: { title: "Royalman Cloud", description: "Your Domains. Your Hosting. Your Cloud.", url: "https://royalmancloud.com", siteName: "Royalman Cloud", images: [{ url: "/icon.png", width: 512, height: 512 }] },
+  openGraph: { title: "Royalman Cloud", description: "Your Domains. Your Hosting. Your Cloud.", url: "https://royalmancloud.com", siteName: "Royalman Cloud", images: [{ url: "/og-image.png", width: 1200, height: 630 }] },
   metadataBase: new URL("https://royalmancloud.com"),
   description: "Your Domains. Your Hosting. Your Cloud. Register .com, .net and .org domains in naira, with clear renewal prices, and manage them in one place.",
 };
