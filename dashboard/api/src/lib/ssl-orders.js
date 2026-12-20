@@ -123,3 +123,30 @@ export function createSslOrders({ db, cfg, sealer, log, hostQueue = null, notify
     start(ms = 60_000) { if (!gogetssl.configured) return; timer = setInterval(() => { if (busy) return; busy = true; tick().catch((e) => log?.warn({ err: e.message }, "SSL worker failed")).finally(() => { busy = false; }); }, ms); timer.unref?.(); },
     stop() { clearInterval(timer); } };
 }
+
+// Telegram alert when the GoGetSSL balance runs low — paid SSL orders wait at "waiting_funds" until it's topped up.
+// Checked every 30 minutes; alerts once below the warning level and again below the critical level, and resets
+// after a top-up (same as the Telnyx and Termii alerts).
+export function createSslBalanceAlert(ctx, { warnUsd = 10, criticalUsd = 1 } = {}) {
+  let last = 0;
+  return async () => {
+    const g = ctx.ssl?.gogetssl;
+    if (!g?.configured || Date.now() - last < (ctx.cfg.env === "test" ? 0 : 1_800_000)) return [];
+    last = Date.now();
+    let usd;
+    try { usd = (await g.balance()).usd; } catch (e) { ctx.log?.warn?.({ err: e.message }, "GoGetSSL balance"); return []; }
+    if (!Number.isFinite(usd)) return [];
+    const { db } = ctx;
+    const prev = (await db.query("SELECT value FROM settings WHERE key = 'ssl_balance'")).rows[0]?.value ?? {};
+    const rank = { ok: 0, warn: 1, critical: 2 };
+    const level = usd < criticalUsd ? "critical" : usd < warnUsd ? "warn" : "ok";
+    const before = prev.alerted ?? "ok";
+    if (rank[level] > rank[before]) {
+      await ctx.automation?.notify?.(`${level === "critical" ? "🔴" : "🟡"} GoGetSSL balance is $${usd.toFixed(2)} — paid SSL orders wait until it's topped up. Add funds at my.gogetssl.com → Finances → Deposit.`);
+    }
+    const alerted = level === "ok" ? "ok" : rank[level] > rank[before] ? level : before;
+    await db.query("INSERT INTO settings (key, value) VALUES ('ssl_balance', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+      [JSON.stringify({ usd, checkedAt: new Date().toISOString(), alerted })]);
+    return [];
+  };
+}

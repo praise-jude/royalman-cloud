@@ -198,9 +198,9 @@ export function createSmsBalanceAlert(ctx, { warn = 2000, critical = 500 } = {})
     const rank = { ok: 0, warn: 1, critical: 2 };
     const level = b.amount < critical ? "critical" : b.amount < warn ? "warn" : "ok";
     const before = prev.alerted ?? "ok";
+    // Always sent, whether SMS sales are open or not: the owner wants every supplier balance watched on Telegram.
     if (rank[level] > rank[before]) {
-      const on = (await smsSettings(db)).on_sale;
-      if (on) await ctx.automation?.notify?.(`${level === "critical" ? "🔴" : "🟡"} Termii (SMS) credit is ₦${b.amount.toLocaleString("en-NG")} — customers' SMS stop at ₦0. Top up at app.termii.ai → Wallet.`);
+      await ctx.automation?.notify?.(`${level === "critical" ? "🔴" : "🟡"} Termii (SMS) credit is ₦${b.amount.toLocaleString("en-NG")} — SMS stop at ₦0. Top up at app.termii.ai → Wallet.`);
     }
     const alerted = level === "ok" ? "ok" : rank[level] > rank[before] ? level : before;
     await db.query("INSERT INTO settings (key, value) VALUES ('sms_balance', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",

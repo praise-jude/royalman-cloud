@@ -6,6 +6,7 @@ import { audit } from "../lib/audit.js";
 import { createHostQueue } from "../lib/hosting.js";
 import { createCdn } from "../lib/cdn.js";
 import { createReportWorker } from "../lib/agency-reports.js";
+import { createSslBalanceAlert } from "../lib/ssl-orders.js";
 
 const MIN_CPUS = 2; // the VPS has 2 CPU / 3.8 GB (owner, 2026-11-18); plans are sized to it at H4
 const isActive = (unit) => new Promise((resolve) => execFile("systemctl", ["is-active", unit], { timeout: 5000 }, (e, out) => resolve(String(out || "").trim() === "active")));
@@ -15,6 +16,7 @@ export default async function hostingAdminRoutes(app, { ctx }) {
   const queue = ctx.hostQueue ?? createHostQueue(cfg.hostingJobsDir);
   const cdn = ctx.cdn ?? createCdn(cfg, { db, log: app.log });
   ctx.automation?.addCheck?.(createReportWorker(ctx)); // agencies' monthly client reports (lib/agency-reports.js)
+  ctx.automation?.addCheck?.(createSslBalanceAlert(ctx)); // Telegram alert when the GoGetSSL balance runs low
   const salesOpen = async () => (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value === true;
 
   async function readiness() {

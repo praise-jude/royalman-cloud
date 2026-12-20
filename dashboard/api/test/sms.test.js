@@ -209,6 +209,13 @@ test("Termii credit: read for the admin overview, alerted once when low, reset a
   assert.equal((await db.query("SELECT value FROM settings WHERE key = 'sms_balance'")).rows[0].value.alerted, "ok");
   p.credit = 1500; await check();
   assert.equal(sent.length, 2);
+  // Alerted even while SMS sales are closed (the owner watches every supplier balance on Telegram).
+  p.credit = 9000; await check();
+  await db.query(`UPDATE settings SET value = value || '{"on_sale": false}' WHERE key = 'sms'`);
+  p.credit = 1200; await check();
+  assert.equal(sent.length, 3, "low balance alerted with SMS sales off");
+  assert.match(sent[2], /₦1,200/);
+  await db.query(`UPDATE settings SET value = value || '{"on_sale": true}' WHERE key = 'sms'`);
   p.credit = 5000;
   const r = await admin.inject({ method: "GET", url: "/api/supplier-balances" });
   assert.ok([200, 401, 403].includes(r.statusCode));

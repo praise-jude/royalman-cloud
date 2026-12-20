@@ -154,7 +154,7 @@ function SupplierBalances() {
   const rows: [keyof typeof data, string, string][] = [["telnyx", "Telnyx", "US/UK numbers · calls and texts"], ["termii", "Termii", "Bulk SMS and SMS API"], ["gogetssl", "GoGetSSL", "paid SSL certificates"]];
   const money = (b: B) => (b.currency === "NGN" ? "₦" : "$") + Number(b.amount).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return (
-    <Card title="Supplier balances" note="Money we keep with each supplier. When one reaches zero, that service stops for customers — top up before it does. You also get a Telegram alert when Telnyx or Termii runs low.">
+    <Card title="Supplier balances" note="Money we keep with each supplier. When one reaches zero, that service stops for customers — top up before it does. You also get a Telegram alert when any of them runs low (Telnyx under $5, Termii under ₦2,000, GoGetSSL under $10), and again when it's nearly empty.">
       <div className="grid g200">
         {rows.map(([k, name, what]) => { const b = data[k]; return (
           <div key={k} className="card">

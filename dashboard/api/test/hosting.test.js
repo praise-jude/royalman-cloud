@@ -1217,3 +1217,26 @@ test("Website Doctor plans: a plan that ends pauses outside websites (never dele
   await enforceDoctorLimits(db, c.id);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM doctor_sites WHERE customer_id = $1 AND NOT paused", [c.id])).rows[0].n, 2, "renewed: back on");
 });
+
+test("GoGetSSL balance: Telegram alert once per level (under $10, under $1), reset after a top-up", async () => {
+  const { createSslBalanceAlert } = await import("../src/lib/ssl-orders.js");
+  let usd = 25;
+  const sent = [];
+  const ctx = { db, cfg: { env: "test" }, ssl: { gogetssl: { configured: true, balance: async () => ({ usd }) } }, automation: { notify: async (t) => sent.push(t) } };
+  const check = createSslBalanceAlert(ctx);
+  await check();
+  assert.equal(sent.length, 0, "no alert while the balance is fine");
+  usd = 6; await check(); await check();
+  assert.equal(sent.length, 1, "one alert per level");
+  assert.match(sent[0], /\$6\.00/);
+  usd = 0; await check();
+  assert.equal(sent.length, 2, "again when nearly empty");
+  assert.match(sent[1], /🔴/);
+  usd = 50; await check();
+  assert.equal((await db.query("SELECT value FROM settings WHERE key = 'ssl_balance'")).rows[0].value.alerted, "ok", "reset after a top-up");
+  usd = 4; await check();
+  assert.equal(sent.length, 3);
+  // Not set up: nothing is read or sent.
+  await createSslBalanceAlert({ ...ctx, ssl: { gogetssl: { configured: false } } })();
+  assert.equal(sent.length, 3);
+});
