@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { MARK_PNG_DATA_URI } from "../lib/brand-mark.js";
 
 const run = promisify(execFile);
 const short = (sha) => (sha || "").slice(0, 7);
@@ -113,17 +114,17 @@ export function createStatusPage(cfg, { db, runtime }) {
 </section>`;
     };
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="30"><title>Deploy Status</title><style>
+<meta http-equiv="refresh" content="30"><link rel="icon" type="image/png" href="${MARK_PNG_DATA_URI}"><title>Deploy Status · Royalman Cloud</title><style>
 :root{--bg:#f6f7f9;--card:#fff;--fg:#1b1f24;--mute:#68707a;--line:#e3e6ea;--ok:#127a3e;--okbg:#e3f5ea;--bad:#b42318;--badbg:#fde8e7;--busy:#8a5a00;--busybg:#fff3d6;--code:#f0f2f5}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1216;--card:#171b21;--fg:#e6e9ed;--mute:#9099a4;--line:#2a3039;--ok:#5ad08a;--okbg:#12301f;--bad:#ff8a80;--badbg:#3a1614;--busy:#f2c45a;--busybg:#352a0e;--code:#0b0e12}}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
-main{max-width:900px;margin:0 auto;padding:20px 16px}h1{font-size:20px;margin:0 0 4px}h2{font-size:18px;margin:0 0 8px}h3{font-size:14px;margin:18px 0 6px;color:var(--mute)}
+main{max-width:900px;margin:0 auto;padding:20px 16px}h1{font-size:20px;margin:0 0 4px;display:flex;align-items:center;gap:10px}h1 img{width:34px;height:34px}h2{font-size:18px;margin:0 0 8px}h3{font-size:14px;margin:18px 0 6px;color:var(--mute)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:16px 0}a{color:inherit}.small{font-size:13px;font-weight:400;color:var(--mute)}
 .pill{display:inline-block;padding:4px 10px;border-radius:999px;font-weight:600;margin:0 0 10px}.ok{background:var(--okbg);color:var(--ok)}.bad{background:var(--badbg);color:var(--bad)}.busy{background:var(--busybg);color:var(--busy)}.mute{color:var(--mute)}
 .okt{color:var(--ok)}.badt{color:var(--bad)}dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:0}dt{color:var(--mute)}dd{margin:0}
 pre{background:var(--code);border:1px solid var(--line);border-radius:6px;padding:10px;overflow-x:auto;font-size:12px;white-space:pre-wrap;word-break:break-word}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--mute);font-weight:500}
-</style></head><body><main><h1>Deploy status</h1><p class="mute">Updated ${when(new Date())} · refreshes every 30 seconds · read-only</p>
+</style></head><body><main><h1><img src="${MARK_PNG_DATA_URI}" alt="" width="34" height="34">Deploy status</h1><p class="mute">Updated ${when(new Date())} · refreshes every 30 seconds · read-only</p>
 ${apps.map(card).join("\n") || "<p>No applications.</p>"}</main></body></html>`;
   }
 
