@@ -11,6 +11,16 @@ export const COMPANY = {
   whatsappHref: "https://wa.me/2348036305562",
   // Our Telegram channel, e.g. "https://t.me/royalmancloud". Empty = not shown anywhere yet; once set it appears in the footer and in Google's company details.
   telegramHref: "https://t.me/royalmancloud" as string,
+  // Social media pages: shown under "Follow us" in the footer and on the Contact page, and given to Google as the company's
+  // own profiles. An empty link is not shown. Add the Facebook page's link once known (facebook.com/<page>).
+  social: [
+    ["Instagram", "https://www.instagram.com/royalmandigital"],
+    ["Facebook", "https://www.facebook.com/royalmandigitalconcepts"],
+  ] as [string, string][],
 };
+
+// Every public profile of the company (Telegram channel and social pages), for the footer and Google.
+export const followLinks = (): [string, string][] =>
+  [...(COMPANY.telegramHref ? [["Telegram channel", COMPANY.telegramHref] as [string, string]] : []), ...COMPANY.social.filter(([, href]) => href)];
 
 export const companyLine = () => `${COMPANY.legalName}${COMPANY.registration ? ` (${COMPANY.registration})` : ""}, ${COMPANY.location}`;

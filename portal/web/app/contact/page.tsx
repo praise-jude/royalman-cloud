@@ -3,7 +3,7 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
-import { COMPANY } from "@/lib/company";
+import { COMPANY, followLinks } from "@/lib/company";
 
 function Contact() {
   const initial = useSearchParams().get("topic") ?? "support";
@@ -24,6 +24,7 @@ function Contact() {
           <div><b>Email</b><br /><a href={`mailto:${COMPANY.email}`}>{COMPANY.email}</a></div>
           <div><b>WhatsApp</b><br /><a href={COMPANY.whatsappHref} target="_blank" rel="noopener noreferrer">{COMPANY.whatsapp}</a> · chat with us</div>
           <div><b>Office address</b><br />{COMPANY.location}</div>
+          {followLinks().length > 0 && <div><b>Follow us</b><br />{followLinks().map(([name, href], i) => <span key={href}>{i ? " · " : ""}<a href={href} target="_blank" rel="noopener noreferrer me">{name}</a></span>)}</div>}
         </div>
       </div>
       <form className="card stack" onSubmit={submit} style={{ gridColumn: "span 2" }}>
