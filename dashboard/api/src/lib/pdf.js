@@ -1,6 +1,10 @@
 // Minimal dependency-free PDF writer for invoices: one A4 page, Helvetica text and lines.
 // Text is limited to WinAnsi; "₦" isn't in Helvetica's base encoding, so amounts are written as "NGN".
+import { MARK } from "./brand-mark.js";
 const esc = (s) => String(s).replace(/[^\x20-\x7e]/g, "?").replace(/([\\()])/g, "\\$1");
+// The logo as PDF image streams: the stored zlib data, hex-encoded so the document stays pure ASCII
+// (the byte offsets below count characters), then FlateDecode'd by the reader.
+const hexStream = (b64) => Buffer.from(b64, "base64").toString("hex") + ">";
 
 export function invoicePdf({ title = "INVOICE", number, issued, due, status, seller, buyer, lines, subtotal, tax, total, reference, footer }) {
   const ops = [];
@@ -8,8 +12,9 @@ export function invoicePdf({ title = "INVOICE", number, issued, due, status, sel
   const right = (xRight, y, size, s, bold = false) => text(xRight - String(s).length * size * 0.5, y, size, s, bold);
   const line = (x1, y1, x2, y2) => ops.push(`${x1} ${y1} m ${x2} ${y2} l S`);
   let y = 790;
-  text(50, y, 20, "Royalman Cloud", true); right(545, y, 20, title, true);
-  y -= 18; text(50, y, 9, seller.line1); right(545, y, 10, number, true);
+  ops.push("q 57 0 0 40 50 778 cm /Im1 Do Q");
+  text(115, y, 20, "Royalman Cloud", true); right(545, y, 20, title, true);
+  y -= 26; text(50, y, 9, seller.line1); right(545, y, 10, number, true);
   y -= 13; text(50, y, 9, seller.line2); right(545, y, 9, `Issued ${issued}`);
   y -= 13; text(50, y, 9, seller.email); right(545, y, 9, due);
   y -= 13; right(545, y, 10, `Status: ${status.toUpperCase()}`, true);
@@ -32,10 +37,13 @@ export function invoicePdf({ title = "INVOICE", number, issued, due, status, sel
   const objs = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> /XObject << /Im1 7 0 R >> >> /Contents 6 0 R >>",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
     `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`,
+    // 7: the logo (RGB) with its transparency as soft mask 8
+    (() => { const d = hexStream(MARK.rgb); return `<< /Type /XObject /Subtype /Image /Width ${MARK.width} /Height ${MARK.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 8 0 R /Filter [/ASCIIHexDecode /FlateDecode] /Length ${d.length} >>\nstream\n${d}\nendstream`; })(),
+    (() => { const d = hexStream(MARK.alpha); return `<< /Type /XObject /Subtype /Image /Width ${MARK.width} /Height ${MARK.height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter [/ASCIIHexDecode /FlateDecode] /Length ${d.length} >>\nstream\n${d}\nendstream`; })(),
   ];
   let out = "%PDF-1.4\n";
   const offsets = [];
