@@ -12,6 +12,7 @@ type Lead = { id: string; industry: string; city: string; state: string; score: 
 type Claim = { claimId: string; status: string; claimedAt: string; expiresAt: string; contactedAt: string | null; contactMethod: string | null; clientResponse: string | null;
   proposedPrice: number | null; finalValue: number | null; project: string | null; notes: string | null; nextFollowUp: string | null; paid: number; lead: Lead };
 type Data = {
+  alerts?: { telegram: boolean; whatsapp: boolean };
   open: boolean; emailVerified: boolean; skills: Record<string, string>; stages: string[];
   rules: { claimsPerCycle: number; claimDays: number; releaseHours: number; sharedMax: number; freeClaims: number; claimPrice: number };
   nextRelease: string | null;
@@ -223,6 +224,9 @@ export default function LeadFinder() {
   return (
     <div className="stack" style={{ gap: 16 }}>
       {intro}
+      {data.alerts && !data.alerts.telegram && !data.alerts.whatsapp && (
+        <div className="banner">Be first to new leads: get a message on <b>Telegram</b> or <b>WhatsApp</b> the moment a new batch is released. <Link href="/account/settings">Link Telegram or WhatsApp in Settings</Link>.</div>
+      )}
       <div className="grid g4">
         {([["Available", s.available, `${s.newThisRelease} new this release`], ["My active leads", s.claimed, `${data.claimsLeft} claims left`], ["Contacted", s.contacted, `${s.responded} responded`],
           ["Proposals", s.proposals, `${s.negotiating} negotiating`], ["Won", s.won, done ? `${Math.round((s.won / done) * 100)}% of decided` : `${s.lost} lost`], ["Reported revenue", ngn(s.revenue), "from won projects"]] as [string, any, string][]).map(([l, v, n]) => (

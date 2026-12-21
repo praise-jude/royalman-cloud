@@ -40,8 +40,11 @@ export default async function leadfinderRoutes(app, { ctx }) {
       ORDER BY l.released_at DESC, l.score DESC LIMIT 200`, [cid, ACTIVE, s.shared_max]);
     const count = (st) => mine.filter((m) => st.includes(m.claim_status)).length;
     const contactedOrLater = ["contacted", "responded", "interested", "proposal_sent", "negotiating", "won", "lost"];
+    // Where batch alerts reach this developer besides email: their linked Telegram and WhatsApp (Account → Settings).
+    const linked = async (t) => (await db.query(`SELECT 1 FROM ${t} WHERE customer_id = $1 AND linked_at IS NOT NULL AND alerts`, [cid]).catch(() => ({ rows: [] }))).rows.length > 0;
     return {
       ...out,
+      alerts: { telegram: await linked("customer_telegram"), whatsapp: await linked("customer_whatsapp") },
       claimsLeft: await claimsLeft(db, cid, s),
       nextPrice: await nextPrice(db, cid, s),
       wallet: Number((await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [cid])).rows[0]?.balance ?? 0),

@@ -1,3 +1,4 @@
+// Royal Office now has its own private repo (github.com/praise-jude/royal-office). This copy still serves /office until hosting moves; keep both the same.
 // Royal Office (royalmancloud.com/office): a customer's saved documents, spreadsheets and presentations.
 // Files are private to their owner. Sharing gives a long random link that can only read one file.
 import crypto from "node:crypto";

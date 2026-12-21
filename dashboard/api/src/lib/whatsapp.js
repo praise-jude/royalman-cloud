@@ -10,7 +10,7 @@ import crypto from "node:crypto";
 import { safeEqual } from "./crypto.js";
 
 const GRAPH = "https://graph.facebook.com/v21.0";
-export const WA_KINDS = ["hosting_down", "hosting_up", "hosting_git_failed", "hosting_due", "hosting_paused", "hosting_back", "hosting_sla_credit", "wallet_transfer", "hosting_disk", "hosting_domain", "number_due", "number_renewal", "domain_expiry", "renewal_due", "vps_renewal", "doctor_down", "doctor_up", "doctor_issue", "doctor_repair", "review_feedback"];
+export const WA_KINDS = ["hosting_down", "hosting_up", "hosting_git_failed", "hosting_due", "hosting_paused", "hosting_back", "hosting_sla_credit", "wallet_transfer", "hosting_disk", "hosting_domain", "number_due", "number_renewal", "domain_expiry", "renewal_due", "vps_renewal", "doctor_down", "doctor_up", "doctor_issue", "doctor_repair", "review_feedback", "leadfinder"];
 const WINDOW_MS = 24 * 3600_000;
 export const newLinkCode = () => String(crypto.randomInt(100000, 1000000));
 const digits = (s) => String(s ?? "").replace(/\D/g, "");

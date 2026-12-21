@@ -98,7 +98,7 @@ function List({ manage }: { manage: boolean }) {
 }
 
 function Ask({ manage }: { manage: boolean }) {
-  const { run, toast } = useActions();
+  const { run, toast, setModal, modalEl } = useActions();
   const { data, error, reload } = useApi<Invite[]>("/api/review-invites", { interval: 30000 });
   const [q, setQ] = useState("");
   const { data: found } = useApi<Customer[]>(q.trim().length >= 2 ? `/api/billing/customers?q=${encodeURIComponent(q.trim())}` : null);
@@ -115,10 +115,21 @@ function Ask({ manage }: { manage: boolean }) {
     if (channel === "whatsapp" && r.whatsapp) window.open(r.whatsapp, "_blank", "noopener");
     reload();
   };
+  const askAll = async () => {
+    const p = await run(() => api("POST", "/api/review-invites/all", { preview: true }), "Counted");
+    if (!p) return;
+    if (!p.count) return toast("Everyone has already been asked or has reviewed");
+    setModal({
+      title: `Email ${p.count} customer${p.count === 1 ? "" : "s"}?`, cta: "Send emails",
+      body: `Each customer account gets one email with their own review link. Skipped: accounts that are closed or suspended, people who turned off our emails, anyone who already wrote a review, and anyone asked in the last 60 days.`,
+      run: async () => { const r = await run(() => api("POST", "/api/review-invites/all", {}), "Sending"); if (r) { toast(`Sent to ${r.count} customer${r.count === 1 ? "" : "s"}`); reload(); } },
+    });
+  };
   const status = (i: Invite) => i.reviewStatus === "approved" ? ["Reviewed · on the website", C.ok] : i.usedAt ? ["Reviewed · waiting for you", C.warn]
     : new Date(i.expiresAt) < new Date() ? ["Link expired", C.dim] : i.openedAt ? [`Opened ${ago(i.openedAt)}`, C.gold] : ["Not opened yet", C.dim];
   return (
     <>
+      {modalEl}
       {manage && (
         <Card title="Ask for a review" note="Each person gets their own link (works for 60 days, no sign-in needed). Email is sent for you. WhatsApp opens your own WhatsApp with the message ready, so it comes from your number. What they write waits here for your approval.">
           <div style={{ display: "grid", gap: 10, maxWidth: 560 }}>
@@ -146,6 +157,7 @@ function Ask({ manage }: { manage: boolean }) {
               <button className="btn sm primary" onClick={() => send("whatsapp")}>Send on WhatsApp</button>
               <button className="btn sm" onClick={() => send("link")}>Just make a link</button>
             </div>
+            <div className="small" style={{ color: C.dim }}>…or <button className="btn sm" onClick={askAll}>Email every customer</button> (shows how many first)</div>
             {last && (
               <div className="card" style={{ display: "grid", gap: 6 }}>
                 <div className="small" style={{ whiteSpace: "pre-wrap" }}>{last.text}</div>

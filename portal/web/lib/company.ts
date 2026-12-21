@@ -16,6 +16,7 @@ export const COMPANY = {
   social: [
     ["Instagram", "https://www.instagram.com/royalmandigital"],
     ["Facebook", "https://www.facebook.com/royalmandigitalconcepts"],
+    ["Threads", "https://www.threads.com/@royalmandigital"],
   ] as [string, string][],
 };
 

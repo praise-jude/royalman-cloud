@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { makeApp, login } from "./helpers.js";
 import { buildPortalApp } from "../src/portal/app.js";
 import { createContext } from "../src/context.js";
+import { WA_KINDS } from "../src/lib/whatsapp.js";
+import { TG_KINDS } from "../src/lib/telegram-bot.js";
 import { createLeadfinderWorker, nameIn, phoneIn, scoreLead, opportunitiesFor } from "../src/lib/leadfinder.js";
 
 let admin, portal, staff, db;
@@ -117,6 +119,9 @@ test("LeadFinder: find → check → review → release → claim (one winner) �
   // Marketplace: what's needed, never who.
   const view = (await ada.me("GET", "/api/account/leadfinder")).json();
   assert.equal(view.stats.available, rel.released);
+  // The batch alert also goes to linked Telegram/WhatsApp; the page asks developers who linked neither.
+  assert.ok(WA_KINDS.includes("leadfinder") && TG_KINDS.includes("leadfinder"));
+  assert.deepEqual(view.alerts, { telegram: false, whatsapp: false });
   const card = view.available.find((l) => l.hasWebsite && l.hasEmail);
   assert.ok(card);
   for (const k of ["name", "website", "email", "phone", "maps"]) assert.equal(card[k], undefined, `${k} hidden before claiming`);

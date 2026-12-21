@@ -78,6 +78,28 @@ export default async function reviewAdminRoutes(app, { ctx }) {
       openedAt: i.opened_at, usedAt: i.used_at, expiresAt: i.expires_at, link: linkFor(i.token), rating: i.rating, reviewStatus: i.review_status }));
   });
 
+  // One review request by email to every customer account at once (Admin → Reviews → Ask for a review). Skips closed or
+  // suspended accounts, anyone who turned off our emails, anyone who already wrote a review, and anyone asked in the last
+  // 60 days, so pressing it twice never sends twice. preview: true only counts.
+  app.post("/api/review-invites/all", MANAGE, async (req) => {
+    const { preview } = z.object({ preview: z.boolean().default(false) }).parse(req.body ?? {});
+    const { rows } = await db.query(`SELECT c.id, c.name, c.email FROM customers c WHERE c.status = 'active' AND c.email_news AND c.email IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.customer_id = c.id)
+      AND NOT EXISTS (SELECT 1 FROM review_invites i WHERE i.customer_id = c.id AND i.created_at > now() - interval '60 days')
+      ORDER BY c.created_at LIMIT 2000`);
+    if (preview) return { count: rows.length };
+    let sent = 0;
+    for (const c of rows) {
+      const token = randomToken(18);
+      const { rows: [i] } = await db.query("INSERT INTO review_invites (token, customer_id, name, email, channel, sent_by) VALUES ($1,$2,$3,$4,'email',$5) RETURNING id",
+        [token, c.id, c.name ?? "", c.email, who(req)]);
+      await notifier(ctx)(c.id, "review_invite", "How did we do? Leave a quick review", inviteText(c.name ?? "", linkFor(token)), `review-invite:${i.id}`);
+      sent++;
+    }
+    await audit(db, req, "reviews.invite_all", "customers", { sent });
+    return { count: sent };
+  });
+
   // Email: we send it. WhatsApp: we return the message and a wa.me link for the owner to send from their own WhatsApp.
   app.post("/api/review-invites", MANAGE, async (req, reply) => {
     const b = z.object({

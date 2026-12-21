@@ -82,6 +82,20 @@ test("Reviews: request by WhatsApp or email → review without signing in → ap
   assert.equal((await pub("POST", `/api/public/review-invite/${old}`, { rating: 5, body: "Great service, thank you!", displayName: "Ngozi" })).statusCode, 410);
   assert.equal((await admin.inject({ method: "POST", url: "/api/reviews", payload: { rating: 5, body: "fake review here", displayName: "Me" } })).statusCode, 401);
 
+  // "Email every customer": counts first; skips those who reviewed, were asked lately, turned off emails, or are closed.
+  await db.query("INSERT INTO customers (email, name) VALUES ('a1@x.ng', 'Amaka'), ('a2@x.ng', 'Bisi')");
+  await db.query("INSERT INTO customers (email, name, email_news) VALUES ('no@x.ng', 'No Mail', false)");
+  await db.query("INSERT INTO customers (email, name, status) VALUES ('gone@x.ng', 'Gone', 'closed')");
+  const asked = async () => (await db.query("SELECT c.email FROM notifications n JOIN customers c ON c.id = n.customer_id WHERE n.kind = 'review_invite' ORDER BY c.email")).rows.map((r) => r.email);
+  const pre = (await staff("POST", "/api/review-invites/all", { preview: true })).json();
+  assert.deepEqual(await asked(), ["ngozi@x.ng"], "preview sends nothing");
+  assert.equal((await staff("POST", "/api/review-invites/all", {})).json().count, pre.count);
+  const got = await asked();
+  for (const e of ["a1@x.ng", "a2@x.ng"]) assert.ok(got.includes(e), e);
+  for (const e of ["no@x.ng", "gone@x.ng"]) assert.ok(!got.includes(e), `${e} skipped`);
+  assert.equal(got.filter((e) => e === "ngozi@x.ng").length, 1, "asked lately: not again");
+  assert.equal((await staff("POST", "/api/review-invites/all", {})).json().count, 0, "pressing twice never sends twice");
+
   // Maintenance sees reviews, Money in and LeadFinder; the SEO engine lists the public pages (llms.txt, daily check, IndexNow).
   const m = (await admin.inject({ method: "GET", url: "/api/internal/maintenance-settings", headers: { "x-internal-token": "test-internal-token" } })).json();
   assert.equal(m.reviews.live, 1);
