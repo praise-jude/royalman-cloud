@@ -177,3 +177,20 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
   .chat-panel { right: 8px; bottom: 8px; width: calc(100vw - 16px); height: calc(100vh - 16px); }
 }
 @media print { .chat-fab, .chat-panel { display: none; } }
+
+/* Season's greetings (components/season-greeting.tsx): bottom-left, clear of the WhatsApp and chat buttons. */
+.season { position: fixed; left: 16px; bottom: 14px; z-index: 55; display: flex; align-items: flex-end; gap: 8px; pointer-events: none; }
+.season > * { pointer-events: auto; }
+.season-santa { width: 84px; height: 98px; padding: 0; border: 0; background: none; cursor: pointer; order: 0; filter: drop-shadow(0 6px 14px rgba(0,0,0,.25)); animation: season-in .7s ease-out both; }
+.season-santa:hover { transform: translateY(-3px); }
+.season-bubble { order: 1; position: relative; max-width: 270px; margin-bottom: 56px; padding: 12px 30px 12px 14px; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; line-height: 1.45;
+  background: var(--surface, #fff); color: var(--text, #15171c); border: 1px solid var(--border, rgba(0,0,0,.1)); border-radius: 14px 14px 14px 4px; box-shadow: 0 10px 30px rgba(0,0,0,.22); animation: season-in .5s .3s ease-out both; }
+.season-bubble b { font-size: 15.5px; color: #d62b2b; }
+.season-x { position: absolute; top: 4px; right: 6px; width: 26px; height: 26px; border: 0; background: none; color: inherit; opacity: .6; font-size: 20px; line-height: 1; cursor: pointer; }
+.season-x:hover { opacity: 1; }
+.season-wave { transform-origin: 90px 100px; animation: season-wave 2.4s ease-in-out infinite; }
+@keyframes season-wave { 0%, 60%, 100% { transform: rotate(0); } 70% { transform: rotate(-14deg); } 80% { transform: rotate(6deg); } 90% { transform: rotate(-10deg); } }
+@keyframes season-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@media (max-width: 560px) { .season { left: 10px; bottom: 10px; } .season-santa { width: 62px; height: 72px; } .season-bubble { max-width: calc(100vw - 170px); margin-bottom: 40px; font-size: 12.5px; } }
+@media (prefers-reduced-motion: reduce) { .season-wave, .season-santa, .season-bubble { animation: none; } }
+@media print { .season { display: none; } }
