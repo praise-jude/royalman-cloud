@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prime Motors — Tokunbo and Nigerian-used cars in Abuja</title>
+<meta name="description" content="Prime Motors, Abuja: inspected Tokunbo and Nigerian-used cars with clear prices. Search by make, price and year, book an inspection or a test drive on WhatsApp.">
+<meta name="theme-color" content="#101418">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#101418;--red:#e11d2e;--soft:#f4f5f7;--line:#e3e6ea;--muted:#69717c;--white:#fff;--green:#14a44d}
+*{box-sizing:border-box;margin:0;padding:0}html{scroll-behavior:smooth}
+body{font-family:Sora,system-ui,sans-serif;background:var(--white);color:var(--ink);line-height:1.55}
+a{color:inherit;text-decoration:none}.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:14px 22px;border-radius:10px;font-weight:700;font-size:14px;border:0;cursor:pointer;font-family:inherit;transition:.2s}
+.btn.red{background:var(--red);color:#fff}.btn.red:hover{background:#c01020}
+.btn.dark{background:var(--ink);color:#fff}.btn.out{border:1.5px solid var(--line);background:#fff}
+nav{background:var(--ink);color:#fff}nav .wrap{display:flex;align-items:center;justify-content:space-between;height:72px}
+.logo{font-weight:800;font-size:22px;letter-spacing:-.02em}.logo span{color:var(--red)}
+nav ul{display:flex;gap:28px;list-style:none;font-size:14px;color:#c9ced6}
+@media(max-width:820px){nav ul{display:none}}
+.hero{background:var(--ink);color:#fff;padding:50px 0 0;overflow:hidden}
+.hero .wrap{display:grid;grid-template-columns:1fr 1.1fr;gap:30px;align-items:end}
+.hero h1{font-size:clamp(40px,5.6vw,72px);font-weight:800;letter-spacing:-.04em;line-height:1.02;margin:16px 0}
+.hero h1 span{color:var(--red)}.hero p{color:#b8bec7;font-size:17px;max-width:30em;margin-bottom:28px}
+.hero small{background:#1d242b;padding:6px 12px;border-radius:999px;font-size:13px;color:#c9ced6}
+.hero svg{width:100%;height:auto;display:block}
+.badges{display:flex;gap:22px;flex-wrap:wrap;padding-bottom:40px;font-size:14px;color:#c9ced6}.badges b{color:#fff}
+@media(max-width:900px){.hero .wrap{grid-template-columns:1fr}}
+.search{background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:0 20px 50px -30px rgba(16,20,24,.45);margin:-30px auto 0;position:relative;display:grid;grid-template-columns:repeat(4,1fr) auto;gap:12px;padding:16px;max-width:1200px}
+.search label{display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted)}
+.search select,.search input{border:1px solid var(--line);border-radius:10px;padding:12px;font:600 15px Sora;background:var(--soft)}
+.search .btn{align-self:end;height:48px}
+@media(max-width:900px){.search{grid-template-columns:1fr 1fr;margin:20px}}
+section{padding:80px 0}
+.head{display:flex;justify-content:space-between;align-items:end;gap:16px;flex-wrap:wrap;margin-bottom:28px}
+.head h2{font-size:clamp(30px,4vw,46px);letter-spacing:-.03em}.head p{color:var(--muted)}
+.cars{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.car{border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column;background:#fff;transition:.2s}
+.car:hover{box-shadow:0 20px 40px -26px rgba(16,20,24,.45);transform:translateY(-3px)}
+.car .pic{aspect-ratio:16/10;position:relative;background:var(--soft)}.car .pic svg{position:absolute;inset:0;width:100%;height:100%}
+.car .pic em{position:absolute;top:12px;left:12px;font-style:normal;font-size:12px;font-weight:700;padding:5px 10px;border-radius:999px;background:#fff}
+.car .pic em.tok{background:var(--ink);color:#fff}
+.car .in{padding:18px;display:grid;gap:8px;flex:1}
+.car h3{font-size:18px;letter-spacing:-.01em}.car ul{display:flex;gap:6px;flex-wrap:wrap;list-style:none}
+.car li{font-size:12px;background:var(--soft);padding:4px 9px;border-radius:6px;color:var(--muted);font-weight:600}
+.car .row{display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:12px;border-top:1px solid var(--line)}
+.car .row b{font-size:20px}.car .row a{font-size:13px;font-weight:700;color:var(--red)}
+.empty{grid-column:1/-1;text-align:center;color:var(--muted);padding:40px;border:1px dashed var(--line);border-radius:16px}
+@media(max-width:980px){.cars{grid-template-columns:1fr 1fr}}@media(max-width:600px){.cars{grid-template-columns:1fr}}
+#why{background:var(--soft)}
+.why{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.why div{background:#fff;border-radius:16px;padding:26px}.why i{font-style:normal;font-size:26px}.why h3{margin:10px 0 6px;font-size:18px}.why p{color:var(--muted);font-size:14px}
+@media(max-width:900px){.why{grid-template-columns:1fr 1fr}}@media(max-width:520px){.why{grid-template-columns:1fr}}
+.loan{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center}
+.loan form{border:1px solid var(--line);border-radius:18px;padding:26px;display:grid;gap:16px}
+.loan label{display:grid;gap:6px;font-size:13px;font-weight:700;color:var(--muted)}
+.loan input[type=range]{accent-color:var(--red)}
+.loan .out{background:var(--ink);color:#fff;border-radius:14px;padding:18px}.loan .out b{font-size:28px;color:#fff}
+@media(max-width:860px){.loan{grid-template-columns:1fr}}
+footer{background:var(--ink);color:#9aa3ae;padding:36px 0;font-size:14px}footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:20px}
+.wa{position:fixed;right:20px;bottom:20px;width:60px;height:60px;border-radius:50%;background:#25d366;display:grid;place-items:center;box-shadow:0 12px 30px -10px rgba(0,0,0,.4);z-index:20}
+</style>
+</head>
+<body>
+<nav><div class="wrap"><a class="logo" href="#">PRIME<span>MOTORS</span></a><ul><li><a href="#cars">Cars for sale</a></li><li><a href="#why">Why us</a></li><li><a href="#loan">Pay small small</a></li><li><a href="#visit">Visit</a></li></ul><a class="btn red" href="https://wa.me/2348000000000?text=Hello%20Prime%20Motors%2C%20I%20want%20to%20sell%20my%20car" target="_blank" rel="noopener">Sell your car</a></div></nav>
+
+<header class="hero"><div class="wrap">
+  <div><small>🔧 Every car inspected on 120 points</small>
+    <h1>Clean cars. <span>Clear</span> prices.</h1>
+    <p>Tokunbo and Nigerian-used cars in Abuja, with the price on every car, papers checked and a 30-day engine warranty.</p>
+    <div class="badges"><span><b>480+</b> cars sold</span><span><b>4.9★</b> on Google</span><span><b>30-day</b> warranty</span></div></div>
+  <svg viewBox="0 0 600 260" aria-hidden="true"><ellipse cx="300" cy="240" rx="270" ry="14" fill="#000" opacity=".4"/><path d="M60 190c0-30 20-44 60-52l80-40c30-14 60-18 100-18h60c40 0 70 14 100 40l40 22c40 6 60 20 60 48v20H60z" fill="#e11d2e"/><path d="M210 104c24-12 50-16 86-16h56c30 0 54 10 76 30l-218 4z" fill="#9fd3ff" opacity=".9"/><rect x="300" y="88" width="8" height="40" fill="#e11d2e"/><circle cx="160" cy="214" r="34" fill="#101418"/><circle cx="160" cy="214" r="16" fill="#c9ced6"/><circle cx="440" cy="214" r="34" fill="#101418"/><circle cx="440" cy="214" r="16" fill="#c9ced6"/><rect x="520" y="170" width="30" height="10" rx="4" fill="#ffd27a"/></svg>
+</div></header>
+
+<form class="search" onsubmit="return false" oninput="render()">
+  <label>Make<select id="make"><option value="">Any make</option><option>Toyota</option><option>Honda</option><option>Lexus</option><option>Mercedes-Benz</option><option>Hyundai</option></select></label>
+  <label>Max price<select id="max"><option value="0">Any price</option><option value="5000000">Up to ₦5m</option><option value="10000000">Up to ₦10m</option><option value="20000000">Up to ₦20m</option><option value="40000000">Up to ₦40m</option></select></label>
+  <label>Year from<select id="year"><option value="0">Any year</option><option>2010</option><option>2014</option><option>2018</option></select></label>
+  <label>Condition<select id="cond"><option value="">Any</option><option value="tok">Tokunbo</option><option value="ng">Nigerian-used</option></select></label>
+  <button class="btn dark" type="button" onclick="document.getElementById('cars').scrollIntoView({behavior:'smooth'})">Show cars</button>
+</form>
+
+<section id="cars"><div class="wrap">
+  <div class="head"><h2>Cars for sale</h2><p id="count"></p></div>
+  <div class="cars" id="list"></div>
+</div></section>
+
+<section id="why"><div class="wrap">
+  <div class="head"><h2>Why buyers come back</h2></div>
+  <div class="why">
+    <div><i>🔍</i><h3>120-point check</h3><p>Engine, gearbox, body and electrics, done by our own mechanics before a car is listed.</p></div>
+    <div><i>📄</i><h3>Papers checked</h3><p>Customs duty, plate number and ownership papers checked with the authorities.</p></div>
+    <div><i>🛡</i><h3>30-day warranty</h3><p>If the engine or gearbox gives trouble in the first month, we fix it free.</p></div>
+    <div><i>🤝</i><h3>Swap your car</h3><p>Bring your old car; we value it the same day and take it off the price.</p></div>
+  </div>
+</div></section>
+
+<section id="loan"><div class="wrap loan">
+  <div><h2 style="font-size:clamp(30px,4vw,46px);letter-spacing:-.03em">Pay small small.</h2><p style="color:var(--muted);margin-top:12px">Pay part now and the rest monthly with our finance partner. Move the sliders to see a rough monthly payment; the bank confirms the real figure.</p></div>
+  <form oninput="loan()" onsubmit="return false">
+    <label>Car price: <span id="pv"></span><input id="p" type="range" min="3000000" max="40000000" step="500000" value="12000000"></label>
+    <label>Paid now: <span id="dv"></span><input id="d" type="range" min="20" max="70" step="5" value="40"></label>
+    <label>Months: <span id="mv"></span><input id="m" type="range" min="6" max="36" step="6" value="18"></label>
+    <div class="out" id="lo" role="status"></div>
+  </form>
+</div></section>
+
+<section id="visit" style="padding-top:0"><div class="wrap" style="display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;align-items:center;border:1px solid var(--line);border-radius:18px;padding:30px">
+  <div><h2 style="font-size:28px;letter-spacing:-.02em">Come and see the cars</h2><p style="color:var(--muted)">📍 Plot 22 Ahmadu Bello Way, Kado, Abuja · Mon–Sat 8am–6pm · ☎ +234 800 000 0000</p></div>
+  <a class="btn red" href="https://wa.me/2348000000000?text=Hello%20Prime%20Motors%2C%20I%27d%20like%20to%20book%20a%20test%20drive" target="_blank" rel="noopener">Book a test drive</a>
+</div></section>
+
+<footer><div class="wrap"><span>© Prime Motors</span><span>A demo website hosted on Royalman Cloud</span></div></footer>
+<a class="wa" href="https://wa.me/2348000000000" target="_blank" rel="noopener" aria-label="Chat on WhatsApp"><svg width="30" height="30" viewBox="0 0 24 24" fill="#fff"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18a8 8 0 0 1-4.1-1.1l-.3-.2-3 .8.8-2.9-.2-.3A8 8 0 1 1 12 20zm4.4-5.6c-.2-.1-1.4-.7-1.7-.8s-.4-.1-.6.1-.6.8-.8 1-.3.2-.5.1a6.6 6.6 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3a.4.4 0 0 0 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.8 11.9 11.9 0 0 0 4.6 4c1.7.7 2.4.8 3.2.7a2.8 2.8 0 0 0 1.8-1.3 2.3 2.3 0 0 0 .2-1.3c-.1-.1-.2-.2-.4-.3z"/></svg></a>
+<script>
+const CARS=[
+ ["Toyota","Camry XLE",2018,"tok",17500000,"62,000 km","Automatic","#c9ced6"],
+ ["Toyota","Corolla LE",2014,"ng",6800000,"118,000 km","Automatic","#e11d2e"],
+ ["Lexus","RX 350",2016,"tok",21000000,"74,000 km","AWD","#101418"],
+ ["Honda","Accord EX",2013,"ng",5200000,"131,000 km","Automatic","#5b6b7c"],
+ ["Mercedes-Benz","GLK 350",2014,"tok",11500000,"88,000 km","4MATIC","#f4f5f7"],
+ ["Hyundai","Elantra",2019,"tok",13800000,"41,000 km","Automatic","#2a62c9"],
+ ["Toyota","Highlander",2011,"ng",8900000,"142,000 km","V6","#7a6a55"],
+ ["Lexus","ES 350",2020,"tok",36500000,"29,000 km","Automatic","#e8e2d6"],
+ ["Honda","CR-V",2017,"tok",16200000,"66,000 km","AWD","#14a44d"]];
+const naira=(n)=>"₦"+n.toLocaleString("en-NG"),$=(id)=>document.getElementById(id);
+const pic=(c)=>`<svg viewBox="0 0 320 200"><ellipse cx="160" cy="170" rx="120" ry="8" fill="#000" opacity=".12"/><path d="M40 150c0-18 12-26 34-30l44-24c16-8 32-10 54-10h30c22 0 40 8 56 22l22 12c22 4 32 12 32 28v12H40z" fill="${c}" stroke="#101418" stroke-opacity=".15"/><path d="M122 98c12-6 26-8 46-8h28c16 0 30 6 42 16l-118 2z" fill="#9fd3ff"/><circle cx="96" cy="164" r="18" fill="#101418"/><circle cx="96" cy="164" r="8" fill="#c9ced6"/><circle cx="244" cy="164" r="18" fill="#101418"/><circle cx="244" cy="164" r="8" fill="#c9ced6"/></svg>`;
+function render(){
+  const mk=$("make").value,max=+$("max").value,yr=+$("year").value,cd=$("cond").value;
+  const list=CARS.filter(c=>(!mk||c[0]===mk)&&(!max||c[4]<=max)&&(!yr||c[2]>=yr)&&(!cd||c[3]===cd));
+  $("count").textContent=`${list.length} car${list.length===1?"":"s"} match`;
+  $("list").innerHTML=list.length?list.map(c=>`<div class="car"><div class="pic">${pic(c[7])}<em class="${c[3]}">${c[3]==="tok"?"Tokunbo":"Nigerian-used"}</em></div><div class="in"><h3>${c[2]} ${c[0]} ${c[1]}</h3><ul><li>${c[5]}</li><li>${c[6]}</li><li>Inspected</li></ul><div class="row"><b>${naira(c[4])}</b><a href="https://wa.me/2348000000000?text=${encodeURIComponent(`Hello Prime Motors, is the ${c[2]} ${c[0]} ${c[1]} (${naira(c[4])}) still available? I'd like to inspect it.`)}" target="_blank" rel="noopener">Inspect this car →</a></div></div></div>`).join(""):`<div class="empty">No car matches yet. Tell us what you want on WhatsApp and we'll find it.</div>`;
+}
+function loan(){const p=+$("p").value,d=+$("d").value,m=+$("m").value,rest=p*(1-d/100),monthly=rest*(1+0.035*m)/m;
+  $("pv").textContent=naira(p);$("dv").textContent=`${d}% (${naira(Math.round(p*d/100))})`;$("mv").textContent=m;
+  $("lo").innerHTML=`About <b>${naira(Math.round(monthly/1000)*1000)}</b> a month for ${m} months<br><small style="color:#b8bec7">Rough guide at 3.5% a month on the balance. The bank confirms the real figure.</small>`}
+render();loan();
+</script>
+</body>
+</html>

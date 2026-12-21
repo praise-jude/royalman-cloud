@@ -21,6 +21,12 @@ const TEMPLATES: T[] = [
   { slug: "law", cat: "Law firm & consultant", name: "Okafor & Bello", does: "Practice areas, partners, questions and answers, consultation request.", price: 35000 },
   { slug: "events", cat: "Events & photography", name: "Lumen Studios", does: "Photo gallery with zoom, packages and date check.", price: 35000 },
   { slug: "clinic", cat: "Clinic & pharmacy", name: "CarePoint Clinic", does: "Appointment booking with time slots, doctors, HMOs and live opening hours.", price: 50000 },
+  { slug: "hotel", cat: "Hotel & shortlet", name: "Palmview Suites", does: "Rooms with nightly prices, date check with the total, and booking on WhatsApp.", price: 50000 },
+  { slug: "autos", cat: "Car dealer", name: "Prime Motors", does: "Car search by make, price and year, inspection requests and a monthly payment calculator.", price: 50000 },
+  { slug: "gym", cat: "Gym & fitness", name: "IronHouse Fitness", does: "Class timetable by day, membership plans, BMI check and free-session booking.", price: 35000 },
+  { slug: "farm", cat: "Farm & food produce", name: "GreenAcre Farms", does: "Produce basket with prices, delivery areas and bulk orders for restaurants.", price: 35000 },
+  { slug: "bakery", cat: "Bakery & cakes", name: "Sugar & Crumb", does: "Cake builder with live price, pastry menu and party orders.", price: 35000 },
+  { slug: "ngo", cat: "NGO & foundation", name: "Hope Rising Foundation", does: "Programmes with progress bars, donation amounts, bank details and volunteer form.", price: 35000 },
 ];
 
 const naira = (n: number) => "₦" + n.toLocaleString("en-NG");
@@ -41,8 +47,8 @@ export default function TemplatesPage() {
       <section className="wrap">
         <div className="grid g3">
           {[
-            ["Standard website", 35000, "One-time. Restaurant, church, salon, school, law firm and events designs."],
-            ["Advanced website", 50000, "One-time. Shop, property, delivery and clinic designs with search, calculators or booking."],
+            ["Standard website", 35000, "One-time. Restaurant, church, salon, school, law firm, events, gym, farm, bakery and NGO designs."],
+            ["Advanced website", 50000, "One-time. Shop, property, delivery, clinic, hotel and car dealer designs with search, calculators or booking."],
             ["Hosting", HOSTING_MONTHLY, "Per month. First month included. Use your own .com or .com.ng name."],
           ].map(([h, p, d], i) => (
             <div key={h as string} className={`card${i === 1 ? " hl" : ""}`}>

@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ẹ̀wà Kitchen — Modern Nigerian dining in Lekki</title>
+<meta name="description" content="Ẹ̀wà Kitchen serves modern Nigerian food in Lekki, Lagos: wood-fired suya, smoky jollof and palm-wine cocktails. Book a table.">
+<meta name="theme-color" content="#1c120c">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#1c120c; --ink-2:#2a1b12; --cream:#f6eee3; --paper:#fbf7f1; --muted:#8b7564;
+  --ember:#e2541c; --gold:#e9a23b; --leaf:#2f6b4f; --line:rgba(28,18,12,.12);
+  --r:18px; --max:1120px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:Inter,system-ui,sans-serif;color:var(--ink);background:var(--paper);line-height:1.6;-webkit-font-smoothing:antialiased}
+h1,h2,h3{font-family:Fraunces,Georgia,serif;line-height:1.08;letter-spacing:-.02em}
+a{color:inherit}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 20px}
+.btn{display:inline-flex;align-items:center;gap:.5em;padding:.9em 1.4em;border-radius:999px;font-weight:600;text-decoration:none;border:0;cursor:pointer;font:600 15px Inter,sans-serif;transition:transform .15s,background .15s}
+.btn:hover{transform:translateY(-2px)}
+.btn.fire{background:var(--ember);color:#fff}
+.btn.fire:hover{background:#c9450f}
+.btn.ghost{background:transparent;color:var(--cream);box-shadow:inset 0 0 0 1.5px rgba(246,238,227,.45)}
+.eyebrow{font:600 12px Inter,sans-serif;letter-spacing:.18em;text-transform:uppercase;color:var(--ember)}
+
+/* nav */
+nav{position:fixed;inset:0 0 auto;z-index:20;transition:background .25s,box-shadow .25s}
+nav.solid{background:rgba(28,18,12,.92);backdrop-filter:blur(10px);box-shadow:0 1px 0 rgba(255,255,255,.06)}
+nav .wrap{display:flex;align-items:center;justify-content:space-between;height:68px}
+.logo{font:800 22px Fraunces,serif;color:var(--cream);text-decoration:none;display:flex;align-items:center;gap:10px}
+.logo i{width:30px;height:30px;border-radius:50%;background:radial-gradient(circle at 35% 35%,var(--gold),var(--ember) 60%,#7a1f05);display:inline-block}
+nav ul{display:flex;gap:28px;list-style:none}
+nav ul a{color:rgba(246,238,227,.8);text-decoration:none;font-weight:500;font-size:15px}
+nav ul a:hover{color:#fff}
+nav .btn{padding:.6em 1.1em;font-size:14px}
+@media (max-width:760px){nav ul{display:none}}
+
+/* hero */
+.hero{position:relative;min-height:100vh;min-height:100svh;display:grid;align-items:center;color:var(--cream);overflow:hidden;
+  background:radial-gradient(1200px 600px at 80% 110%,rgba(226,84,28,.55),transparent 60%),
+             radial-gradient(800px 500px at 10% -10%,rgba(233,162,59,.18),transparent 60%),var(--ink)}
+.hero .wrap{position:relative;z-index:2;padding-top:90px;padding-bottom:60px;display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:center}
+.hero h1{font-size:clamp(44px,7vw,92px);font-weight:800}
+.hero h1 em{font-style:italic;font-weight:400;color:var(--gold);padding-right:.12em}
+.hero p{font-size:clamp(16px,1.6vw,19px);color:rgba(246,238,227,.75);max-width:30em;margin:22px 0 32px}
+.hero .cta{display:flex;gap:12px;flex-wrap:wrap}
+.hero .facts{display:flex;gap:32px;margin-top:44px;flex-wrap:wrap}
+.hero .facts b{display:block;font:600 26px Fraunces,serif;color:#fff}
+.hero .facts span{font-size:13px;color:rgba(246,238,227,.6)}
+.plate{position:relative;aspect-ratio:1;max-width:460px;justify-self:center;width:100%}
+.plate svg{width:100%;height:100%;filter:drop-shadow(0 40px 60px rgba(0,0,0,.55))}
+.spin{animation:spin 60s linear infinite;transform-origin:50% 50%}
+@keyframes spin{to{transform:rotate(360deg)}}
+.embers span{position:absolute;bottom:-10px;width:6px;height:6px;border-radius:50%;background:var(--gold);opacity:0;animation:rise linear infinite;z-index:1}
+@keyframes rise{0%{transform:translateY(0) scale(1);opacity:0}10%{opacity:.9}100%{transform:translateY(-90vh) translateX(40px) scale(.2);opacity:0}}
+@media (max-width:860px){.hero .wrap{grid-template-columns:1fr}.plate{max-width:300px;order:-1}}
+@media (prefers-reduced-motion:reduce){.spin,.embers span{animation:none}}
+
+/* sections */
+section{padding:110px 0}
+.head{max-width:620px;margin-bottom:56px}
+.head h2{font-size:clamp(34px,4.5vw,56px);margin:14px 0 16px}
+.head p{color:var(--muted);font-size:17px}
+
+.story{display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center}
+.story .art{aspect-ratio:4/5;border-radius:var(--r);overflow:hidden;background:linear-gradient(160deg,#3b2416,#1c120c);position:relative}
+.story .art svg{position:absolute;inset:0;width:100%;height:100%}
+.story blockquote{font:400 italic 22px/1.5 Fraunces,serif;border-left:3px solid var(--ember);padding-left:20px;margin:28px 0;color:var(--ink-2)}
+.story p{color:#5a4637;margin-bottom:14px}
+@media (max-width:860px){.story{grid-template-columns:1fr;gap:36px}}
+
+/* menu */
+#menu{background:var(--cream)}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:36px}
+.tabs button{font:600 14px Inter,sans-serif;padding:.65em 1.2em;border-radius:999px;border:1.5px solid var(--line);background:transparent;cursor:pointer;color:var(--ink)}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--cream);border-color:var(--ink)}
+.menu{display:grid;grid-template-columns:1fr 1fr;gap:6px 56px}
+.dish{display:flex;gap:16px;padding:20px 0;border-bottom:1px dashed var(--line)}
+.dish h3{font-size:21px;font-weight:600;display:flex;align-items:baseline;gap:10px}
+.dish h3::after{content:"";flex:1;border-bottom:1px dotted rgba(28,18,12,.25);transform:translateY(-5px)}
+.dish .price{font:600 18px Fraunces,serif;color:var(--ember);white-space:nowrap;order:2}
+.dish p{color:var(--muted);font-size:14.5px;margin-top:4px}
+.dish .tag{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--leaf);background:rgba(47,107,79,.1);padding:2px 8px;border-radius:6px;margin-left:6px;vertical-align:middle}
+.dish>div{flex:1}
+.dish .row{display:flex;align-items:baseline;gap:10px}
+.dish .row h3{flex:1}
+[hidden]{display:none!important}
+@media (max-width:760px){.menu{grid-template-columns:1fr}}
+
+/* highlights */
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.card{border-radius:var(--r);padding:34px 28px;background:#fff;border:1px solid var(--line);transition:transform .2s,box-shadow .2s}
+.card:hover{transform:translateY(-4px);box-shadow:0 20px 40px -20px rgba(28,18,12,.25)}
+.card .ico{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;margin-bottom:22px;background:rgba(226,84,28,.1);color:var(--ember)}
+.card h3{font-size:24px;margin-bottom:8px}
+.card p{color:var(--muted);font-size:15px}
+@media (max-width:860px){.cards{grid-template-columns:1fr}}
+
+/* reviews */
+#reviews{background:var(--ink);color:var(--cream)}
+#reviews .head p{color:rgba(246,238,227,.6)}
+.quotes{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.quote{padding:30px;border-radius:var(--r);background:var(--ink-2);border:1px solid rgba(255,255,255,.06)}
+.quote .stars{color:var(--gold);letter-spacing:3px;margin-bottom:14px}
+.quote p{font:400 18px/1.55 Fraunces,serif}
+.quote footer{margin-top:18px;font-size:14px;color:rgba(246,238,227,.55)}
+@media (max-width:860px){.quotes{grid-template-columns:1fr}}
+
+/* booking */
+.book{display:grid;grid-template-columns:1fr 1fr;gap:40px;background:#fff;border:1px solid var(--line);border-radius:28px;padding:48px;box-shadow:0 30px 60px -40px rgba(28,18,12,.35)}
+.book h2{font-size:clamp(32px,4vw,48px);margin:12px 0 14px}
+.book .info{color:var(--muted)}
+.book dl{margin-top:28px;display:grid;gap:16px}
+.book dt{font-weight:600;font-size:13px;text-transform:uppercase;letter-spacing:.1em;color:var(--ink)}
+.book dd{color:var(--muted)}
+form{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+form label{display:grid;gap:6px;font-size:13px;font-weight:600}
+form .full{grid-column:1/-1}
+input,select,textarea{font:400 15px Inter,sans-serif;padding:.85em 1em;border:1.5px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);width:100%}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ember);background:#fff}
+.ok{grid-column:1/-1;padding:14px 16px;border-radius:12px;background:rgba(47,107,79,.1);color:var(--leaf);font-weight:500}
+@media (max-width:860px){.book{grid-template-columns:1fr;padding:28px 20px}form{grid-template-columns:1fr}}
+
+footer.site{padding:56px 0 40px;color:var(--muted);font-size:14px}
+footer.site .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:28px}
+footer.site a{text-decoration:none}
+
+.reveal{opacity:0;transform:translateY(24px);transition:opacity .8s ease,transform .8s ease}
+.reveal.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none;transition:none}}
+</style>
+</head>
+<body>
+
+<nav id="nav">
+  <div class="wrap">
+    <a class="logo" href="#top"><i></i>Ẹ̀wà Kitchen</a>
+    <ul>
+      <li><a href="#story">Our story</a></li>
+      <li><a href="#menu">Menu</a></li>
+      <li><a href="#reviews">Reviews</a></li>
+      <li><a href="#book">Visit</a></li>
+    </ul>
+    <a class="btn fire" href="#book">Book a table</a>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="embers" aria-hidden="true"></div>
+  <div class="wrap">
+    <div>
+      <div class="eyebrow">Lekki Phase 1 · Lagos</div>
+      <h1>Fire, smoke &amp; <em>home</em> cooking.</h1>
+      <p>Modern Nigerian food cooked over open flame: suya from the grill, party jollof from the pot, and palm-wine cocktails mixed at the bar.</p>
+      <div class="cta">
+        <a class="btn fire" href="#book">Reserve tonight →</a>
+        <a class="btn ghost" href="#menu">See the menu</a>
+      </div>
+      <div class="facts">
+        <div><b>4.9★</b><span>1,200+ reviews</span></div>
+        <div><b>12 hrs</b><span>slow-smoked asun</span></div>
+        <div><b>Since 2019</b><span>family owned</span></div>
+      </div>
+    </div>
+    <div class="plate" aria-hidden="true">
+      <svg viewBox="0 0 400 400">
+        <defs>
+          <radialGradient id="dish" cx="50%" cy="45%" r="60%"><stop offset="0" stop-color="#fff8ee"/><stop offset=".85" stop-color="#e8dccb"/><stop offset="1" stop-color="#c9b8a1"/></radialGradient>
+          <radialGradient id="rice" cx="45%" cy="40%" r="60%"><stop offset="0" stop-color="#f08a3c"/><stop offset=".7" stop-color="#d4501c"/><stop offset="1" stop-color="#a8360c"/></radialGradient>
+          <linearGradient id="meat" x1="0" x2="1"><stop offset="0" stop-color="#6b2a10"/><stop offset=".5" stop-color="#9c4418"/><stop offset="1" stop-color="#5a200a"/></linearGradient>
+        </defs>
+        <circle cx="200" cy="200" r="190" fill="url(#dish)"/>
+        <circle cx="200" cy="200" r="150" fill="none" stroke="#d9c9b3" stroke-width="2"/>
+        <g class="spin">
+          <ellipse cx="170" cy="195" rx="98" ry="88" fill="url(#rice)"/>
+          <g fill="#ffd18a" opacity=".5">
+            <circle cx="130" cy="170" r="3"/><circle cx="150" cy="220" r="2.5"/><circle cx="190" cy="160" r="3"/><circle cx="210" cy="230" r="2.5"/><circle cx="120" cy="210" r="2"/><circle cx="175" cy="250" r="2.5"/><circle cx="230" cy="185" r="2"/>
+          </g>
+          <g transform="rotate(-25 270 200)">
+            <rect x="215" y="150" width="120" height="26" rx="13" fill="url(#meat)"/>
+            <rect x="225" y="190" width="115" height="26" rx="13" fill="url(#meat)"/>
+            <rect x="218" y="230" width="110" height="24" rx="12" fill="url(#meat)"/>
+            <g fill="#3a1606" opacity=".55"><circle cx="250" cy="160" r="3"/><circle cx="290" cy="166" r="2.5"/><circle cx="265" cy="203" r="3"/><circle cx="305" cy="198" r="2.5"/><circle cx="260" cy="240" r="2.5"/></g>
+          </g>
+          <g fill="#2f6b4f"><ellipse cx="150" cy="140" rx="12" ry="6" transform="rotate(-30 150 140)"/><ellipse cx="200" cy="270" rx="11" ry="5" transform="rotate(20 200 270)"/><ellipse cx="300" cy="280" rx="10" ry="5" transform="rotate(-10 300 280)"/></g>
+          <g fill="#f4e1b8"><ellipse cx="120" cy="290" rx="24" ry="14" transform="rotate(-20 120 290)"/><ellipse cx="96" cy="270" rx="20" ry="12" transform="rotate(-40 96 270)" fill="#e9c98c"/></g>
+          <g stroke="#7a1f05" stroke-width="3" fill="none" stroke-linecap="round"><path d="M240 120c10-6 20-6 30 0"/><path d="M290 125c8-5 16-5 24 0"/></g>
+        </g>
+      </svg>
+    </div>
+  </div>
+</header>
+
+<section id="story">
+  <div class="wrap story">
+    <div class="art reveal" aria-hidden="true">
+      <svg viewBox="0 0 400 500" preserveAspectRatio="xMidYMid slice">
+        <defs><radialGradient id="glow" cx="50%" cy="80%" r="60%"><stop offset="0" stop-color="#e2541c" stop-opacity=".9"/><stop offset="1" stop-color="#e2541c" stop-opacity="0"/></radialGradient></defs>
+        <rect width="400" height="500" fill="url(#glow)"/>
+        <g fill="none" stroke="#e9a23b" stroke-width="2" opacity=".75">
+          <path d="M120 470c0-80 40-100 40-160s-30-80-30-80 70 30 70 110c0 30-10 50-10 50s30-20 30-70c40 50 40 100 30 150"/>
+          <path d="M210 470c0-60 30-80 30-120 30 40 30 80 20 120" opacity=".7"/>
+        </g>
+        <g fill="#f6eee3" opacity=".9" font-family="Fraunces, serif">
+          <text x="40" y="80" font-size="56" font-weight="800">ẹ̀wà</text>
+          <text x="40" y="112" font-size="16" font-style="italic" opacity=".7">(n.) beauty · also: beans</text>
+        </g>
+      </svg>
+    </div>
+    <div class="reveal">
+      <div class="eyebrow">Our story</div>
+      <h2 style="font-size:clamp(34px,4.5vw,56px);margin:14px 0 6px">Grandma's recipes, a chef's fire.</h2>
+      <blockquote>“We cook the food we grew up on, only slower, smokier and with better wine.”</blockquote>
+      <p>Ẹ̀wà started as a Sunday supper club in a Surulere backyard. Chef Tolu Adeyemi cooked her grandmother's ewa aganyin, ofada stew and asun for twenty friends at a time, until the waiting list ran to three hundred.</p>
+      <p>Today we cook on a wood-fired grill in Lekki with produce from farms in Ogun and Oyo, and we still close the kitchen on Sundays for family lunch.</p>
+    </div>
+  </div>
+</section>
+
+<section id="menu">
+  <div class="wrap">
+    <div class="head reveal">
+      <div class="eyebrow">The menu</div>
+      <h2>Small plates, big pots.</h2>
+      <p>Everything is made in house each morning. Prices include VAT; tell us about allergies and we'll adjust.</p>
+    </div>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-tab="grill">From the grill</button>
+      <button role="tab" aria-selected="false" data-tab="pots">From the pot</button>
+      <button role="tab" aria-selected="false" data-tab="bar">Bar</button>
+    </div>
+    <div class="menu" data-panel="grill">
+      <div class="dish"><div><div class="row"><h3>Beef suya platter</h3><span class="price">₦9,500</span></div><p>Thin-sliced sirloin, yaji spice, onions, tomato and cabbage.</p></div></div>
+      <div class="dish"><div><div class="row"><h3>Asun, 12-hour smoke</h3><span class="price">₦11,000</span></div><p>Goat, scotch bonnet and charred peppers. Properly hot.</p></div></div>
+      <div class="dish"><div><div class="row"><h3>Grilled croaker</h3><span class="price">₦18,500</span></div><p>Whole fish, pepper glaze, roasted plantain and lime.</p></div></div>
+      <div class="dish"><div><div class="row"><h3>Bole &amp; fish <span class="tag">Port Harcourt</span></h3><span class="price">₦8,000</span></div><p>Fire-roasted plantain and yam, mackerel, palm-oil sauce.</p></div></div>
+      <div class="dish"><div><div class="row"><h3>Chicken yaji wings</h3><span class="price">₦7,000</span></div><p>Eight wings, honey, suya spice, cooling garden-egg dip.</p></div></div>
+      <div class="dish"><div><div class="row"><h3>Mushroom suya <span class="tag">Vegan</span></h3><span class="price">₦6,500</span></div><p>Oyster mushrooms from Abeokuta, groundnut crust.</p></div></div>
+    </div>
+    <div class="menu" data-panel="pots" hidden>
+      <div class="dish"><div><div class="row"><h3>Smoky party jollof</h3><span class="price">₦5,500</span></div><p>Cooked over firewood until the bottom catches. Ask for the bottom-pot.</p></div></div>
+      <div class="dish"><div><div class="row"><h3>Ofada &amp; ayamase</h3><span class="price">₦9,000</span></div><p>Local rice, green-pepper “designer stew”, assorted meat, egg.</p></div></div>
+      <div class="dish"><div><div class="row"><h3>Ewa aganyin <span class="tag">Vegan</span></h3><span class="price">₦5,000</span></div><p>Mashed honey beans, dark pepper sauce, agege bread.</p></div></div>
+      <div class="dish"><div><div class="row"><h3>Seafood okra</h3><span class="price">₦16,000</span></div><p>Prawns, crab, periwinkle and fish with poundo or eba.</p></div></div>
+      <div class="dish"><div><div class="row"><h3>Egusi with goat</h3><span class="price">₦10,500</span></div><p>Melon seeds, bitter leaf, smoked fish, your choice of swallow.</p></div></div>
+      <div class="dish"><div><div class="row"><h3>Pepper soup</h3><span class="price">₦7,500</span></div><p>Catfish or goat, uda and uziza. Good for what ails you.</p></div></div>
+    </div>
+    <div class="menu" data-panel="bar" hidden>
+      <div class="dish"><div><div class="row"><h3>Palm-wine spritz</h3><span class="price">₦6,000</span></div><p>Fresh palm wine, Aperol, orange, soda.</p></div></div>
+      <div class="dish"><div><div class="row"><h3>Zobo negroni</h3><span class="price">₦7,000</span></div><p>Hibiscus-infused gin, sweet vermouth, bitter.</p></div></div>
+      <div class="dish"><div><div class="row"><h3>Chapman, our way <span class="tag">No alcohol</span></h3><span class="price">₦3,500</span></div><p>Grenadine, citrus, cucumber, Angostura.</p></div></div>
+      <div class="dish"><div><div class="row"><h3>Tigernut horchata <span class="tag">No alcohol</span></h3><span class="price">₦3,000</span></div><p>Kunun aya with dates, coconut and nutmeg.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="cards">
+      <div class="card reveal">
+        <div class="ico"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2c1 4 5 5 5 10a5 5 0 0 1-10 0c0-3 2-4 2-7 2 1 3 3 3 5"/></svg></div>
+        <h3>Wood-fired</h3><p>Everything from the grill is cooked over hardwood charcoal, never gas.</p>
+      </div>
+      <div class="card reveal">
+        <div class="ico"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h18M12 3c3 3 4 6 4 9s-1 6-4 9c-3-3-4-6-4-9s1-6 4-9z"/></svg></div>
+        <h3>Farm to grill</h3><p>Meat, fish and vegetables come from six farms we visit every month.</p>
+      </div>
+      <div class="card reveal">
+        <div class="ico"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/></svg></div>
+        <h3>Private dining</h3><p>The upstairs room seats up to 24 for birthdays, launches and owambe.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="reviews">
+  <div class="wrap">
+    <div class="head reveal">
+      <div class="eyebrow">What guests say</div>
+      <h2>Worth the Lekki traffic.</h2>
+      <p>A few words from people who sat at our tables.</p>
+    </div>
+    <div class="quotes">
+      <blockquote class="quote reveal"><div class="stars">★★★★★</div><p>The asun ruined every other asun for me. I've been back four times this month.</p><footer>Adaeze · Victoria Island</footer></blockquote>
+      <blockquote class="quote reveal"><div class="stars">★★★★★</div><p>Bottom-pot jollof, palm-wine spritz and a waiter who remembered my name. Perfect Friday.</p><footer>Kunle · Ikoyi</footer></blockquote>
+      <blockquote class="quote reveal"><div class="stars">★★★★★</div><p>We did my mum's 60th upstairs. Twenty guests and not one cold plate.</p><footer>Ifeoma · Ajah</footer></blockquote>
+    </div>
+  </div>
+</section>
+
+<section id="book">
+  <div class="wrap">
+    <div class="book reveal">
+      <div>
+        <div class="eyebrow">Visit us</div>
+        <h2>Save me a seat.</h2>
+        <p class="info">Book online, or just walk in. We keep half the tables free for walk-ins every night.</p>
+        <dl>
+          <div><dt>Where</dt><dd>14 Admiralty Way, Lekki Phase 1, Lagos</dd></div>
+          <div><dt>Hours</dt><dd>Tue – Sat, 12:00 – 23:00 · Sunday family lunch 13:00 – 17:00</dd></div>
+          <div><dt>Call</dt><dd>+234 800 000 0000</dd></div>
+        </dl>
+      </div>
+      <form id="booking">
+        <label>Name<input name="name" required autocomplete="name" placeholder="Your name"></label>
+        <label>Phone<input name="phone" required type="tel" autocomplete="tel" placeholder="080…"></label>
+        <label>Date<input name="date" required type="date"></label>
+        <label>Time<select name="time"><option>12:30</option><option>14:00</option><option>18:30</option><option selected>19:30</option><option>21:00</option></select></label>
+        <label class="full">Guests<select name="guests"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7 or more</option></select></label>
+        <label class="full">Anything we should know?<textarea name="note" rows="3" placeholder="Birthday, allergies, high chair…"></textarea></label>
+        <button class="btn fire full" type="submit">Request booking</button>
+      </form>
+    </div>
+  </div>
+</section>
+
+<footer class="site">
+  <div class="wrap">
+    <span>© <span id="yr"></span> Ẹ̀wà Kitchen · A demo website hosted on Royalman Cloud</span>
+    <span><a href="#top">Back to top ↑</a></span>
+  </div>
+</footer>
+
+<script>
+  document.getElementById("yr").textContent = new Date().getFullYear();
+  const nav = document.getElementById("nav");
+  const onScroll = () => nav.classList.toggle("solid", scrollY > 40);
+  addEventListener("scroll", onScroll, { passive: true }); onScroll();
+
+  // menu tabs
+  document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-selected", x === b));
+    document.querySelectorAll("[data-panel]").forEach((p) => p.hidden = p.dataset.panel !== b.dataset.tab);
+  }));
+
+  // fade sections in
+  const io = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && (e.target.classList.add("in"), io.unobserve(e.target))), { threshold: .15 });
+  document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+
+  // embers rising in the hero
+  const em = document.querySelector(".embers");
+  for (let i = 0; i < 18; i++) {
+    const s = document.createElement("span");
+    s.style.left = Math.random() * 100 + "%";
+    s.style.animationDuration = 6 + Math.random() * 8 + "s";
+    s.style.animationDelay = -Math.random() * 12 + "s";
+    s.style.width = s.style.height = 3 + Math.random() * 5 + "px";
+    em.appendChild(s);
+  }
+
+  // booking (demo: shows a confirmation, nothing is sent)
+  const form = document.getElementById("booking");
+  form.querySelector("[type=date]").min = new Date().toISOString().slice(0, 10);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(form));
+    const when = new Date(d.date + "T00:00").toLocaleDateString("en-NG", { weekday: "long", day: "numeric", month: "long" });
+    form.innerHTML = `<div class="ok">Thank you, ${d.name.replace(/[<>&]/g, "")}! Table for ${d.guests} on ${when} at ${d.time} requested. We'll call ${d.phone.replace(/[<>&]/g, "")} to confirm. (This is a demo site, so no booking was sent.)</div>`;
+  });
+</script>
+</body>
+</html>

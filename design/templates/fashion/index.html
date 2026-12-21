@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADIRE HOUSE — Handmade Nigerian fashion</title>
+<meta name="description" content="ADIRE HOUSE: hand-dyed adire, aso-oke and made-to-measure pieces from Abeokuta. Shop the collection or order custom.">
+<meta name="theme-color" content="#0e0e14">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@500;700;800&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#0e0e14;--indigo:#26318f;--indigo2:#4253d6;--bone:#f2eee6;--muted:#8d8a84;--acid:#d8ff3e}
+*{box-sizing:border-box;margin:0;padding:0}html{scroll-behavior:smooth}
+body{font-family:"Space Grotesk",system-ui,sans-serif;background:var(--bone);color:var(--ink);line-height:1.55}
+h1,h2,h3{font-family:Syne,sans-serif;font-weight:800;line-height:.92;letter-spacing:-.03em;text-transform:uppercase}
+a{color:inherit;text-decoration:none}.wrap{max-width:1280px;margin:0 auto;padding:0 20px}
+.bar{background:var(--ink);color:var(--acid);text-align:center;font-size:13px;padding:9px;letter-spacing:.08em;text-transform:uppercase}
+nav .wrap{display:flex;justify-content:space-between;align-items:center;height:72px;border-bottom:1.5px solid var(--ink)}
+.logo{font:800 24px Syne,sans-serif;letter-spacing:.08em}
+nav ul{display:flex;gap:28px;list-style:none;font-weight:500;text-transform:uppercase;font-size:14px;letter-spacing:.06em}
+nav ul a:hover{text-decoration:underline}
+.bag{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px}.bag b{background:var(--ink);color:var(--acid);border-radius:999px;padding:2px 9px;font-size:12px}
+@media(max-width:820px){nav ul{display:none}}
+.hero{display:grid;grid-template-columns:1.2fr 1fr;border-bottom:1.5px solid var(--ink)}
+.hero .txt{padding:60px 40px 50px 0;border-right:1.5px solid var(--ink);display:flex;flex-direction:column;justify-content:space-between;gap:40px}
+.hero h1{font-size:clamp(60px,10vw,160px)}
+.hero h1 span{color:var(--indigo);-webkit-text-stroke:0}
+.hero h1 em{font-style:normal;-webkit-text-stroke:2px var(--ink);color:transparent}
+.hero .row{display:flex;justify-content:space-between;align-items:end;gap:30px;flex-wrap:wrap}
+.hero p{max-width:26em;font-size:17px}
+.btn{display:inline-flex;align-items:center;gap:10px;background:var(--ink);color:var(--bone);padding:16px 26px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;font-size:14px;transition:.2s;border:1.5px solid var(--ink)}
+.btn:hover{background:var(--acid);color:var(--ink)}
+.btn.o{background:transparent;color:var(--ink)}.btn.o:hover{background:var(--ink);color:var(--bone)}
+.hero .img{position:relative;min-height:520px;background:var(--indigo);overflow:hidden}
+.hero .img svg{position:absolute;inset:0;width:100%;height:100%}
+.tag{position:absolute;top:24px;right:24px;background:var(--acid);padding:8px 14px;font-weight:700;font-size:13px;text-transform:uppercase;transform:rotate(4deg)}
+@media(max-width:900px){.hero{grid-template-columns:1fr}.hero .txt{border-right:0;padding:40px 0}.hero .img{min-height:380px}}
+.marquee{border-bottom:1.5px solid var(--ink);overflow:hidden;white-space:nowrap;padding:14px 0;font:800 30px Syne,sans-serif;text-transform:uppercase}
+.marquee div{display:inline-block;animation:m 25s linear infinite}.marquee span{margin:0 22px}.marquee i{color:var(--indigo);font-style:normal}
+@keyframes m{to{transform:translateX(-50%)}}
+section{padding:90px 0}
+.sh{display:flex;justify-content:space-between;align-items:end;margin-bottom:36px;gap:20px;flex-wrap:wrap}
+.sh h2{font-size:clamp(44px,7vw,96px)}
+.filters{display:flex;gap:8px;flex-wrap:wrap}
+.filters button{font:500 14px "Space Grotesk",sans-serif;padding:9px 16px;border:1.5px solid var(--ink);background:transparent;cursor:pointer;text-transform:uppercase}
+.filters button.on{background:var(--ink);color:var(--bone)}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:20px}
+.item .pic{aspect-ratio:3/4;position:relative;overflow:hidden;margin-bottom:12px;border:1.5px solid var(--ink)}
+.item .pic svg{position:absolute;inset:0;width:100%;height:100%;transition:transform .6s}
+.item:hover .pic svg{transform:scale(1.05)}
+.item .new{position:absolute;left:10px;top:10px;background:var(--acid);font-size:11px;font-weight:700;padding:4px 8px;text-transform:uppercase}
+.add{position:absolute;left:10px;right:10px;bottom:10px;background:var(--ink);color:var(--bone);border:0;padding:12px;font:700 13px "Space Grotesk",sans-serif;text-transform:uppercase;cursor:pointer;opacity:0;transform:translateY(10px);transition:.25s}
+.item:hover .add,.add:focus{opacity:1;transform:none}
+@media(hover:none){.add{opacity:1;transform:none}}
+.item .meta{display:flex;justify-content:space-between;gap:10px;font-weight:500}
+.item small{color:var(--muted);display:block}
+@media(max-width:980px){.grid{grid-template-columns:1fr 1fr}}
+.custom{background:var(--ink);color:var(--bone)}
+.custom .wrap{display:grid;grid-template-columns:1fr 1fr;gap:60px;align-items:center}
+.custom h2{font-size:clamp(44px,6vw,84px)}.custom h2 span{color:var(--acid)}
+.custom ol{list-style:none;counter-reset:c;display:grid;gap:0}
+.custom li{counter-increment:c;padding:22px 0;border-top:1px solid rgba(242,238,230,.2);display:grid;grid-template-columns:60px 1fr;gap:10px}
+.custom li::before{content:"0" counter(c);font:800 28px Syne,sans-serif;color:var(--acid)}
+.custom li b{display:block;font-size:19px}.custom li span{color:rgba(242,238,230,.6);font-size:15px}
+.custom .btn{background:var(--acid);color:var(--ink);border-color:var(--acid);margin-top:30px}
+@media(max-width:900px){.custom .wrap{grid-template-columns:1fr}}
+.news{text-align:center}
+.news h2{font-size:clamp(40px,6vw,80px);margin-bottom:16px}
+.news form{display:flex;max-width:520px;margin:28px auto 0;border:1.5px solid var(--ink)}
+.news input{flex:1;padding:16px;border:0;background:transparent;font:500 16px "Space Grotesk",sans-serif;min-width:0}
+.news button{border:0}
+footer{border-top:1.5px solid var(--ink);padding:30px 0;font-size:14px}footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,120px);background:var(--ink);color:var(--acid);padding:14px 22px;font-weight:700;transition:.3s;z-index:9}
+.toast.on{transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+<div class="bar">Free delivery in Lagos over ₦80,000 · Ships across Nigeria &amp; abroad</div>
+<nav><div class="wrap"><a class="logo" href="#">ADIRE HOUSE</a>
+<ul><li><a href="#shop">Shop</a></li><li><a href="#custom">Made to measure</a></li><li><a href="#news">Journal</a></li></ul>
+<a class="bag" href="#shop">Bag <b id="count">0</b></a></div></nav>
+
+<header class="wrap hero">
+  <div class="txt">
+    <h1>Dyed<br><span>by hand.</span><br><em>Worn</em><br>loud.</h1>
+    <div class="row"><p>Adire and aso-oke made by women dyers in Abeokuta, cut into modern pieces in Lagos. Every piece is one of a kind.</p><a class="btn" href="#shop">Shop the drop →</a></div>
+  </div>
+  <div class="img" aria-hidden="true">
+    <svg viewBox="0 0 400 520" preserveAspectRatio="xMidYMid slice">
+      <defs><pattern id="ad" width="60" height="60" patternUnits="userSpaceOnUse"><rect width="60" height="60" fill="#26318f"/><circle cx="30" cy="30" r="14" fill="none" stroke="#7d8bf0" stroke-width="3"/><circle cx="30" cy="30" r="5" fill="#b9c2ff"/><path d="M0 0l12 12M60 0 48 12M0 60l12-12M60 60 48 48" stroke="#7d8bf0" stroke-width="3"/></pattern></defs>
+      <rect width="400" height="520" fill="url(#ad)"/>
+      <path d="M130 520V250q0-40 40-60l30-10 30 10q40 20 40 60v270z" fill="#0e0e14"/>
+      <path d="M150 520V270q0-30 30-45l20-6 20 6q30 15 30 45v250z" fill="url(#ad)" opacity=".9"/>
+      <circle cx="200" cy="140" r="42" fill="#5c3a2e"/><path d="M150 130q0-70 100-60 20 30-6 40-40-30-94 20z" fill="#0e0e14"/>
+      <path d="M140 120q60-70 130 0-10-50-65-55-55 5-65 55z" fill="#d8ff3e"/>
+    </svg>
+    <span class="tag">New: Àṣà drop</span>
+  </div>
+</header>
+
+<div class="marquee" aria-hidden="true"><div><span>Adire <i>✺</i></span><span>Aso-oke <i>✺</i></span><span>Made in Nigeria <i>✺</i></span><span>One of one <i>✺</i></span><span>Adire <i>✺</i></span><span>Aso-oke <i>✺</i></span><span>Made in Nigeria <i>✺</i></span><span>One of one <i>✺</i></span></div></div>
+
+<section id="shop"><div class="wrap">
+  <div class="sh"><h2>The drop</h2><div class="filters"><button class="on" data-f="all">All</button><button data-f="women">Women</button><button data-f="men">Men</button><button data-f="acc">Accessories</button></div></div>
+  <div class="grid" id="grid"></div>
+</div></section>
+
+<section class="custom" id="custom"><div class="wrap">
+  <div><h2>Made to <span>measure.</span></h2><p style="margin-top:18px;opacity:.7;max-width:28em">Wedding, owambe or office: tell us what you need and we'll cut it to your size from fabric you pick in the studio.</p><a class="btn" href="https://wa.me/2348000000000?text=Hello%20ADIRE%20HOUSE%2C%20I%27d%20like%20a%20custom%20piece" target="_blank" rel="noopener">Start on WhatsApp →</a></div>
+  <ol><li><div><b>Pick your fabric</b><span>Visit the Yaba studio or choose from photos on WhatsApp.</span></div></li><li><div><b>Get measured</b><span>In person, or send your measurements with our guide.</span></div></li><li><div><b>First fitting</b><span>About a week later, adjustments are free.</span></div></li><li><div><b>Delivered</b><span>To your door anywhere in Nigeria in 2 – 3 weeks.</span></div></li></ol>
+</div></section>
+
+<section class="news" id="news"><div class="wrap">
+  <h2>Get the next drop first</h2><p>One email when new pieces land. Nothing else.</p>
+  <form id="nf"><input type="email" required placeholder="Your email"><button class="btn" type="submit">Join</button></form>
+</div></section>
+
+<footer><div class="wrap"><span>ADIRE HOUSE · 7 Herbert Macaulay Way, Yaba, Lagos</span><span>A demo website hosted on Royalman Cloud</span></div></footer>
+<div class="toast" id="toast"></div>
+<script>
+const items=[
+ ["Àṣà wrap dress","women",68000,["#26318f","#7d8bf0"],1],["Oko boxy shirt","men",42000,["#1b1b2e","#4253d6"],1],["Ìyá kaftan","women",95000,["#3a2a6b","#b9c2ff"],0],["Indigo bucket hat","acc",15000,["#26318f","#d8ff3e"],0],
+ ["Aso-oke blazer","men",120000,["#5a3a1a","#e3b26b"],1],["Tie-dye co-ord","women",74000,["#0f5c63","#7fd3d8"],0],["Agbada, modern cut","men",150000,["#2b2b2b","#9a9a9a"],0],["Adire tote","acc",22000,["#4253d6","#f2eee6"],1]];
+const fig=(c,i)=>`<svg viewBox="0 0 150 200" preserveAspectRatio="xMidYMid slice"><defs><pattern id="p${i}" width="24" height="24" patternUnits="userSpaceOnUse"><rect width="24" height="24" fill="${c[0]}"/><circle cx="12" cy="12" r="6" fill="none" stroke="${c[1]}" stroke-width="2"/></pattern></defs><rect width="150" height="200" fill="#e6e1d6"/><path d="M45 200V95q0-18 18-26l12-4 12 4q18 8 18 26v105z" fill="url(#p${i})"/><circle cx="75" cy="48" r="18" fill="#5c3a2e"/></svg>`;
+const n=(v)=>"₦"+v.toLocaleString("en-NG");let bag=0;
+function draw(f){document.getElementById("grid").innerHTML=items.map((x,i)=>x[1]===f||f==="all"?`<div class="item"><div class="pic">${fig(x[3],i)}${x[4]?'<span class="new">New</span>':""}<button class="add" data-i="${i}">Add to bag</button></div><div class="meta"><div>${x[0]}<small>${x[1]==="acc"?"Accessory":x[1]==="men"?"Men":"Women"}</small></div><b>${n(x[2])}</b></div></div>`:"").join("")}
+draw("all");
+document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{document.querySelectorAll("[data-f]").forEach(x=>x.classList.toggle("on",x===b));draw(b.dataset.f)});
+const t=document.getElementById("toast");const toast=(m)=>{t.textContent=m;t.classList.add("on");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("on"),2200)};
+document.getElementById("grid").onclick=(e)=>{const b=e.target.closest(".add");if(!b)return;bag++;document.getElementById("count").textContent=bag;toast(items[b.dataset.i][0]+" added to bag (demo)")};
+document.getElementById("nf").onsubmit=(e)=>{e.preventDefault();e.target.innerHTML='<p style="padding:16px;width:100%">You\'re on the list ✺ (demo: nothing was sent)</p>'};
+</script>
+</body>
+</html>

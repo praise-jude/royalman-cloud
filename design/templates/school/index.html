@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brightpath Academy — Crèche, nursery and primary school in Gwarinpa</title>
+<meta name="description" content="Brightpath Academy, Gwarinpa Abuja: crèche, nursery and primary. Small classes, a safe campus and teachers who know every child. Admissions open.">
+<meta name="theme-color" content="#2d5bff">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Nunito:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--blue:#2d5bff;--sun:#ffc531;--coral:#ff6b5a;--mint:#2bc48a;--ink:#1d2340;--muted:#646b88;--bg:#fffdf6;--line:#ece8da}
+*{box-sizing:border-box;margin:0;padding:0}html{scroll-behavior:smooth}
+body{font-family:Nunito,system-ui,sans-serif;color:var(--ink);background:var(--bg);line-height:1.6}
+h1,h2,h3{font-family:"Baloo 2",system-ui,sans-serif;line-height:1.05;font-weight:800}
+a{color:inherit;text-decoration:none}.wrap{max-width:1160px;margin:0 auto;padding:0 20px}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:14px 26px;border-radius:16px;font-weight:800;font-size:16px;transition:.15s;box-shadow:0 4px 0 rgba(0,0,0,.18)}
+.btn:hover{transform:translateY(-2px)}.btn:active{transform:translateY(2px);box-shadow:none}
+.btn.blue{background:var(--blue);color:#fff}.btn.sun{background:var(--sun);color:var(--ink)}
+nav .wrap{display:flex;justify-content:space-between;align-items:center;height:86px}
+.logo{display:flex;align-items:center;gap:10px;font:800 24px "Baloo 2",sans-serif}
+.logo i{width:40px;height:40px;border-radius:12px;background:var(--sun);display:grid;place-items:center;transform:rotate(-8deg)}
+nav ul{display:flex;gap:28px;list-style:none;font-weight:700}
+@media(max-width:860px){nav ul{display:none}}
+.hero{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center;padding:30px 0 80px}
+.pill{display:inline-flex;align-items:center;gap:8px;background:#e9efff;color:var(--blue);padding:8px 14px;border-radius:999px;font-weight:800;font-size:14px}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--mint);box-shadow:0 0 0 4px rgba(43,196,138,.25)}
+.hero h1{font-size:clamp(46px,7vw,86px);margin:18px 0}
+.hero h1 .u{background:linear-gradient(transparent 62%,var(--sun) 62%);padding:0 6px}
+.hero h1 .c{color:var(--coral)}
+.hero p{font-size:19px;color:var(--muted);max-width:30em;margin-bottom:30px}
+.hero .cta{display:flex;gap:14px;flex-wrap:wrap}
+.scene{position:relative;aspect-ratio:1;max-width:520px;justify-self:center;width:100%}
+.scene svg{width:100%;height:100%}
+.float{animation:bob 4s ease-in-out infinite}.float.d{animation-delay:-2s}
+@keyframes bob{50%{transform:translateY(-10px)}}
+@media(max-width:860px){.hero{grid-template-columns:1fr}.scene{max-width:360px}}
+@media(prefers-reduced-motion:reduce){.float{animation:none}}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:-20px}
+.stat{background:#fff;border:2px solid var(--line);border-radius:22px;padding:22px;text-align:center}
+.stat b{display:block;font:800 40px "Baloo 2",sans-serif}
+.stat:nth-child(1) b{color:var(--blue)}.stat:nth-child(2) b{color:var(--coral)}.stat:nth-child(3) b{color:var(--mint)}.stat:nth-child(4) b{color:#e0a300}
+@media(max-width:760px){.stats{grid-template-columns:1fr 1fr}}
+section{padding:96px 0}
+.head{text-align:center;max-width:640px;margin:0 auto 50px}.head h2{font-size:clamp(36px,5vw,58px)}.head p{color:var(--muted);font-size:18px;margin-top:10px}
+.programs{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
+.prog{border-radius:28px;padding:34px 30px;color:#fff;position:relative;overflow:hidden;min-height:330px;display:flex;flex-direction:column}
+.prog::after{content:"";position:absolute;width:180px;height:180px;border-radius:50%;background:rgba(255,255,255,.14);right:-50px;top:-50px}
+.prog .age{display:inline-block;background:rgba(255,255,255,.22);padding:5px 12px;border-radius:999px;font-weight:800;font-size:13px;align-self:flex-start}
+.prog h3{font-size:34px;margin:16px 0 10px}.prog p{opacity:.92;flex:1}
+.prog ul{list-style:none;margin-top:18px;display:grid;gap:6px;font-weight:600;font-size:15px}.prog li::before{content:"✓ ";font-weight:800}
+@media(max-width:900px){.programs{grid-template-columns:1fr}}
+#why{background:#fff;border-block:2px solid var(--line)}
+.why{display:grid;grid-template-columns:repeat(4,1fr);gap:20px}
+.w{text-align:center;padding:10px}.w .ic{width:76px;height:76px;margin:0 auto 16px;border-radius:24px;display:grid;place-items:center;font-size:34px}
+.w h3{font-size:22px;margin-bottom:6px}.w p{color:var(--muted);font-size:15px}
+@media(max-width:860px){.why{grid-template-columns:1fr 1fr}}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;counter-reset:s}
+.step{background:#fff;border:2px dashed #cdd6ff;border-radius:22px;padding:26px;position:relative}
+.step::before{counter-increment:s;content:counter(s);position:absolute;top:-18px;left:22px;width:38px;height:38px;border-radius:12px;background:var(--blue);color:#fff;display:grid;place-items:center;font:800 20px "Baloo 2",sans-serif}
+.step h3{font-size:22px;margin:10px 0 6px}.step p{color:var(--muted);font-size:15px}
+@media(max-width:860px){.steps{grid-template-columns:1fr 1fr;row-gap:34px}}
+table{width:100%;border-collapse:separate;border-spacing:0;background:#fff;border:2px solid var(--line);border-radius:22px;overflow:hidden;margin-top:50px}
+th,td{padding:16px 20px;text-align:left}th{background:#f3f5ff;font-family:"Baloo 2",sans-serif;font-size:18px}
+td{border-top:1px solid var(--line)}td:last-child,th:last-child{text-align:right}
+.tour{background:var(--blue);color:#fff;border-radius:36px;padding:56px;display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center}
+.tour h2{font-size:clamp(36px,5vw,56px)}.tour p{opacity:.85;margin-top:10px}
+form{display:grid;gap:12px}
+input,select{font:600 16px Nunito,sans-serif;padding:15px 16px;border-radius:14px;border:0;width:100%}
+.ok{background:#fff;color:var(--ink);padding:18px;border-radius:14px;font-weight:700}
+@media(max-width:860px){.tour{grid-template-columns:1fr;padding:34px 22px}}
+footer{padding:40px 0;color:var(--muted);font-size:14px}footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<nav><div class="wrap"><a class="logo" href="#"><i>★</i>Brightpath</a>
+<ul><li><a href="#programs">Programmes</a></li><li><a href="#why">Why us</a></li><li><a href="#admissions">Admissions</a></li><li><a href="#tour">Visit</a></li></ul>
+<a class="btn sun" href="#tour">Book a tour</a></div></nav>
+
+<header class="wrap hero">
+  <div>
+    <span class="pill"><i></i>Admissions open for January 2027</span>
+    <h1>Where <span class="u">curious</span> kids become <span class="c">confident</span> learners.</h1>
+    <p>Crèche, nursery and primary school in Gwarinpa, Abuja. Small classes, a safe green campus and teachers who know every child by name.</p>
+    <div class="cta"><a class="btn blue" href="#admissions">Apply now →</a><a class="btn sun" href="#tour">Book a school tour</a></div>
+  </div>
+  <div class="scene" aria-hidden="true"><svg viewBox="0 0 500 500">
+    <circle cx="250" cy="260" r="210" fill="#e9efff"/>
+    <g class="float"><circle cx="400" cy="110" r="40" fill="#ffc531"/><g stroke="#ffc531" stroke-width="6" stroke-linecap="round"><path d="M400 50v-14M400 184v-14M340 110h-14M474 110h-14M358 68l-10-10M452 162l-10-10M442 68l10-10M348 162l10-10"/></g></g>
+    <rect x="110" y="230" width="280" height="190" rx="12" fill="#ff6b5a"/><path d="M90 240 250 130l160 110z" fill="#2d5bff"/>
+    <rect x="225" y="320" width="50" height="100" rx="25" fill="#ffc531"/>
+    <g fill="#fffdf6"><rect x="140" y="270" width="54" height="44" rx="8"/><rect x="306" y="270" width="54" height="44" rx="8"/></g>
+    <circle cx="250" cy="200" r="22" fill="#fffdf6"/><path d="M250 186v14l9 6" stroke="#1d2340" stroke-width="4" fill="none" stroke-linecap="round"/>
+    <g class="float d"><rect x="40" y="120" width="70" height="56" rx="8" fill="#2bc48a" transform="rotate(-12 75 148)"/><path d="M75 128v40M58 140h34" stroke="#fff" stroke-width="5" transform="rotate(-12 75 148)"/></g>
+    <g class="float"><text x="60" y="350" font-family="Baloo 2" font-weight="800" font-size="44" fill="#2d5bff">ABC</text></g>
+    <g class="float d"><text x="400" y="330" font-family="Baloo 2" font-weight="800" font-size="40" fill="#ff6b5a">1+2</text></g>
+    <rect x="70" y="418" width="360" height="12" rx="6" fill="#2bc48a"/>
+  </svg></div>
+</header>
+
+<div class="wrap stats">
+  <div class="stat"><b>1 : 12</b>teacher to pupils</div>
+  <div class="stat"><b>15 yrs</b>of teaching</div>
+  <div class="stat"><b>98%</b>Common Entrance pass</div>
+  <div class="stat"><b>24/7</b>CCTV &amp; security</div>
+</div>
+
+<section id="programs"><div class="wrap">
+  <div class="head"><h2>A class for every age</h2><p>From first steps to secondary school, with the British and Nigerian curricula side by side.</p></div>
+  <div class="programs">
+    <div class="prog" style="background:var(--coral)"><span class="age">6 months – 2 years</span><h3>Crèche</h3><p>A calm, clean nursery with trained carers, nap rooms and daily photo updates to parents.</p><ul><li>Feeding &amp; nap routines</li><li>Sensory play</li><li>Daily WhatsApp updates</li></ul></div>
+    <div class="prog" style="background:var(--blue)"><span class="age">2 – 5 years</span><h3>Nursery</h3><p>Learning through play: phonics, numbers, music and lots of outdoor time in the garden.</p><ul><li>Jolly Phonics</li><li>Montessori corner</li><li>Swimming from age 4</li></ul></div>
+    <div class="prog" style="background:var(--mint)"><span class="age">Primary 1 – 6</span><h3>Primary</h3><p>Strong English, maths and science, coding from Primary 3, and Common Entrance preparation.</p><ul><li>Coding &amp; robotics</li><li>French &amp; Hausa</li><li>After-school clubs</li></ul></div>
+  </div>
+</div></section>
+
+<section id="why"><div class="wrap">
+  <div class="head"><h2>Why parents choose us</h2></div>
+  <div class="why">
+    <div class="w"><div class="ic" style="background:#ffe9e6">🛡️</div><h3>Safe campus</h3><p>Gated, CCTV, ID cards for every pick-up.</p></div>
+    <div class="w"><div class="ic" style="background:#e9efff">🍲</div><h3>Healthy meals</h3><p>Hot lunch cooked on site every day.</p></div>
+    <div class="w"><div class="ic" style="background:#e3f8ef">🚌</div><h3>School bus</h3><p>Covering Gwarinpa, Kubwa and Life Camp.</p></div>
+    <div class="w"><div class="ic" style="background:#fff5d6">📱</div><h3>Parent app</h3><p>Results, fees and messages on your phone.</p></div>
+  </div>
+</div></section>
+
+<section id="admissions"><div class="wrap">
+  <div class="head"><h2>Admission in 4 steps</h2><p>Most families finish in under two weeks.</p></div>
+  <div class="steps">
+    <div class="step"><h3>Visit</h3><p>Book a tour and meet the head teacher.</p></div>
+    <div class="step"><h3>Apply</h3><p>Fill the form and bring a birth certificate and passport photos.</p></div>
+    <div class="step"><h3>Assessment</h3><p>A friendly, play-based check, not an exam.</p></div>
+    <div class="step"><h3>Welcome</h3><p>Pay the first term's fees and collect uniforms.</p></div>
+  </div>
+  <table>
+    <tr><th>Class</th><th>Term fees</th></tr>
+    <tr><td>Crèche (full day)</td><td>₦250,000</td></tr>
+    <tr><td>Nursery 1 – 2</td><td>₦320,000</td></tr>
+    <tr><td>Primary 1 – 6</td><td>₦380,000</td></tr>
+    <tr><td>School bus (optional)</td><td>₦60,000</td></tr>
+  </table>
+</div></section>
+
+<section id="tour"><div class="wrap"><div class="tour">
+  <div><h2>Come and see us 👋</h2><p>Plot 22, 3rd Avenue, Gwarinpa, Abuja.<br>Tours run Monday to Friday, 9 am to 2 pm. Bring your child, we love meeting them.</p><p style="margin-top:14px">☎ +234 800 000 0000</p></div>
+  <form id="f"><input name="name" required placeholder="Parent's name"><input name="phone" required type="tel" placeholder="Phone number"><select name="cls"><option>Crèche</option><option>Nursery</option><option selected>Primary</option></select><input name="date" type="date" required><button class="btn sun" type="submit">Book my tour</button></form>
+</div></div></section>
+
+<footer><div class="wrap"><span>© Brightpath Academy, Gwarinpa</span><span>A demo website hosted on Royalman Cloud</span></div></footer>
+<script>
+const f=document.getElementById("f");f.querySelector("[type=date]").min=new Date().toISOString().slice(0,10);
+f.onsubmit=(e)=>{e.preventDefault();const d=Object.fromEntries(new FormData(f));f.innerHTML=`<div class="ok">Thank you, ${d.name.replace(/[<>&]/g,"")}! Your ${d.cls} tour on ${d.date} is requested. We'll call to confirm. (Demo site: nothing was sent.)</div>`};
+</script>
+</body>
+</html>

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CarePoint Clinic — Family clinic and pharmacy in Port Harcourt</title>
+<meta name="description" content="CarePoint Clinic, GRA Port Harcourt: GP, children's clinic, antenatal care, lab tests and pharmacy. HMOs accepted. Book an appointment.">
+<meta name="theme-color" content="#0d8a8a">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--teal:#0d8a8a;--teal2:#0a6f6f;--sky:#e6f6f5;--ink:#10282b;--muted:#5f7477;--line:#dfeceb;--red:#e5484d;--bg:#fbfdfd}
+*{box-sizing:border-box;margin:0;padding:0}html{scroll-behavior:smooth}
+body{font-family:"Plus Jakarta Sans",system-ui,sans-serif;color:var(--ink);background:var(--bg);line-height:1.6}
+h1,h2,h3{font-weight:800;letter-spacing:-.025em;line-height:1.08}
+a{color:inherit;text-decoration:none}.wrap{max-width:1180px;margin:0 auto;padding:0 20px}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:14px 24px;border-radius:14px;font-weight:700;font-size:15px;border:0;cursor:pointer;font-family:inherit;transition:.2s}
+.btn.t{background:var(--teal);color:#fff}.btn.t:hover{background:var(--teal2)}
+.btn.w{background:#fff;color:var(--teal);box-shadow:inset 0 0 0 2px var(--line)}
+.emerg{background:var(--red);color:#fff;font-size:14px;font-weight:600;text-align:center;padding:9px 16px}
+.emerg a{text-decoration:underline}
+nav .wrap{display:flex;justify-content:space-between;align-items:center;height:80px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:21px}
+.logo i{width:38px;height:38px;border-radius:12px;background:var(--teal);display:grid;place-items:center}
+nav ul{display:flex;gap:28px;list-style:none;font-weight:600;font-size:15px;color:var(--muted)}nav ul a:hover{color:var(--teal)}
+@media(max-width:860px){nav ul{display:none}}
+.hero{display:grid;grid-template-columns:1.1fr 1fr;gap:50px;align-items:center;padding:40px 0 80px}
+.open{display:inline-flex;align-items:center;gap:8px;background:var(--sky);color:var(--teal2);padding:7px 14px;border-radius:999px;font-weight:700;font-size:14px}
+.open i{width:9px;height:9px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 0 rgba(34,197,94,.6);animation:pulse 2s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 10px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
+.hero h1{font-size:clamp(42px,6vw,76px);margin:18px 0}
+.hero h1 span{color:var(--teal)}
+.hero p{color:var(--muted);font-size:18px;max-width:31em;margin-bottom:30px}
+.hero .cta{display:flex;gap:12px;flex-wrap:wrap}
+.hmo{margin-top:34px;font-size:13px;color:var(--muted)}.hmo div{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
+.hmo span{padding:6px 12px;border:1px solid var(--line);border-radius:8px;font-weight:700;color:var(--ink);background:#fff}
+.card{background:#fff;border-radius:28px;padding:30px;box-shadow:0 30px 70px -40px rgba(13,138,138,.5);border:1px solid var(--line);position:relative}
+.card h3{font-size:20px;margin-bottom:4px}.card .sub{color:var(--muted);font-size:14px;margin-bottom:18px}
+.slots{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0 18px}
+.slots button{padding:10px 0;border-radius:10px;border:1.5px solid var(--line);background:#fff;font:600 14px "Plus Jakarta Sans",sans-serif;cursor:pointer}
+.slots button.on{background:var(--teal);color:#fff;border-color:var(--teal)}
+.slots button:disabled{opacity:.35;cursor:not-allowed;text-decoration:line-through}
+.days{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+.days button{min-width:64px;padding:10px 6px;border-radius:12px;border:1.5px solid var(--line);background:#fff;cursor:pointer;font:600 12px "Plus Jakarta Sans",sans-serif;color:var(--muted)}
+.days button b{display:block;font-size:20px;color:var(--ink)}
+.days button.on{border-color:var(--teal);background:var(--sky)}
+.card label{font-weight:700;font-size:13px;display:block;margin-top:6px}
+select,input,textarea{font:500 15px "Plus Jakarta Sans",sans-serif;padding:13px 14px;border-radius:12px;border:1.5px solid var(--line);width:100%;background:#fff;margin-top:6px}
+select:focus,input:focus{outline:none;border-color:var(--teal)}
+.ok{background:var(--sky);color:var(--teal2);padding:18px;border-radius:14px;font-weight:600}
+@media(max-width:900px){.hero{grid-template-columns:1fr}}
+section{padding:90px 0}
+.sh{text-align:center;max-width:640px;margin:0 auto 50px}.sh h2{font-size:clamp(34px,4.6vw,54px)}.sh p{color:var(--muted);margin-top:10px;font-size:17px}
+.svcs{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.svc{background:#fff;border:1px solid var(--line);border-radius:22px;padding:28px;transition:.2s}
+.svc:hover{border-color:var(--teal);transform:translateY(-3px)}
+.svc .ic{width:52px;height:52px;border-radius:16px;background:var(--sky);display:grid;place-items:center;color:var(--teal);margin-bottom:16px}
+.svc h3{font-size:20px;margin-bottom:6px}.svc p{color:var(--muted);font-size:15px}
+@media(max-width:900px){.svcs{grid-template-columns:1fr 1fr}}@media(max-width:600px){.svcs{grid-template-columns:1fr}}
+#doctors{background:var(--sky)}
+.docs{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.doc{background:#fff;border-radius:22px;padding:22px;text-align:center}
+.doc .av{width:96px;height:96px;border-radius:50%;margin:0 auto 14px;overflow:hidden}
+.doc .av svg{width:100%;height:100%}
+.doc h3{font-size:17px}.doc p{color:var(--muted);font-size:14px}.doc small{display:inline-block;margin-top:10px;background:var(--sky);color:var(--teal2);padding:4px 10px;border-radius:999px;font-weight:700;font-size:12px}
+@media(max-width:900px){.docs{grid-template-columns:1fr 1fr}}
+.info{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.box{background:#fff;border:1px solid var(--line);border-radius:22px;padding:30px}
+.box h3{font-size:22px;margin-bottom:14px}
+.box table{width:100%;border-collapse:collapse;font-size:15px}.box td{padding:9px 0;border-bottom:1px dashed var(--line)}.box td:last-child{text-align:right;font-weight:700}
+.box tr.today td{color:var(--teal)}
+.map{height:200px;border-radius:16px;margin-bottom:14px;background:linear-gradient(90deg,transparent 48%,#fff 48% 52%,transparent 52%),linear-gradient(0deg,transparent 46%,#fff 46% 54%,transparent 54%),linear-gradient(135deg,#d7efe9,#c4e6e2);position:relative}
+.map::after{content:"📍";position:absolute;left:50%;top:50%;transform:translate(-50%,-80%);font-size:38px}
+@media(max-width:800px){.info{grid-template-columns:1fr}}
+footer{padding:36px 0;color:var(--muted);font-size:14px;border-top:1px solid var(--line)}footer .wrap{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<div class="emerg">🚨 Emergency? Our 24-hour line is <a href="tel:+2348000000000">+234 800 000 0000</a>, and an ambulance is on call.</div>
+<nav><div class="wrap"><a class="logo" href="#"><i><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></svg></i>CarePoint</a>
+<ul><li><a href="#services">Services</a></li><li><a href="#doctors">Doctors</a></li><li><a href="#visit">Hours &amp; location</a></li></ul>
+<a class="btn t" href="#book">Book appointment</a></div></nav>
+
+<header class="wrap hero" id="book">
+  <div>
+    <span class="open"><i></i><span id="openTxt">Open now · until 9 pm</span></span>
+    <h1>Good care, <span>close to home</span>, without the long wait.</h1>
+    <p>Family doctors, children's clinic, antenatal care, lab tests and a full pharmacy under one roof in GRA Phase 2, Port Harcourt. Most patients are seen within 20 minutes.</p>
+    <div class="cta"><a class="btn t" href="#services">Our services</a><a class="btn w" href="https://wa.me/2348000000000" target="_blank" rel="noopener">Ask a nurse on WhatsApp</a></div>
+    <div class="hmo">We accept these HMOs and more:<div><span>Hygeia</span><span>AXA Mansard</span><span>Reliance</span><span>Avon</span><span>NHIA</span></div></div>
+  </div>
+  <form class="card" id="f">
+    <h3>Book an appointment</h3><div class="sub">Choose a day and time. We'll confirm by SMS.</div>
+    <label>Service<select name="svc"><option>General consultation (GP)</option><option>Children's clinic</option><option>Antenatal check</option><option>Lab test</option><option>Dental check-up</option></select></label>
+    <label style="margin-top:14px">Day</label><div class="days" id="days"></div>
+    <div class="slots" id="slots"></div>
+    <label>Your name<input name="name" required></label>
+    <label>Phone<input name="phone" type="tel" required></label>
+    <button class="btn t" type="submit" style="width:100%;justify-content:center;margin-top:16px">Confirm booking</button>
+  </form>
+</header>
+
+<section id="services"><div class="wrap">
+  <div class="sh"><h2>Everything your family needs</h2><p>From a cough to a check-up to a new baby, our team looks after every age.</p></div>
+  <div class="svcs">
+    <div class="svc"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4v6a5 5 0 0 0 10 0V4M9 15v2a4 4 0 0 0 8 0v-3"/><circle cx="17" cy="12" r="2"/></svg></div><h3>General practice</h3><p>Walk-in and booked GP visits for adults, with same-day test results.</p></div>
+    <div class="svc"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M5 21a7 7 0 0 1 14 0"/></svg></div><h3>Children's clinic</h3><p>Paediatricians, immunisations and growth checks in a child-friendly room.</p></div>
+    <div class="svc"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-4.5-7-11a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 6.5-7 11-7 11z"/></svg></div><h3>Antenatal &amp; maternity</h3><p>Antenatal classes, scans and delivery planning with our midwives.</p></div>
+    <div class="svc"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3h6M10 3v6L5 19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2l-5-10V3"/></svg></div><h3>Laboratory</h3><p>Malaria, typhoid, full blood count, sugar and more. Most results in 2 hours.</p></div>
+    <div class="svc"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="8" width="18" height="10" rx="5"/><path d="M12 8v10"/></svg></div><h3>Pharmacy</h3><p>Genuine medicines from approved suppliers, with free delivery in GRA.</p></div>
+    <div class="svc"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 3c-2 0-3 2-3 4 0 4 2 6 2 10 0 2 1 4 2 4s1-3 2-6c.5-1.5 1.5-1.5 2 0 1 3 1 6 2 6s2-2 2-4c0-4 2-6 2-10 0-2-1-4-3-4-2 0-3 1-5 1S9 3 7 3z"/></svg></div><h3>Dental</h3><p>Check-ups, cleaning, fillings and extractions by our dental surgeon.</p></div>
+  </div>
+</div></section>
+
+<section id="doctors"><div class="wrap">
+  <div class="sh"><h2>Meet our doctors</h2><p>Registered with the MDCN, kind, and never in a hurry.</p></div>
+  <div class="docs" id="docs"></div>
+</div></section>
+
+<section id="visit"><div class="wrap info">
+  <div class="box"><h3>Opening hours</h3><table id="hours"></table><p style="margin-top:14px;color:var(--muted);font-size:14px">Emergency line and ambulance: 24 hours, every day.</p></div>
+  <div class="box"><h3>Find us</h3><div class="map" aria-hidden="true"></div><p><b>18 Tombia Street, GRA Phase 2, Port Harcourt</b><br><span style="color:var(--muted)">Free parking · wheelchair access · ☎ +234 800 000 0000</span></p></div>
+</div></section>
+
+<footer><div class="wrap"><span>© CarePoint Clinic · Registered with the Rivers State Ministry of Health</span><span>A demo website hosted on Royalman Cloud</span></div></footer>
+<script>
+const docs=[["Dr. Chiamaka Eze","Family medicine","Mon – Fri","#7d5247"],["Dr. Tamuno Briggs","Paediatrics","Tue, Thu, Sat","#5c3a2e"],["Dr. Halima Sani","Obstetrics &amp; gynaecology","Mon, Wed, Fri","#8a5a44"],["Dr. Emeka Nwosu","Dental surgery","Wed – Sat","#6b4434"]];
+document.getElementById("docs").innerHTML=docs.map(d=>`<div class="doc"><div class="av"><svg viewBox="0 0 100 100"><rect width="100" height="100" fill="#cdeae6"/><circle cx="50" cy="42" r="18" fill="${d[3]}"/><path d="M18 100q0-34 32-34t32 34z" fill="#fff"/><path d="M44 66h12l-6 14z" fill="#0d8a8a"/></svg></div><h3>${d[0]}</h3><p>${d[1]}</p><small>${d[2]}</small></div>`).join("");
+const H=[["Sunday","12 pm – 6 pm",12,18],["Monday","8 am – 9 pm",8,21],["Tuesday","8 am – 9 pm",8,21],["Wednesday","8 am – 9 pm",8,21],["Thursday","8 am – 9 pm",8,21],["Friday","8 am – 9 pm",8,21],["Saturday","9 am – 4 pm",9,16]];
+const now=new Date(),wd=now.getDay(),hr=now.getHours();
+document.getElementById("hours").innerHTML=H.map((h,i)=>`<tr class="${i===wd?"today":""}"><td>${h[0]}${i===wd?" (today)":""}</td><td>${h[1]}</td></tr>`).join("");
+const t=H[wd];document.getElementById("openTxt").textContent=hr>=t[2]&&hr<t[3]?`Open now · until ${t[3]>12?t[3]-12+" pm":t[3]+" am"}`:"Closed now · emergency line open 24/7";
+const days=document.getElementById("days"),slots=document.getElementById("slots");let day=0,slot=null;
+const dl=[...Array(7)].map((_,i)=>new Date(now.getFullYear(),now.getMonth(),now.getDate()+i));
+days.innerHTML=dl.map((d,i)=>`<button type="button" data-d="${i}" class="${i?"":"on"}">${i?d.toLocaleDateString("en-NG",{weekday:"short"}):"Today"}<b>${d.getDate()}</b></button>`).join("");
+function drawSlots(){const d=dl[day],h=H[d.getDay()],list=[];for(let x=h[2];x<h[3];x+=1.5)list.push(x);slot=null;
+ slots.innerHTML=list.slice(0,8).map(x=>{const hh=Math.floor(x),mm=x%1?"30":"00",past=day===0&&x<=hr+0.5,busy=(hh*7+day*3)%5===0;return `<button type="button" ${past||busy?"disabled":""}>${hh>12?hh-12:hh}:${mm}${hh>=12?"pm":"am"}</button>`}).join("")}
+drawSlots();
+days.onclick=(e)=>{const b=e.target.closest("button");if(!b)return;day=+b.dataset.d;days.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));drawSlots()};
+slots.onclick=(e)=>{const b=e.target.closest("button");if(!b||b.disabled)return;slots.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));slot=b.textContent};
+const f=document.getElementById("f");f.onsubmit=(e)=>{e.preventDefault();if(!slot){slots.scrollIntoView({block:"center"});slots.style.outline="2px solid #e5484d";setTimeout(()=>slots.style.outline="",1200);return}
+ const d=Object.fromEntries(new FormData(f));f.innerHTML=`<div class="ok">✓ Booked, ${d.name.replace(/[<>&]/g,"")}: ${d.svc} on ${dl[day].toLocaleDateString("en-NG",{weekday:"long",day:"numeric",month:"long"})} at ${slot}. You'll get an SMS to confirm. (Demo site: nothing was sent.)</div>`};
+</script>
+</body>
+</html>

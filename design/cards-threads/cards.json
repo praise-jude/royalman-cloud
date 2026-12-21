@@ -1,0 +1,192 @@
+[
+ {
+  "slug": "templates-hook",
+  "kind": "hook",
+  "icon": "layout",
+  "head": "Your business needs a *website*, not just a flyer.",
+  "size": 96,
+  "sub": "16 ready-made designs, set up for you.",
+  "url": "royalmancloud.com/templates",
+  "title": "Templates hook",
+  "caption": "Customers Google you before they call you. If they find nothing, they call someone else.\n\nWe now have 16 ready-made website designs: restaurants, churches, salons, schools, hotels, gyms, car dealers, bakeries, farms, NGOs and more. We set yours up with your name, photos, prices and WhatsApp button.\n\nWhich kind of business should we design for next? 👇\n\nroyalmancloud.com/templates"
+ },
+ {
+  "slug": "templates-offer",
+  "kind": "offer",
+  "icon": "layout",
+  "label": "READY-MADE WEBSITES",
+  "price": "₦35,000",
+  "unit": "one-time, set up for you",
+  "ticks": [
+   "16 designs to choose from",
+   "Your name, photos and prices",
+   "WhatsApp button and free HTTPS"
+  ],
+  "colors": [
+   "#1b2a6b",
+   "#8fb4ff",
+   "#0d1640"
+  ],
+  "url": "royalmancloud.com/templates",
+  "title": "Templates offer",
+  "caption": "A business website for ₦35,000, one-time. Pick a design, send us your logo, photos and prices, and we put it live on Royalman hosting with free HTTPS.\n\nDesigns with booking, search or calculators (hotel, car dealer, clinic, shop, property) are ₦50,000. Hosting is ₦2,500 a month after the first month.\n\nSee all 16 live: royalmancloud.com/templates\n\nWhich one fits your business?"
+ },
+ {
+  "slug": "seo-hook",
+  "kind": "hook",
+  "icon": "search",
+  "head": "Can customers find you on *Google*?",
+  "sub": "Check your website free in one minute.",
+  "url": "royalmancloud.com/seo-scan",
+  "title": "SEO scan hook",
+  "caption": "Quick test: search for what you sell plus your city. Do you show up on page one?\n\nIf not, something on your website is usually stopping Google. Our free SEO scan checks your site and gives you a score out of 100 with the exact things to fix, in plain English.\n\nNo sign-up. Drop your score in the replies if you're brave 😄\n\nroyalmancloud.com/seo-scan"
+ },
+ {
+  "slug": "seo-offer",
+  "kind": "offer",
+  "icon": "search",
+  "label": "FREE SEO SCAN",
+  "price": "₦0",
+  "unit": "a score out of 100, in a minute",
+  "ticks": [
+   "What stops Google finding you",
+   "Critical, important and minor fixes",
+   "No sign-up needed"
+  ],
+  "colors": [
+   "#3b1a5e",
+   "#d4a8ff",
+   "#220b3a"
+  ],
+  "url": "royalmancloud.com/seo-scan",
+  "title": "SEO scan offer",
+  "caption": "Free SEO scan for any website: put in your address and get a score out of 100, with what to fix first (critical, important, minor).\n\nIt checks the things Google looks at on your page and tells you what to fix in plain English. No sign-up, no card.\n\nroyalmancloud.com/seo-scan\n\nWhat score did your site get?"
+ },
+ {
+  "slug": "email-hook",
+  "kind": "hook",
+  "icon": "mail",
+  "head": "Still doing business from a *Gmail* address?",
+  "size": 98,
+  "sub": "info@yourbusiness.com looks serious.",
+  "url": "royalmancloud.com/email",
+  "title": "Business email hook",
+  "caption": "Two quotes land in a customer's inbox. One is from bestprintsng@gmail.com, the other from sales@bestprints.ng.\n\nWhich one gets the job? 🤔\n\nAn email address on your own domain tells customers you're a real, registered business. We set it up for you and it works on your phone.\n\nroyalmancloud.com/email"
+ },
+ {
+  "slug": "email-offer",
+  "kind": "offer",
+  "icon": "mail",
+  "label": "BUSINESS EMAIL SETUP",
+  "price": "₦10,000",
+  "unit": "one-time, ready in about 2 days",
+  "ticks": [
+   "you@yourbusiness.com",
+   "Works on your phone and laptop",
+   "We set it all up for you"
+  ],
+  "colors": [
+   "#0b4a5e",
+   "#7fe0f2",
+   "#062a36"
+  ],
+  "url": "royalmancloud.com/email",
+  "title": "Business email offer",
+  "caption": "Business email setup: ₦10,000 one-time, ready in about 2 days.\n\nWe connect your domain, create your addresses (info@, sales@, your name@) and set them up on your phone and laptop. No domain yet? A .com.ng is ₦16,000 for the first year.\n\nroyalmancloud.com/email\n\nWhat address would you choose: info@ or hello@?"
+ },
+ {
+  "slug": "domain-hook",
+  "kind": "hook",
+  "icon": "globe",
+  "head": "Own your *name* before someone else does.",
+  "sub": ".com.ng, .ng and .com, paid in naira.",
+  "url": "royalmancloud.com/domains",
+  "title": "Domain hook",
+  "caption": "Your business name is free today. Tomorrow someone else can register it, and then your customers find them instead of you.\n\nSearch your name in seconds and pay in naira by card, transfer or USSD.\n\nIs yourbusiness.com.ng still free? Check, then tell us below 👇\n\nroyalmancloud.com/domains"
+ },
+ {
+  "slug": "domain-offer",
+  "kind": "offer",
+  "icon": "globe",
+  "label": ".COM.NG DOMAIN",
+  "price": "₦16,000",
+  "unit": "first year",
+  "ticks": [
+   ".ng ₦16,000 · .org ₦14,100",
+   ".com ₦20,400 first year",
+   "Pay in naira, card or transfer"
+  ],
+  "colors": [
+   "#0a5a3c",
+   "#7ef2b8",
+   "#04301f"
+  ],
+  "url": "royalmancloud.com/domains",
+  "title": "Domain offer",
+  "caption": "Domain prices for the first year, in naira: .com.ng ₦16,000 · .ng ₦16,000 · .org ₦14,100 · .com ₦20,400 · .net ₦22,000.\n\nRenewal reminders come 30, 14, 7 and 1 day before expiry, so you never lose your name.\n\nroyalmancloud.com/domains\n\nWhich do you prefer for a Nigerian business: .com or .com.ng?"
+ },
+ {
+  "slug": "online-hook",
+  "kind": "hook",
+  "icon": "rocket",
+  "head": "Online in *7 days*. We do the work.",
+  "sub": "Website, email, Google Maps and WhatsApp.",
+  "url": "royalmancloud.com/services",
+  "title": "Get online hook",
+  "caption": "No time to figure out websites, email and Google? You don't have to.\n\nTell us about your business on WhatsApp. In about 7 days you have a one-page website, business email, a Google Maps listing and a WhatsApp link with a QR code for your shop, all set up by our team.\n\nWhat's stopped you from going online so far? Honest answers only 👇\n\nroyalmancloud.com/services"
+ },
+ {
+  "slug": "online-offer",
+  "kind": "offer",
+  "icon": "rocket",
+  "label": "GET YOUR BUSINESS ONLINE",
+  "price": "₦55,000",
+  "psize": 160,
+  "unit": "one-time, ready in about 7 days",
+  "ticks": [
+   "One-page website",
+   "Business email, up to 5 mailboxes",
+   "Google Maps and WhatsApp QR code"
+  ],
+  "colors": [
+   "#6b1f12",
+   "#ffb199",
+   "#3d0e06"
+  ],
+  "url": "royalmancloud.com/services",
+  "title": "Get online offer",
+  "caption": "Get your business online: ₦55,000 one-time, ready in about 7 days.\n\nOur team does it all: a one-page website, business email (up to 5 mailboxes), your Google Maps listing and a WhatsApp link with a QR code for your shop. Need a domain? Add one to the same order. Pay in naira.\n\nroyalmancloud.com/services\n\nKnow a business owner who's still offline? Tag them 👇"
+ },
+ {
+  "slug": "calc-hook",
+  "kind": "hook",
+  "icon": "calc",
+  "head": "How much should a website *cost* in Nigeria?",
+  "size": 94,
+  "sub": "Get a fair price before you pay anyone.",
+  "url": "royalmancloud.com/price-calculator",
+  "title": "Price calculator hook",
+  "caption": "One designer says ₦50,000. Another says ₦800,000. For the \"same\" website.\n\nOur free calculator asks what you need (pages, shop, booking, app) and shows a fair price range, so you know what to expect before you pay anyone, us or someone else.\n\nWhat's the wildest website quote you've ever been given? 👀\n\nroyalmancloud.com/price-calculator"
+ },
+ {
+  "slug": "calc-offer",
+  "kind": "offer",
+  "icon": "calc",
+  "label": "WEBSITE PRICE CALCULATOR",
+  "price": "Free",
+  "unit": "a fair price range in a minute",
+  "ticks": [
+   "Websites, shops and apps",
+   "See what changes the price",
+   "Know before you pay"
+  ],
+  "colors": [
+   "#4a3a07",
+   "#fec53d",
+   "#2a2003"
+  ],
+  "url": "royalmancloud.com/price-calculator",
+  "title": "Price calculator offer",
+  "caption": "Free website and app price calculator: choose what you need and see a fair price range in naira, with what pushes the price up or down.\n\nUse it before you talk to any designer.\n\nroyalmancloud.com/price-calculator\n\nWhat are you planning to build this year?"
+ }
+]

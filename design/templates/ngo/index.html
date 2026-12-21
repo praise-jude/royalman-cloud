@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hope Rising Foundation — Keeping children in school in Northern Nigeria</title>
+<meta name="description" content="Hope Rising Foundation pays school fees, gives school kits and trains teachers in Kaduna and Niger States. See our programmes and reports, give, or volunteer.">
+<meta name="theme-color" content="#173a5e">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,600;0,700;1,600&family=Public+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--navy:#173a5e;--sky:#e8f1fa;--coral:#f0644a;--ink:#14202c;--muted:#5f6c79;--line:#dfe6ee;--sun:#ffc857}
+*{box-sizing:border-box;margin:0;padding:0}html{scroll-behavior:smooth}
+body{font-family:"Public Sans",system-ui,sans-serif;background:#fff;color:var(--ink);line-height:1.65}
+h1,h2,h3{font-family:Lora,Georgia,serif;font-weight:700;line-height:1.08}
+a{color:inherit;text-decoration:none}.wrap{max-width:1160px;margin:0 auto;padding:0 20px}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:15px 26px;border-radius:999px;font-weight:800;font-size:15px;border:0;cursor:pointer;font-family:inherit;transition:.2s}
+.btn.c{background:var(--coral);color:#fff}.btn.c:hover{background:#d9523a}.btn.n{background:var(--navy);color:#fff}.btn.o{border:2px solid var(--navy);color:var(--navy)}
+nav .wrap{display:flex;align-items:center;justify-content:space-between;height:80px}
+.logo{display:flex;align-items:center;gap:10px;font:700 21px Lora,serif;color:var(--navy)}.logo i{width:34px;height:34px;border-radius:50%;background:var(--sun);display:grid;place-items:center;font-style:normal}
+nav ul{display:flex;gap:28px;list-style:none;font-weight:600;font-size:15px}@media(max-width:860px){nav ul{display:none}}
+.hero{background:var(--sky);padding:70px 0 0;overflow:hidden}
+.hero .wrap{display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:end}
+.hero h1{font-size:clamp(42px,6vw,76px);color:var(--navy)}.hero h1 em{color:var(--coral)}
+.hero p{font-size:18px;color:var(--muted);margin:20px 0 30px;max-width:32em}
+.hero svg{width:100%;height:auto;display:block}
+@media(max-width:880px){.hero .wrap{grid-template-columns:1fr}}
+.impact{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-top:-1px;padding:40px 0;border-bottom:1px solid var(--line)}
+.impact b{display:block;font:700 44px Lora,serif;color:var(--navy)}.impact span{color:var(--muted);font-size:14px}
+@media(max-width:760px){.impact{grid-template-columns:1fr 1fr}}
+section{padding:90px 0}
+.title{max-width:680px;margin-bottom:40px}.title small{color:var(--coral);font-weight:800;letter-spacing:.12em;text-transform:uppercase;font-size:12px}.title h2{font-size:clamp(34px,4.4vw,52px);color:var(--navy);margin-top:8px}.title p{color:var(--muted);margin-top:10px}
+.progs{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
+.prog{border:1px solid var(--line);border-radius:22px;overflow:hidden;background:#fff}
+.prog .top{height:150px;display:grid;place-items:center;font-size:60px}
+.prog .in{padding:22px}.prog h3{font-size:23px;color:var(--navy)}.prog p{color:var(--muted);font-size:15px;margin:8px 0 14px}
+.bar{height:8px;border-radius:9px;background:var(--sky);overflow:hidden}.bar i{display:block;height:100%;background:var(--coral);border-radius:9px}
+.prog small{display:flex;justify-content:space-between;color:var(--muted);font-size:13px;margin-top:6px}
+@media(max-width:900px){.progs{grid-template-columns:1fr}}
+#give{background:var(--navy);color:#fff}
+.give{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center}
+.give h2{font-size:clamp(34px,4.4vw,54px)}.give p{opacity:.85;margin-top:12px}
+.amounts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0}
+.amounts button{background:transparent;border:2px solid rgba(255,255,255,.35);color:#fff;border-radius:14px;padding:14px;font:800 17px Public Sans;cursor:pointer}
+.amounts button.on{background:var(--sun);color:var(--ink);border-color:var(--sun)}
+.what{background:rgba(255,255,255,.08);border-radius:14px;padding:16px;min-height:58px}
+.bank{background:#fff;color:var(--ink);border-radius:22px;padding:26px}
+.bank dl{display:grid;grid-template-columns:auto 1fr;gap:10px 18px;margin:14px 0 18px}.bank dt{color:var(--muted)}.bank dd{font-weight:800}
+@media(max-width:860px){.give{grid-template-columns:1fr}}
+.stories{display:grid;grid-template-columns:repeat(2,1fr);gap:22px}
+.story{background:var(--sky);border-radius:22px;padding:30px}.story p{font:600 21px/1.45 Lora,serif;font-style:italic;color:var(--navy)}.story b{display:block;margin-top:14px}.story span{color:var(--muted);font-size:14px}
+@media(max-width:760px){.stories{grid-template-columns:1fr}}
+.vol{display:grid;grid-template-columns:1fr 1fr;gap:40px}
+.vol form{display:grid;gap:12px;border:1px solid var(--line);border-radius:22px;padding:26px}
+.vol input,.vol select{border:1px solid var(--line);border-radius:12px;padding:13px;font:600 15px Public Sans}
+.reports{list-style:none;display:grid;gap:10px;margin-top:18px}.reports li{display:flex;justify-content:space-between;border:1px solid var(--line);border-radius:14px;padding:14px 18px}.reports a{color:var(--coral);font-weight:800}
+@media(max-width:860px){.vol{grid-template-columns:1fr}}
+footer{background:var(--ink);color:#aab6c2;padding:36px 0;font-size:14px}footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:20px}
+.wa{position:fixed;right:20px;bottom:20px;width:60px;height:60px;border-radius:50%;background:#25d366;display:grid;place-items:center;box-shadow:0 12px 30px -10px rgba(0,0,0,.4);z-index:20}
+</style>
+</head>
+<body>
+<nav><div class="wrap"><a class="logo" href="#"><i>☀</i>Hope Rising</a><ul><li><a href="#work">Our work</a></li><li><a href="#stories">Stories</a></li><li><a href="#help">Volunteer</a></li><li><a href="#help">Reports</a></li></ul><a class="btn c" href="#give">Give now</a></div></nav>
+
+<header class="hero"><div class="wrap">
+  <div style="padding-bottom:70px"><h1>Every child in a classroom, <em>every</em> term.</h1>
+    <p>We pay school fees, give uniforms and books, and train teachers in rural Kaduna and Niger States, so girls and boys stay in school until they finish.</p>
+    <div style="display:flex;gap:12px;flex-wrap:wrap"><a class="btn c" href="#give">Sponsor a child</a><a class="btn o" href="#work">See our work</a></div></div>
+  <svg viewBox="0 0 500 380" aria-hidden="true"><rect x="40" y="120" width="420" height="260" rx="8" fill="#fff"/><path d="M20 130 250 30l230 100z" fill="#173a5e"/><rect x="110" y="200" width="80" height="70" fill="#e8f1fa" stroke="#173a5e" stroke-width="4"/><rect x="310" y="200" width="80" height="70" fill="#e8f1fa" stroke="#173a5e" stroke-width="4"/><rect x="215" y="250" width="70" height="130" fill="#f0644a"/><circle cx="250" cy="95" r="20" fill="#ffc857"/>
+    <g><circle cx="120" cy="330" r="16" fill="#7a4a32"/><rect x="104" y="346" width="32" height="34" rx="10" fill="#ffc857"/><circle cx="380" cy="330" r="16" fill="#5a3826"/><rect x="364" y="346" width="32" height="34" rx="10" fill="#173a5e"/><rect x="150" y="340" width="22" height="28" rx="4" fill="#f0644a"/></g></svg>
+</div></header>
+
+<div class="wrap impact"><div><b>3,400</b><span>children kept in school</span></div><div><b>58</b><span>partner schools</span></div><div><b>420</b><span>teachers trained</span></div><div><b>92%</b><span>finished the school year</span></div></div>
+
+<section id="work"><div class="wrap">
+  <div class="title"><small>Our work</small><h2>Three programmes, one goal.</h2><p>Every naira is tracked. We publish what each programme spends and achieves every term.</p></div>
+  <div class="progs">
+    <div class="prog"><div class="top" style="background:#fff2d6">🎒</div><div class="in"><h3>School fees &amp; kits</h3><p>Fees, uniform, sandals, books and a bag for a whole year: ₦45,000 a child.</p><div class="bar"><i style="width:72%"></i></div><small><span>₦32.4m raised</span><span>of ₦45m this year</span></small></div></div>
+    <div class="prog"><div class="top" style="background:#ffe1da">👩🏾‍🏫</div><div class="in"><h3>Teacher training</h3><p>Weekend courses in reading and maths teaching, with a mentor for every new teacher.</p><div class="bar"><i style="width:55%"></i></div><small><span>₦8.8m raised</span><span>of ₦16m this year</span></small></div></div>
+    <div class="prog"><div class="top" style="background:#e8f1fa">🚰</div><div class="in"><h3>Clean water &amp; toilets</h3><p>Boreholes and girls' toilets, because girls miss school when there are none.</p><div class="bar"><i style="width:38%"></i></div><small><span>₦9.5m raised</span><span>of ₦25m this year</span></small></div></div>
+  </div>
+</div></section>
+
+<section id="give"><div class="wrap give">
+  <div><h2>Your gift, in a child's hands.</h2><p>Choose an amount to see what it pays for, then give by bank transfer. We send a receipt and a term report to every giver.</p>
+    <div class="amounts" id="amounts"></div><div class="what" id="what" role="status"></div></div>
+  <div class="bank"><h3 style="color:var(--navy);font-size:24px">Give by bank transfer</h3>
+    <dl><dt>Bank</dt><dd>Sample Bank Plc</dd><dt>Account name</dt><dd>Hope Rising Foundation</dd><dt>Account number</dt><dd>0000000000</dd><dt>CAC</dt><dd>IT 000000</dd></dl>
+    <a class="btn n" id="sent" href="#" target="_blank" rel="noopener">I've sent it, tell the team</a></div>
+</div></section>
+
+<section id="stories"><div class="wrap">
+  <div class="title"><small>Stories</small><h2>In their words.</h2></div>
+  <div class="stories">
+    <div class="story"><p>“My father said there was no money for JSS1. Hope Rising paid my fees. Now I am in SS2 and I want to be a nurse.”</p><b>Hauwa, 15</b><span>Kagarko, Kaduna State</span></div>
+    <div class="story"><p>“The training changed how I teach reading. My pupils read whole stories now, not just letters.”</p><b>Mr. Danjuma</b><span>Primary school teacher, Suleja</span></div>
+  </div>
+</div></section>
+
+<section id="help" style="padding-top:0"><div class="wrap vol">
+  <div><div class="title" style="margin-bottom:10px"><small>Get involved</small><h2>Volunteer with us.</h2><p>Teach on weekends, help with our accounts, or tell our story online. Two hours a week is enough.</p></div>
+    <ul class="reports"><li><span>Annual report 2025</span><a href="#">Read</a></li><li><span>Audited accounts 2025</span><a href="#">Read</a></li><li><span>Term 1 report 2026</span><a href="#">Read</a></li></ul></div>
+  <form onsubmit="return vol(event)">
+    <input id="vn" placeholder="Your name" required><input id="vp" placeholder="Phone or email" required>
+    <select id="vr"><option>Weekend teaching</option><option>Accounts &amp; admin</option><option>Social media &amp; photos</option><option>Fundraising events</option></select>
+    <button class="btn c" type="submit">Send on WhatsApp</button>
+    <small style="color:var(--muted)">📍 12 Ahmadu Bello Way, Kaduna · ☎ +234 800 000 0000</small>
+  </form>
+</div></section>
+
+<footer><div class="wrap"><span>© Hope Rising Foundation</span><span>A demo website hosted on Royalman Cloud</span></div></footer>
+<a class="wa" href="https://wa.me/2348000000000" target="_blank" rel="noopener" aria-label="Chat on WhatsApp"><svg width="30" height="30" viewBox="0 0 24 24" fill="#fff"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18a8 8 0 0 1-4.1-1.1l-.3-.2-3 .8.8-2.9-.2-.3A8 8 0 1 1 12 20zm4.4-5.6c-.2-.1-1.4-.7-1.7-.8s-.4-.1-.6.1-.6.8-.8 1-.3.2-.5.1a6.6 6.6 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3a.4.4 0 0 0 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.8 11.9 11.9 0 0 0 4.6 4c1.7.7 2.4.8 3.2.7a2.8 2.8 0 0 0 1.8-1.3 2.3 2.3 0 0 0 .2-1.3c-.1-.1-.2-.2-.4-.3z"/></svg></a>
+<script>
+const A=[[5000,"pays for a full set of exercise books and pens for one child."],[15000,"buys a school uniform, sandals and a bag."],[45000,"keeps one child in school for a whole year: fees, kit and books."],[100000,"trains two teachers for a full term."],[250000,"sponsors a class of five children for a year."],[500000,"helps build a girls' toilet at a partner school."]];
+const naira=(n)=>"₦"+n.toLocaleString("en-NG"),$=(id)=>document.getElementById(id);let pick=2;
+function draw(){$("amounts").innerHTML=A.map((a,i)=>`<button class="${i===pick?"on":""}" onclick="pick=${i};draw()">${naira(a[0])}</button>`).join("");
+  $("what").innerHTML=`<b>${naira(A[pick][0])}</b> ${A[pick][1]}`;
+  $("sent").href="https://wa.me/2348000000000?text="+encodeURIComponent(`Hello Hope Rising, I've sent ${naira(A[pick][0])} by transfer. My name is: `)}
+function vol(e){e.preventDefault();window.open("https://wa.me/2348000000000?text="+encodeURIComponent(`Hello Hope Rising, I'd like to volunteer (${$("vr").value}). I'm ${$("vn").value}, ${$("vp").value}.`),"_blank","noopener");return false}
+draw();
+</script>
+</body>
+</html>

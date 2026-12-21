@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Website templates — Royalman Cloud</title>
+<meta name="description" content="Ready-made websites for Nigerian businesses: restaurant, church, salon, school, fashion, real estate, logistics, law firm, events, clinic, hotel, car dealer, gym, farm, bakery and NGO.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f6f7fb;--ink:#121826;--muted:#667085;--line:#e4e7ef;--brand:#3b5bdb;--card:#fff}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6}
+a{color:inherit;text-decoration:none}.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{padding:70px 0 40px;text-align:center}
+header small{display:inline-block;background:#e8edff;color:var(--brand);padding:6px 14px;border-radius:999px;font-weight:600;font-size:13px}
+header h1{font-size:clamp(36px,5vw,60px);letter-spacing:-.03em;line-height:1.05;margin:18px 0 12px;font-weight:800}
+header p{color:var(--muted);font-size:18px;max-width:36em;margin:0 auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:24px;padding-bottom:80px}
+.t{background:var(--card);border:1px solid var(--line);border-radius:20px;overflow:hidden;transition:.25s;display:flex;flex-direction:column}
+.t:hover{transform:translateY(-4px);box-shadow:0 24px 50px -28px rgba(18,24,38,.35)}
+.shot{position:relative;aspect-ratio:16/10;overflow:hidden;background:#eef0f5;border-bottom:1px solid var(--line)}
+.shot iframe{position:absolute;top:0;left:0;width:1280px;height:800px;border:0;transform-origin:0 0;pointer-events:none}
+.body{padding:18px 20px 20px;display:flex;flex-direction:column;gap:6px;flex:1}
+.body .cat{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.1em;color:var(--brand)}
+.body h2{font-size:20px;letter-spacing:-.01em}
+.body p{color:var(--muted);font-size:14px;flex:1}
+.row{display:flex;gap:8px;margin-top:12px}
+.btn{flex:1;text-align:center;padding:11px;border-radius:12px;font-weight:600;font-size:14px;border:1px solid var(--line)}
+.btn.p{background:var(--ink);color:#fff;border-color:var(--ink)}
+.price{display:flex;align-items:baseline;gap:8px;margin-top:10px;padding-top:12px;border-top:1px dashed var(--line)}
+.price b{font-size:24px;letter-spacing:-.02em}.price span{color:var(--muted);font-size:13px}
+.tag{font-size:11px;font-weight:700;background:#fff4d6;color:#8a5a00;padding:3px 8px;border-radius:999px;margin-left:auto}
+.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;max-width:900px;margin:0 auto 40px}
+.plan{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px 20px}.plan h3{font-size:15px}.plan b{font-size:28px;display:block;margin:4px 0}.plan p{color:var(--muted);font-size:14px}
+.plan.hot{border:2px solid var(--brand)}
+footer{text-align:center;color:var(--muted);font-size:14px;padding:0 0 40px}
+@media(max-width:400px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="wrap">
+  <small>Royalman Cloud · Website templates</small>
+  <h1>A ready-made website for your business</h1>
+  <p>Pick a design, add your name, prices and photos, and go live on Royalman hosting in minutes. Every template works on phones and comes with free HTTPS.</p>
+</header>
+<section class="wrap plans">
+  <div class="plan"><h3>Standard website</h3><b>₦35,000</b><p>One-time. We set it up with your business name, logo, photos, prices and WhatsApp number.</p></div>
+  <div class="plan hot"><h3>Advanced website</h3><b>₦50,000</b><p>One-time. For shop, property, delivery, clinic, hotel and car dealer sites with search, calculators or booking.</p></div>
+  <div class="plan"><h3>Hosting</h3><b>₦2,500<small style="font-size:14px;color:var(--muted)">/month</small></b><p>First month included. Free HTTPS, works on phones, use your own .com or .ng name.</p></div>
+</section>
+<main class="wrap grid" id="g"></main>
+<footer>Prices in Naira. Hosting renews at ₦2,500/month after the first month. Previews use sample businesses. Names, numbers and photos are placeholders.</footer>
+<script>
+const T=[
+ ["restaurant","Restaurant & food","Ẹ̀wà Kitchen","Menu with tabs, story, reviews and table booking.",35000],
+ ["church","Church & ministry","Grace Harvest Assembly","Service times, sermons, events, giving details and first-visit form.",35000],
+ ["salon","Salon, barber & spa","Glow & Crown Studio","Price list, looks gallery, stylists and WhatsApp booking.",35000],
+ ["school","School & crèche","Brightpath Academy","Programmes, admissions steps, fees table and tour booking.",35000],
+ ["fashion","Fashion & boutique","ADIRE HOUSE","Product grid with filters, bag, made-to-measure and newsletter.",50000],
+ ["realestate","Real estate","Keystone Properties","Property search, verified listings, saved favourites and inspection requests.",50000],
+ ["logistics","Logistics & dispatch","SwiftDrop","Instant price calculator, parcel tracking and business plans.",50000],
+ ["law","Law firm & consultant","Okafor & Bello","Practice areas, partners, FAQ and consultation request.",35000],
+ ["events","Events & photography","Lumen Studios","Photo gallery with zoom, packages and date check.",35000],
+ ["clinic","Clinic & pharmacy","CarePoint Clinic","Appointment booking with time slots, doctors, HMOs and live opening hours.",50000],
+ ["hotel","Hotel & shortlet","Palmview Suites","Rooms with nightly prices, date check with the total, and booking on WhatsApp.",50000],
+ ["autos","Car dealer","Prime Motors","Car search by make, price and year, inspection requests and a monthly payment calculator.",50000],
+ ["gym","Gym & fitness","IronHouse Fitness","Class timetable by day, membership plans, BMI check and free-session booking.",35000],
+ ["farm","Farm & food produce","GreenAcre Farms","Produce basket with prices, delivery areas and bulk orders for restaurants.",35000],
+ ["bakery","Bakery & cakes","Sugar & Crumb","Cake builder with live price, pastry menu and party orders.",35000],
+ ["ngo","NGO & foundation","Hope Rising Foundation","Programmes with progress bars, donation amounts, bank details and volunteer form.",35000]];
+const g=document.getElementById("g");
+g.innerHTML=T.map(t=>`<article class="t"><a class="shot" href="${t[0]}/" target="_blank" aria-label="Preview ${t[2]}"><iframe src="${t[0]}/" loading="lazy" tabindex="-1" title="${t[2]} preview" scrolling="no"></iframe></a><div class="body"><span class="cat">${t[1]}</span><h2>${t[2]}</h2><p>${t[3]}</p><div class="price"><b>₦${t[4].toLocaleString("en-NG")}</b><span>one-time setup</span>${t[5]?`<em class="tag">${t[5]}</em>`:""}</div><div class="row"><a class="btn" href="${t[0]}/" target="_blank">Live preview</a><a class="btn p" href="https://wa.me/2348036305562?text=${encodeURIComponent("Hello Royalman Cloud, I want the "+t[1]+" website ("+t[2]+" design)")}" target="_blank">Order this</a></div></div></article>`).join("");
+const fit=()=>document.querySelectorAll(".shot").forEach(s=>{s.querySelector("iframe").style.transform=`scale(${s.clientWidth/1280})`});
+addEventListener("resize",fit);fit();
+</script>
+</body>
+</html>
