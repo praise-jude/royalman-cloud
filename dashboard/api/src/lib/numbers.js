@@ -31,8 +31,10 @@ export function telnyx({ apiKey, messagingProfileId, connectionId }) {
       if (!r) throw new Error(`no ${country} numbers available right now`);
       return r.phone_number;
     },
-    async order(e164) {
-      await api("/number_orders", { method: "POST", body: { phone_numbers: [{ phone_number: e164 }], ...(messagingProfileId ? { messaging_profile_id: messagingProfileId } : {}), ...(connectionId ? { connection_id: connectionId } : {}) } });
+    // Numbers that need papers (UK) are ordered with the approved requirement group; the order then completes
+    // within minutes, so the number may not be in the account yet when this returns (lookup() finds it later).
+    async order(e164, { requirementGroupId } = {}) {
+      await api("/number_orders", { method: "POST", body: { phone_numbers: [{ phone_number: e164, ...(requirementGroupId ? { requirement_group_id: requirementGroupId } : {}) }], ...(messagingProfileId ? { messaging_profile_id: messagingProfileId } : {}), ...(connectionId ? { connection_id: connectionId } : {}) } });
       // The number appears in the account within seconds.
       for (let i = 0; i < 6; i++) {
         const found = (await api(`/phone_numbers?filter[phone_number]=${encodeURIComponent(e164)}`)).data?.[0];
@@ -40,6 +42,68 @@ export function telnyx({ apiKey, messagingProfileId, connectionId }) {
         await new Promise((r) => setTimeout(r, 2000));
       }
       return { providerId: null };
+    },
+    async lookup(e164) {
+      const found = (await api(`/phone_numbers?filter[phone_number]=${encodeURIComponent(e164)}`)).data?.[0];
+      return found ? String(found.id) : null;
+    },
+    // The holder's papers for a regulated number (lib/number-docs.js): the two files are uploaded, the address
+    // saved, every requirement the carrier lists for that country and number type filled in, and the group sent
+    // for approval. Files must be attached within 30 minutes of upload, so it all happens in one go.
+    async submitDocs({ country, type, holder, fields, files, reference }) {
+      const reqs = (await api(`/requirements?filter[country_code]=${country}&filter[phone_number_type]=${type}&filter[action]=ordering`)).data?.[0]?.requirement_types ?? [];
+      const upload = async (f) => {
+        const form = new FormData();
+        form.append("file", new Blob([f.data], { type: f.mime }), f.name);
+        form.append("customer_reference", reference);
+        const res = await fetch("https://api.telnyx.com/v2/documents", { method: "POST", headers: { authorization: `Bearer ${apiKey}` }, body: form, signal: AbortSignal.timeout(60000) });
+        const text = await res.text();
+        if (!res.ok) throw new Error(`Telnyx POST /documents → ${res.status} ${text.slice(0, 200)}`);
+        return JSON.parse(text).data.id;
+      };
+      // Work out what each requirement is first, so nothing is uploaded when one can't be filled.
+      const kindOf = (r) => {
+        const name = String(r.name || "").toLowerCase();
+        if (r.type === "address") return "address";
+        if (r.type === "document") return /address/.test(name) ? "addressDoc" : "idDoc";
+        if (/website/.test(name)) return "website";
+        if (/contact/.test(name)) return "contact";
+        if (/use case/.test(name)) return "useCase";
+        throw new Error(`the carrier asks for something new for ${country} numbers: "${r.name}" — the form needs updating`);
+      };
+      const plan = reqs.map((r) => [r, kindOf(r)]).filter(([, k]) => k !== "website" || (holder === "business" && fields.website));
+      const values = [];
+      for (const [r, kind] of plan) {
+        let value;
+        if (kind === "address") {
+          value = (await api("/addresses", { method: "POST", body: {
+            first_name: fields.firstName, last_name: fields.lastName, business_name: fields.businessName || `${fields.firstName} ${fields.lastName}`,
+            street_address: fields.street, extended_address: fields.street2 || undefined, locality: fields.city, administrative_area: fields.region || undefined,
+            postal_code: fields.postcode || undefined, country_code: fields.country, phone_number: fields.contactPhone, customer_reference: reference } })).data.id;
+        } else if (kind === "addressDoc") value = await upload(files.address);
+        else if (kind === "idDoc") value = await upload(files.id);
+        else if (kind === "website") value = fields.website;
+        else if (kind === "contact") value = `Contact: ${fields.firstName} ${fields.lastName} | Business: ${fields.businessName || "N/A"} | Phone: ${fields.contactPhone}`;
+        else value = fields.useCase;
+        values.push({ requirement_id: r.id, field_value: String(value) });
+      }
+      const group = (await api("/requirement_groups", { method: "POST", body: { country_code: country, phone_number_type: type, action: "ordering",
+        end_user_type: holder === "business" ? "company" : "individual", customer_reference: reference, regulatory_requirements: values } })).data;
+      await api(`/requirement_groups/${group.id}/submit_for_approval`, { method: "POST" });
+      return { groupId: String(group.id) };
+    },
+    // 'approved' | 'declined' | 'pending' | 'expired', with the carrier's reasons when it declined.
+    async docsStatus(groupId) {
+      const g = (await api(`/requirement_groups/${groupId}`)).data ?? {};
+      const status = g.status === "approved" ? "approved" : g.status === "declined" ? "declined" : ["expired", "no-longer-eligible"].includes(g.status) ? "expired" : "pending";
+      let feedback = null;
+      if (status === "declined") {
+        try {
+          const c = (await api(`/comments?filter[comment_record_type]=requirement_group&filter[comment_record_id]=${groupId}`)).data ?? [];
+          feedback = c.map((x) => x.body).filter(Boolean).join("\n").slice(0, 1000) || null;
+        } catch { /* reasons are a bonus */ }
+      }
+      return { status, feedback };
     },
     async release(providerId, e164) {
       let id = providerId;
@@ -95,8 +159,13 @@ export function mockNumbers() {
   return {
     name: "mock",
     async search(country, areaCode) { return country === "GB" ? `+447700${String(900000 + n++).slice(-6)}` : `+1${areaCode || "302"}555${String(n++).slice(-4)}`; },
-    async order() { return { providerId: crypto.randomUUID() }; },
+    orders: [],
+    async order(e164, opts = {}) { this.orders.push({ e164, ...opts }); return { providerId: crypto.randomUUID() }; },
+    async lookup() { return crypto.randomUUID(); },
     async release() {},
+    groups: {}, submitted: [],
+    async submitDocs(d) { const groupId = `grp-${n++}`; this.submitted.push({ ...d, groupId }); this.groups[groupId] = { status: "pending" }; return { groupId }; },
+    async docsStatus(id) { return this.groups[id] ?? { status: "pending" }; },
     forwarding: {}, calls: [], credit: 50,
     async balance() { return this.credit; },
     async setForwarding(id, to) { this.forwarding[id] = to; },
@@ -126,7 +195,7 @@ const fmtDate = (d) => new Date(d).toLocaleDateString("en-GB", { day: "numeric",
 export const prettyNumber = (e) => (!e ? "" : /^\+1\d{10}$/.test(e) ? `+1 (${e.slice(2, 5)}) ${e.slice(5, 8)}-${e.slice(8)}`
   : /^\+44\d{10}$/.test(e) ? `+44 ${e.slice(3, 7)} ${e.slice(7)}` : e);
 
-async function notify(ctx, customerId, kind, subject, body, key) {
+export async function notify(ctx, customerId, kind, subject, body, key) {
   const { rows } = await ctx.db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id", [customerId, kind, subject, body, key]);
   if (rows.length) await ctx.mailer?.deliver(rows[0].id).catch(() => {});
 }
@@ -164,9 +233,12 @@ export function createNumberSales(ctx) {
     if (!p) return fail("phone numbers are not configured (TELNYX_API_KEY)");
     const { rows: [prod] } = await db.query("SELECT * FROM number_products WHERE id = $1", [n.product_id]);
     let e164, ordered;
+    // Regulated numbers (UK) are only ordered with the holder's approved papers.
+    const docs = prod.needs_docs ? (await db.query("SELECT group_id FROM number_docs WHERE number_id = $1 AND status = 'approved'", [n.id])).rows[0] : null;
+    if (prod.needs_docs && !docs?.group_id) return fail("the holder's papers aren't approved yet");
     try {
       e164 = await p.search(prod.country, ['US', 'CA'].includes(prod.country) ? n.area_code : null, prod.number_type || 'local');
-      ordered = await p.order(e164);
+      ordered = await p.order(e164, docs ? { requirementGroupId: docs.group_id } : {});
     } catch (e) { return fail(e.message); }
     await db.query("UPDATE phone_numbers SET e164 = $2, provider_id = $3, provider = $4, status = 'active', error = NULL WHERE id = $1", [n.id, e164, ordered.providerId, p.name]);
     if (n.order_item_id) {
@@ -181,8 +253,19 @@ export function createNumberSales(ctx) {
 
   async function tick() {
     await cleanUpVoicemail(db).catch((e) => log?.warn?.({ err: e.message }, "voicemail cleanup"));
+    await ctx.numberDocs?.tick().catch((e) => log?.warn?.({ err: e.message }, "number papers pass"));
     const { rows: queued } = await db.query("SELECT * FROM phone_numbers WHERE status = 'queued' ORDER BY created_at LIMIT 5");
     for (const n of queued) await provisionOne(n).catch((e) => log?.warn?.({ err: e.message }, "number provision pass"));
+
+    // Orders that finish after a few minutes (UK): note the carrier's id once the number shows up in the account,
+    // so forwarding, voicemail and release can find it.
+    if (ctx.numberProvider?.lookup) {
+      const { rows: missing } = await db.query("SELECT id, e164 FROM phone_numbers WHERE status = 'active' AND provider_id IS NULL AND e164 IS NOT NULL LIMIT 5");
+      for (const m of missing) {
+        const id = await ctx.numberProvider.lookup(m.e164).catch(() => null);
+        if (id) await db.query("UPDATE phone_numbers SET provider_id = $2 WHERE id = $1 AND provider_id IS NULL", [m.id, id]);
+      }
+    }
 
     // Renewed after a suspension: texts flow again.
     const { rows: back } = await db.query("UPDATE phone_numbers SET status = 'active', suspended_at = NULL WHERE status = 'suspended' AND paid_until > now() RETURNING *");

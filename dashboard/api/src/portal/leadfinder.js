@@ -16,7 +16,9 @@ export default async function leadfinderRoutes(app, { ctx }) {
     about: z.string().trim().max(600).default(""),
     city: z.string().trim().max(60).default(""),
     state: z.string().trim().max(60).default(""),
-    portfolio: z.string().trim().max(200).refine((s) => !s || /^https?:\/\/[^\s]+$/.test(s), "portfolio must be a web link").default(""),
+    // "mysite.com" is fine: https:// is added when it's missing.
+    portfolio: z.string().trim().max(200).transform((s) => (s && !/^https?:\/\//i.test(s) ? `https://${s}` : s))
+      .refine((s) => !s || /^https?:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?(\/\S*)?$/i.test(s), "portfolio must be a web link").default(""),
   });
 
   app.get("/api/account/leadfinder", { config: { customer: true } }, async (req) => {
@@ -69,7 +71,7 @@ export default async function leadfinderRoutes(app, { ctx }) {
     if (!s.open) return bad(reply, 503, "LeadFinder isn't open yet");
     if (!req.customer.email_verified_at) return bad(reply, 403, "confirm your account email first");
     const b = profile.safeParse(req.body ?? {});
-    if (!b.success) return bad(reply, 400, "pick at least one skill; the portfolio must be a web link");
+    if (!b.success) return bad(reply, 400, b.error.issues.some((i) => i.path[0] === "portfolio") ? "the portfolio link doesn't look like a website, e.g. yoursite.com" : b.error.issues.some((i) => i.path[0] === "skills") ? "pick at least one skill" : `check the form: ${b.error.issues[0]?.message ?? ""}`);
     const { rows: [d] } = await db.query(`INSERT INTO lf_developers (customer_id, skills, about, city, state, portfolio) VALUES ($1,$2,$3,$4,$5,$6)
       ON CONFLICT (customer_id) DO UPDATE SET skills = $2, about = $3, city = $4, state = $5, portfolio = $6,
         status = CASE WHEN lf_developers.status = 'rejected' THEN 'pending' ELSE lf_developers.status END,

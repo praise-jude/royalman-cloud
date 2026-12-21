@@ -139,7 +139,14 @@ export default async function maintenanceRoutes(app, { ctx }) {
     const mk = await marketingSettings(db).catch(() => ({}));
     const broken = await brokenPlatforms(db);
     const social = { on: Object.keys(mk).filter((k) => mk[k]?.enabled), broken: Object.entries(broken).filter(([k]) => mk[k]?.enabled).map(([k, v]) => ({ platform: k, error: v.error, at: v.at })) };
-    return { jobs, leadfinder, reviews: rv ?? {}, money, social, ...(await settings(db)), hosting: { cdn: { enabled, status }, stuckDeploys: stuck?.n ?? 0, failedDeploys24h: failed?.n ?? 0 },
+    // Phone numbers: UK papers that couldn't be sent to the carrier, or wait on it for over a week; numbers whose setup failed.
+    const { rows: [nm] } = await db.query(`SELECT
+        (SELECT count(*) FROM number_docs d JOIN phone_numbers n ON n.id = d.number_id WHERE n.status = 'docs_review' AND d.status = 'submitted' AND d.tries >= 3)::int AS unsent,
+        (SELECT count(*) FROM number_docs d JOIN phone_numbers n ON n.id = d.number_id WHERE n.status = 'docs_review' AND d.status = 'pending' AND d.sent_at < now() - interval '7 days')::int AS slow,
+        (SELECT count(*) FROM phone_numbers WHERE status = 'failed' AND created_at > now() - interval '30 days')::int AS failed,
+        (SELECT count(*) FROM phone_numbers WHERE status IN ('active', 'suspended'))::int AS live,
+        (SELECT count(*) FROM phone_numbers WHERE status IN ('needs_docs', 'docs_review'))::int AS waiting`).catch((e) => ({ rows: [{ error: e.message }] }));
+    return { jobs, leadfinder, reviews: rv ?? {}, money, social, numbers: nm ?? {}, ...(await settings(db)), hosting: { cdn: { enabled, status }, stuckDeploys: stuck?.n ?? 0, failedDeploys24h: failed?.n ?? 0 },
       doctor: { enabled: dset.enabled !== false, workerAt: worker?.at ?? null, done24h: dr?.done ?? 0, undone24h: dr?.undone ?? 0, offline: dr?.offline ?? 0 },
       seo, telegramBot };
   });

@@ -3,20 +3,21 @@ import { Info } from "@/components/info";
 import NumberOrder from "@/components/number-order";
 
 export const metadata = {
-  title: "Virtual US & Canada phone numbers in naira",
-  description: "Rent a real +1 United States or Canada phone number that receives texts (SMS), with voicemail and optional call forwarding to your Nigerian phone. Pay monthly in naira.",
+  title: "Virtual UK, US & Canada phone numbers in naira",
+  description: "Rent a real +44 UK, +1 United States or Canada phone number that receives texts (SMS), with voicemail and optional call forwarding to your Nigerian phone. Pay monthly in naira.",
 };
 
 export default function Page() {
   return (
-    <Info title="Virtual phone numbers" badge="New" lead="A real United States or Canada number for your business — receive texts in your account and by email, and have calls ring your Nigerian phone. Pay monthly in naira.">
+    <Info title="Virtual phone numbers" badge="New" lead="A real UK, United States or Canada number for your business — receive texts in your account and by email, and have calls ring your Nigerian phone. Pay monthly in naira.">
       <NumberOrder />
       <h2>What you get</h2>
       <ul>
-        <li>Your own US number, kept for as long as you renew it.</li>
+        <li>Your own UK (+44), US or Canada (+1) number, kept for as long as you renew it.</li>
+        <li><b>UK numbers</b> are given in your name after a quick ID and address check that UK rules require (your ID and a recent bill). You send them from your account after payment.</li>
         <li>Every text (SMS) sent to it shows in <b>Account → Phone numbers</b> and is emailed to you straight away.</li>
         <li><b>Voicemail:</b> callers can leave a message that you play or download in your account, with an email alert, your own greeting and caller blocking.</li>
-        <li>Choose an area code (like 212 New York or 305 Miami) or take any available one.</li>
+        <li>US and Canada: choose an area code (like 212 New York or 305 Miami) or take any available one.</li>
         <li>Renewal reminders by email. If a renewal is missed, texts pause after 3 days and the number is given up 14 days later.</li>
       </ul>
       <h2>Good to know</h2>

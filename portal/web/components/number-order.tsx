@@ -5,7 +5,7 @@ import { ngn, useApi } from "@/lib/api";
 import { cart } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
-type Product = { id: string; name: string; country: string; description: string; price: number; areaCodes?: boolean };
+type Product = { id: string; name: string; country: string; description: string; price: number; areaCodes?: boolean; needsDocs?: boolean };
 const FLAG: Record<string, string> = { US: "🇺🇸", CA: "🇨🇦", GB: "🇬🇧" };
 const MONTHS = [1, 3, 6, 12];
 
@@ -40,10 +40,11 @@ export default function NumberOrder() {
               <select className="input" value={months} onChange={(e) => setMonths(Number(e.target.value))}>{MONTHS.map((m) => <option key={m} value={m}>{m} month{m > 1 ? "s" : ""}</option>)}</select></label>
             <button className="btn primary" onClick={() => add(p)}>Get a number — {ngn(p.price * months)}</button>
           </div>
+          {p.needsDocs && <p className="small soft" style={{ margin: 0 }}>🪪 UK rules: after payment you send your ID (passport, national ID, driver&apos;s licence or voter&apos;s card, or CAC certificate for a business) and a proof of address from the last 3 months. The number is set up once the UK carrier approves them, which can take a few working days; your paid month starts then. Changed your mind before then? Cancel and the money goes back to your wallet.</p>}
         </div>
       ))}
       {data.calls && <p className="small">📞 <b>Calls too:</b> switch on call forwarding and calls to your number ring your Nigerian phone — {ngn(data.calls.perMinute)} per minute from your wallet.</p>}
-      <p className="muted small">Your number is ready a few minutes after payment. Pay by card or bank transfer in naira. <Link href="/cart">Go to cart</Link></p>
+      <p className="muted small">US and Canada numbers are ready a few minutes after payment. Pay by card or bank transfer in naira. <Link href="/cart">Go to cart</Link></p>
     </div>
   );
 }

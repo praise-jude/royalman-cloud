@@ -5,7 +5,8 @@ import { api, date, daysUntil, ngn, useApi } from "@/lib/api";
 import { cart, topupLabel, topupTotal } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
-type Num = { id: string; number: string | null; pretty: string; product: string; status: string; paidUntil: string | null; emailSms: boolean; texts: number; price: number; areaCode: string | null; forwardTo: string | null; forwarding: boolean; voicemail: Vm };
+type Num = { id: string; number: string | null; pretty: string; product: string; status: string; paidUntil: string | null; emailSms: boolean; texts: number; price: number; areaCode: string | null; forwardTo: string | null; forwarding: boolean; voicemail: Vm; docs: Docs | null };
+type Docs = { status: "submitted" | "pending" | "approved" | "declined"; feedback: string | null; at: string };
 type Vm = { on: boolean; greeting: string; ringSeconds: number; email: boolean; unheard: number; blocked: string[] };
 type Message = { id: string; from: string | null; seconds: number; heard: boolean; at: string };
 type Call = { from: string | null; at: string | null; minutes: number; charged: number };
@@ -14,6 +15,7 @@ type Text = { from: string; body: string; at: string };
 const STATUS: Record<string, [string, string]> = {
   queued: ["Setting up…", "gold"], provisioning: ["Setting up…", "gold"], active: ["Active", "ok"],
   suspended: ["Paused — renew", "bad"], failed: ["Setup problem — we're on it", "bad"],
+  needs_docs: ["Send your papers", "gold"], docs_review: ["Papers being checked", "gold"],
 };
 const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -138,6 +140,94 @@ function Voicemail({ n, reload }: { n: Num; reload: () => void }) {
   );
 }
 
+const COUNTRIES: [string, string][] = [["NG", "Nigeria"], ["GB", "United Kingdom"], ["US", "United States"], ["CA", "Canada"], ["GH", "Ghana"], ["KE", "Kenya"], ["ZA", "South Africa"], ["IE", "Ireland"], ["DE", "Germany"], ["FR", "France"], ["NL", "Netherlands"], ["AE", "United Arab Emirates"], ["SA", "Saudi Arabia"], ["QA", "Qatar"], ["CM", "Cameroon"], ["BJ", "Benin"], ["TG", "Togo"], ["SN", "Senegal"], ["CI", "Côte d'Ivoire"], ["AU", "Australia"], ["IT", "Italy"], ["ES", "Spain"]];
+
+// Reads a chosen file as base64. Big phone photos are shrunk (to 2000px JPEG) so they upload quickly.
+async function readFile(f: File): Promise<{ name: string; data: string }> {
+  const toB64 = (b: Blob) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] ?? ""); r.onerror = () => no(new Error("couldn't read the file")); r.readAsDataURL(b); });
+  if (f.type.startsWith("image/") && f.size > 1_500_000) {
+    try {
+      const img = await createImageBitmap(f);
+      const k = Math.min(1, 2000 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+      const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, "image/jpeg", 0.85));
+      if (blob) return { name: f.name.replace(/\.[^.]*$/, "") + ".jpg", data: await toB64(blob) };
+    } catch { /* send as it is */ }
+  }
+  if (f.size > 4 * 1024 * 1024) throw new Error(`${f.name} is too big — keep it under 4 MB`);
+  return { name: f.name, data: await toB64(f) };
+}
+
+function Papers({ n, reload }: { n: Num; reload: () => void }) {
+  const toast = useToast();
+  const [f, setF] = useState({ holder: "person", firstName: "", lastName: "", businessName: "", website: "", contactPhone: "", use: "", street: "", street2: "", city: "", region: "", postcode: "", country: "NG" });
+  const [idDoc, setIdDoc] = useState<File | null>(null);
+  const [addressDoc, setAddressDoc] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const biz = f.holder === "business";
+  const send = async () => {
+    if (!idDoc || !addressDoc) return toast("Add both files");
+    setBusy(true);
+    try {
+      await api("POST", `/api/account/numbers/${n.id}/docs`, { ...f, idDoc: await readFile(idDoc), addressDoc: await readFile(addressDoc) });
+      toast("Sent — we'll email you when the carrier approves them");
+      await reload();
+    } catch (x: any) { toast(x.message); } finally { setBusy(false); }
+  };
+  const input = (k: keyof typeof f, label: string, props: Record<string, unknown> = {}) => (
+    <label className="small stack" style={{ gap: 4, flex: "1 1 200px" }}>{label}<input className="input" value={f[k]} onChange={set(k)} {...props} /></label>
+  );
+  return (
+    <div className="stack" style={{ gap: 10, borderTop: "1px dashed var(--border)", paddingTop: 10 }}>
+      <b>📄 Your papers for the UK number</b>
+      <p className="small soft" style={{ margin: 0 }}>UK rules say every number must belong to a named person or business whose ID and address have been checked. We send these to the UK carrier; once they approve (it can take a few working days), your number is set up and the paid month starts then.</p>
+      {n.docs?.status === "declined" && <div className="banner warn"><b>The carrier couldn&apos;t accept the last papers.</b>{n.docs.feedback ? <> They said: <i>{n.docs.feedback}</i></> : ""} Please send them again.</div>}
+      <div className="row" style={{ gap: 8 }}>
+        {[["person", "In my own name"], ["business", "In my business's name"]].map(([k, l]) => (
+          <button key={k} className={`btn sm ${f.holder === k ? "primary" : "ghost"}`} onClick={() => setF({ ...f, holder: k })}>{l}</button>
+        ))}
+      </div>
+      <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+        {input("firstName", "First name", { autoComplete: "given-name" })}
+        {input("lastName", "Last name", { autoComplete: "family-name" })}
+      </div>
+      {biz && <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+        {input("businessName", "Business name (as registered)")}
+        {input("website", "Business website", { placeholder: "https://yourbusiness.com", inputMode: "url" })}
+      </div>}
+      {input("contactPhone", "Phone number we can reach you on", { type: "tel", placeholder: "e.g. 08031234567", autoComplete: "tel" })}
+      <label className="small stack" style={{ gap: 4 }}>What will you use the number for?
+        <textarea className="input" rows={2} maxLength={400} value={f.use} onChange={set("use")} placeholder="e.g. Customers in the UK call and text us about orders; we receive texts from UK services." />
+      </label>
+      <b className="small">Your address (it must match your proof of address)</b>
+      {input("street", "House number and street", { autoComplete: "address-line1" })}
+      <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+        {input("street2", "Flat, estate or area (optional)", { autoComplete: "address-line2" })}
+        {input("city", "City or town", { autoComplete: "address-level2" })}
+      </div>
+      <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+        {input("region", "State or county", { autoComplete: "address-level1" })}
+        {input("postcode", "Postcode (if any)", { autoComplete: "postal-code" })}
+        <label className="small stack" style={{ gap: 4, flex: "1 1 200px" }}>Country
+          <select className="input" value={f.country} onChange={set("country")}>{COUNTRIES.map(([c, l]) => <option key={c} value={c}>{l}</option>)}</select>
+        </label>
+      </div>
+      <label className="small stack" style={{ gap: 4 }}>{biz ? "CAC certificate or other official business registration" : "ID: international passport, national ID (NIN slip or card), driver's licence or voter's card"}
+        <input type="file" accept="image/jpeg,image/png,application/pdf" onChange={(e) => setIdDoc(e.target.files?.[0] ?? null)} />
+      </label>
+      <label className="small stack" style={{ gap: 4 }}>Proof of address from the last 3 months: utility bill (electricity, water), bank statement or phone bill, showing {biz ? "the business name" : "your name"} and the address above
+        <input type="file" accept="image/jpeg,image/png,application/pdf" onChange={(e) => setAddressDoc(e.target.files?.[0] ?? null)} />
+      </label>
+      <p className="muted xs" style={{ margin: 0 }}>Clear photo or PDF, up to 4 MB each. Your files are stored encrypted, sent only to the UK carrier for this check, and deleted from our side once it is done.</p>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <button className="btn primary" disabled={busy} onClick={send}>{busy ? "Sending…" : "Send my papers"}</button>
+      </div>
+    </div>
+  );
+}
+
 export default function Numbers() {
   const { data, error, reload } = useApi<{ numbers: Num[]; onSale: boolean; calls: { perMinute: number } | null; balance: number; voicemail: boolean }>("/api/account/numbers", 15000);
   const toast = useToast();
@@ -146,15 +236,19 @@ export default function Numbers() {
   if (!data) return <p className="muted">Loading…</p>;
   const copy = async (s: string) => { try { await navigator.clipboard.writeText(s); toast("Copied"); } catch { toast("Select and copy it"); } };
   const renew = (n: Num, months = 1) => { cart.add({ kind: "number", renewOf: n.id, months, price: n.price * months, label: `Renew ${n.pretty || n.product} · ${months} month${months > 1 ? "s" : ""}` }); toast("Added to cart"); };
+  const cancel = async (n: Num) => {
+    if (!window.confirm(`Cancel this ${n.product} and put ${ngn(n.price)} back in your Royalman wallet?`)) return;
+    try { const r = await api<{ refunded: number }>("POST", `/api/account/numbers/${n.id}/cancel`, {}); toast(`Cancelled — ${ngn(r.refunded)} is in your wallet`); await reload(); } catch (x: any) { toast(x.message); }
+  };
   const toggleEmail = async (n: Num) => { try { await api("PATCH", `/api/account/numbers/${n.id}`, { emailSms: !n.emailSms }); await reload(); } catch (x: any) { toast(x.message); } };
 
   return (
     <>
       <div className="stack" style={{ gap: 6 }}>
         <h1 style={{ fontSize: 30 }}>Phone numbers</h1>
-        <p className="soft small">Your virtual numbers and the texts they receive.</p>
+        <p className="soft small">Your virtual numbers (US, Canada and UK) and the texts they receive.</p>
       </div>
-      {!data.numbers.length && <div className="card">You have no numbers yet. {data.onSale ? <Link href="/numbers">Get a US number</Link> : "Virtual numbers are launching soon."}</div>}
+      {!data.numbers.length && <div className="card">You have no numbers yet. {data.onSale ? <Link href="/numbers">Get a US, Canada or UK number</Link> : "Virtual numbers are launching soon."}</div>}
       {!data.numbers.length && data.voicemail && (
         <div className="card stack" style={{ gap: 8 }}>
           <b>🎙️ Voicemail</b>
@@ -169,20 +263,23 @@ export default function Numbers() {
           <div key={n.id} className="card stack" style={{ gap: 10 }}>
             <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
               <div>
-                <b style={{ fontSize: 22 }}>{n.pretty || "Getting your number…"}</b> <span className={`tag ${tone}`}>{label}</span>
+                <b style={{ fontSize: 22 }}>{n.pretty || (["needs_docs", "docs_review"].includes(n.status) ? "UK number (after approval)" : "Getting your number…")}</b> <span className={`tag ${tone}`}>{label}</span>
                 <div className="muted small">{n.product} · {n.texts} text{n.texts === 1 ? "" : "s"} received</div>
               </div>
-              <div style={{ textAlign: "right" }}><div className="small">Paid until <b>{date(n.paidUntil)}</b></div>{left !== null && left <= 5 && <div className="xs" style={{ color: "var(--bad)" }}>{left <= 0 ? "Payment overdue" : `${left} day${left === 1 ? "" : "s"} left`}</div>}</div>
+              {!["needs_docs", "docs_review"].includes(n.status) && <div style={{ textAlign: "right" }}><div className="small">Paid until <b>{date(n.paidUntil)}</b></div>{left !== null && left <= 5 && <div className="xs" style={{ color: "var(--bad)" }}>{left <= 0 ? "Payment overdue" : `${left} day${left === 1 ? "" : "s"} left`}</div>}</div>}
             </div>
             <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
               {n.number && <button className="btn sm ghost" onClick={() => copy(n.number!)}>Copy number</button>}
               {n.number && <button className="btn sm" onClick={() => setOpen(open === n.id ? null : n.id)}>{open === n.id ? "Hide texts" : "Show texts"}</button>}
-              <label className="row small" style={{ gap: 6, alignItems: "center" }}><input type="checkbox" checked={n.emailSms} onChange={() => toggleEmail(n)} /> Email me each text</label>
+              {n.number && <label className="row small" style={{ gap: 6, alignItems: "center" }}><input type="checkbox" checked={n.emailSms} onChange={() => toggleEmail(n)} /> Email me each text</label>}
             </div>
             {open === n.id && <Inbox id={n.id} />}
+            {n.status === "needs_docs" && <Papers n={n} reload={reload} />}
+            {n.status === "docs_review" && <div className="banner">📄 Your papers were sent{n.docs?.at ? ` on ${date(n.docs.at)}` : ""}. The UK carrier is checking them; this can take a few working days. We&apos;ll email you as soon as your number is ready, and your paid month starts then.</div>}
+            {["needs_docs", "docs_review"].includes(n.status) && <button className="btn sm ghost" style={{ alignSelf: "flex-start" }} onClick={() => cancel(n)}>Cancel and refund to my wallet</button>}
             {data.calls && n.status === "active" && <Forwarding n={n} perMinute={data.calls.perMinute} balance={data.balance} reload={reload} />}
             {(data.voicemail || n.voicemail.on) && n.status === "active" && <Voicemail n={n} reload={reload} />}
-            {n.status !== "failed" && (
+            {!["failed", "needs_docs", "docs_review"].includes(n.status) && (
               <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                 <button className="btn sm primary" onClick={() => renew(n)}>Renew 1 month · {ngn(n.price)}</button>
                 <button className="btn sm ghost" onClick={() => renew(n, 3)}>3 months · {ngn(n.price * 3)}</button>

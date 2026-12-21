@@ -3,6 +3,7 @@
 import crypto from "node:crypto";
 import { z } from "zod";
 import { NG_MOBILE_RE, callSettings, createNumberProvider, prettyNumber, receiveText, toNgE164, verifyTelnyx } from "../lib/numbers.js";
+import { refundNumber, saveDocs } from "../lib/number-docs.js";
 import { afterDial, hangup, incomingCall, saveRecording, voiceToken, voiceUrl, voicemailSettings } from "../lib/voicemail.js";
 
 export default async function numberPortalRoutes(app, { ctx }) {
@@ -11,9 +12,9 @@ export default async function numberPortalRoutes(app, { ctx }) {
   ctx.numberProvider = ctx.numberProvider ?? createNumberProvider(cfg);
 
   app.get("/api/numbers/products", { config: { public: true } }, async () => {
-    const { rows } = await db.query("SELECT id, name, country, description, price_ngn FROM number_products WHERE on_sale ORDER BY sort");
+    const { rows } = await db.query("SELECT id, name, country, description, price_ngn, needs_docs FROM number_products WHERE on_sale ORDER BY sort");
     const calls = await callSettings(db);
-    return { products: rows.map((p) => ({ id: p.id, name: p.name, country: p.country, description: p.description, price: p.price_ngn * 100, areaCodes: ["US", "CA"].includes(p.country) })),
+    return { products: rows.map((p) => ({ id: p.id, name: p.name, country: p.country, description: p.description, price: p.price_ngn * 100, areaCodes: ["US", "CA"].includes(p.country), needsDocs: p.needs_docs })),
       calls: calls.on_sale ? { perMinute: Number(calls.per_minute_kobo) } : null,
       voicemail: !!(await voicemailSettings(db)).on_sale };
   });
@@ -22,9 +23,10 @@ export default async function numberPortalRoutes(app, { ctx }) {
     const { rows } = await db.query(
       `SELECT n.*, p.name AS product, p.price_ngn, (SELECT count(*)::int FROM number_messages m WHERE m.number_id = n.id) AS texts,
          (SELECT count(*)::int FROM voicemails v WHERE v.number_id = n.id AND NOT v.heard) AS unheard,
-         (SELECT coalesce(json_agg(b.caller ORDER BY b.caller), '[]'::json) FROM number_blocked_callers b WHERE b.number_id = n.id) AS blocked
-       FROM phone_numbers n JOIN number_products p ON p.id = n.product_id
-       WHERE n.customer_id = $1 AND n.status NOT IN ('released') ORDER BY n.created_at`, [req.customer.id]);
+         (SELECT coalesce(json_agg(b.caller ORDER BY b.caller), '[]'::json) FROM number_blocked_callers b WHERE b.number_id = n.id) AS blocked,
+         d.status AS docs_status, d.feedback AS docs_feedback, d.submitted_at AS docs_at
+       FROM phone_numbers n JOIN number_products p ON p.id = n.product_id LEFT JOIN number_docs d ON d.number_id = n.id
+       WHERE n.customer_id = $1 AND n.status NOT IN ('released', 'cancelled') ORDER BY n.created_at`, [req.customer.id]);
     const { rows: [onSale] } = await db.query("SELECT count(*)::int AS n FROM number_products WHERE on_sale");
     const calls = await callSettings(db);
     const { rows: [w] } = await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [req.customer.id]);
@@ -34,11 +36,34 @@ export default async function numberPortalRoutes(app, { ctx }) {
       balance: Number(w?.balance ?? 0),
       voicemail: !!(await voicemailSettings(db)).on_sale,
       numbers: rows.map((n) => ({ id: n.id, number: n.e164, pretty: prettyNumber(n.e164), product: n.product, status: n.status, paidUntil: n.paid_until, emailSms: n.email_sms, texts: n.texts, price: n.price_ngn * 100, areaCode: n.area_code, forwardTo: n.forward_to, forwarding: n.forwarding,
-        voicemail: { on: n.voicemail, greeting: n.voicemail_greeting ?? "", ringSeconds: n.voicemail_ring_seconds, email: n.voicemail_email, unheard: n.unheard, blocked: n.blocked } })),
+        voicemail: { on: n.voicemail, greeting: n.voicemail_greeting ?? "", ringSeconds: n.voicemail_ring_seconds, email: n.voicemail_email, unheard: n.unheard, blocked: n.blocked },
+        docs: n.docs_status ? { status: n.docs_status, feedback: n.docs_feedback, at: n.docs_at } : null })),
     };
   });
 
   const own = async (req) => (await db.query("SELECT * FROM phone_numbers WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rows: [] }))).rows[0];
+
+  // UK numbers: the holder's papers (lib/number-docs.js). Files come as base64 in JSON, so this route takes more.
+  app.post("/api/account/numbers/:id/docs", { config: { customer: true }, bodyLimit: 12 * 1024 * 1024 }, async (req, reply) => {
+    const n = await own(req);
+    if (!n) return bad(reply, 404, "number not found");
+    if (n.status !== "needs_docs") return bad(reply, 409, n.status === "docs_review" ? "your papers are already with the carrier" : "this number doesn't need papers");
+    try { await saveDocs(ctx, n, req.body); } catch (e) {
+      if (e?.issues) return bad(reply, 400, `check the form: ${e.issues[0]?.path?.join(".") || ""} ${e.issues[0]?.message || ""}`.trim());
+      if (e?.statusCode) return bad(reply, e.statusCode, e.message);
+      throw e;
+    }
+    return { ok: true };
+  });
+
+  // Changed their mind before the number is live: cancel and put the money back in the wallet.
+  app.post("/api/account/numbers/:id/cancel", { config: { customer: true } }, async (req, reply) => {
+    const n = await own(req);
+    if (!n) return bad(reply, 404, "number not found");
+    const r = await refundNumber(ctx, n.id, { customerId: req.customer.id, reason: "cancelled by you before it was set up" });
+    if (!r) return bad(reply, 409, "only a number that isn't set up yet can be cancelled");
+    return { ok: true, refunded: r.amount };
+  });
 
   app.get("/api/account/numbers/:id/texts", { config: { customer: true } }, async (req, reply) => {
     const n = await own(req);

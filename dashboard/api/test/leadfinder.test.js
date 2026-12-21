@@ -76,6 +76,10 @@ test("LeadFinder: find → check → review → release → claim (one winner) �
   // Apply → pending (owner told) → approved (developer told).
   assert.equal((await ada.me("POST", "/api/account/leadfinder/apply", { skills: ["painting"] })).statusCode, 400);
   assert.equal((await ada.me("POST", "/api/account/leadfinder/apply", { skills: ["website", "seo"], portfolio: "javascript:alert(1)" })).statusCode, 400, "portfolio must be a web link");
+  assert.equal((await ada.me("POST", "/api/account/leadfinder/apply", { skills: [], portfolio: "ada.dev" })).json().error, "pick at least one skill");
+  // A link typed without https:// is accepted and saved with it.
+  assert.equal((await ada.me("POST", "/api/account/leadfinder/apply", { skills: ["website"], portfolio: "royalinventra.com.ng" })).statusCode, 200);
+  assert.equal((await ada.me("GET", "/api/account/leadfinder")).json().developer.portfolio, "https://royalinventra.com.ng");
   const ap = await ada.me("POST", "/api/account/leadfinder/apply", { skills: ["website", "seo"], city: "Abuja", portfolio: "https://ada.dev" });
   assert.equal(ap.json().status, "pending");
   assert.equal((await ada.me("GET", "/api/account/leadfinder")).json().available, undefined, "nothing to browse until approved");

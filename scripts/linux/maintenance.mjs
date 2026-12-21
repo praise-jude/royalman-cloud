@@ -242,6 +242,15 @@ const restartApiFor = (key, why) => {
       so.broken.length ? so.broken.map((b) => `${name(b.platform)}: ${String(b.error ?? "post failed").slice(0, 160)}`).join(" · ") : `Posting on ${so.on.map(name).join(", ")}`,
       so.broken.length ? "Admin → Marketing: connect the platform again with a new key (for Facebook, a permanent Page key — steps on that page)" : null);
   }
+  // Phone numbers (Admin → Phone numbers): UK papers must reach Telnyx, and a failed setup needs fixing or a refund.
+  const nm = settings.numbers;
+  if (nm && (nm.error || nm.live || nm.waiting || nm.failed)) {
+    const level = nm.error || nm.unsent || nm.failed ? "bad" : nm.slow ? "warn" : "ok";
+    add("numbers", "Phone numbers", level,
+      nm.error ? `Can't read numbers: ${nm.error}` : nm.unsent ? `${nm.unsent} customer's UK papers couldn't be sent to Telnyx` : nm.failed ? `${nm.failed} paid number(s) couldn't be set up`
+        : nm.slow ? `${nm.slow} UK approval(s) waiting on Telnyx for over a week` : `${nm.live} live${nm.waiting ? ` · ${nm.waiting} UK order(s) waiting for papers or approval` : ""}`,
+      level === "ok" ? null : nm.slow && !nm.unsent && !nm.failed ? "Ask Telnyx support about the requirement group (portal.telnyx.com → Numbers → Requirement groups)" : "Admin → Phone numbers shows the error; fix it or cancel and refund");
+  }
   // Money in (Admin → Money in): its totals must still add up across every payment table.
   const mo = settings.money;
   if (mo) add("money", "Money in (payments page)", mo.ok ? "ok" : "bad", mo.ok ? "Totals add up" : `The page can't load: ${mo.error}`, mo.ok ? null : "A payment table changed — tell Claude the error shown here");

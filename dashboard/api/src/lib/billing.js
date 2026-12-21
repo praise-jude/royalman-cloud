@@ -383,7 +383,10 @@ export function createBilling(ctx) {
               await t.query("UPDATE order_items SET status = $2, result = $3 WHERE id = $1", [it.id, n ? "done" : "failed", JSON.stringify(n ? { paidUntil: n.paid_until } : { error: "number was released" })]);
             } else {
               const { rows: [n] } = await t.query(
-                "INSERT INTO phone_numbers (customer_id, product_id, order_item_id, area_code, paid_until) VALUES ($1,$2,$3,$4, now() + $5::interval) ON CONFLICT (order_item_id) DO NOTHING RETURNING id",
+                // Numbers that need the holder's papers (UK) wait for them before the carrier is asked.
+                `INSERT INTO phone_numbers (customer_id, product_id, order_item_id, area_code, paid_until, status)
+                 VALUES ($1,$2,$3,$4, now() + $5::interval, CASE WHEN (SELECT needs_docs FROM number_products WHERE id = $2) THEN 'needs_docs' ELSE 'queued' END)
+                 ON CONFLICT (order_item_id) DO NOTHING RETURNING id`,
                 [it.customer_id, it.ref.productId, it.id, it.ref.areaCode ?? null, iv]);
               if (n) await t.query("UPDATE order_items SET status = 'provisioning', ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ numberId: n.id })]);
             }

@@ -184,6 +184,143 @@ test("carrier balance alert: once below $5, again below $2, resets after top-up"
   assert.equal(sent.length, 3, "alerts again after a top-up and a new drop");
 });
 
+test("telnyx papers: every UK requirement filled from the form (as Telnyx listed them on 21 Dec 2026), files uploaded, group sent for approval", async () => {
+  const { telnyx } = await import("../src/lib/numbers.js");
+  const REQS = [
+    { id: "r-web", type: "textual", name: "Company Website URL (Business Use Only)" },
+    { id: "r-id", type: "document", name: "Passport/ID Copy OR Business Registration Certificate (Depending on Use Case)" },
+    { id: "r-contact", type: "textual", name: "Contact Information (Name, Business Name, Phone Number)" },
+    { id: "r-poa", type: "document", name: "Proof of Address (Recent Bill or Invoice)" },
+    { id: "r-use", type: "textual", name: "Business Use Case Description (with Sub-Allocation Disclosure)" },
+    { id: "r-addr", type: "address", name: "Worldwide Physical Address" },
+  ];
+  const real = globalThis.fetch;
+  const calls = [];
+  let doc = 0;
+  globalThis.fetch = async (u, o = {}) => {
+    const url = String(u), method = o.method ?? "GET";
+    calls.push({ url, method, body: o.body });
+    const ok = (data) => new Response(JSON.stringify({ data }), { status: 200, headers: { "content-type": "application/json" } });
+    if (url.includes("/requirements?")) return ok([{ requirement_types: REQS }]);
+    if (url.endsWith("/documents")) return ok({ id: `doc-${++doc}` });
+    if (url.endsWith("/addresses")) return ok({ id: "addr-1" });
+    if (url.endsWith("/requirement_groups") && method === "POST") return ok({ id: "grp-1", status: "unapproved" });
+    if (url.endsWith("/submit_for_approval")) return ok({ id: "grp-1", status: "pending-approval" });
+    if (url.endsWith("/requirement_groups/grp-1")) return ok({ id: "grp-1", status: "declined" });
+    if (url.includes("/comments?")) return ok([{ body: "ID is blurry." }]);
+    return new Response("{}", { status: 404 });
+  };
+  try {
+    const t = telnyx({ apiKey: "k" });
+    const fields = { firstName: "Ada", lastName: "Obi", businessName: null, contactPhone: "+2348031234567", website: null, useCase: "End user: Ada Obi. Sub-allocation: yes.",
+      street: "12 Allen Avenue", street2: null, city: "Ikeja", region: "Lagos", postcode: "100271", country: "NG" };
+    const files = { id: { data: Buffer.from("jpg"), name: "id.jpg", mime: "image/jpeg" }, address: { data: Buffer.from("%PDF"), name: "bill.pdf", mime: "application/pdf" } };
+    assert.deepEqual(await t.submitDocs({ country: "GB", type: "mobile", holder: "person", fields, files, reference: "rc-1" }), { groupId: "grp-1" });
+    const group = JSON.parse(calls.find((c) => c.url.endsWith("/requirement_groups") && c.method === "POST").body);
+    assert.equal(group.end_user_type, "individual");
+    assert.equal(group.phone_number_type, "mobile");
+    const v = Object.fromEntries(group.regulatory_requirements.map((r) => [r.requirement_id, r.field_value]));
+    assert.equal(v["r-addr"], "addr-1");
+    assert.deepEqual([v["r-id"], v["r-poa"]].sort(), ["doc-1", "doc-2"]);
+    assert.match(v["r-contact"], /Ada Obi .*N\/A.*\+2348031234567/);
+    assert.match(v["r-use"], /Sub-allocation/);
+    assert.ok(!("r-web" in v), "website is for businesses only");
+    const addr = JSON.parse(calls.find((c) => c.url.endsWith("/addresses")).body);
+    assert.equal(addr.business_name, "Ada Obi");
+    assert.equal(addr.country_code, "NG");
+    assert.ok(calls.some((c) => c.url.endsWith("/requirement_groups/grp-1/submit_for_approval")));
+    assert.ok(calls.filter((c) => c.url.endsWith("/documents")).every((c) => c.body instanceof FormData));
+    assert.deepEqual(await t.docsStatus("grp-1"), { status: "declined", feedback: "ID is blurry." });
+
+    // A requirement we don't know yet stops it with a clear message instead of sending half the papers.
+    REQS.push({ id: "r-new", type: "textual", name: "Tax number" });
+    const before = calls.length;
+    await assert.rejects(t.submitDocs({ country: "GB", type: "mobile", holder: "person", fields, files, reference: "rc-2" }), /Tax number/);
+    assert.equal(calls.length, before + 1, "nothing uploaded");
+  } finally { globalThis.fetch = real; }
+});
+
+test("UK numbers: paid → waits for papers; checked files; sent for approval; declined → fixed; approved → ordered with the group; cancel refunds the wallet", async () => {
+  const { db } = admin.ctx;
+  const carrier = admin.ctx.numberProvider;
+  const staff = await staffLogin();
+  // The owner switches UK on from the admin page.
+  assert.equal((await staff("PATCH", "/api/numbers/products/gb-mobile", { onSale: true, price: 750_000 })).statusCode, 200);
+  const uk = (await portal.inject({ method: "GET", url: "/api/numbers/products" })).json().products.find((p) => p.id === "gb-mobile");
+  assert.equal(uk.needsDocs, true);
+  assert.equal(uk.price, 750_000);
+
+  const me = await customer("uk1@example.com");
+  const o = (await order(me, [{ kind: "number", productId: "gb-mobile" }])).json();
+  await pay(me, o);
+  await admin.ctx.numberSales.tick();
+  let [n] = (await me("GET", "/api/account/numbers")).json().numbers;
+  assert.equal(n.status, "needs_docs", "no number is ordered before the papers are approved");
+  assert.equal(carrier.orders.filter((x) => x.e164.startsWith("+44")).length, 0);
+
+  const pdf = (Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(3000, 32)])).toString("base64");
+  const jpg = (Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(3000, 1)])).toString("base64");
+  const papers = { holder: "person", firstName: "Ada", lastName: "Obi", contactPhone: "08031234567", use: "Receiving texts and calls from my UK customers.",
+    street: "12 Allen Avenue", city: "Ikeja", region: "Lagos", postcode: "100271", country: "ng", idDoc: { name: "passport.jpg", data: jpg }, addressDoc: { name: "bill.pdf", data: pdf } };
+  const send = (body) => me("POST", `/api/account/numbers/${n.id}/docs`, body);
+  assert.match((await send({ ...papers, idDoc: { name: "x.exe", data: Buffer.concat([Buffer.from("MZ"), Buffer.alloc(3000)]).toString("base64") } })).json().error, /PDF, JPG or PNG/);
+  assert.match((await send({ ...papers, holder: "business", businessName: "Obi Ventures" })).json().error, /website/);
+  const other = await customer("uk2@example.com");
+  assert.equal((await other("POST", `/api/account/numbers/${n.id}/docs`, papers)).statusCode, 404, "only the owner");
+  assert.equal((await send(papers)).statusCode, 200);
+  assert.equal((await send(papers)).statusCode, 409, "sent once");
+  const stored = (await db.query("SELECT * FROM number_docs WHERE number_id = $1", [n.id])).rows[0];
+  assert.ok(!stored.id_doc.includes(jpg.slice(0, 40)), "files are sealed at rest");
+  assert.equal(stored.contact_phone, "+2348031234567");
+  assert.match(stored.use_case, /Sub-allocation: yes/);
+
+  // Sent to the carrier with the real files; then declined with a reason.
+  await admin.ctx.numberSales.tick();
+  const sub = carrier.submitted.at(-1);
+  assert.equal(sub.country, "GB"); assert.equal(sub.type, "mobile"); assert.equal(sub.holder, "person");
+  assert.equal(sub.files.address.data.subarray(0, 4).toString(), "%PDF");
+  assert.equal(sub.files.id.mime, "image/jpeg");
+  assert.equal(sub.fields.country, "NG");
+  carrier.groups[sub.groupId] = { status: "declined", feedback: "The bill is older than 3 months." };
+  await admin.ctx.numberSales.tick();
+  [n] = (await me("GET", "/api/account/numbers")).json().numbers;
+  assert.equal(n.status, "needs_docs");
+  assert.equal(n.docs.status, "declined");
+  assert.match(n.docs.feedback, /3 months/);
+  assert.equal((await db.query("SELECT id_doc FROM number_docs WHERE number_id = $1", [n.id])).rows[0].id_doc, null, "files wiped once decided");
+
+  // Sent again, approved → ordered with that approval; the waiting days aren't lost.
+  assert.equal((await send(papers)).statusCode, 200);
+  await admin.ctx.numberSales.tick();
+  const again = carrier.submitted.at(-1);
+  assert.notEqual(again.groupId, sub.groupId);
+  await db.query("UPDATE phone_numbers SET created_at = created_at - interval '5 days', paid_until = paid_until - interval '5 days' WHERE id = $1", [n.id]);
+  carrier.groups[again.groupId] = { status: "approved" };
+  await admin.ctx.numberSales.tick();
+  [n] = (await me("GET", "/api/account/numbers")).json().numbers;
+  assert.equal(n.status, "active");
+  assert.match(n.number, /^\+44/);
+  assert.equal(carrier.orders.at(-1).requirementGroupId, again.groupId);
+  assert.ok(new Date(n.paidUntil).getTime() > Date.now() + 25 * 86400_000, "a full month from approval");
+  assert.equal((await me("POST", `/api/account/numbers/${n.id}/cancel`, {})).statusCode, 409, "a live number can't be cancelled for a refund");
+
+  // A second order, cancelled before papers: the money goes back to the wallet, once.
+  const o2 = (await order(me, [{ kind: "number", productId: "gb-mobile" }])).json();
+  await pay(me, o2);
+  const n2 = (await me("GET", "/api/account/numbers")).json().numbers.find((x) => x.status === "needs_docs");
+  const before = Number((await db.query("SELECT balance FROM wallets w JOIN customers c ON c.id = w.customer_id WHERE c.email = 'uk1@example.com'")).rows[0]?.balance ?? 0);
+  assert.equal((await me("POST", `/api/account/numbers/${n2.id}/cancel`, {})).json().refunded, 750_000);
+  assert.equal((await me("POST", `/api/account/numbers/${n2.id}/cancel`, {})).statusCode, 409);
+  const after = Number((await db.query("SELECT balance FROM wallets w JOIN customers c ON c.id = w.customer_id WHERE c.email = 'uk1@example.com'")).rows[0].balance);
+  assert.equal(after - before, 750_000);
+  assert.ok(!(await me("GET", "/api/account/numbers")).json().numbers.some((x) => x.id === n2.id), "cancelled numbers are hidden");
+
+  // Admin sees the papers' state.
+  const list = (await staff("GET", "/api/numbers")).json();
+  assert.equal(list.numbers.find((x) => x.id === n.id).docs.status, "approved");
+  await db.query("UPDATE number_products SET on_sale = false WHERE id = 'gb-mobile'");
+});
+
 test("discount codes: admin creates, cart checks, order discounted once per first order, limits, never on top-ups", async () => {
   const { login } = await import("./helpers.js");
   const { db } = admin.ctx;

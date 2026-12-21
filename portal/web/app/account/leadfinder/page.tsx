@@ -57,7 +57,7 @@ function Apply({ data, reload }: { data: Data; reload: () => void }) {
       <div className="grid g3">
         <label className="field">City<input className="input" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} /></label>
         <label className="field">State<input className="input" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} /></label>
-        <label className="field">Portfolio link<input className="input" placeholder="https://" value={f.portfolio} onChange={(e) => setF({ ...f, portfolio: e.target.value })} /></label>
+        <label className="field">Portfolio link<input className="input" placeholder="e.g. yoursite.com" value={f.portfolio} onChange={(e) => setF({ ...f, portfolio: e.target.value })} /></label>
       </div>
       <div><button className="btn primary" disabled={busy || !skills.length || !data.emailVerified}>{d ? "Update and send" : "Send application"}</button></div>
     </form>
