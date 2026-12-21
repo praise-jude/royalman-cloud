@@ -94,11 +94,11 @@ export default async function ownerEnvRoutes(app, { ctx }) {
   // { tags: [...exactly the waiting updates shown] }
   app.post("/api/owner-apps/:app/database/update", { config: { perm: "app.settings" } }, async (req, reply) => {
     const a = dbApp(req, reply); if (!a) return;
-    const b = z.object({ tags: z.array(z.string().regex(/^\d{4}_[a-z0-9_]+$/)).min(1).max(100) }).safeParse(req.body ?? {});
+    const b = z.object({ tags: z.array(z.string().regex(/^\d{4}_[a-z0-9_]+$/)).max(100) }).safeParse(req.body ?? {});
     if (!b.success) return reply.code(400).send({ error: "Reload the page and try again." });
     try {
       const r = await queue().run({ action: "owner_db_update", app: req.params.app, tags: b.data.tags }, { timeoutMs: 15 * 60_000 });
-      await audit(db, req, "owner_app.db_update", a.unit, { applied: r.applied, backup: r.backup });
+      await audit(db, req, "owner_app.db_update", a.unit, { applied: r.applied, backup: r.backup, installing: r.deploying });
       return r;
     } catch (e) {
       await audit(db, req, "owner_app.db_update_failed", a.unit, { tags: b.data.tags, error: e.message.slice(0, 300) });

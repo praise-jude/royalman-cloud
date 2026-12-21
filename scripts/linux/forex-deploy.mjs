@@ -2,11 +2,16 @@
 // new commit: build it in a new release folder (in a Node 22 container — this server's glibc is too old for Next's
 // native builder), carry over the trading-pause files, switch to it, and keep it only if the app answers within a
 // minute; otherwise switch back. Telegram is told either way. A commit that failed isn't tried again until a newer one.
+// Database updates in the new version (drizzle) that only add things run by themselves just before the switch, after
+// a backup (forex-db.mjs); one that removes or changes anything holds the version back until the admin runs it from
+// Admin → My apps → Database updates (which then installs the version).
 //   node forex-deploy.mjs            check and deploy
 //   node forex-deploy.mjs --force    rebuild the newest commit even if it's live (or failed before)
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { OWNER_APPS } from "../../dashboard/api/src/lib/hosting-config.js";
+import { applyUpdates, backupDb, keepWaiting, pendingUpdates } from "./forex-db.mjs";
 
 const ROOT = "/srv/forex-ai", REPO = `${ROOT}/repo.git`, REL = `${ROOT}/releases`, CURRENT = `${ROOT}/current`;
 const STATE = "/var/lib/royalman/forex-deploy.json";
@@ -28,6 +33,13 @@ const telegram = (text) => api.TELEGRAM_BOT_TOKEN && api.TELEGRAM_CHAT_ID
   : Promise.resolve();
 const answers = async () => { try { return (await fetch("http://127.0.0.1:3400/", { redirect: "manual", signal: AbortSignal.timeout(8000) })).status < 500; } catch { return false; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const DB = OWNER_APPS["forex-ai"].db;
+// The small system interface forex-db.mjs uses (same shape as hostctl's).
+const sys = {
+  run: (cmd, args, input, { timeout = 30 * 60_000 } = {}) => execFileSync(cmd, args, { encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], timeout, maxBuffer: 512 * 1048576 }),
+  read: (f) => fs.readFileSync(f, "utf8"), write: (f, t, mode = 0o644) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t, { mode }); },
+  exists: (f) => fs.existsSync(f), remove: (f) => fs.rmSync(f, { recursive: true, force: true }),
+};
 
 const state = read();
 if (!fs.existsSync(REPO)) run("git", ["clone", "--quiet", "--bare", URL, REPO]);
@@ -60,6 +72,27 @@ try {
   if (!fs.existsSync(`${dir}/.next/BUILD_ID`)) throw new Error("the build made no .next/BUILD_ID");
 } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); await fail("the build failed", tail(e)); }
 
+// Database updates of the new version: the ones that only add things run now (the version before keeps working with
+// them, and a roll back stays possible); anything else waits for the admin and this version isn't installed yet.
+let dbNote = "", dbApplied = [];
+const pending = (() => { try { return pendingUpdates(sys, DB, `${dir}/drizzle`); } catch (e) { return { error: e.message }; } })();
+if (pending?.error) { fs.rmSync(dir, { recursive: true, force: true }); await fail("couldn't check its database updates", pending.error); }
+if (pending?.pending.length) {
+  const held = pending.pending.filter((u) => !u.there && !u.safe);
+  if (held.length) {
+    keepWaiting(sys, `${dir}/drizzle`, DB.waiting);
+    save({ ...read(), dbWaiting: { sha, message: msg, at: new Date().toISOString(), tags: pending.pending.map((u) => u.tag) } });
+    fs.rmSync(dir, { recursive: true, force: true });
+    await fail("it needs a database change you should check first",
+      `${held.map((u) => `${u.tag}: ${u.why}`).join("\n")}\nOpen Admin → My apps → Forex AI → Deployments → Database updates to look at it and run it; the update is then installed.`);
+  }
+  try {
+    const backup = backupDb(sys, DB);
+    dbApplied = applyUpdates(sys, DB, pending.pending, backup);
+    dbNote = `\nDatabase: ${dbApplied.map((u) => `${u.tag}${u.how === "recorded" ? " (recorded)" : ""}`).join(", ")} — backup ${backup}`;
+  } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); await fail("a database update failed", e.message); }
+}
+
 // Trading-pause switches the owner set in the app live in the working folder: keep them.
 for (const f of fs.readdirSync(previous).filter((n) => n.startsWith(".trading-paused"))) fs.copyFileSync(`${previous}/${f}`, `${dir}/${f}`);
 run("chown", ["-R", "forexai:forexai", dir]);
@@ -74,8 +107,9 @@ if (!up) {
   run("systemctl", ["restart", "forex-ai"]);
   await fail("the new version didn't start", run("journalctl", ["-u", "forex-ai", "-n", "15", "--no-pager"]).split("\n").filter((l) => !/key|token|secret|password/i.test(l)).join("\n"));
 }
-save({ ...read(), live: sha, liveAt: new Date().toISOString(), message: msg, previous: state.live ?? null, failed: null, failedAt: null, error: null, hold: null, history: history({ ok: true, kind: "deploy" }) });
-await telegram(`✅ Forex AI updated to ${short}: ${msg}`);
+save({ ...read(), live: sha, liveAt: new Date().toISOString(), message: msg, previous: state.live ?? null, failed: null, failedAt: null, error: null, hold: null, dbWaiting: null,
+  history: history({ ok: true, kind: "deploy", ...(dbApplied.length ? { db: dbApplied.map((u) => u.tag) } : {}) }) });
+await telegram(`✅ Forex AI updated to ${short}: ${msg}${dbNote}`);
 // Keep the newest few releases (never the live one).
 const live = fs.realpathSync(CURRENT);
 for (const old of fs.readdirSync(REL).map((n) => `${REL}/${n}`).filter((p) => p !== live).sort().slice(0, -KEEP + 1)) fs.rmSync(old, { recursive: true, force: true });

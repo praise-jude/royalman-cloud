@@ -289,3 +289,60 @@ test("database updates: waiting list, already-there ones only recorded, backup f
   assert.match(runJob(bad, { action: "owner_db_update", app: "forex-ai", tags: st.pending.map((u) => u.tag) }).error, /backup didn't finish/);
   assert.equal(psqlIn.length, 0);
 });
+
+test("database updates: which ones are safe to run by themselves", async () => {
+  const { classify } = await import("../../../scripts/linux/forex-db.mjs");
+  const safe = [
+    'CREATE TABLE "auto_execution_attempt_log" (\n\t"id" text PRIMARY KEY NOT NULL,\n\t"deleted_at" timestamp with time zone,\n\t"note" text DEFAULT \'DROP TABLE x; UPDATE y\'\n);\n',
+    'ALTER TABLE "trade" ADD CONSTRAINT "trade_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;',
+    'CREATE INDEX "trade_user_idx" ON "trade" USING btree ("user_id");--> statement-breakpoint\nALTER TABLE "trade" ADD COLUMN "tier" text DEFAULT \'a\' NOT NULL;',
+    'CREATE TYPE "public"."side" AS ENUM(\'buy\', \'sell\');',
+  ];
+  for (const s of safe) assert.equal(classify(s).safe, true, s);
+  const risky = [
+    'DROP TABLE "old";', 'ALTER TABLE "a" RENAME COLUMN "b" TO "c";', 'ALTER TABLE "a" ALTER COLUMN "b" SET DATA TYPE integer;',
+    'UPDATE "a" SET "b" = 1;', 'DELETE FROM "a";', 'ALTER TABLE "a" DROP COLUMN "b";',
+    'ALTER TABLE "a" ADD COLUMN "b" text; DROP TABLE "c";', // hidden on one line
+    'DO $$ BEGIN ALTER TABLE "a" ADD CONSTRAINT "f" FOREIGN KEY ("b") REFERENCES "c"("id"); EXCEPTION WHEN duplicate_object THEN null; END $$;',
+    'CREATE INDEX CONCURRENTLY "i" ON "a" ("b");', 'GRANT ALL ON "a" TO public;', '', '-- nothing\n',
+  ];
+  for (const s of risky) assert.equal(classify(s).safe, false, s);
+  assert.match(classify('DROP TABLE "old";').why, /DROP/);
+});
+
+test("database updates: a version held back for one is installed after the admin runs it", () => {
+  const W = "/var/lib/royalman/forex-db-waiting", STATE = "/var/lib/royalman/forex-deploy.json", sha = "e".repeat(40);
+  const files = new Map([
+    [STATE, JSON.stringify({ live: "c".repeat(40), failed: sha, dbWaiting: { sha, message: "Drop old table", at: "2026-12-22T00:00:00Z" }, history: [] })],
+    [`${W}/meta/_journal.json`, JSON.stringify({ entries: [{ tag: "0013_old", when: 100 }, { tag: "0014_drop", when: 200 }] })],
+    [`${W}/0014_drop.sql`, 'DROP TABLE "old";'],
+    ["/srv/forex-ai/current/drizzle/meta/_journal.json", JSON.stringify({ entries: [{ tag: "0013_old", when: 100 }] })],
+  ]);
+  const cmds = [], psqlIn = [];
+  const sys = {
+    run: (c, a, input) => {
+      cmds.push([c, ...a].join(" "));
+      if (c === "systemctl" && a[0] === "is-active") throw new Error("inactive");
+      if (c === "runuser" && a.includes("pg_dump")) return "-- PostgreSQL database dump complete\n";
+      if (c === "runuser" && a.includes("-c")) return a.at(-1).includes("__drizzle_migrations") ? "100|14\n" : "f\n";
+      if (c === "runuser" && a.includes("psql")) psqlIn.push(input);
+      if (c === "mv") { files.set(a.at(-1), files.get(a.at(-2))); files.delete(a.at(-2)); }
+      return "";
+    },
+    write: (f, t) => files.set(f, t), read: (f) => { if (!files.has(f)) throw new Error("ENOENT"); return files.get(f); },
+    exists: (f) => files.has(f), remove: (f) => files.delete(f), mkdir: () => {},
+  };
+  const st = ACTIONS.owner_db_status(sys, { app: "forex-ai" });
+  assert.equal(st.waitingFor.sha, sha);
+  assert.deepEqual(st.pending.map((u) => [u.tag, u.safe]), [["0014_drop", false]]);
+  assert.match(st.pending[0].why, /DROP/);
+  const r = ACTIONS.owner_db_update(sys, { app: "forex-ai", tags: ["0014_drop"] });
+  assert.deepEqual(r.applied, [{ tag: "0014_drop", how: "ran" }]);
+  assert.equal(r.deploying, true);
+  assert.ok(psqlIn[0].includes('DROP TABLE "old"'));
+  assert.ok(files.has("/var/lib/royalman/forex-deploy.force"), "the held-back version is installed next");
+  assert.ok(cmds.includes("systemctl start --no-block forex-deploy.service"));
+  assert.equal(JSON.parse(files.get(STATE)).dbWaiting, null);
+  // Back to the live version's list now: nothing waiting.
+  assert.match(runJob(sys, { action: "owner_db_update", app: "forex-ai", tags: [] }).error, /already up to date/);
+});

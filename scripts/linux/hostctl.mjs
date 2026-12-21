@@ -8,10 +8,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { BACKUP_KINDS, BACKUP_ROOT, CDN_TTLS, GIT_MAX_MB, GIT_MODES, KEEP_RELEASES, NGINX_LIMITS, RELEASE_MAX_MB, RUNTIMES, SANDBOX_HIDE, appEnvText, appFiles, appUnit, appUnitText, backupDir, docroot, isAccount, isAppPort, isCmd, isEnv, isGitBranch, isGitDir, isGitRepo, isGitToken, isBackupFile, isDbName, isDomain, isEmail, isPreviewSlug, isRelease, isStamp, isWpTitle, isWpUser, limitsFor, nginxSites, paths, phpPool, previewDir, releasesDir, siteDir, unitLimits, welcomePage } from "../../dashboard/api/src/lib/hosting-config.js";
 import { OUTPUT_GUESSES, detect, plan, shellEnv, trimLog } from "./hostbuild.mjs";
+import { applyUpdates, backupDb, pendingUpdates } from "./forex-db.mjs";
 import { OWNER_APPS, applyChanges, isOwnerApp, isReleaseName, isSecretKey, publicVars, readVars } from "../../dashboard/api/src/lib/hosting-config.js";
 
 export const JOBS_DIR = process.env.HOSTCTL_JOBS_DIR || "/var/lib/royalman/host-jobs";
@@ -877,43 +877,39 @@ FLUSH PRIVILEGES;
     return { paused: !j.on };
   },
 
-  // Admin → My apps → Database: the database updates in the live version that haven't been recorded yet.
+  // Admin → My apps → Database updates (scripts/linux/forex-db.mjs). Usually they run by themselves during an update;
+  // this shows what's waiting: an update the server held back because it does more than add things (its version is
+  // then waiting too), or ones in the live version that were never recorded.
   owner_db_status(sys, j) {
     const { a, db } = dbApp(j);
-    const p = pendingUpdates(sys, a, db);
-    return { done: p.done, total: p.total, pending: p.pending.map(({ tag, when, sql, there }) => ({ tag, at: new Date(when).toISOString(), sql: sql.slice(0, 6000), there })) };
+    const src = dbSource(sys, a, db);
+    const p = pendingUpdates(sys, db, src.dir);
+    if (!p) throw new Error("the live version has no database update list");
+    return { done: p.done, total: p.total, waitingFor: src.waitingFor,
+      pending: p.pending.map(({ tag, when, sql, there, safe, why }) => ({ tag, at: new Date(when).toISOString(), sql: sql.slice(0, 6000), there, safe, why })) };
   },
 
-  // Runs them, oldest first, after a fresh backup. Each one is all-or-nothing (one transaction with its record).
-  // One whose tables are all already in the database (put there by hand) is only recorded, not run again.
-  // j.tags must be exactly the list the admin was shown, so nothing unseen ever runs.
+  // Runs them, oldest first, after a fresh backup; j.tags must be exactly the list the admin was shown. If they were
+  // holding back a new version, that version is then built and installed (like Redeploy).
   owner_db_update(sys, j) {
     const { a, db } = dbApp(j);
     if (unitBusy(sys, a.deploy.unit)) throw new Error("an update is being installed right now — try again in a few minutes");
-    const { pending } = pendingUpdates(sys, a, db);
-    if (!pending.length) throw new Error("the database is already up to date");
-    must(Array.isArray(j.tags) && j.tags.join() === pending.map((u) => u.tag).join(), "list — the waiting updates changed, reload the page");
-    // Backup first (plain SQL, readable by root only; the last 5 are kept).
-    const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
-    const backup = `${db.backups}/${db.name}-before-update-${stamp}.sql`;
-    const dump = sys.run("runuser", ["-u", "postgres", "--", "pg_dump", "--no-owner", db.name], undefined, { timeout: LONG });
-    if (!/PostgreSQL database dump complete/.test(String(dump ?? ""))) throw new Error("the backup didn't finish, so nothing was changed");
-    sys.write(backup, dump, 0o600);
-    const old = String(sys.run("find", [db.backups, "-maxdepth", "1", "-name", `${db.name}-before-update-*.sql`]) ?? "").split("\n").filter(Boolean).sort();
-    for (const f of old.slice(0, Math.max(0, old.length - 5))) sys.remove(f);
-    const applied = [];
-    for (const u of pending) {
-      const record = `INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('${u.hash}', ${u.when});`;
-      const sql = `SET ROLE ${db.role};\nSET lock_timeout = '15s';\nSET statement_timeout = '5min';\n${u.there ? "" : `${u.sql}\n;\n`}${record}\n`;
-      try {
-        sys.run("runuser", ["-u", "postgres", "--", "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-d", db.name], sql, { timeout: 6 * 60_000 });
-      } catch (e) {
-        const why = String(e.stderr?.toString() || e.message).replace(/\s+/g, " ").trim().slice(0, 300);
-        throw new Error(`${u.tag} failed, so it wasn't changed (${why})${applied.length ? `; done before it: ${applied.map((x) => x.tag).join(", ")}` : ""}; backup: ${path.basename(backup)}`);
-      }
-      applied.push({ tag: u.tag, how: u.there ? "recorded" : "ran" });
+    const src = dbSource(sys, a, db);
+    const p = pendingUpdates(sys, db, src.dir);
+    if (!p) throw new Error("the live version has no database update list");
+    if (!p.pending.length && !src.waitingFor) throw new Error("the database is already up to date");
+    must(Array.isArray(j.tags) && j.tags.join() === p.pending.map((u) => u.tag).join(), "list — the waiting updates changed, reload the page");
+    let applied = [], backup = null;
+    if (p.pending.length) { backup = backupDb(sys, db); applied = applyUpdates(sys, db, p.pending, backup); }
+    let deploying = false;
+    if (src.waitingFor) {
+      const st = readState(sys, a.deploy.state);
+      writeState(sys, a.deploy.state, { ...st, dbWaiting: null });
+      sys.write(a.deploy.force, new Date().toISOString(), 0o600);
+      sys.run("systemctl", ["start", "--no-block", a.deploy.unit]);
+      deploying = true;
     }
-    return { applied, backup: path.basename(backup) };
+    return { applied, backup, deploying };
   },
 };
 
@@ -921,24 +917,12 @@ function dbApp(j) {
   must(isOwnerApp(j.app) && OWNER_APPS[j.app].db && OWNER_APPS[j.app].deploy, "app");
   return { a: OWNER_APPS[j.app], db: OWNER_APPS[j.app].db };
 }
-const psqlAt = (sys, db, q) => String(sys.run("runuser", ["-u", "postgres", "--", "psql", "-X", "-At", "-d", db.name, "-c", q], undefined, { timeout: 30000 }) ?? "").trim();
-// Same rule as drizzle's migrator: every journal entry newer than the last recorded one is waiting.
-function pendingUpdates(sys, a, db) {
-  const dir = `${a.deploy.current}/${db.dir}`;
-  let journal;
-  try { journal = JSON.parse(sys.read(`${dir}/meta/_journal.json`)); } catch { throw new Error("the live version has no database update list"); }
-  const entries = (journal.entries ?? []).filter((e) => /^\d{4}_[a-z0-9_]+$/.test(e.tag) && Number.isSafeInteger(e.when));
-  const [last, count] = psqlAt(sys, db, "SELECT coalesce(max(created_at), 0), count(*) FROM drizzle.__drizzle_migrations").split("|").map(Number);
-  const pending = entries.filter((e) => e.when > last).map((e) => {
-    const sql = sys.read(`${dir}/${e.tag}.sql`);
-    const hash = createHash("sha256").update(sql).digest("hex");
-    // Only CREATE TABLE / CREATE INDEX statements, and every one of them already exists → it was applied by hand.
-    const stmts = sql.split(/--> statement-breakpoint|;\s*$/m).map((s) => s.trim()).filter(Boolean);
-    const names = stmts.map((s) => s.match(/^CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX)\s+(?:IF\s+NOT\s+EXISTS\s+)?"([A-Za-z0-9_]+)"/i)?.[1]);
-    const there = names.length > 0 && names.every(Boolean) && names.every((n) => psqlAt(sys, db, `SELECT to_regclass('public."${n}"') IS NOT NULL`) === "t");
-    return { tag: e.tag, when: e.when, sql, hash, there };
-  });
-  return { done: count, total: entries.length, pending };
+// Where the waiting updates come from: the held-back version's (while it's still the one that wasn't installed), else the live one.
+function dbSource(sys, a, db) {
+  const st = readState(sys, a.deploy.state), w = st.dbWaiting;
+  if (w && w.sha && w.sha === st.failed && sys.exists(`${db.waiting}/meta/_journal.json`))
+    return { dir: db.waiting, waitingFor: { sha: w.sha, message: w.message ?? null, at: w.at ?? null } };
+  return { dir: `${a.deploy.current}/${db.dir}`, waitingFor: null };
 }
 
 function unitActive(sys, unit) {
