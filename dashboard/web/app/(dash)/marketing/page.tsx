@@ -27,19 +27,36 @@ async function pictureFile(id: string, title: string) {
   return new File([blob], `${title.replace(/[^\w-]+/g, "-").slice(0, 40) || "card"}.${blob.type === "image/jpeg" ? "jpg" : blob.type === "image/webp" ? "webp" : "png"}`, { type: blob.type });
 }
 
+const isPhone = () => typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+// Share a card. Phone: the share menu with the picture and write-up. Computer, WhatsApp: the picture is copied and
+// WhatsApp opens with the write-up typed (Ctrl+V adds the picture). Computer, TikTok: download and copy.
+async function shareCard(card: { id: string; title: string; caption: string }, platform: "whatsapp" | "tiktok", toast: (m: string, err?: boolean) => void, ready?: File | null) {
+  try {
+    const f = ready ?? (await pictureFile(card.id, card.title));
+    const data: ShareData = { files: [f], text: card.caption };
+    if (isPhone() && navigator.canShare?.(data)) { await navigator.share(data); return; }
+    if (platform === "whatsapp") {
+      let pic = false;
+      try { await navigator.clipboard.write([new ClipboardItem({ [f.type]: f })]); pic = true; } catch { /* some browsers copy text only */ }
+      window.open(`https://wa.me/?text=${encodeURIComponent(card.caption)}`, "_blank", "noopener");
+      toast(pic ? "WhatsApp is opening with the write-up. Pick a chat, then press Ctrl+V to add the picture." : "WhatsApp is opening with the write-up. Use Download to add the picture.");
+      return;
+    }
+    await navigator.clipboard.writeText(card.caption);
+    const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+    toast("Picture downloaded and write-up copied. TikTok photo posts are made in the TikTok app on your phone.");
+  } catch (e: any) { if (e?.name !== "AbortError") toast("Couldn't open sharing. Use Download and Copy write-up.", true); }
+}
+
 // WhatsApp and TikTok: the card and its write-up, ready to send from the phone.
 function ByHand({ platform, card, reload }: { platform: "whatsapp" | "tiktok"; card: Next; reload: () => void }) {
   const { run, toast } = useActions();
+  const [file, setFile] = useState<File | null>(null);
+  // The picture is fetched as soon as the card shows: a share opened after a slow download can be blocked.
+  useEffect(() => { if (!card) return; let on = true; setFile(null); pictureFile(card.id, card.title).then((f) => on && setFile(f)).catch(() => {}); return () => { on = false; }; }, [card?.id, card?.title]);
   if (!card) return <Card title={NAME[platform]}><div className="empty">No card yet. Add cards below.</div></Card>;
-  const share = async () => {
-    try {
-      const file = await pictureFile(card.id, card.title);
-      const data: ShareData = { files: [file], text: card.caption };
-      if (navigator.canShare?.(data)) { await navigator.share(data); return; }
-      await navigator.clipboard.writeText(card.caption);
-      toast("Your browser can't share pictures. The write-up is copied. Use Download, then post it from your phone.");
-    } catch (e: any) { if (e?.name !== "AbortError") toast("Couldn't open sharing. Use Download and Copy.", true); }
-  };
+  const phone = isPhone();
+  const share = () => shareCard(card, platform, toast, file);
   const download = async () => { const f = await pictureFile(card.id, card.title); const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); };
   const copy = async () => { await navigator.clipboard.writeText(card.caption); toast("Write-up copied"); };
   const done = async () => { if (await run(() => api("POST", "/api/marketing/post", { cardId: card.id, platform }), `Recorded. The next ${NAME[platform]} card is ready.`)) reload(); };
@@ -50,12 +67,12 @@ function ByHand({ platform, card, reload }: { platform: "whatsapp" | "tiktok"; c
         <div style={{ flex: 1, minWidth: 220, display: "grid", gap: 8 }}>
           <div className="small" style={{ whiteSpace: "pre-wrap", maxHeight: 150, overflow: "auto", color: "rgba(236,237,239,.8)" }}>{card.caption}</div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            <button className="btn sm primary" onClick={share}>Share</button>
+            <button className="btn sm primary" onClick={share}>{phone || platform !== "whatsapp" ? "Share" : "Open WhatsApp"}</button>
             <button className="btn sm" onClick={download}>Download</button>
             <button className="btn sm" onClick={copy}>Copy write-up</button>
             <button className="btn sm" onClick={done}>I posted it ✓</button>
           </div>
-          <div className="small" style={{ color: C.dim }}>On your phone, <b>Share</b> opens {NAME[platform]} with the picture and write-up. Then tap <b>I posted it</b> so the next card comes up.</div>
+          <div className="small" style={{ color: C.dim }}>{phone ? <>On your phone, <b>Share</b> opens {NAME[platform]} with the picture and write-up.</> : platform === "whatsapp" ? <><b>Open WhatsApp</b> copies the picture and opens WhatsApp with the write-up typed: pick a chat and press <b>Ctrl+V</b> to add the picture. For a Status, open this page on your phone.</> : <>On a computer this downloads the picture and copies the write-up. TikTok photo posts are made in the app, so open this page on your phone.</>} Then tap <b>I posted it</b> so the next card comes up.</div>
         </div>
       </div>
     </Card>
@@ -200,7 +217,7 @@ function Upload({ brands, reload }: { brands: string[]; reload: () => void }) {
 
 function Library({ data, reload }: { data: Data; reload: () => void }) {
   const { data: cards, reload: reloadCards } = useApi<CardRow[]>("/api/marketing/cards");
-  const { run, setModal, modalEl } = useActions();
+  const { run, setModal, modalEl, toast } = useActions();
   const [brand, setBrand] = useState("all"), [editing, setEditing] = useState<string | null>(null), [text, setText] = useState("");
   const refresh = () => { reloadCards(); reload(); };
   const patch = async (id: string, body: object, msg = "Saved") => { if (await run(() => api("PATCH", `/api/marketing/cards/${id}`, body), msg)) refresh(); };
@@ -225,6 +242,7 @@ function Library({ data, reload }: { data: Data; reload: () => void }) {
               ) : (
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                   <label className="small"><input type="checkbox" checked={c.auto} onChange={() => patch(c.id, { auto: !c.auto })} /> Autopilot</label>
+                  <button className="btn sm" onClick={() => shareCard(c, "whatsapp", toast)} title="Send this card on WhatsApp">WhatsApp</button>
                   <button className="btn sm" onClick={() => { setEditing(c.id); setText(c.caption); }}>Write-up</button>
                   <button className="btn sm" onClick={() => patch(c.id, { active: !c.active }, c.active ? "Paused" : "Back in use")}>{c.active ? "Pause" : "Use"}</button>
                   <button className="btn sm" onClick={() => setModal({ title: `Delete “${c.title}”?`, body: "The picture and its post history are removed.", cta: "Delete", danger: true, run: async () => { await run(() => api("DELETE", `/api/marketing/cards/${c.id}`), "Deleted"); refresh(); } })}>Delete</button>
