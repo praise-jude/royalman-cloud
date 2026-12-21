@@ -11,6 +11,15 @@ const fake = async (url, init = {}) => {
   const u = String(url);
   calls.push({ url: u, method: init.method ?? "GET", init });
   const json = (body, status = 200, headers = {}) => ({ ok: status < 300, status, headers: { get: (k) => headers[k.toLowerCase()] ?? null }, json: async () => body });
+  if (u.includes("graph.threads.net")) {
+    if (u.includes("/me?")) return u.includes("BADTHREADS") ? json({ error: { message: "Invalid OAuth access token" } }, 400) : json({ id: "th1", username: "royalmandigital" });
+    if (u.includes("/threads_publish")) return json({ id: "thpost1" });
+    if (u.includes("/th1/threads?")) return json({ id: "cont1" });
+    if (u.includes("/cont1?")) return json({ status: "FINISHED" });
+    if (u.includes("refresh_access_token")) return json({ access_token: "RENEWED-THREADS-KEY-123456", expires_in: 5184000 });
+  }
+  if (u.includes("/debug_token")) return u.includes("SHORTKEY") ? json({ data: { type: "PAGE", is_valid: true, expires_at: Math.floor(Date.now() / 1000) + 3600 } })
+    : u.includes("USERKEY") ? json({ data: { type: "USER", is_valid: true, expires_at: 0 } }) : json({ data: { type: "PAGE", is_valid: true, expires_at: 0 } });
   if (u.includes("graph.facebook.com") && !u.includes("/photos")) return u.includes("BADPAGE") ? json({ error: { message: "Unsupported get request" } }, 400) : json({ id: "123", name: "Royalman Cloud" });
   if (u.includes("/photos")) return json({ id: "photo1", post_id: "123_456" });
   if (u.endsWith("/v2/userinfo")) return json({ sub: "abc123", name: "Jude Ewah" });
@@ -46,6 +55,11 @@ test("marketing: connecting checks the token; the token is never sent back", asy
   const bad = await staff("POST", "/api/marketing/accounts/facebook", { token: "x".repeat(40), accountId: "BADPAGE" });
   assert.equal(bad.statusCode, 400);
   assert.match(bad.json().error, /Facebook said: Unsupported get request/);
+  // A key that runs out in hours, or a person's key, is refused with what to do instead.
+  const short = await staff("POST", "/api/marketing/accounts/facebook", { token: "SHORTKEY-1234567890-abcdef", accountId: "123" });
+  assert.equal(short.statusCode, 400);
+  assert.match(short.json().error, /stops working on .*permanent/);
+  assert.match((await staff("POST", "/api/marketing/accounts/facebook", { token: "USERKEY-1234567890-abcdef", accountId: "123" })).json().error, /personal key/);
   assert.equal((await staff("POST", "/api/marketing/accounts/facebook", { token: "SECRET-FB-TOKEN-1234567890", accountId: "123" })).json().name, "Royalman Cloud");
   assert.equal((await staff("POST", "/api/marketing/accounts/linkedin", { token: "SECRET-LI-TOKEN-1234567890" })).json().name, "Jude Ewah");
   const all = (await staff("GET", "/api/marketing")).body;
@@ -92,6 +106,8 @@ test("marketing: a failed post is reported once, kept, and not retried in a loop
   const p = (await db.query("SELECT status, error FROM marketing_posts")).rows;
   assert.deepEqual(p.map((x) => x.status), ["failed"]);
   assert.equal((await db.query("SELECT 1 FROM notifications WHERE kind = 'marketing'")).rowCount, 1);
+  // The page and maintenance say it isn't posting, instead of "Posting by itself".
+  assert.match((await staff("GET", "/api/marketing")).json().broken.facebook.error, /Token expired/);
   admin.ctx.marketingFetch = real;
 });
 
@@ -117,4 +133,27 @@ test("marketing: LinkedIn goes in three steps with the formatting characters esc
   assert.notEqual(page.next.whatsapp.id, id, "the card just posted is not the next one");
   assert.equal(nextSlot(["09:00", "17:00"], { date: "2026-12-15", hm: "13:05" }), "today 17:00");
   assert.equal(nextSlot(["09:00", "17:00"], { date: "2026-12-15", hm: "18:00" }), "tomorrow 09:00");
+});
+
+test("marketing: Threads connects with its key, posts the card's picture from a public link in two steps, and renews its key", async () => {
+  const { db } = admin.ctx;
+  assert.equal((await staff("POST", "/api/marketing/accounts/threads", { token: "BADTHREADS-1234567890-abc" })).statusCode, 400);
+  const c = await staff("POST", "/api/marketing/accounts/threads", { token: "THREADS-KEY-1234567890-abcdef" });
+  assert.equal(c.json().name, "@royalmandigital");
+  const id = (await db.query("SELECT id FROM marketing_cards WHERE title = 'R2'")).rows[0].id;
+  calls.length = 0;
+  const r = await staff("POST", "/api/marketing/post", { cardId: id, platform: "threads" });
+  assert.equal(r.statusCode, 200, r.body);
+  const make = new URL(calls.find((x) => x.url.includes("/th1/threads?")).url);
+  assert.equal(make.searchParams.get("media_type"), "IMAGE");
+  assert.match(make.searchParams.get("image_url"), new RegExp(`/api/public/marketing-card/${id}$`));
+  assert.ok(make.searchParams.get("text").startsWith("Hello #Tag"));
+  assert.ok(calls.some((x) => x.url.includes("/threads_publish?") && x.url.includes("creation_id=cont1")));
+  assert.equal((await db.query("SELECT external_id FROM marketing_posts WHERE platform = 'threads' AND card_id = $1", [id])).rows[0].external_id, "thpost1");
+  // A week later the key is swapped for a fresh 60-day one.
+  await db.query("UPDATE marketing_accounts SET updated_at = now() - interval '8 days' WHERE platform = 'threads'");
+  await createMarketingCheck(admin.ctx)();
+  const a = (await db.query("SELECT token_enc, expires_at FROM marketing_accounts WHERE platform = 'threads'")).rows[0];
+  assert.equal(await admin.ctx.sealer.open(a.token_enc), "RENEWED-THREADS-KEY-123456");
+  assert.ok(new Date(a.expires_at) > new Date(Date.now() + 59 * 86400000));
 });

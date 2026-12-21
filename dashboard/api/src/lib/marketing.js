@@ -7,7 +7,7 @@
 
 import crypto from "node:crypto";
 
-export const PLATFORMS = { facebook: { auto: true, name: "Facebook" }, linkedin: { auto: true, name: "LinkedIn" }, x: { auto: true, name: "X" }, telegram: { auto: true, name: "Telegram" }, whatsapp: { auto: false, name: "WhatsApp" }, tiktok: { auto: false, name: "TikTok" } };
+export const PLATFORMS = { facebook: { auto: true, name: "Facebook" }, linkedin: { auto: true, name: "LinkedIn" }, x: { auto: true, name: "X" }, telegram: { auto: true, name: "Telegram" }, threads: { auto: true, name: "Threads" }, whatsapp: { auto: false, name: "WhatsApp" }, tiktok: { auto: false, name: "TikTok" } };
 const GRAPH = "https://graph.facebook.com/v21.0";
 const WINDOW_MIN = 180; // a scheduled time is still posted up to 3 hours late (the server may have been restarting), never later
 
@@ -16,11 +16,13 @@ const DEFAULTS = {
   linkedin: { enabled: false, times: ["10:00"], brands: ["royalman", "inventra"] },
   x: { enabled: false, times: ["12:00"], brands: ["royalman", "inventra"] },
   telegram: { enabled: false, times: ["11:00", "19:00"], brands: ["royalman", "inventra"] },
+  threads: { enabled: false, times: ["13:00"], brands: ["royalman", "inventra"] },
 };
+const THREADS = "https://graph.threads.net/v1.0";
 
 export async function marketingSettings(db) {
   const v = (await db.query("SELECT value FROM settings WHERE key = 'marketing'")).rows[0]?.value ?? {};
-  return { facebook: { ...DEFAULTS.facebook, ...(v.facebook ?? {}) }, linkedin: { ...DEFAULTS.linkedin, ...(v.linkedin ?? {}) }, x: { ...DEFAULTS.x, ...(v.x ?? {}) }, telegram: { ...DEFAULTS.telegram, ...(v.telegram ?? {}) } };
+  return { facebook: { ...DEFAULTS.facebook, ...(v.facebook ?? {}) }, linkedin: { ...DEFAULTS.linkedin, ...(v.linkedin ?? {}) }, x: { ...DEFAULTS.x, ...(v.x ?? {}) }, telegram: { ...DEFAULTS.telegram, ...(v.telegram ?? {}) }, threads: { ...DEFAULTS.threads, ...(v.threads ?? {}) } };
 }
 
 // "2026-12-15" and "13:05" in Lagos
@@ -194,6 +196,37 @@ async function postTelegram(ctx, acct, token, card) {
   return String(sent.message_id ?? "");
 }
 
+// Threads takes the picture from a web address, so the card's image is served at a public link (portal/routes.js), then
+// published in two steps: make the post (a "container"), wait until Threads has the picture, publish it. Text up to 500.
+export const cardImageUrl = (cfg, id) => `${String(cfg?.portalUrl ?? "").replace(/\/$/, "")}/api/public/marketing-card/${id}`;
+async function postThreads(ctx, acct, token, card) {
+  const f = fetcher(ctx), q = (o) => new URLSearchParams({ ...o, access_token: token }).toString();
+  const call = async (url, method = "POST") => { const r = await f(url, { method, signal: AbortSignal.timeout(30000) }); const j = await r.json().catch(() => ({})); if (!r.ok || j.error) fail("Threads", r, j); return j; };
+  const text = String(card.caption ?? "").trim().slice(0, 500);
+  const made = await call(`${THREADS}/${acct.account_id}/threads?${q({ media_type: "IMAGE", image_url: cardImageUrl(ctx.cfg, card.id), ...(text ? { text } : {}) })}`);
+  for (let i = 0; i < 10; i++) { // usually ready in a few seconds; Threads asks to wait before publishing
+    const st = await call(`${THREADS}/${made.id}?${q({ fields: "status,error_message" })}`, "GET").catch(() => ({}));
+    if (st.status === "FINISHED") break;
+    if (st.status === "ERROR" || st.status === "EXPIRED") throw new Error(`Threads said: ${st.error_message ?? "the picture couldn't be read"}`);
+    await new Promise((r) => setTimeout(r, ctx.cfg?.env === "test" ? 0 : 3000));
+  }
+  const pub = await call(`${THREADS}/${acct.account_id}/threads_publish?${q({ creation_id: made.id })}`);
+  return String(pub.id ?? "");
+}
+
+// A Threads key lasts 60 days. Once a week (and only if it's at least a day old) it is swapped for a fresh one, so the
+// autopilot never runs out.
+async function renewThreads(ctx) {
+  const { rows: [a] } = await ctx.db.query("SELECT token_enc, updated_at FROM marketing_accounts WHERE platform = 'threads' AND updated_at < now() - interval '7 days'");
+  if (!a) return;
+  const old = await ctx.sealer.open(a.token_enc);
+  const r = await fetcher(ctx)(`https://graph.threads.net/refresh_access_token?grant_type=th_refresh_token&access_token=${encodeURIComponent(old)}`, { signal: AbortSignal.timeout(20000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) { await ctx.db.query("UPDATE marketing_accounts SET updated_at = now() - interval '6 days' WHERE platform = 'threads'"); return; } // try again tomorrow
+  await ctx.db.query("UPDATE marketing_accounts SET token_enc = $1, expires_at = now() + make_interval(secs => $2), updated_at = now() WHERE platform = 'threads'",
+    [await ctx.sealer.seal(j.access_token), Number(j.expires_in) || 60 * 86400]);
+}
+
 const fetcher = (ctx) => ctx.marketingFetch ?? fetch;
 const fail = (what, r, j) => { throw new Error(`${what} said: ${(j?.error?.message ?? j?.message ?? j?.error_description ?? `error ${r.status}`).toString().slice(0, 300)}`); };
 
@@ -208,11 +241,24 @@ export async function verifyAccount(ctx, platform, token, accountId) {
     if (!["administrator", "creator"].includes(m.status) || m.can_post_messages === false) throw new Error(`Add @${me.username} to the channel as an administrator who can post messages.`);
     return { id: String(chat.id), name: chat.title ?? chat.username ?? "" };
   }
+  if (platform === "threads") {
+    const r = await f(`${THREADS}/me?fields=id,username&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(20000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error || !j.id) fail("Threads", r, j);
+    return { id: String(j.id), name: j.username ? `@${j.username}` : "" };
+  }
   if (platform === "facebook") {
     if (!accountId) throw new Error("Type the Facebook Page ID.");
     const r = await f(`${GRAPH}/${encodeURIComponent(accountId)}?fields=id,name&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(20000) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.error) fail("Facebook", r, j);
+    // A key from the Graph API Explorer runs out within hours unless it's made permanent (step 2 on the page). Facebook
+    // says when it ends; refuse one that ends within 30 days, and a person's key instead of the Page's.
+    const d = await f(`${GRAPH}/debug_token?input_token=${encodeURIComponent(token)}&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(20000) })
+      .then((x) => x.json()).then((x) => x?.data ?? null).catch(() => null);
+    if (d?.type && d.type !== "PAGE") throw new Error("That's a personal key, not the Page's. In the Graph API Explorer ask for me/accounts and copy the access_token shown next to your Page.");
+    const ends = Number(d?.expires_at) || 0;
+    if (ends && ends * 1000 < Date.now() + 30 * 86400000) throw new Error(`That key stops working on ${new Date(ends * 1000).toUTCString().slice(0, 22)}. Make it permanent first (step 2), then paste the Page key from me/accounts.`);
     return { id: String(j.id), name: j.name ?? "" };
   }
   const r = await f("https://api.linkedin.com/v2/userinfo", { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) });
@@ -272,6 +318,14 @@ async function tellOwner(ctx, subject, body) {
   await ctx.db.query("INSERT INTO notifications (kind, subject, body, channel) VALUES ('marketing', $1, $2, 'staff')", [subject, body]).catch(() => {});
 }
 
+// Connected platforms whose latest post failed: {facebook: {error, at}}. Shown in Admin → Marketing and by maintenance,
+// so a broken connection can't hide behind "Posting by itself".
+export async function brokenPlatforms(db) {
+  const { rows } = await db.query(`SELECT DISTINCT ON (p.platform) p.platform, p.status, p.error, p.at FROM marketing_posts p
+    JOIN marketing_accounts a ON a.platform = p.platform WHERE p.status <> 'posting' AND p.at > a.updated_at ORDER BY p.platform, p.at DESC`).catch(() => ({ rows: [] }));
+  return Object.fromEntries(rows.filter((r) => r.status === "failed").map((r) => [r.platform, { error: r.error, at: r.at }]));
+}
+
 // Posts one card to Facebook or LinkedIn now. `slot` ("2026-12-15 09:00") makes a scheduled try happen only once.
 // Returns {ok, error?, skipped?}.
 export async function postNow(ctx, platform, cardId, { slot = null } = {}) {
@@ -289,6 +343,7 @@ export async function postNow(ctx, platform, cardId, { slot = null } = {}) {
     const token = platform === "x" ? "" : await ctx.sealer.open(acct.token_enc);
     const id = platform === "x" ? await postX(ctx, acct, card)
       : platform === "telegram" ? await postTelegram(ctx, acct, token, card)
+      : platform === "threads" ? await postThreads(ctx, acct, token, card)
       : platform === "facebook" ? await postFacebook(ctx, acct, token, card) : await postLinkedIn(ctx, acct, token, card);
     await db.query("UPDATE marketing_posts SET status = 'posted', external_id = $2, at = now() WHERE id = $1", [row.id, id]);
     return { ok: true, id };
@@ -311,7 +366,8 @@ export async function markPosted(db, platform, cardId) {
 export function createMarketingCheck(ctx) {
   return async () => {
     const s = await marketingSettings(ctx.db), now = lagosNow();
-    for (const platform of ["facebook", "linkedin", "x", "telegram"]) {
+    await renewThreads(ctx).catch((e) => ctx.log?.warn?.({ err: e.message }, "threads key renewal"));
+    for (const platform of ["facebook", "linkedin", "x", "telegram", "threads"]) {
       const cfg = s[platform];
       if (!cfg.enabled) continue;
       const { rows: [acct] } = await ctx.db.query("SELECT 1 FROM marketing_accounts WHERE platform = $1", [platform]);

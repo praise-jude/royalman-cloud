@@ -234,6 +234,14 @@ const restartApiFor = (key, why) => {
         : `${r.live ?? 0} on the website${r.pending ? ` · ${r.pending} waiting for approval` : ""}`,
       r.error || bad ? "On the server: journalctl -u royalman-storefront -n 50; journalctl -u royalman-api -n 50" : r.old ? "Admin → Reviews: approve, edit or hide them" : null);
   }
+  // Social media autopilot (Admin → Marketing): a platform whose posts fail (usually an expired key) needs reconnecting.
+  const so = settings.social;
+  if (so?.on?.length) {
+    const name = (p) => ({ facebook: "Facebook", linkedin: "LinkedIn", x: "X", telegram: "Telegram", threads: "Threads" })[p] ?? p;
+    add("social", "Social media autopilot", so.broken.length ? "bad" : "ok",
+      so.broken.length ? so.broken.map((b) => `${name(b.platform)}: ${String(b.error ?? "post failed").slice(0, 160)}`).join(" · ") : `Posting on ${so.on.map(name).join(", ")}`,
+      so.broken.length ? "Admin → Marketing: connect the platform again with a new key (for Facebook, a permanent Page key — steps on that page)" : null);
+  }
   // Money in (Admin → Money in): its totals must still add up across every payment table.
   const mo = settings.money;
   if (mo) add("money", "Money in (payments page)", mo.ok ? "ok" : "bad", mo.ok ? "Totals add up" : `The page can't load: ${mo.error}`, mo.ok ? null : "A payment table changed — tell Claude the error shown here");

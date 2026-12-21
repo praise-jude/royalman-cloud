@@ -499,6 +499,15 @@ ${cfg.portalUrl || ""}` })?.catch?.(() => {});
   });
 
   // Reviews (migration 011_reviews.sql): paying customers write one each; public only after the owner approves it.
+  // A marketing card's picture, for Threads (it downloads pictures from a web address). Cards are adverts we post
+  // publicly anyway; the id is a random uuid.
+  app.get("/api/public/marketing-card/:id", { config: { public: true } }, async (req, reply) => {
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return reply.code(404).send({ error: "not found" });
+    const { rows: [c] } = await db.query("SELECT image, mime FROM marketing_cards WHERE id = $1", [req.params.id]).catch(() => ({ rows: [] }));
+    if (!c?.image) return reply.code(404).send({ error: "not found" });
+    return reply.header("content-type", c.mime || "image/png").header("cache-control", "public, max-age=86400").send(c.image);
+  });
+
   app.get("/api/public/reviews", { config: { public: true } }, async (req) => {
     const n = Math.min(100, Math.max(1, Number.parseInt(req.query?.limit, 10) || 12)); // the /reviews page shows up to 100
     const { rows } = await db.query("SELECT rating, body, display_name, business, approved_at FROM reviews WHERE status = 'approved' ORDER BY approved_at DESC LIMIT $1", [n]);

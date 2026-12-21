@@ -102,6 +102,12 @@ test("Reviews: request by WhatsApp or email → review without signing in → ap
   assert.equal(m.money.ok, true, m.money.error);
   assert.equal(typeof m.leadfinder.stuck, "number");
   assert.equal((await pub("GET", "/api/public/reviews?limit=1")).json().reviews.length, 1);
+  // A marketing card's picture is public (Threads downloads it from there).
+  const { rows: [mc] } = await db.query("INSERT INTO marketing_cards (brand, title, image, mime) VALUES ('royalman', 'T', $1, 'image/png') RETURNING id", [Buffer.from("PNGDATA")]);
+  const img = await pub("GET", `/api/public/marketing-card/${mc.id}`);
+  assert.equal(img.statusCode, 200);
+  assert.equal(img.headers["content-type"], "image/png");
+  assert.equal((await pub("GET", "/api/public/marketing-card/not-a-card")).statusCode, 404);
   const { PAGES } = await import("../src/lib/seo-engine.js");
   for (const p of ["/reviews", "/leadfinder"]) assert.ok(PAGES.some(([x]) => x === p), p);
 });

@@ -9,15 +9,16 @@ type Cfg = { enabled: boolean; times: string[]; brands: string[] };
 type XApp = { configured: boolean; clientId: string; hasSecret: boolean; source: string | null; callbackUrl: string };
 type Data = {
   xApp: XApp;
-  settings: { facebook: Cfg; linkedin: Cfg; x: Cfg; telegram: Cfg };
+  settings: { facebook: Cfg; linkedin: Cfg; x: Cfg; telegram: Cfg; threads: Cfg };
   accounts: Record<string, { name: string; id: string; expiresAt: string | null } | undefined>;
-  next: Record<"facebook" | "linkedin" | "x" | "telegram" | "whatsapp" | "tiktok", Next>;
-  nextAt: { facebook: string | null; linkedin: string | null; x: string | null; telegram: string | null };
+  next: Record<"facebook" | "linkedin" | "x" | "telegram" | "threads" | "whatsapp" | "tiktok", Next>;
+  nextAt: { facebook: string | null; linkedin: string | null; x: string | null; telegram: string | null; threads: string | null };
   brands: { brand: string; cards: number; auto: number }[];
+  broken?: Record<string, { error: string | null; at: string }>;
   recent: { id: string; platform: string; how: string; status: string; error: string | null; at: string; title: string; brand: string }[];
 };
 type CardRow = { id: string; brand: string; title: string; caption: string; auto: boolean; active: boolean; posts: Record<string, number> | null };
-const NAME: Record<string, string> = { facebook: "Facebook", linkedin: "LinkedIn", x: "X", telegram: "Telegram", whatsapp: "WhatsApp", tiktok: "TikTok" };
+const NAME: Record<string, string> = { facebook: "Facebook", linkedin: "LinkedIn", x: "X", telegram: "Telegram", threads: "Threads", whatsapp: "WhatsApp", tiktok: "TikTok" };
 const img = (id: string) => `/api/marketing/cards/${id}/image`;
 const daysLeft = (iso: string | null) => (iso ? Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000) : null);
 
@@ -81,6 +82,12 @@ const HELP: Record<string, string[]> = {
     "Make it permanent: in the Access Token Debugger tap “Extend Access Token”, then in the Explorer ask for me/accounts with that long token. The Page token it returns does not expire.",
     "Copy that Page token and the Page ID (on your Page: About → Page transparency) into the boxes below.",
   ],
+  threads: [
+    "Go to developers.facebook.com → My Apps → Create app. Choose the use case “Access the Threads API”.",
+    "In the app: Use cases → Access the Threads API → Customize. Add the permissions threads_basic and threads_content_publish.",
+    "App roles → Roles → Add people → Threads Tester: add your Threads account (@royalmandigital). Then on threads.com → Settings → Account → Website permissions → Invites, accept it.",
+    "Back in the app: Use cases → Threads API → Settings → User Token Generator → Generate access token for @royalmandigital. Paste it below. It lasts 60 days and we renew it by ourselves every week.",
+  ],
   linkedin: [
     "Go to linkedin.com/developers → Create app. Link it to your company Page (LinkedIn asks for one).",
     "On the Products tab add “Share on LinkedIn” and “Sign In with LinkedIn using OpenID Connect”.",
@@ -89,7 +96,7 @@ const HELP: Record<string, string[]> = {
   ],
 };
 
-function Autopilot({ platform, data, reload }: { platform: "facebook" | "linkedin" | "x" | "telegram"; data: Data; reload: () => void }) {
+function Autopilot({ platform, data, reload }: { platform: "facebook" | "linkedin" | "x" | "telegram" | "threads"; data: Data; reload: () => void }) {
   const { run, toast } = useActions();
   const cfg = data.settings[platform], acct = data.accounts[platform];
   const [token, setToken] = useState(""), [pageId, setPageId] = useState("");
@@ -118,7 +125,10 @@ function Autopilot({ platform, data, reload }: { platform: "facebook" | "linkedi
       action={acct ? <Toggle on={cfg.enabled} onClick={() => save({ enabled: !cfg.enabled })} label={`${NAME[platform]} autopilot`} /> : undefined}>
       {acct ? (
         <div style={{ display: "grid", gap: 10 }}>
-          <div className="small">{cfg.enabled ? <>Posting by itself. Next: <b>{data.nextAt[platform]}</b>{next ? <> · <b>{next.title}</b></> : " · no card to post"}</> : "Switched off. Turn it on to start posting at the times below."}</div>
+          {data.broken?.[platform] && (
+            <div className="small" style={{ color: C.bad }}><b>Not posting.</b> The last try failed: {data.broken[platform].error ?? "unknown error"}{/expired|session|token|connect/i.test(data.broken[platform].error ?? "") ? " Connect it again below with a new key." : ""}</div>
+          )}
+          <div className="small">{cfg.enabled ? <>{data.broken?.[platform] ? "Will try again" : "Posting by itself"}. Next: <b>{data.nextAt[platform]}</b>{next ? <> · <b>{next.title}</b></> : " · no card to post"}</> : "Switched off. Turn it on to start posting at the times below."}</div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
             <label className="small" style={{ display: "grid", gap: 2 }}>Times each day (Lagos), up to 4
               <input className="input" style={{ width: 200 }} value={times} onChange={(e) => setTimes(e.target.value)} placeholder="09:00, 17:00" />
@@ -235,7 +245,7 @@ export default function Marketing() {
   if (!data) return <Loading error={error} />;
   return (
     <div className="screen">
-      <div className="note">Facebook, LinkedIn, X and Telegram post your cards by themselves once connected. WhatsApp and TikTok can&apos;t be automated, so each shows the next card with a <b>Share</b> button: open this page on your phone, tap Share, post, then tap <b>I posted it</b>.</div>
+      <div className="note">Facebook, LinkedIn, X, Telegram and Threads post your cards by themselves once connected. WhatsApp and TikTok can&apos;t be automated, so each shows the next card with a <b>Share</b> button: open this page on your phone, tap Share, post, then tap <b>I posted it</b>.</div>
       <div className="grid g2">
         <ByHand platform="whatsapp" card={data.next.whatsapp} reload={reload} />
         <ByHand platform="tiktok" card={data.next.tiktok} reload={reload} />
@@ -247,6 +257,9 @@ export default function Marketing() {
       <div className="grid g2">
         <Autopilot platform="x" data={data} reload={reload} />
         <Autopilot platform="telegram" data={data} reload={reload} />
+      </div>
+      <div className="grid g2">
+        <Autopilot platform="threads" data={data} reload={reload} />
       </div>
       <Library data={data} reload={reload} />
       <Card title="What was posted" flush>

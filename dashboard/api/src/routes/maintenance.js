@@ -8,6 +8,7 @@ import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { getSetting, setSetting } from "./overview.js";
 import { moneySummary } from "../lib/money-in.js";
+import { brokenPlatforms, marketingSettings } from "../lib/marketing.js";
 
 const PLATFORM = process.platform === "win32" ? "windows" : "linux";
 
@@ -134,7 +135,11 @@ export default async function maintenanceRoutes(app, { ctx }) {
       count(*) FILTER (WHERE status = 'pending' AND updated_at < now() - interval '3 days')::int AS old FROM reviews`).catch((e) => ({ rows: [{ error: e.message }] }));
     // Money in: the page's sums must still add up (a table change elsewhere would break its query).
     const money = await moneySummary(db).then(() => ({ ok: true }), (e) => ({ ok: false, error: String(e.message).slice(0, 200) }));
-    return { jobs, leadfinder, reviews: rv ?? {}, money, ...(await settings(db)), hosting: { cdn: { enabled, status }, stuckDeploys: stuck?.n ?? 0, failedDeploys24h: failed?.n ?? 0 },
+    // Social media autopilot: switched-on platforms whose latest post failed (expired key, removed permission).
+    const mk = await marketingSettings(db).catch(() => ({}));
+    const broken = await brokenPlatforms(db);
+    const social = { on: Object.keys(mk).filter((k) => mk[k]?.enabled), broken: Object.entries(broken).filter(([k]) => mk[k]?.enabled).map(([k, v]) => ({ platform: k, error: v.error, at: v.at })) };
+    return { jobs, leadfinder, reviews: rv ?? {}, money, social, ...(await settings(db)), hosting: { cdn: { enabled, status }, stuckDeploys: stuck?.n ?? 0, failedDeploys24h: failed?.n ?? 0 },
       doctor: { enabled: dset.enabled !== false, workerAt: worker?.at ?? null, done24h: dr?.done ?? 0, undone24h: dr?.undone ?? 0, offline: dr?.offline ?? 0 },
       seo, telegramBot };
   });
