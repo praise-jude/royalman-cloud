@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { BACKUP_KINDS, BACKUP_ROOT, CDN_TTLS, GIT_MAX_MB, GIT_MODES, KEEP_RELEASES, NGINX_LIMITS, RELEASE_MAX_MB, RUNTIMES, SANDBOX_HIDE, appEnvText, appFiles, appUnit, appUnitText, backupDir, docroot, isAccount, isAppPort, isCmd, isEnv, isGitBranch, isGitDir, isGitRepo, isGitToken, isBackupFile, isDbName, isDomain, isEmail, isPreviewSlug, isRelease, isStamp, isWpTitle, isWpUser, limitsFor, nginxSites, paths, phpPool, previewDir, releasesDir, siteDir, unitLimits, welcomePage } from "../../dashboard/api/src/lib/hosting-config.js";
 import { OUTPUT_GUESSES, detect, plan, shellEnv, trimLog } from "./hostbuild.mjs";
+import { OWNER_APPS, applyChanges, isOwnerApp, publicVars } from "../../dashboard/api/src/lib/hosting-config.js";
 
 export const JOBS_DIR = process.env.HOSTCTL_JOBS_DIR || "/var/lib/royalman/host-jobs";
 const isPassword = (p) => typeof p === "string" && /^[A-Za-z0-9]{20,64}$/.test(p);
@@ -769,7 +770,43 @@ FLUSH PRIVILEGES;
     sys.remove(p.home);
     return { deleted: true, databases: dbs };
   },
+
+  // Admin → Variables (lib/owner-env.js): the settings file of one of the owner's own apps. Secret values stay here.
+  owner_env_get(sys, j) {
+    must(isOwnerApp(j.app), "app");
+    const a = OWNER_APPS[j.app];
+    must(sys.exists(a.file), "settings file");
+    return { vars: publicVars(sys.read(a.file)), active: unitActive(sys, a.unit) };
+  },
+
+  // Changes some settings (a copy of the old file is kept, the last 5), then restarts the app if asked.
+  owner_env_set(sys, j) {
+    must(isOwnerApp(j.app), "app");
+    const a = OWNER_APPS[j.app];
+    must(sys.exists(a.file), "settings file");
+    const old = sys.read(a.file);
+    const { text, changed } = applyChanges(old, j.changes ?? {});
+    if (changed.length) {
+      const owner = String(sys.run("stat", ["-c", "%U:%G", a.file]) ?? "").trim();
+      const own = (f) => { if (/^[a-z_][a-z0-9_-]*:[a-z_][a-z0-9_-]*$/.test(owner)) sys.run("chown", [owner, f]); };
+      const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
+      sys.write(`${a.file}.bak-vars-${stamp}`, old, 0o600); own(`${a.file}.bak-vars-${stamp}`);
+      sys.write(`${a.file}.tmp-vars`, text, 0o600); own(`${a.file}.tmp-vars`);
+      sys.run("chmod", ["600", `${a.file}.tmp-vars`]);
+      sys.run("mv", ["-f", `${a.file}.tmp-vars`, a.file]); // all at once: the app never reads a half-written file
+      const dir = path.dirname(a.file), base = path.basename(a.file);
+      const copies = String(sys.run("find", [dir, "-maxdepth", "1", "-name", `${base}.bak-vars-*`]) ?? "").split("\n").filter(Boolean).sort();
+      for (const f of copies.slice(0, Math.max(0, copies.length - 5))) sys.remove(f);
+    }
+    let restarted = false;
+    if (j.restart) { sys.run("systemctl", ["restart", a.unit], undefined, { timeout: 120000 }); sys.run("sleep", ["5"]); restarted = true; }
+    return { changed, restarted, active: unitActive(sys, a.unit) };
+  },
 };
+
+function unitActive(sys, unit) {
+  try { return String(sys.run("systemctl", ["is-active", unit]) ?? "").trim() === "active"; } catch { return false; }
+}
 
 // Runs one job object. Never throws: returns { ok, result | error }.
 export function runJob(sys, job) {

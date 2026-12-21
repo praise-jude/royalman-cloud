@@ -52,7 +52,7 @@ export default function Forex() {
             </div>
           ))}
         </Card>
-        <Card title="Forex AI on this server" note="Running here since 3 Dec 2026 (moved from Railway). Open it at forex.royalmancloud.com · restarted by itself if it stops · alerts on Telegram">
+        <Card title="Forex AI on this server" action={can("app.settings") ? <a className="btn sm" href="/variables?app=forex-ai">Variables</a> : undefined} note="Running here since 3 Dec 2026 (moved from Railway). Open it at forex.royalmancloud.com · restarted by itself if it stops · alerts on Telegram">
           {data.services.map((s: any) => (
             <div key={s.name} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "9px 0", borderTop: "1px solid var(--line)", fontSize: 12 }}>
               <span><span className="mono" style={{ display: "block", fontWeight: 600 }}>{s.name}</span><span className="note" style={{ color: "rgba(236,237,239,.5)" }}>{s.what}</span></span>

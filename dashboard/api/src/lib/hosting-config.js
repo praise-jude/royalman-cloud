@@ -279,3 +279,88 @@ export const welcomePage = (domain) => `<!doctype html><html lang="en"><meta cha
 <title>${domain} — coming soon</title><body style="font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;text-align:center;padding:20px;background:#0b1d51;color:#fff">
 <div><h1>${domain}</h1><p>This website is being set up. Check back soon.</p><p style="opacity:.7;font-size:14px">Hosted by Royalman Cloud</p></div></body></html>
 `;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Admin → Variables: the settings of the owner's own apps (like Railway's Variables tab). Each app runs as a systemd
+// service that reads one settings file (EnvironmentFile=…). Reading and changing that file needs root, so the API asks
+// scripts/linux/hostctl.mjs (actions owner_env_get / owner_env_set); this part is shared by both (it lives here because
+// the deploy copies this file, and scripts/linux, to the root helper).
+// Secret values (keys, tokens, passwords) never leave the server: the screen shows that they are set and lets the owner
+// replace them, but never shows them.
+
+// Only these apps and these files. [shown name, systemd unit, settings file]
+export const OWNER_APPS = {
+  "forex-ai": { name: "Forex AI", unit: "forex-ai", file: "/srv/forex-ai/.env.base" },
+  wealthora: { name: "Wealthora", unit: "wealthora", file: "/opt/wealthora/app/.env.production.local", buildTime: true },
+  "royal-chat": { name: "Royal Chat", unit: "royal-chat", file: "/opt/royal-chat/.env" },
+};
+export const isOwnerApp = (a) => typeof a === "string" && Object.hasOwn(OWNER_APPS, a);
+
+// Set by the server itself; changing them would only break the app.
+export const LOCKED_KEYS = new Set(["PORT", "HOSTNAME", "HOST", "NODE_ENV", "PATH", "HOME", "USER", "SHELL"]);
+export const isVarKey = (k) => typeof k === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) && !LOCKED_KEYS.has(k.toUpperCase()) && !/^(LD_|SYSTEMD_|BASH_)/i.test(k);
+export const isVarValue = (v) => typeof v === "string" && v.length <= 8192 && !/[\x00\r\n]/.test(v);
+export const isSecretKey = (k) => /KEY|SECRET|TOKEN|PASS|PRIVATE|CRED|DSN|DATABASE_URL|WEBHOOK|SESSION|COOKIE|AUTH/i.test(k);
+export const MAX_CHANGES = 50;
+
+const LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/;
+function decode(raw) {
+  const v = raw.trim();
+  if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) return v.slice(1, -1).replace(/\\(["\\])/g, "$1");
+  if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1);
+  return v;
+}
+// Plain when safe, otherwise double-quoted (systemd and dotenv both read that form).
+export const encode = (v) => /^[A-Za-z0-9_\-.,:/@+%]*$/.test(v) ? v : `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+
+// Every setting in the file, in file order (when a name appears twice the last one counts, as in systemd).
+export function readVars(text) {
+  const out = new Map();
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const m = LINE.exec(line);
+    if (m) out.set(m[1], decode(m[2]));
+  }
+  return [...out].map(([key, value]) => ({ key, value }));
+}
+
+// What the screen may see: secret values replaced by "set" / "empty".
+export const publicVars = (text) => readVars(text).map(({ key, value }) => isSecretKey(key)
+  ? { key, secret: true, set: value !== "", locked: LOCKED_KEYS.has(key.toUpperCase()) }
+  : { key, value, secret: false, locked: LOCKED_KEYS.has(key.toUpperCase()) });
+
+export function checkChanges(changes) {
+  if (!changes || typeof changes !== "object" || Array.isArray(changes)) throw new Error("invalid changes");
+  const entries = Object.entries(changes);
+  if (entries.length > MAX_CHANGES) throw new Error(`at most ${MAX_CHANGES} changes at a time`);
+  for (const [k, v] of entries) {
+    if (typeof k === "string" && LOCKED_KEYS.has(k.toUpperCase())) throw new Error(`${k} is set by the server and can't be changed here`);
+    if (!isVarKey(k)) throw new Error(`"${String(k).slice(0, 64)}" can't be used as a name`);
+    if (v !== null && !isVarValue(v)) throw new Error(`the value of ${k} is too long or has a line break`);
+  }
+  return entries;
+}
+
+// Applies { NAME: "value" | null (remove) } to the file text, keeping comments, order and everything else as it was.
+// Returns the new text and which names really changed.
+export function applyChanges(text, changes) {
+  const entries = checkChanges(changes);
+  const want = new Map(entries), before = new Map(readVars(text).map((v) => [v.key, v.value]));
+  const changed = entries.filter(([k, v]) => (v === null ? before.has(k) : before.get(k) !== v)).map(([k]) => k);
+  const lines = String(text ?? "").split("\n");
+  const seen = new Set(), out = [];
+  for (const line of lines) {
+    const m = LINE.exec(line);
+    if (!m || !want.has(m[1])) { out.push(line); continue; }
+    const v = want.get(m[1]);
+    if (v === null || seen.has(m[1])) continue; // removed, or a second copy of a changed name
+    seen.add(m[1]);
+    out.push(`${m[1]}=${encode(v)}`);
+  }
+  const added = entries.filter(([k, v]) => v !== null && !seen.has(k));
+  if (added.length) {
+    while (out.length && out[out.length - 1] === "") out.pop();
+    for (const [k, v] of added) out.push(`${k}=${encode(v)}`);
+    out.push("");
+  }
+  return { text: out.join("\n"), changed };
+}

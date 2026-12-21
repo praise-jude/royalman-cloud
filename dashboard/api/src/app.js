@@ -19,6 +19,7 @@ import infraRoutes from "./routes/infra.js";
 import userRoutes from "./routes/users.js";
 import vpsRoutes from "./routes/vps.js";
 import numbersAdminRoutes from "./routes/numbers-admin.js";
+import ownerEnvRoutes from "./routes/owner-env.js";
 import analyticsRoutes from "./routes/analytics.js";
 import vtuAdminRoutes from "./routes/vtu-admin.js";
 import walletsAdminRoutes from "./routes/wallets-admin.js";
@@ -140,7 +141,7 @@ export async function buildApp(cfg, deps = {}) {
     return { ok: true };
   });
 
-  for (const r of [authRoutes, overviewRoutes, appRoutes, stackRoutes, infraRoutes, userRoutes, vpsRoutes, numbersAdminRoutes, analyticsRoutes, vtuAdminRoutes, walletsAdminRoutes, moneyAdminRoutes, leadfinderAdminRoutes, discountsAdminRoutes, followupsAdminRoutes, marketingAdminRoutes, whatsappAdminRoutes, smsAdminRoutes, vpnRoutes, serviceRoutes, apiServiceRoutes, internalRoutes, controlRoutes, billingAdminRoutes, maintenanceRoutes, platformDeployRoutes, supportChatRoutes, clientServiceRoutes, reviewAdminRoutes, siteAdminRoutes, hostingAdminRoutes, doctorAdminRoutes, paymentLinksAdminRoutes, googleReviewsAdminRoutes, marketplaceAdminRoutes, seoAdminRoutes, invoicesAdminRoutes, clientReportsAdminRoutes, leadsAdminRoutes, wordpressAdminRoutes, ownerScansAdminRoutes, supportCentreAdminRoutes]) {
+  for (const r of [authRoutes, overviewRoutes, appRoutes, stackRoutes, infraRoutes, userRoutes, vpsRoutes, numbersAdminRoutes, ownerEnvRoutes, analyticsRoutes, vtuAdminRoutes, walletsAdminRoutes, moneyAdminRoutes, leadfinderAdminRoutes, discountsAdminRoutes, followupsAdminRoutes, marketingAdminRoutes, whatsappAdminRoutes, smsAdminRoutes, vpnRoutes, serviceRoutes, apiServiceRoutes, internalRoutes, controlRoutes, billingAdminRoutes, maintenanceRoutes, platformDeployRoutes, supportChatRoutes, clientServiceRoutes, reviewAdminRoutes, siteAdminRoutes, hostingAdminRoutes, doctorAdminRoutes, paymentLinksAdminRoutes, googleReviewsAdminRoutes, marketplaceAdminRoutes, seoAdminRoutes, invoicesAdminRoutes, clientReportsAdminRoutes, leadsAdminRoutes, wordpressAdminRoutes, ownerScansAdminRoutes, supportCentreAdminRoutes]) {
     await app.register(r, { ctx });
   }
   await app.register(korapayWebhook, { ctx });
