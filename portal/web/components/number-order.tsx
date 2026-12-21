@@ -9,13 +9,18 @@ type Product = { id: string; name: string; country: string; description: string;
 const FLAG: Record<string, string> = { US: "🇺🇸", CA: "🇨🇦", GB: "🇬🇧" };
 const MONTHS = [1, 3, 6, 12];
 
-export default function NumberOrder() {
+// `only` shows one country's number (e.g. the UK page); empty → a "coming soon" note for that country.
+export default function NumberOrder({ only }: { only?: string } = {}) {
   const { data } = useApi<{ products: Product[]; calls: { perMinute: number } | null }>("/api/numbers/products");
   const toast = useToast();
   const [areaCodes, setAreaCodes] = useState<Record<string, string>>({});
   const [months, setMonths] = useState(1);
   if (!data) return <p className="muted">Loading…</p>;
-  if (!data.products.length) return (
+  const products = only ? data.products.filter((p) => p.id === only) : data.products;
+  if (only && !products.length) return (
+    <div className="banner" style={{ margin: "18px 0" }}><b>UK numbers are opening soon.</b> <Link href="/contact?topic=sales">Tell us you&apos;re interested</Link> and we&apos;ll let you know first, or see our <Link href="/numbers">US and Canada numbers</Link>, available now.</div>
+  );
+  if (!products.length) return (
     <div className="banner" style={{ margin: "18px 0" }}><b>Virtual numbers are launching soon.</b> <Link href="/contact?topic=sales">Tell us you&apos;re interested</Link> and we&apos;ll let you know first.</div>
   );
   const add = (p: Product) => {
@@ -27,7 +32,7 @@ export default function NumberOrder() {
   };
   return (
     <div className="stack" style={{ gap: 14 }}>
-      {data.products.map((p) => (
+      {products.map((p) => (
         <div key={p.id} className="card stack" style={{ gap: 12 }}>
           <div className="row between" style={{ gap: 12, flexWrap: "wrap", alignItems: "center" }}>
             <div><b style={{ fontSize: 20 }}>{FLAG[p.country] ?? "🌐"} {p.name}</b><div className="soft small">{p.description}</div></div>
