@@ -7,7 +7,7 @@ import { C, Card, Loading, Status, Toggle, useActions } from "@/components/ui";
 import { useCan } from "@/components/shell";
 import { VariablesPanel } from "@/components/owner-variables";
 
-type App = { id: string; name: string; buildTime: boolean; deploys: boolean };
+type App = { id: string; name: string; buildTime: boolean; deploys: boolean; db: boolean };
 const TABS = ["deployments", "logs", "metrics", "variables"] as const;
 type Tab = (typeof TABS)[number];
 const TAB_NAME: Record<Tab, string> = { deployments: "Deployments", logs: "Logs", metrics: "Metrics", variables: "Variables" };
@@ -87,6 +87,7 @@ function Deployments({ app }: { app: App }) {
         {s.hold && s.hold === head?.sha && <div className="small" style={{ color: C.warn, marginTop: 10 }}>You rolled back from <span className="mono">{s.hold.slice(0, 7)}</span>; it won't be installed again unless you press Redeploy or push a newer commit.</div>}
         {s.failed && s.failed === head?.sha && <div className="small" style={{ color: C.bad, marginTop: 10, whiteSpace: "pre-wrap" }}><b>Commit {s.failed.slice(0, 7)} wasn't installed</b> ({s.failedAt ? when(s.failedAt) : ""}) — the previous version kept running.{"\n"}<span className="mono" style={{ fontSize: 11 }}>{s.error}</span></div>}
       </Card>
+      {app.db && <Database app={app} busy={busy} />}
       <div className="grid g340">
         <Card flush title="Versions on the server" note="Roll back to one of these at once — no rebuild needed.">
           {data.releases.map((r) => (
@@ -122,6 +123,47 @@ function Deployments({ app }: { app: App }) {
       </Card>
       {modalEl}
     </>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+type DbStatus = { done: number; total: number; pending: { tag: string; at: string; sql: string; there: boolean }[] };
+
+function Database({ app, busy }: { app: App; busy: boolean }) {
+  const { data, error, reload } = useApi<DbStatus>(`/api/owner-apps/${app.id}/database`, { interval: 60000 });
+  const { run, setModal, modalEl } = useActions();
+  const [open, setOpen] = useState<string | null>(null);
+  const update = (d: DbStatus) => setModal({
+    title: `Run ${d.pending.length} database update${d.pending.length > 1 ? "s" : ""} for ${app.name}?`, cta: "Run database update", danger: true, word: "UPDATE",
+    body: <>A full backup of the database is made first. Then each update runs in order, all-or-nothing: if one fails, it changes nothing and the ones after it don't run.
+      {d.pending.some((u) => u.there) ? " Updates whose tables are already in the database are only recorded as done, not run again." : ""} The app keeps running.</>,
+    run: async () => {
+      await run(async () => {
+        const r = await api<{ applied: { tag: string; how: string }[]; backup: string }>("POST", `/api/owner-apps/${app.id}/database/update`, { tags: d.pending.map((u) => u.tag) });
+        return r;
+      }, "Database is up to date");
+      reload();
+    },
+  });
+  if (!data) return error ? <Card title="Database updates"><span className="small" style={{ color: C.bad }}>{error}</span></Card> : null;
+  const n = data.pending.length;
+  return (
+    <Card flush title="Database updates" action={n ? <button className="btn primary" disabled={busy} onClick={() => update(data)}>Run database update</button> : <Status color={C.ok} size={11}>UP TO DATE</Status>}
+      note={<>New versions sometimes add tables or columns. These are never applied by themselves — run them here after checking. {data.done} of {data.total} recorded as done.</>}>
+      {n ? data.pending.map((u) => (
+        <div key={u.tag}>
+          <div className="row">
+            <Status color={u.there ? C.gold : C.warn} size={11}>{u.there ? "ALREADY THERE" : "WAITING"}</Status>
+            <span className="mono" style={{ flex: 1, minWidth: 160 }}>{u.tag}</span>
+            <span className="note" style={{ marginTop: 0 }}>{when(u.at)}</span>
+            <button className="btn sm" onClick={() => setOpen(open === u.tag ? null : u.tag)}>{open === u.tag ? "Hide" : "What it changes"}</button>
+          </div>
+          {u.there && <div className="small note" style={{ padding: "0 16px 8px" }}>Its tables are already in the database (put there by hand), so it will only be recorded as done.</div>}
+          {open === u.tag && <pre className="mono" style={{ margin: "0 16px 12px", padding: 12, fontSize: 11, maxHeight: 280, overflow: "auto", background: "rgba(0,0,0,.25)", borderRadius: 8, whiteSpace: "pre-wrap" }}>{u.sql}</pre>}
+        </div>
+      )) : <div className="row note">Nothing waiting — the database matches the live version.</div>}
+      {modalEl}
+    </Card>
   );
 }
 

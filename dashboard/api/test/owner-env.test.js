@@ -1,5 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { ACTIONS, runJob } from "../../../scripts/linux/hostctl.mjs";
 import { applyChanges, publicVars, readVars } from "../src/lib/hosting-config.js";
 import { makeApp, login } from "./helpers.js";
@@ -230,4 +231,61 @@ test("admin API: logs, deployments, roll back, auto-deploy, metrics", async () =
   assert.equal((await readonly("POST", "/api/owner-apps/forex-ai/redeploy")).statusCode, 403);
   const { rows } = await app.ctx.db.query("SELECT action FROM audit_log WHERE action LIKE 'owner_app.%' ORDER BY id");
   assert.deepEqual(rows.map((r) => r.action), ["owner_app.rollback", "owner_app.autodeploy_off"]);
+});
+
+test("database updates: waiting list, already-there ones only recorded, backup first, a failure stops the rest", () => {
+  const DIR = "/srv/forex-ai/current/drizzle";
+  const files = new Map([
+    [`${DIR}/meta/_journal.json`, JSON.stringify({ entries: [{ tag: "0012_old", when: 100 }, { tag: "0013_by_hand", when: 200 }, { tag: "0014_new", when: 300 }, { tag: "0015_bad", when: 400 }] })],
+    [`${DIR}/0013_by_hand.sql`, 'CREATE TABLE "made_by_hand" (\n\t"id" text PRIMARY KEY NOT NULL\n);\n'],
+    [`${DIR}/0014_new.sql`, 'ALTER TABLE "x" ADD COLUMN "y" text;'],
+    [`${DIR}/0015_bad.sql`, 'ALTER TABLE "nope" ADD COLUMN "z" text;'],
+  ]);
+  const psqlIn = [], cmds = [];
+  let deploying = false;
+  const sys = {
+    run: (c, a, input) => {
+      cmds.push([c, ...a].join(" "));
+      if (c === "systemctl") { if (!deploying) throw new Error("inactive"); return "activating\n"; }
+      if (c === "runuser" && a.includes("pg_dump")) return "-- dump\n-- PostgreSQL database dump complete\n";
+      if (c === "runuser" && a.includes("-c")) {
+        const q = a.at(-1);
+        if (q.includes("__drizzle_migrations")) return "100|13\n";
+        if (q.includes("made_by_hand")) return "t\n";
+        return "f\n";
+      }
+      if (c === "runuser" && a.includes("psql")) { psqlIn.push(input); if (input.includes('"nope"')) { const e = new Error("x"); e.stderr = Buffer.from('ERROR:  relation "nope" does not exist'); throw e; } return ""; }
+      if (c === "find") return "";
+      return "";
+    },
+    write: (f, t) => files.set(f, t), read: (f) => { if (!files.has(f)) throw new Error("ENOENT"); return files.get(f); },
+    exists: (f) => files.has(f), remove: (f) => files.delete(f), mkdir: () => {},
+  };
+  const st = ACTIONS.owner_db_status(sys, { app: "forex-ai" });
+  assert.deepEqual(st.pending.map((u) => [u.tag, u.there]), [["0013_by_hand", true], ["0014_new", false], ["0015_bad", false]]);
+  assert.equal(st.done, 13);
+  assert.equal(runJob(sys, { action: "owner_db_status", app: "wealthora" }).ok, false);
+
+  // Only exactly the list that was shown runs.
+  assert.match(runJob(sys, { action: "owner_db_update", app: "forex-ai", tags: ["0014_new"] }).error, /reload/);
+  deploying = true;
+  assert.match(runJob(sys, { action: "owner_db_update", app: "forex-ai", tags: st.pending.map((u) => u.tag) }).error, /being installed/);
+  deploying = false;
+
+  const r = runJob(sys, { action: "owner_db_update", app: "forex-ai", tags: st.pending.map((u) => u.tag) });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /0015_bad failed, so it wasn't changed .*relation "nope".*done before it: 0013_by_hand, 0014_new; backup: app_forexai-before-update-/);
+  assert.ok(cmds.findIndex((c) => c.includes("pg_dump")) < cmds.findIndex((c) => c.includes("--single-transaction")), "backup before any change");
+  assert.ok([...files.keys()].some((f) => /^\/var\/backups\/forex-ai\/app_forexai-before-update-\d{14}\.sql$/.test(f)));
+  // 0013 was only recorded (its table is already there); 0014 ran with its record, as the app's own role.
+  assert.ok(!psqlIn[0].includes("CREATE TABLE") && psqlIn[0].includes("INSERT INTO drizzle.__drizzle_migrations") && psqlIn[0].includes(", 200);"));
+  assert.ok(psqlIn[1].includes('ALTER TABLE "x"') && psqlIn[1].includes(", 300);") && psqlIn[1].startsWith("SET ROLE forexai;"));
+  const hash = createHash("sha256").update(files.get(`${DIR}/0014_new.sql`)).digest("hex");
+  assert.ok(psqlIn[1].includes(`'${hash}'`), "same record drizzle itself writes");
+
+  // A backup that didn't finish stops everything.
+  const bad = { ...sys, run: (c, a, i) => (c === "runuser" && a.includes("pg_dump") ? "-- half" : sys.run(c, a, i)) };
+  psqlIn.length = 0;
+  assert.match(runJob(bad, { action: "owner_db_update", app: "forex-ai", tags: st.pending.map((u) => u.tag) }).error, /backup didn't finish/);
+  assert.equal(psqlIn.length, 0);
 });

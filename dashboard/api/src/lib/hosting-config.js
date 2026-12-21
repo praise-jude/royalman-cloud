@@ -294,7 +294,9 @@ export const welcomePage = (domain) => `<!doctype html><html lang="en"><meta cha
 export const OWNER_APPS = {
   "forex-ai": { name: "Forex AI", unit: "forex-ai", file: "/srv/forex-ai/.env.base", health: "http://127.0.0.1:3400/",
     deploy: { repo: "/srv/forex-ai/repo.git", branch: "main", releases: "/srv/forex-ai/releases", current: "/srv/forex-ai/current",
-      state: "/var/lib/royalman/forex-deploy.json", force: "/var/lib/royalman/forex-deploy.force", unit: "forex-deploy.service" } },
+      state: "/var/lib/royalman/forex-deploy.json", force: "/var/lib/royalman/forex-deploy.force", unit: "forex-deploy.service" },
+    // Drizzle database updates (drizzle/*.sql + meta/_journal.json in the live version), run by hand from My apps.
+    db: { name: "app_forexai", role: "forexai", dir: "drizzle", backups: "/var/backups/forex-ai" } },
   wealthora: { name: "Wealthora", unit: "wealthora", file: "/opt/wealthora/app/.env.production.local", buildTime: true, health: "http://127.0.0.1:3200/" },
   "royal-chat": { name: "Royal Chat", unit: "royal-chat", file: "/opt/royal-chat/.env" },
 };
