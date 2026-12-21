@@ -12,7 +12,11 @@ const ROOT = "/srv/forex-ai", REPO = `${ROOT}/repo.git`, REL = `${ROOT}/releases
 const STATE = "/var/lib/royalman/forex-deploy.json";
 const URL = "git@github.com:praise-jude/forex-ai.git", BRANCH = "main";
 const KEEP = 3;
-const force = process.argv.includes("--force");
+// Admin → My apps → Redeploy drops this file and starts the service (hostctl owner_redeploy): same as --force.
+const FORCE_FILE = "/var/lib/royalman/forex-deploy.force";
+const force = process.argv.includes("--force") || fs.existsSync(FORCE_FILE);
+const by = fs.existsSync(FORCE_FILE) ? "admin" : process.argv.includes("--force") ? "server" : "auto";
+fs.rmSync(FORCE_FILE, { force: true });
 const env = { ...process.env, GIT_SSH_COMMAND: "ssh -i /root/.forex-deploy/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" };
 const run = (cmd, args, o = {}) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30 * 60_000, env, ...o }).trim();
 const tail = (e) => String(e.stderr || e.stdout || e.message).trim().split("\n").slice(-8).join("\n").slice(-900);
@@ -31,14 +35,17 @@ run("git", ["--git-dir", REPO, "fetch", "--quiet", "origin", `+refs/heads/${BRAN
 const sha = run("git", ["--git-dir", REPO, "rev-parse", BRANCH]);
 const msg = run("git", ["--git-dir", REPO, "log", "-1", "--format=%s", sha]).slice(0, 120);
 if (!force && (sha === state.live || sha === state.failed)) process.exit(0);
+// Auto-deploy switched off in the admin, or this commit was rolled back from there: wait for a newer one / a Redeploy.
+if (!force && (state.paused || sha === state.hold)) process.exit(0);
+const history = (entry) => [{ at: new Date().toISOString(), sha, message: msg, by, ...entry }, ...(Array.isArray(read().history) ? read().history : [])].slice(0, 20);
 // First run after the move from Railway: the live code is the commit copied over by hand — just remember it.
-if (!state.live && !force) { save({ ...state, live: sha, liveAt: new Date().toISOString(), message: msg }); process.exit(0); }
+if (!state.live && !force) { save({ ...read(), live: sha, liveAt: new Date().toISOString(), message: msg }); process.exit(0); }
 
 const short = sha.slice(0, 7);
 const dir = `${REL}/${new Date().toISOString().replace(/\D/g, "").slice(0, 14)}-${short}`;
 const previous = fs.realpathSync(CURRENT);
 const fail = async (why, detail) => {
-  save({ ...state, failed: sha, failedAt: new Date().toISOString(), error: `${why}: ${detail}`.slice(0, 1000) });
+  save({ ...read(), failed: sha, failedAt: new Date().toISOString(), error: `${why}: ${detail}`.slice(0, 1000), history: history({ ok: false, kind: "deploy", error: why }) });
   await telegram(`🔴 Forex AI update ${short} not installed — ${why}. The previous version keeps running.\n${msg}\n\n${String(detail).slice(-500)}`);
   process.exit(1);
 };
@@ -67,7 +74,7 @@ if (!up) {
   run("systemctl", ["restart", "forex-ai"]);
   await fail("the new version didn't start", run("journalctl", ["-u", "forex-ai", "-n", "15", "--no-pager"]).split("\n").filter((l) => !/key|token|secret|password/i.test(l)).join("\n"));
 }
-save({ live: sha, liveAt: new Date().toISOString(), message: msg, previous: state.live ?? null });
+save({ ...read(), live: sha, liveAt: new Date().toISOString(), message: msg, previous: state.live ?? null, failed: null, failedAt: null, error: null, hold: null, history: history({ ok: true, kind: "deploy" }) });
 await telegram(`✅ Forex AI updated to ${short}: ${msg}`);
 // Keep the newest few releases (never the live one).
 const live = fs.realpathSync(CURRENT);

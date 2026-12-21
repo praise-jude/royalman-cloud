@@ -1,11 +1,12 @@
-// Admin → Variables: see and change the settings of the owner's own apps (Forex AI, Wealthora, Royal Chat), then
-// restart the app, like Railway's Variables tab. The file itself is read and written by the root helper
+// Admin → My apps: the owner's own apps on this server (Forex AI, Wealthora, Royal Chat), like a Railway service page.
+// Variables: see and change the settings, then restart. The file itself is read and written by the root helper
 // (hostctl owner_env_get / owner_env_set); secret values never come back here. Admin only; every change is audited
 // (names only, never values).
+import fs from "node:fs";
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { createHostQueue } from "../lib/hosting.js";
-import { OWNER_APPS, checkChanges, isOwnerApp } from "../lib/hosting-config.js";
+import { APP_METRICS_FILE, OWNER_APPS, checkChanges, isOwnerApp, isReleaseName } from "../lib/hosting-config.js";
 
 export default async function ownerEnvRoutes(app, { ctx }) {
   const { db, cfg } = ctx;
@@ -18,7 +19,7 @@ export default async function ownerEnvRoutes(app, { ctx }) {
   const failed = (reply, e) => reply.code(502).send({ error: e.message });
 
   app.get("/api/owner-apps", { config: { perm: "app.settings" } }, async () =>
-    ({ apps: Object.entries(OWNER_APPS).map(([id, a]) => ({ id, name: a.name, unit: a.unit, buildTime: !!a.buildTime })) }));
+    ({ apps: Object.entries(OWNER_APPS).map(([id, a]) => ({ id, name: a.name, unit: a.unit, buildTime: !!a.buildTime, deploys: !!a.deploy })) }));
 
   app.get("/api/owner-apps/:app/variables", { config: { perm: "app.settings" } }, async (req, reply) => {
     const a = pick(req, reply); if (!a) return;
@@ -36,5 +37,47 @@ export default async function ownerEnvRoutes(app, { ctx }) {
     await audit(db, req, r.changed.length ? "owner_env.set" : "owner_env.restart", a.unit, { changed: r.changed, removed: Object.entries(b.changes).filter(([, v]) => v === null).map(([k]) => k), restarted: r.restarted });
     return r;
   });
-}
 
+  // Logs: the latest lines of the app's output (secret values blanked out by the root helper).
+  app.get("/api/owner-apps/:app/logs", { config: { perm: "app.settings" } }, async (req, reply) => {
+    const a = pick(req, reply); if (!a) return;
+    const lines = Math.min(2000, Math.max(50, Number(req.query?.lines) || 300));
+    try { return await queue().run({ action: "owner_logs", app: req.params.app, lines }, { timeoutMs: 45_000 }); } catch (e) { return failed(reply, e); }
+  });
+
+  // Metrics: readings every 2 minutes for the last 24 hours (scripts/linux/app-metrics.mjs), read straight from the file.
+  app.get("/api/owner-apps/:app/metrics", { config: { perm: "app.settings" } }, async (req, reply) => {
+    if (!isOwnerApp(req.params.app)) return reply.code(404).send({ error: "No such app." });
+    let all = {};
+    try { all = JSON.parse(fs.readFileSync(ctx.appMetricsFile ?? APP_METRICS_FILE, "utf8")); } catch { /* none yet */ }
+    const m = all[OWNER_APPS[req.params.app].unit] ?? {};
+    return { points: m.points ?? [], since: m.since ?? null };
+  });
+
+  // Deployments (apps deployed from GitHub here: Forex AI).
+  const deployApp = (req, reply) => {
+    const a = pick(req, reply); if (!a) return null;
+    if (!a.deploy) { reply.code(404).send({ error: `${a.name} isn't deployed from here.` }); return null; }
+    return a;
+  };
+  app.get("/api/owner-apps/:app/deploys", { config: { perm: "app.settings" } }, async (req, reply) => {
+    if (!deployApp(req, reply)) return;
+    try { return await queue().run({ action: "owner_deploys", app: req.params.app }); } catch (e) { return failed(reply, e); }
+  });
+  app.post("/api/owner-apps/:app/redeploy", { config: { perm: "app.settings" } }, async (req, reply) => {
+    const a = deployApp(req, reply); if (!a) return;
+    try { const r = await queue().run({ action: "owner_redeploy", app: req.params.app }); await audit(db, req, "owner_app.redeploy", a.unit, {}); return r; } catch (e) { return failed(reply, e); }
+  });
+  app.post("/api/owner-apps/:app/rollback", { config: { perm: "app.settings" } }, async (req, reply) => {
+    const a = deployApp(req, reply); if (!a) return;
+    const b = z.object({ release: z.string() }).safeParse(req.body ?? {});
+    if (!b.success || !isReleaseName(b.data.release)) return reply.code(400).send({ error: "Unknown version." });
+    try { const r = await queue().run({ action: "owner_rollback", app: req.params.app, release: b.data.release }, { timeoutMs: 240_000 }); await audit(db, req, "owner_app.rollback", a.unit, { release: b.data.release }); return r; } catch (e) { return failed(reply, e); }
+  });
+  app.post("/api/owner-apps/:app/autodeploy", { config: { perm: "app.settings" } }, async (req, reply) => {
+    const a = deployApp(req, reply); if (!a) return;
+    const b = z.object({ on: z.boolean() }).safeParse(req.body ?? {});
+    if (!b.success) return reply.code(400).send({ error: "Say on or off." });
+    try { const r = await queue().run({ action: "owner_autodeploy", app: req.params.app, on: b.data.on }); await audit(db, req, b.data.on ? "owner_app.autodeploy_on" : "owner_app.autodeploy_off", a.unit, {}); return r; } catch (e) { return failed(reply, e); }
+  });
+}

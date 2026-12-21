@@ -289,11 +289,18 @@ export const welcomePage = (domain) => `<!doctype html><html lang="en"><meta cha
 // replace them, but never shows them.
 
 // Only these apps and these files. [shown name, systemd unit, settings file]
+// `health` is the address that must answer after a restart; `deploy` (Forex AI only, scripts/linux/forex-deploy.mjs)
+// is where its versions live, for Admin → My apps → Deployments.
 export const OWNER_APPS = {
-  "forex-ai": { name: "Forex AI", unit: "forex-ai", file: "/srv/forex-ai/.env.base" },
-  wealthora: { name: "Wealthora", unit: "wealthora", file: "/opt/wealthora/app/.env.production.local", buildTime: true },
+  "forex-ai": { name: "Forex AI", unit: "forex-ai", file: "/srv/forex-ai/.env.base", health: "http://127.0.0.1:3400/",
+    deploy: { repo: "/srv/forex-ai/repo.git", branch: "main", releases: "/srv/forex-ai/releases", current: "/srv/forex-ai/current",
+      state: "/var/lib/royalman/forex-deploy.json", force: "/var/lib/royalman/forex-deploy.force", unit: "forex-deploy.service" } },
+  wealthora: { name: "Wealthora", unit: "wealthora", file: "/opt/wealthora/app/.env.production.local", buildTime: true, health: "http://127.0.0.1:3200/" },
   "royal-chat": { name: "Royal Chat", unit: "royal-chat", file: "/opt/royal-chat/.env" },
 };
+export const isReleaseName = (r) => typeof r === "string" && /^\d{14}-[0-9a-f]{7}$/.test(r);
+// Metrics written by scripts/linux/app-metrics.mjs (run by maintenance every 2 minutes), read by the API.
+export const APP_METRICS_FILE = "/var/lib/royalman/app-metrics.json";
 export const isOwnerApp = (a) => typeof a === "string" && Object.hasOwn(OWNER_APPS, a);
 
 // Set by the server itself; changing them would only break the app.

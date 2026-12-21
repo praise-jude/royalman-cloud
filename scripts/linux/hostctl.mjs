@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { BACKUP_KINDS, BACKUP_ROOT, CDN_TTLS, GIT_MAX_MB, GIT_MODES, KEEP_RELEASES, NGINX_LIMITS, RELEASE_MAX_MB, RUNTIMES, SANDBOX_HIDE, appEnvText, appFiles, appUnit, appUnitText, backupDir, docroot, isAccount, isAppPort, isCmd, isEnv, isGitBranch, isGitDir, isGitRepo, isGitToken, isBackupFile, isDbName, isDomain, isEmail, isPreviewSlug, isRelease, isStamp, isWpTitle, isWpUser, limitsFor, nginxSites, paths, phpPool, previewDir, releasesDir, siteDir, unitLimits, welcomePage } from "../../dashboard/api/src/lib/hosting-config.js";
 import { OUTPUT_GUESSES, detect, plan, shellEnv, trimLog } from "./hostbuild.mjs";
-import { OWNER_APPS, applyChanges, isOwnerApp, publicVars } from "../../dashboard/api/src/lib/hosting-config.js";
+import { OWNER_APPS, applyChanges, isOwnerApp, isReleaseName, isSecretKey, publicVars, readVars } from "../../dashboard/api/src/lib/hosting-config.js";
 
 export const JOBS_DIR = process.env.HOSTCTL_JOBS_DIR || "/var/lib/royalman/host-jobs";
 const isPassword = (p) => typeof p === "string" && /^[A-Za-z0-9]{20,64}$/.test(p);
@@ -802,10 +802,100 @@ FLUSH PRIVILEGES;
     if (j.restart) { sys.run("systemctl", ["restart", a.unit], undefined, { timeout: 120000 }); sys.run("sleep", ["5"]); restarted = true; }
     return { changed, restarted, active: unitActive(sys, a.unit) };
   },
+
+  // Admin → My apps → Logs: the app's latest output. Secret values from its settings are blanked out of every line.
+  owner_logs(sys, j) {
+    must(isOwnerApp(j.app), "app");
+    const a = OWNER_APPS[j.app];
+    const n = Number.isInteger(j.lines) && j.lines > 0 && j.lines <= 2000 ? j.lines : 300;
+    let text = String(sys.run("journalctl", ["-u", a.unit, "-n", String(n), "--no-pager", "-o", "short-iso"], undefined, { timeout: 30000 }) ?? "");
+    const secrets = sys.exists(a.file) ? readVars(sys.read(a.file)).filter((v) => isSecretKey(v.key) && v.value.length >= 8).map((v) => v.value) : [];
+    for (const s of secrets) text = text.split(s).join("••••••");
+    return { lines: text.split("\n").filter((l) => l && !l.startsWith("-- ")).slice(-n) };
+  },
+
+  // Admin → My apps → Deployments: versions kept on the server, recent commits, what's live, history.
+  owner_deploys(sys, j) {
+    const a = deployable(j), d = a.deploy, st = readState(sys, d.state);
+    const live = path.basename(String(sys.run("readlink", ["-f", d.current]) ?? "").trim());
+    const releases = String(sys.run("find", [d.releases, "-mindepth", "1", "-maxdepth", "1", "-type", "d", "-printf", "%f\n"]) ?? "")
+      .split("\n").filter(isReleaseName).sort().reverse().map((name) => ({ name, sha: name.slice(15), live: name === live }));
+    let commits = [];
+    try {
+      commits = String(sys.run("git", ["--git-dir", d.repo, "log", "-12", "--format=%H%x09%ct%x09%s", d.branch]) ?? "").split("\n").filter(Boolean)
+        .map((l) => { const [sha, t, ...m] = l.split("\t"); return { sha, at: new Date(Number(t) * 1000).toISOString(), message: m.join(" ").slice(0, 200) }; });
+    } catch { /* no clone yet */ }
+    return { releases, commits, updating: unitBusy(sys, d.unit), forced: sys.exists(d.force),
+      state: { live: st.live ?? null, liveAt: st.liveAt ?? null, message: st.message ?? null, failed: st.failed ?? null, failedAt: st.failedAt ?? null,
+        error: st.error ?? null, paused: !!st.paused, hold: st.hold ?? null, history: Array.isArray(st.history) ? st.history.slice(0, 20) : [] } };
+  },
+
+  // Build and install the newest commit again now (forex-deploy.mjs picks up the flag file and runs as --force).
+  owner_redeploy(sys, j) {
+    const d = deployable(j).deploy;
+    if (unitBusy(sys, d.unit)) throw new Error("an update is being installed right now — try again in a few minutes");
+    sys.write(d.force, new Date().toISOString(), 0o600);
+    sys.run("systemctl", ["start", "--no-block", d.unit]);
+    return { started: true };
+  },
+
+  // Switch back to a version kept on the server. If it doesn't answer within a minute, the current one comes back.
+  // Auto-deploy then leaves the newest commit alone until a newer one arrives (state.hold).
+  owner_rollback(sys, j) {
+    const a = deployable(j), d = a.deploy;
+    must(isReleaseName(j.release), "version");
+    if (unitBusy(sys, d.unit)) throw new Error("an update is being installed right now — try again in a few minutes");
+    const dir = `${d.releases}/${j.release}`, live = String(sys.run("readlink", ["-f", d.current]) ?? "").trim();
+    if (!sys.exists(`${dir}/.next/BUILD_ID`)) throw new Error("that version isn't on the server any more");
+    if (dir === live) throw new Error("that version is already live");
+    // The trading-pause switches set in the app live in the working folder: take them along.
+    for (const f of String(sys.run("find", [live, "-maxdepth", "1", "-name", ".trading-paused*"]) ?? "").split("\n").filter(Boolean)) sys.run("cp", ["-p", f, `${dir}/`]);
+    const point = (to) => { sys.run("ln", ["-sfn", to, `${d.current}.next`]); sys.run("mv", ["-Tf", `${d.current}.next`, d.current]); };
+    point(dir);
+    sys.run("systemctl", ["restart", a.unit], undefined, { timeout: 120000 });
+    if (!waitHealthy(sys, a.health)) {
+      point(live);
+      sys.run("systemctl", ["restart", a.unit], undefined, { timeout: 120000 });
+      throw new Error(`that version didn't start, so the one before is running again`);
+    }
+    const st = readState(sys, d.state), git = (args) => { try { return String(sys.run("git", ["--git-dir", d.repo, ...args]) ?? "").trim(); } catch { return ""; } };
+    const sha = git(["rev-parse", j.release.slice(15)]) || j.release.slice(15), head = git(["rev-parse", d.branch]) || null;
+    const message = git(["log", "-1", "--format=%s", sha]).slice(0, 200);
+    const at = new Date().toISOString();
+    writeState(sys, d.state, { ...st, live: sha, liveAt: at, message, previous: st.live ?? null, hold: head && head !== sha ? head : null,
+      history: [{ at, sha, message, ok: true, kind: "rollback", by: "admin" }, ...(st.history ?? [])].slice(0, 20) });
+    return { live: j.release, active: unitActive(sys, a.unit) };
+  },
+
+  // Auto-deploy from GitHub on or off.
+  owner_autodeploy(sys, j) {
+    const d = deployable(j).deploy;
+    must(typeof j.on === "boolean", "switch");
+    const st = readState(sys, d.state);
+    writeState(sys, d.state, { ...st, paused: !j.on });
+    return { paused: !j.on };
+  },
 };
 
 function unitActive(sys, unit) {
   try { return String(sys.run("systemctl", ["is-active", unit]) ?? "").trim() === "active"; } catch { return false; }
+}
+// An update is running (a oneshot is "activating" while it works).
+function unitBusy(sys, unit) {
+  try { return /^(activating|active|reloading)$/.test(String(sys.run("systemctl", ["is-active", unit]) ?? "").trim()); } catch { return false; }
+}
+function deployable(j) {
+  must(isOwnerApp(j.app) && OWNER_APPS[j.app].deploy, "app");
+  return OWNER_APPS[j.app];
+}
+function readState(sys, file) { try { return JSON.parse(sys.read(file)) ?? {}; } catch { return {}; } }
+function writeState(sys, file, st) { sys.write(`${file}.tmp`, JSON.stringify(st, null, 1), 0o644); sys.run("mv", ["-f", `${file}.tmp`, file]); }
+function waitHealthy(sys, url, tries = 12) {
+  for (let i = 0; i < tries; i++) {
+    sys.run("sleep", ["5"]);
+    try { if (/^[1-4]\d\d$/.test(String(sys.run("curl", ["-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "8", url]) ?? "").trim())) return true; } catch { /* not up yet */ }
+  }
+  return false;
 }
 
 // Runs one job object. Never throws: returns { ok, result | error }.

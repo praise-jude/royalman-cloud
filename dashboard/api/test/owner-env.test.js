@@ -104,3 +104,130 @@ test("admin API: list, change and restart; secrets stay on the server; audited w
 
   assert.equal((await readonly("GET", "/api/owner-apps/forex-ai/variables")).statusCode, 403);
 });
+
+// A pretend server for Forex AI's deployments: three versions, the newest live, a bare git clone.
+function deploySystem({ healthy = true } = {}) {
+  const REL = "/srv/forex-ai/releases", STATE = "/var/lib/royalman/forex-deploy.json";
+  const files = new Map([[FILE, TEXT], [STATE, JSON.stringify({ live: "c".repeat(40), previous: "b".repeat(40) })]]);
+  for (const r of ["20261221142909-aaaaaaa", "20261221144910-bbbbbbb", "20261221145910-ccccccc"]) files.set(`${REL}/${r}/.next/BUILD_ID`, "x");
+  files.set(`${REL}/20261221145910-ccccccc/.trading-paused-live`, "1");
+  let current = `${REL}/20261221145910-ccccccc`, deploying = false;
+  const cmds = [];
+  const sys = {
+    files, cmds, setDeploying: (v) => { deploying = v; },
+    run: (c, a) => {
+      cmds.push([c, ...a].join(" "));
+      if (c === "readlink") return current + "\n";
+      if (c === "ln") current = a[1];
+      if (c === "find" && a.includes("-type")) return ["20261221142909-aaaaaaa", "20261221144910-bbbbbbb", "20261221145910-ccccccc", "junk"].join("\n");
+      if (c === "find") return [...files.keys()].filter((k) => k.startsWith(`${a[0]}/.trading-paused`)).join("\n");
+      if (c === "git" && a[2] === "log" && a[3] === "-12") return `${"d".repeat(40)}\t1766300000\tNewest commit\n${"c".repeat(40)}\t1766290000\tLive commit\n`;
+      if (c === "git" && a[2] === "rev-parse") return (a[3] === "main" ? "d".repeat(40) : a[3].padEnd(40, a[3][0])) + "\n";
+      if (c === "git" && a[2] === "log") return "Old commit\n";
+      if (c === "systemctl" && a[0] === "is-active") { if (a[1] === "forex-deploy.service" && !deploying) throw new Error("inactive"); return a[1] === "forex-deploy.service" ? "activating\n" : "active\n"; }
+      if (c === "curl") { if (!healthy && current.endsWith("aaaaaaa")) throw new Error("refused"); return "200"; }
+      if (c === "journalctl") return `2026-12-21T20:00:00+0100 host next[1]: started\n2026-12-21T20:00:01+0100 host next[1]: calling with sk-secret-value now\n`;
+      if (c === "mv") { files.set(a.at(-1), files.get(a.at(-2))); files.delete(a.at(-2)); }
+      return "";
+    },
+    write: (f, t) => files.set(f, t), read: (f) => { if (!files.has(f)) throw new Error("ENOENT"); return files.get(f); },
+    exists: (f) => files.has(f) || [...files.keys()].some((k) => k.startsWith(f + "/")), remove: (f) => files.delete(f), mkdir: () => {},
+  };
+  return { sys, STATE, current: () => current };
+}
+
+test("logs: newest lines, secret values blanked", () => {
+  const { sys } = deploySystem();
+  const r = ACTIONS.owner_logs(sys, { app: "forex-ai", lines: 100 });
+  assert.equal(r.lines.length, 2);
+  assert.ok(!r.lines.join("\n").includes("sk-secret-value"));
+  assert.match(r.lines[1], /calling with •••••• now/);
+  assert.ok(sys.cmds.includes("journalctl -u forex-ai -n 100 --no-pager -o short-iso"));
+  assert.equal(runJob(sys, { action: "owner_deploys", app: "wealthora" }).ok, false, "Wealthora isn't deployed from here");
+});
+
+test("deployments: list, roll back (trading pauses carried over, hold set), failed roll back comes back, pause, redeploy", () => {
+  const { sys, STATE, current } = deploySystem();
+  const d = ACTIONS.owner_deploys(sys, { app: "forex-ai" });
+  assert.deepEqual(d.releases.map((r) => [r.sha, r.live]), [["ccccccc", true], ["bbbbbbb", false], ["aaaaaaa", false]]);
+  assert.equal(d.commits[0].message, "Newest commit");
+  assert.equal(d.updating, false);
+
+  assert.equal(runJob(sys, { action: "owner_rollback", app: "forex-ai", release: "../../etc" }).ok, false);
+  assert.match(runJob(sys, { action: "owner_rollback", app: "forex-ai", release: "20261221145910-ccccccc" }).error, /already live/);
+  const r = ACTIONS.owner_rollback(sys, { app: "forex-ai", release: "20261221144910-bbbbbbb" });
+  assert.equal(r.live, "20261221144910-bbbbbbb");
+  assert.ok(current().endsWith("bbbbbbb"));
+  assert.ok(sys.cmds.some((c) => c.startsWith("cp -p /srv/forex-ai/releases/20261221145910-ccccccc/.trading-paused-live")), "pause switch carried over");
+  const st = JSON.parse(sys.files.get(STATE));
+  assert.equal(st.live, "b".repeat(40));
+  assert.equal(st.hold, "d".repeat(40), "auto-deploy leaves the newest commit alone");
+  assert.equal(st.history[0].kind, "rollback");
+
+  // An update is running: no roll back, no redeploy.
+  sys.setDeploying(true);
+  assert.match(runJob(sys, { action: "owner_rollback", app: "forex-ai", release: "20261221142909-aaaaaaa" }).error, /being installed/);
+  assert.match(runJob(sys, { action: "owner_redeploy", app: "forex-ai" }).error, /being installed/);
+  sys.setDeploying(false);
+
+  assert.deepEqual(ACTIONS.owner_autodeploy(sys, { app: "forex-ai", on: false }), { paused: true });
+  assert.equal(JSON.parse(sys.files.get(STATE)).paused, true);
+  assert.equal(JSON.parse(sys.files.get(STATE)).hold, "d".repeat(40), "the rest of the state is kept");
+
+  ACTIONS.owner_redeploy(sys, { app: "forex-ai" });
+  assert.ok(sys.files.has("/var/lib/royalman/forex-deploy.force"));
+  assert.ok(sys.cmds.includes("systemctl start --no-block forex-deploy.service"));
+});
+
+test("a version that doesn't start: the live one comes back", () => {
+  const { sys, current } = deploySystem({ healthy: false });
+  const r = runJob(sys, { action: "owner_rollback", app: "forex-ai", release: "20261221142909-aaaaaaa" });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /didn't start/);
+  assert.ok(current().endsWith("ccccccc"));
+});
+
+test("metrics: CPU from the cgroup between readings, memory, restarts, 24 hours kept", async () => {
+  const { sampleApps } = await import("../../../scripts/linux/app-metrics.mjs");
+  const store = new Map();
+  let ns = 1e9;
+  const fsys = {
+    readFileSync: (f) => { if (f.endsWith("cpuacct.usage")) return String(ns); if (store.has(f)) return store.get(f); throw new Error("ENOENT"); },
+    writeFileSync: (f, t) => store.set(f, t), renameSync: (a, b) => { store.set(b, store.get(a)); store.delete(a); },
+  };
+  const show = (unit) => ({ ActiveState: unit === "royal-chat" ? "inactive" : "active", MemoryCurrent: "314572800", NRestarts: "1", ActiveEnterTimestamp: "Mon 2026-12-21 16:03:38 WAT" });
+  const t = Date.UTC(2026, 11, 21, 20);
+  sampleApps({ now: t - 25 * 3600_000, file: "/m.json", fsys, show });
+  sampleApps({ now: t - 120_000, file: "/m.json", fsys, show });
+  ns += 12e9; // 12 s of CPU in 120 s = 10 %
+  const data = sampleApps({ now: t, file: "/m.json", fsys, show });
+  const f = data["forex-ai"].points;
+  assert.equal(f.length, 2, "readings older than 24 hours are dropped");
+  assert.equal(f.at(-1).cpu, 10);
+  assert.equal(f.at(-1).mem, 314572800);
+  assert.equal(data["royal-chat"].points.at(-1).up, false);
+  assert.equal(data["royal-chat"].points.at(-1).mem, null);
+});
+
+test("admin API: logs, deployments, roll back, auto-deploy, metrics", async () => {
+  const { sys } = deploySystem();
+  app.ctx.hostQueue = { enabled: true, run: async (job) => { const out = runJob(sys, job); if (!out.ok) throw new Error(out.error); return out.result; } };
+  const fs = await import("node:fs"), os = await import("node:os"), path = await import("node:path");
+  app.ctx.appMetricsFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rc-m-")), "m.json");
+  fs.writeFileSync(app.ctx.appMetricsFile, JSON.stringify({ "forex-ai": { points: [{ t: 1, up: true, cpu: 2, mem: 3, restarts: 0 }], since: "x" } }));
+
+  assert.equal((await admin("GET", "/api/owner-apps")).json().apps.find((a) => a.id === "forex-ai").deploys, true);
+  const logs = await admin("GET", "/api/owner-apps/forex-ai/logs?lines=100");
+  assert.equal(logs.statusCode, 200, logs.body);
+  assert.ok(!logs.body.includes("sk-secret-value"));
+  assert.equal((await admin("GET", "/api/owner-apps/forex-ai/deploys")).json().releases.length, 3);
+  assert.equal((await admin("GET", "/api/owner-apps/wealthora/deploys")).statusCode, 404);
+  assert.equal((await admin("POST", "/api/owner-apps/forex-ai/rollback", { release: "nope" })).statusCode, 400);
+  const rb = await admin("POST", "/api/owner-apps/forex-ai/rollback", { release: "20261221144910-bbbbbbb" });
+  assert.equal(rb.statusCode, 200, rb.body);
+  assert.equal((await admin("POST", "/api/owner-apps/forex-ai/autodeploy", { on: false })).json().paused, true);
+  assert.equal((await admin("GET", "/api/owner-apps/forex-ai/metrics")).json().points[0].cpu, 2);
+  assert.equal((await readonly("POST", "/api/owner-apps/forex-ai/redeploy")).statusCode, 403);
+  const { rows } = await app.ctx.db.query("SELECT action FROM audit_log WHERE action LIKE 'owner_app.%' ORDER BY id");
+  assert.deepEqual(rows.map((r) => r.action), ["owner_app.rollback", "owner_app.autodeploy_off"]);
+});

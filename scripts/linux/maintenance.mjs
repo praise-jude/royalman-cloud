@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
+import { sampleApps } from "./app-metrics.mjs";
 
 const API_DIR = "/srv/royalman/app/dashboard/api";
 const STATE = "/var/lib/royalman/maintenance.json";
@@ -21,6 +22,8 @@ const PG_BIN = fs.existsSync("/usr/pgsql-16/bin") ? "/usr/pgsql-16/bin" : "/usr/
 // Royal Inventra moved from Vercel 2026-12-06 (/opt/inventra, :3500).
 const OWNER_APPS = ["forex-ai", "wealthora", "inventra", "royal-vpn-agent"].filter((u) => fs.existsSync(`/etc/systemd/system/${u}.service`));
 const SERVICES = ["royalman-api", "royalman-storefront", "royalman-dashboard", "royalman-tunnel", ...OWNER_APPS];
+// Admin → My apps → Metrics: one CPU / memory / restarts reading per app on every run (scripts/linux/app-metrics.mjs).
+if (fs.existsSync("/var/lib/royalman")) { try { sampleApps(); } catch (e) { console.error("app metrics:", e.message); } }
 
 const sh = (cmd, args) => { try { return { ok: true, out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000 }).trim() }; } catch (e) { return { ok: false, out: String(e.stdout || e.stderr || e.message).trim() }; } };
 const unitActive = (u) => sh("systemctl", ["is-active", u]).out === "active";
