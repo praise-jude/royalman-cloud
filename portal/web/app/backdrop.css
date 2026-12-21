@@ -152,9 +152,11 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
 @media (min-width: 521px) and (max-width: 1240px) { .hdr .brand-name { display: inline; } }
 
 /* "Ask us" AI chat bubble (components/chat-widget.tsx): sits above the WhatsApp button. */
-.chat-fab { position: fixed; right: 20px; bottom: 84px; z-index: 51; display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 16px 0 12px; border-radius: 999px;
+.chat-fab { position: fixed; right: 20px; bottom: 92px; z-index: 51; display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 16px 0 12px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--gold-strong); color: var(--on-gold); font: 700 14px/1 inherit; cursor: pointer; box-shadow: 0 10px 24px -10px rgba(0,0,0,.5); transition: transform .15s; }
 .chat-fab:hover { transform: translateY(-2px); }
+/* My account's Help button (components/chat.tsx): no WhatsApp button there, so it sits in the corner. */
+.chat-fab.btn { bottom: 20px; height: auto; }
 .chat-fab span[aria-hidden] { font-size: 20px; }
 .chat-panel { position: fixed; right: 20px; bottom: 20px; z-index: 60; width: min(380px, calc(100vw - 24px)); height: min(560px, calc(100vh - 40px)); display: flex; flex-direction: column;
   background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 30px 60px -20px rgba(0,0,0,.6); overflow: hidden; }
@@ -173,7 +175,8 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
 .chat-human { display: grid; gap: 6px; padding: 10px; border-top: 1px solid var(--border); }
 .chat-err { color: var(--bad); font-size: 12px; padding: 0 10px; }
 @media (max-width: 560px) {
-  .chat-fab { right: 16px; bottom: 78px; width: 48px; padding: 0; justify-content: center; } .chat-fab-label { display: none; }
+  .chat-fab { right: 16px; bottom: 82px; width: 48px; padding: 0; justify-content: center; } .chat-fab-label { display: none; }
+  .chat-fab.btn { bottom: 16px; width: auto; padding: 0 14px; }
   .chat-panel { right: 8px; bottom: 8px; width: calc(100vw - 16px); height: calc(100vh - 16px); }
 }
 @media print { .chat-fab, .chat-panel { display: none; } }
