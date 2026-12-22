@@ -36,12 +36,19 @@ async function shareCard(card: { id: string; title: string; caption: string }, p
   try {
     const f = ready ?? (await pictureFile(card.id, card.title));
     const data: ShareData = { files: [f], text: card.caption };
-    if (isPhone() && navigator.canShare?.(data)) { await navigator.share(data); return; }
+    if (isPhone() && navigator.canShare?.(data)) {
+      // WhatsApp Status: the write-up is copied first, in case WhatsApp drops it from the share — paste it as the caption.
+      if (platform === "whatsapp") await navigator.clipboard?.writeText(card.caption).catch(() => {});
+      await navigator.share(data);
+      if (platform === "whatsapp") toast("In WhatsApp pick “My status” at the top. If the write-up isn't there, paste it as the caption.");
+      return;
+    }
     if (platform === "whatsapp") {
-      let pic = false;
-      try { await navigator.clipboard.write([new ClipboardItem({ [f.type]: f })]); pic = true; } catch { /* some browsers copy text only */ }
-      window.open(`https://wa.me/?text=${encodeURIComponent(card.caption)}`, "_blank", "noopener");
-      toast(pic ? "WhatsApp is opening with the write-up. Pick a chat, then press Ctrl+V to add the picture." : "WhatsApp is opening with the write-up. Use Download to add the picture.");
+      // A computer: WhatsApp Web posts Status too (Status → + → the picture). Picture downloaded, write-up copied.
+      await navigator.clipboard.writeText(card.caption).catch(() => {});
+      const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+      window.open("https://web.whatsapp.com/", "_blank", "noopener");
+      toast("Picture downloaded and write-up copied. In WhatsApp Web open Status (the circle icon) → + → Photos, pick the picture and paste the write-up as the caption.");
       return;
     }
     await navigator.clipboard.writeText(card.caption);
@@ -64,18 +71,18 @@ function ByHand({ platform, card, reload, data }: { platform: "whatsapp" | "tikt
   const copy = async () => { await navigator.clipboard.writeText(card.caption); toast("Write-up copied"); };
   const done = async () => { if (await run(() => api("POST", "/api/marketing/post", { cardId: card.id, platform }), `Recorded. The next ${NAME[platform]} card is ready.`)) reload(); };
   return (
-    <Card title={`${NAME[platform]}: post this card`} note={`${card.brand} · ${card.title}${card.posted ? ` · posted here ${card.posted}×` : ""}`}>
+    <Card title={platform === "whatsapp" ? "WhatsApp Status: post this card" : `${NAME[platform]}: post this card`} note={`${card.brand} · ${card.title}${card.posted ? ` · posted here ${card.posted}×` : ""}`}>
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-start" }}>
         <img src={img(card.id)} alt={card.title} width={200} height={200} style={{ borderRadius: 10, objectFit: "cover", background: "rgba(255,255,255,.05)" }} />
         <div style={{ flex: 1, minWidth: 220, display: "grid", gap: 8 }}>
           <div className="small" style={{ whiteSpace: "pre-wrap", maxHeight: 150, overflow: "auto", color: "rgba(236,237,239,.8)" }}>{card.caption}</div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            <button className="btn sm primary" onClick={share}>{phone || platform !== "whatsapp" ? "Share" : "Open WhatsApp"}</button>
+            <button className="btn sm primary" onClick={share}>{platform === "whatsapp" ? "Post to Status" : "Share"}</button>
             <button className="btn sm" onClick={download}>Download</button>
             <button className="btn sm" onClick={copy}>Copy write-up</button>
             <button className="btn sm" onClick={done}>I posted it ✓</button>
           </div>
-          <div className="small" style={{ color: C.dim }}>{phone ? <>On your phone, <b>Share</b> opens {NAME[platform]} with the picture and write-up.</> : platform === "whatsapp" ? <><b>Open WhatsApp</b> copies the picture and opens WhatsApp with the write-up typed: pick a chat and press <b>Ctrl+V</b> to add the picture. For a Status, open this page on your phone.</> : <>On a computer this downloads the picture and copies the write-up. TikTok photo posts are made in the app, so open this page on your phone.</>} Then tap <b>I posted it</b> so the next card comes up.</div>
+          <div className="small" style={{ color: C.dim }}>{platform === "whatsapp" ? (phone ? <><b>Post to Status</b> copies the write-up and opens sharing: pick <b>WhatsApp</b>, then <b>My status</b> at the top of the list (not a chat). Paste the write-up as the caption if it isn&apos;t there.</> : <><b>Post to Status</b> downloads the picture, copies the write-up and opens WhatsApp Web: Status (circle icon) → <b>+</b> → Photos, pick the picture, paste the write-up as the caption.</>) : phone ? <>On your phone, <b>Share</b> opens {NAME[platform]} with the picture and write-up.</> : <>On a computer this downloads the picture and copies the write-up. TikTok photo posts are made in the app, so open this page on your phone.</>} Then tap <b>I posted it</b> so the next card comes up.</div>
         </div>
       </div>
       {reminder}
@@ -275,7 +282,7 @@ function Library({ data, reload }: { data: Data; reload: () => void }) {
               ) : (
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                   <label className="small"><input type="checkbox" checked={c.auto} onChange={() => patch(c.id, { auto: !c.auto })} /> Autopilot</label>
-                  <button className="btn sm" onClick={() => shareCard(c, "whatsapp", toast)} title="Send this card on WhatsApp">WhatsApp</button>
+                  <button className="btn sm" onClick={() => shareCard(c, "whatsapp", toast)} title="Post this card to your WhatsApp Status">WhatsApp Status</button>
                   <button className="btn sm" onClick={() => { setEditing(c.id); setText(c.caption); }}>Write-up</button>
                   <button className="btn sm" onClick={() => patch(c.id, { active: !c.active }, c.active ? "Paused" : "Back in use")}>{c.active ? "Pause" : "Use"}</button>
                   <button className="btn sm" onClick={() => setModal({ title: `Delete “${c.title}”?`, body: "The picture and its post history are removed.", cta: "Delete", danger: true, run: async () => { await run(() => api("DELETE", `/api/marketing/cards/${c.id}`), "Deleted"); refresh(); } })}>Delete</button>
