@@ -133,7 +133,7 @@ export function loadConfig(overrides = {}) {
     // Customer support chat assistant. Without a key the chat goes straight to the team.
     // Claude when ANTHROPIC_API_KEY is set, otherwise Groq's free plan with GROQ_API_KEY.
     // AI Visibility (lib/ai-visibility.js): the AI engines asked each week. Each one is off until its key is set.
-    aiVisibility: { perplexityKey: env.PERPLEXITY_API_KEY || "", perplexityModel: env.PERPLEXITY_MODEL || "sonar", geminiKey: env.GEMINI_API_KEY || "", geminiModel: env.GEMINI_MODEL || "gemini-2.5-flash" },
+    aiVisibility: { perplexityKey: env.PERPLEXITY_API_KEY || "", perplexityModel: env.PERPLEXITY_MODEL || "sonar", geminiKey: env.GEMINI_API_KEY || "", geminiModel: env.GEMINI_MODEL || "gemini-flash-latest", geminiLiteModel: env.GEMINI_LITE_MODEL || "gemini-flash-lite-latest" },
     supportAi: { apiKey: env.ANTHROPIC_API_KEY || "", model: env.SUPPORT_AI_MODEL || "claude-opus-5-5", groqKey: env.GROQ_API_KEY || "", groqModel: env.GROQ_MODEL || "openai/gpt-oss-120b", perHour: int(env.SUPPORT_AI_PER_HOUR, 30), name: env.SUPPORT_AI_NAME || "Ada from Royalman" },
     dashboardUrl: env.DASHBOARD_URL || "",
     // X (Twitter) app for the Marketing page; the same two values can be saved from Admin → Marketing instead (sealed in the database)

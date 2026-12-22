@@ -3,11 +3,11 @@
 INSERT INTO service_packages (id, name, tagline, description, features, price, billing, needs_domain, delivery_days, active, sort, category) VALUES
 ('ai-visibility', 'AI Visibility Starter', 'Get recommended by ChatGPT, Gemini and Perplexity',
  'Every week we ask AI assistants the questions your customers ask and show whether they mention your business. We find what stops AI from recommending you and fix it: automatically where we can, with your OK where it matters.',
- ARRAY['10 customer questions checked every week on Perplexity and Google Gemini', 'AI answers score (GEO & AEO) checked weekly', 'Automatic fixes: llms.txt, business details for AI (schema), letting AI tools read your website', 'See which competitors and websites AI quotes', 'Cancel any time'],
+ ARRAY['10 customer questions checked every week on Google Gemini', 'AI answers score (GEO & AEO) checked weekly', 'Automatic fixes: llms.txt, business details for AI (schema), letting AI tools read your website', 'See which competitors and websites AI quotes', 'Cancel any time'],
  1000000, 'monthly', true, 1, false, 62, 'service'),
 ('ai-visibility-business', 'AI Visibility Business', 'Be the business AI assistants recommend',
  'Everything in Starter for more questions, plus questions and answers written for your website, and a monthly report by email.',
- ARRAY['30 customer questions checked every week on Perplexity and Google Gemini', 'Everything in Starter', 'Questions and answers (FAQ) written for your website, added after your OK', 'Monthly report by email', 'Cancel any time'],
+ ARRAY['30 customer questions checked every week on Google Gemini', 'Everything in Starter', 'Questions and answers (FAQ) written for your website, added after your OK', 'Monthly report by email', 'Cancel any time'],
  2500000, 'monthly', true, 1, false, 63, 'service')
 ON CONFLICT (id) DO NOTHING;
 

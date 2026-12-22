@@ -15,7 +15,7 @@ export default function Page() {
       <p>Our <Link href="/seo-scan">free website scan</Link> now gives an <b>AI answers score</b>: whether AI tools are allowed to read your website, whether they can understand your business details, and whether your pages answer the questions customers ask.</p>
       <h2>We fix it for you</h2>
       <ul>
-        <li><b>Every week</b> we ask Perplexity and Google Gemini the questions your customers ask (“best braids salon in Ikeja?”) and show whether they named you, quoted your website, and who they recommended instead.</li>
+        <li><b>Every week</b> we ask Google Gemini the questions your customers ask (“best braids salon in Ikeja?”) and show whether they named you, quoted your website, and who they recommended instead.</li>
         <li><b>Automatic fixes:</b> an llms.txt summary for AI, your business details in the format AI reads (schema), and letting AI search tools read your website. Done by itself on Royalman websites and hosting and on WordPress with our plugin; anywhere else you get the code ready to paste, or we do it.</li>
         <li><b>Questions and answers</b> written for your website (Business plan), added only after you check them.</li>
         <li>We never make up facts about your business: everything comes from your website and what you tell us.</li>

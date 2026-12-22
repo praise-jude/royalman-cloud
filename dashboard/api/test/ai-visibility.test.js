@@ -168,3 +168,23 @@ test("the owner pastes an engine key in the admin: stored sealed, never sent bac
     assert.deepEqual((await staff("GET", "/api/seo/ai-visibility")).json().engines, { perplexity: false, gemini: false });
   } finally { admin.ctx.aiEngines = fake; }
 });
+
+test("gemini: a free key without Google Search falls back to a plain answer; a busy model falls back to the lite one", async () => {
+  const seen = [];
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body);
+    const model = decodeURIComponent(url.split("/models/")[1].split(":")[0]);
+    seen.push(`${model}${body.tools ? "+search" : ""}`);
+    if (body.tools) return { ok: false, status: 429, text: async () => '{"error":{"code":429}}' };
+    if (model === "gemini-flash-latest") return { ok: false, status: 503, text: async () => "busy" };
+    return { ok: true, status: 200, text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: "Amaka Salon in Ikeja." }] } }] }) };
+  };
+  const g = createEngines({ aiVisibility: { geminiKey: "k" } }, fetchImpl).gemini;
+  const r = await g("best braids salon in Ikeja?");
+  assert.equal(r.text, "Amaka Salon in Ikeja.");
+  assert.deepEqual(r.sources, []);
+  assert.deepEqual(seen, ["gemini-flash-latest+search", "gemini-flash-latest", "gemini-flash-lite-latest"]);
+  seen.length = 0;
+  await g("again?"); // search stays off for a while: no wasted call
+  assert.deepEqual(seen, ["gemini-flash-latest", "gemini-flash-lite-latest"]);
+});

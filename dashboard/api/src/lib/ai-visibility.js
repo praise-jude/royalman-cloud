@@ -1,6 +1,6 @@
 // AI Visibility (GEO & AEO) — paid monthly plans (migration 097). For each website:
 //  1. Tracker: every week the questions the customer's buyers ask are put to AI assistants that search the web
-//     (Perplexity, Google Gemini — each on once its API key is set). We record whether the answer names the business,
+//     (Google Gemini; Perplexity too once its API key is set). We record whether the answer names the business,
 //     whether its website is one of the sources, and which other websites were quoted. The official APIs are used,
 //     never a person's login, so answers are close to what people see in the apps but not always identical.
 //  2. AI readiness (lib/ai-readiness.js) checked weekly.
@@ -58,10 +58,23 @@ export function createEngines(cfg = {}, fetchImpl = globalThis.fetch) {
     const sources = results.length ? results : (Array.isArray(j.citations) ? j.citations.map((u) => ({ url: String(u), title: "" })) : []);
     return { text: String(j.choices?.[0]?.message?.content ?? ""), sources };
   };
+  // Google Search inside Gemini needs a paid (billing-enabled) key. A free key gets a 429 for it, so Gemini is
+  // then asked without search for 6 hours: it still shows whether Gemini names the business, just without sources.
+  // When the main model is busy (503), the lighter Flash model answers instead.
+  let searchOffUntil = 0;
   if (c.geminiKey) out.gemini = async (question) => {
-    const model = encodeURIComponent(c.geminiModel || "gemini-2.5-flash");
-    const j = await postJson(fetchImpl, `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { "x-goog-api-key": c.geminiKey },
-      { systemInstruction: { parts: [{ text: SYSTEM }] }, contents: [{ role: "user", parts: [{ text: question }] }], tools: [{ google_search: {} }] });
+    const ask = (model, search) => postJson(fetchImpl, `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { "x-goog-api-key": c.geminiKey },
+      { systemInstruction: { parts: [{ text: SYSTEM }] }, contents: [{ role: "user", parts: [{ text: question }] }], ...(search ? { tools: [{ google_search: {} }] } : {}) });
+    const tryModels = async (search) => {
+      try { return await ask(c.geminiModel || "gemini-flash-latest", search); }
+      catch (err) { if (/^(503|500)\b/.test(err.message)) return ask(c.geminiLiteModel || "gemini-flash-lite-latest", search); throw err; }
+    };
+    let j;
+    if (Date.now() >= searchOffUntil) {
+      try { j = await tryModels(true); }
+      catch (err) { if (!/^(429|403)\b/.test(err.message)) throw err; searchOffUntil = Date.now() + 6 * 3600_000; }
+    }
+    j ??= await tryModels(false);
     const cand = j.candidates?.[0] ?? {};
     const text = (cand.content?.parts ?? []).map((p) => p.text ?? "").join("");
     // Gemini's source links go through a Google redirect; the title is the website's own domain.
