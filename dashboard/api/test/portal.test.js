@@ -65,6 +65,7 @@ test("catalog and search use the registrar; taken names are never shown as avail
   assert.ok(cat.tlds.some((t) => t.tld === "com.ng"));
   // Open data: any website may read prices from the browser; nothing private (domain search, accounts) gets the header.
   assert.equal(catRes.headers["access-control-allow-origin"], "*");
+  assert.equal(catRes.headers["strict-transport-security"], "max-age=31536000");
   const searchRes = await portal.inject({ url: "/api/public/domains/search?q=royalshop.com", headers: { origin: "https://someone-else.ng" } });
   assert.equal(searchRes.headers["access-control-allow-origin"], undefined);
   assert.equal((await portal.inject({ url: "/api/account/me", headers: { origin: "https://someone-else.ng" } })).headers["access-control-allow-origin"], undefined);

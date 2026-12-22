@@ -68,6 +68,8 @@ export async function buildPortalApp(cfg, deps = {}) {
   // would see "Bad gateway" instead of our message. Errors from a partner (bank, registrar, GitHub…) go out as 424.
   app.addHook("onSend", async (req, reply, payload) => {
     if (reply.statusCode === 502 || reply.statusCode === 504) reply.code(424);
+    // Browsers keep using https for a year (the storefront pages send the same; subdomains are left out on purpose).
+    reply.header("strict-transport-security", "max-age=31536000");
     // Open data any website may read from the browser (no cookies are sent or read on these).
     if ((req.method === "GET" || req.method === "HEAD") && OPEN_DATA.has(req.routeOptions.url)) reply.header("access-control-allow-origin", "*").header("vary", "Origin");
     return payload;
