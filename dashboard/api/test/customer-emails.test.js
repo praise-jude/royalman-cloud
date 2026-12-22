@@ -28,7 +28,8 @@ test("welcome, unpaid-order reminders and the review request go out once each, a
     return o.id;
   };
   await order("RC-E1", bola, "pending_payment", 30);   // 30 hours old, unpaid: first reminder
-  await order("RC-E2", bola, "pending_payment", 5);    // too fresh
+  await order("RC-E2", bola, "pending_payment", 5);    // 5 hours old: the one-hour reminder
+  await order("RC-E5", ada, "pending_payment", 0.5);   // half an hour: too fresh
   await order("RC-E3", bola, "pending_payment", 24 * 10); // too old
   await order("RC-E4", ada, "completed", 24 * 8, 8);   // first paid order 8 days ago: review request
 
@@ -37,6 +38,10 @@ test("welcome, unpaid-order reminders and the review request go out once each, a
   const u = await sent("order_unpaid");
   assert.equal(u.length, 1, "only the 30-hour-old unpaid order, once");
   assert.match(u[0].subject, /RC-E1/);
+  const w1 = await sent("order_waiting");
+  assert.equal(w1.length, 1, "the one-hour reminder, once");
+  assert.match(w1[0].subject, /RC-E2/);
+  assert.match(w1[0].body, /hasn't been paid|has not been paid/);
   const r = await sent("review_request");
   assert.equal(r.length, 1);
   assert.equal(r[0].customer_id, ada);

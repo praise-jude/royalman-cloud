@@ -1,6 +1,7 @@
 "use client";
 // Cart lives in the browser only. Prices shown here are for display; the server recomputes every price at checkout.
 import { useEffect, useState } from "react";
+import { api, getMe } from "@/lib/api";
 
 export type ServiceDetails = { business: string; whatsapp: string; notes?: string };
 export type CartItem = { kind: "domain_register" | "domain_transfer" | "domain_renew" | "hosting" | "service" | "site_pro" | "dev_plan" | "wallet_topup" | "vps" | "number" | "result_pins"; productId?: string; amount?: number; domain?: string; years?: number; planId?: string; cycle?: "monthly" | "annual"; authCode?: string;
@@ -11,7 +12,20 @@ const KEY = "rc_cart_v1";
 const EVT = "rc-cart";
 
 const read = (): CartItem[] => { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { return []; } };
-const write = (items: CartItem[]) => { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch {} window.dispatchEvent(new Event(EVT)); };
+const write = (items: CartItem[]) => { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch {} window.dispatchEvent(new Event(EVT)); syncCart(); };
+
+// A signed-in customer's cart is also saved with their account (for a reminder if it's left, and to open it on another
+// device). The estimate is only for that reminder; the cart page sends the best one it has.
+let syncTimer: ReturnType<typeof setTimeout> | undefined;
+export function syncCart(estimate?: number) {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(async () => {
+    if (!(await getMe())) return;
+    const items = read();
+    const est = estimate ?? items.reduce((s, i) => s + (i.price ?? 0), 0);
+    api("PUT", "/api/account/cart", { items, estimate: Math.max(0, Math.round(est)) }).catch(() => {});
+  }, 800);
+}
 
 export const cart = {
   add(item: CartItem) {
@@ -22,6 +36,12 @@ export const cart = {
   remove(idx: number) { const items = read(); items.splice(idx, 1); write(items); },
   update(idx: number, patch: Partial<CartItem>) { const items = read(); items[idx] = { ...items[idx], ...patch }; write(items); },
   clear() { write([]); },
+  // The cart saved with the account, when this device's cart is empty (another device, or cleared browser data).
+  async restore() {
+    if (read().length) return;
+    const r = await api<{ items: CartItem[] }>("GET", "/api/account/cart").catch(() => null);
+    if (r?.items?.length && !read().length) write(r.items);
+  },
   has(domain: string) { return read().some((i) => i.domain === domain && i.kind !== "service"); },
 };
 

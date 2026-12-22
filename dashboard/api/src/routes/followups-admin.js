@@ -33,6 +33,13 @@ export default async function followupsAdminRoutes(app, { ctx }) {
          AND NOT EXISTS (SELECT 1 FROM orders p WHERE p.customer_id = c.id AND p.paid_at > o.created_at)
          AND NOT EXISTS (SELECT 1 FROM followups f WHERE f.customer_id = c.id AND f.kind = 'unpaid' AND f.contacted_at > now() - interval '7 days')
        ORDER BY c.id, o.created_at DESC`);
+    const { rows: carts } = await db.query(
+      `SELECT c.id, c.name, c.email, ${phoneOf} AS phone, s.labels, s.estimate_kobo, s.updated_at
+       FROM saved_carts s JOIN customers c ON c.id = s.customer_id
+       WHERE s.updated_at > now() - interval '14 days' AND s.updated_at < now() - interval '30 minutes'
+         AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id AND o.created_at > s.updated_at)
+         AND NOT EXISTS (SELECT 1 FROM followups f WHERE f.customer_id = c.id AND f.kind = 'cart' AND f.contacted_at > now() - interval '7 days')
+       ORDER BY s.updated_at DESC LIMIT 100`).catch(() => ({ rows: [] }));
     const { rows: noOrder } = await db.query(
       `SELECT c.id, c.name, c.email, ${phoneOf} AS phone, c.created_at
        FROM customers c
@@ -55,6 +62,9 @@ export default async function followupsAdminRoutes(app, { ctx }) {
       unpaid: unpaid.map((c) => card(c, "unpaid",
         `Hi ${first(c.name)}, this is Royalman Cloud. We saw you started an order (${c.items}, ${naira(c.total)}) but it wasn't paid yet. Did anything go wrong? You can finish it here: ${site}/account/invoices — or reply and we'll help.`,
         { order: c.number, totalKobo: Number(c.total), items: c.items, at: c.created_at })),
+      cart: carts.map((c) => card(c, "cart",
+        `Hi ${first(c.name)}, this is Royalman Cloud. We saw you left ${c.labels.join(", ")} in your cart. Can we help you finish? It's still waiting for you here: ${site}/cart — or reply and we'll help.`,
+        { items: c.labels.join(", "), totalKobo: Number(c.estimate_kobo), at: c.updated_at })),
       noOrder: noOrder.map((c) => card(c, "no_order",
         `Hi ${first(c.name)}, welcome to Royalman Cloud! Thanks for creating an account. Is there anything we can help you set up — a domain, website, US number or the Royal-VPN app?${offer} Just reply here.`,
         { at: c.created_at })),
@@ -62,7 +72,7 @@ export default async function followupsAdminRoutes(app, { ctx }) {
   });
 
   app.post("/api/followups/:customerId/done", { config: { perm: "support.reply" } }, async (req) => {
-    const kind = req.body?.kind === "no_order" ? "no_order" : "unpaid";
+    const kind = ["no_order", "cart"].includes(req.body?.kind) ? req.body.kind : "unpaid";
     await db.query(
       `INSERT INTO followups (customer_id, kind, contacted_by) VALUES ($1,$2,$3)
        ON CONFLICT (customer_id, kind) DO UPDATE SET contacted_at = now(), contacted_by = EXCLUDED.contacted_by`,

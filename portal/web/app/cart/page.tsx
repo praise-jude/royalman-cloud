@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { api, getMe, ngn } from "@/lib/api";
-import { cart, useCart } from "@/lib/cart";
+import { cart, syncCart, useCart } from "@/lib/cart";
 import { TestModeBanner, useCatalog } from "@/lib/catalog";
 import { ContactForm } from "@/components/contact-form";
 import { useServices } from "@/lib/services";
@@ -45,6 +45,9 @@ export default function Cart() {
   const gross = priced.reduce((s, i) => s + (i.amount ?? 0), 0);
   const off = promo ? priced.reduce((s, i) => s + (i.kind === "wallet_topup" ? 0 : Math.round((i.amount ?? 0) * promo.percent / 100)), 0) : 0;
   const total = gross - off;
+  // Signed in: bring back a cart saved with the account, and keep the saved one up to date with this total.
+  useEffect(() => { if (me) void cart.restore(); }, [me]);
+  useEffect(() => { if (me && items.length) syncCart(total); }, [me, total, items.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const needsContact = items.some((i) => i.kind.startsWith("domain_")) && ov && !ov.hasContact;
 
   const checkout = async () => {

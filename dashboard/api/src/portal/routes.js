@@ -387,7 +387,9 @@ export default async function portalRoutes(app, { ctx }) {
       const { rows: [c] } = await db.query("SELECT 1 FROM domain_contacts WHERE customer_id = $1", [req.customer.id]);
       if (!c) return reply.code(400).send({ error: "add a registrant contact before ordering domains", code: "contact_required" });
     }
-    return reply.code(201).send(await billing.createOrder(req.customer, b.items, `${req.customer.id.slice(0, 8)}-${b.idempotencyKey}`, { discountCode: b.discountCode || undefined }));
+    const order = await billing.createOrder(req.customer, b.items, `${req.customer.id.slice(0, 8)}-${b.idempotencyKey}`, { discountCode: b.discountCode || undefined });
+    await db.query("DELETE FROM saved_carts WHERE customer_id = $1", [req.customer.id]).catch(() => {}); // checked out: no cart reminder
+    return reply.code(201).send(order);
   });
 
   // Cart: is this discount code usable by this customer? (The order itself re-checks everything.)

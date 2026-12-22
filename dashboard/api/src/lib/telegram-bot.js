@@ -10,7 +10,7 @@ import crypto from "node:crypto";
 import { safeEqual } from "./crypto.js";
 import { WA_KINDS, HELP as WA_HELP } from "./whatsapp.js";
 
-export const TG_KINDS = [...WA_KINDS, "service_update", "service_renewal", "seo_report"];
+export const TG_KINDS = [...WA_KINDS, "service_update", "service_renewal", "seo_report", "cart_left"];
 export const HELP = WA_HELP.replace("Reply with:", "Send:").replace(/\*([A-Z ]+)\*/g, "/$1").replace("/CLEAR CACHE", "/clearcache").replace(/\/([A-Z]+)/g, (m, w) => `/${w.toLowerCase()}`);
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 // WhatsApp-style *bold* → Telegram HTML.
