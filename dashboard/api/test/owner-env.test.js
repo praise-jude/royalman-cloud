@@ -346,3 +346,19 @@ test("database updates: a version held back for one is installed after the admin
   // Back to the live version's list now: nothing waiting.
   assert.match(runJob(sys, { action: "owner_db_update", app: "forex-ai", tags: [] }).error, /already up to date/);
 });
+
+test("performance: read-only query of the closed trades, plus the safety limits (no secrets)", () => {
+  const cmds = [];
+  const sys = {
+    run: (c, a) => { cmds.push([c, ...a]); return '{"summary":[{"account":"live","trades":2,"net":-3.5}],"months":[],"pairs":[],"reasons":[],"curve":[],"lastTrade":{}}\n'; },
+    read: () => TEXT, exists: () => true, write: () => {}, remove: () => {},
+  };
+  const r = ACTIONS.owner_perf(sys, { app: "forex-ai" });
+  assert.equal(r.summary[0].net, -3.5);
+  assert.deepEqual(r.limits, { MAX_CONSECUTIVE_LOSSES: "100", MAX_CONCURRENT_POSITIONS: "20", MAX_DAILY_LOSS_PCT: "5" });
+  assert.ok(!JSON.stringify(r).includes("sk-secret-value"));
+  const args = cmds[0];
+  assert.ok(args.includes("SET default_transaction_read_only = on"), "read-only session");
+  assert.ok(args.at(-1).startsWith("SELECT json_build_object("));
+  assert.equal(runJob(sys, { action: "owner_perf", app: "royal-chat" }).ok, false);
+});

@@ -877,6 +877,16 @@ FLUSH PRIVILEGES;
     return { paused: !j.on };
   },
 
+  owner_perf(sys, j) {
+    const { a, db } = dbApp(j);
+    const out = String(sys.run("runuser", ["-u", "postgres", "--", "psql", "-X", "-q", "-At", "-d", db.name,
+      "-c", "SET default_transaction_read_only = on", "-c", PERF_SQL], undefined, { timeout: 30000 }) ?? "").trim();
+    const data = JSON.parse(out.split("\n").filter(Boolean).at(-1));
+    const vars = sys.exists(a.file) ? readVars(sys.read(a.file)) : [];
+    const limits = Object.fromEntries(PERF_LIMITS.map((k) => [k, vars.find((v) => v.key === k)?.value ?? null]));
+    return { ...data, limits, at: new Date().toISOString() };
+  },
+
   // Admin → My apps → Database updates (scripts/linux/forex-db.mjs). Usually they run by themselves during an update;
   // this shows what's waiting: an update the server held back because it does more than add things (its version is
   // then waiting too), or ones in the live version that were never recorded.
@@ -912,6 +922,24 @@ FLUSH PRIVILEGES;
     return { applied, backup, deploying };
   },
 };
+
+// Admin → My apps → Performance: Forex AI's closed trades (journal_entries), read-only, per account (live / demo).
+const PERF_SQL = `SELECT json_build_object(
+ 'summary', (SELECT coalesce(json_agg(s), '[]') FROM (SELECT account, count(*) AS trades, round(sum(profit)::numeric, 2) AS net,
+   count(*) FILTER (WHERE profit > 0) AS wins, count(*) FILTER (WHERE profit < 0) AS losses,
+   round(avg(profit) FILTER (WHERE profit > 0)::numeric, 2) AS avg_win, round(avg(profit) FILTER (WHERE profit < 0)::numeric, 2) AS avg_loss,
+   round(coalesce(sum(profit) FILTER (WHERE profit > 0), 0)::numeric, 2) AS gross_win, round(coalesce(-sum(profit) FILTER (WHERE profit < 0), 0)::numeric, 2) AS gross_loss,
+   min(closed_at) AS first, max(closed_at) AS last FROM journal_entries GROUP BY account) s),
+ 'months', (SELECT coalesce(json_agg(m ORDER BY m.account, m.month), '[]') FROM (SELECT account, to_char(date_trunc('month', closed_at AT TIME ZONE 'Africa/Lagos'), 'YYYY-MM') AS month,
+   count(*) AS trades, count(*) FILTER (WHERE profit > 0) AS wins, round(sum(profit)::numeric, 2) AS net FROM journal_entries GROUP BY 1, 2) m),
+ 'pairs', (SELECT coalesce(json_agg(p ORDER BY p.account, p.net), '[]') FROM (SELECT account, pair, count(*) AS trades, count(*) FILTER (WHERE profit > 0) AS wins,
+   round(sum(profit)::numeric, 2) AS net, round(avg(r_multiple)::numeric, 2) AS avg_r FROM journal_entries GROUP BY 1, 2) p),
+ 'reasons', (SELECT coalesce(json_agg(r ORDER BY r.account, r.trades DESC), '[]') FROM (SELECT account, reason, count(*) AS trades, round(sum(profit)::numeric, 2) AS net FROM journal_entries GROUP BY 1, 2) r),
+ 'curve', (SELECT coalesce(json_agg(c ORDER BY c.account, c.t), '[]') FROM (SELECT account, round(extract(epoch FROM closed_at) * 1000) AS t, pair, round(profit::numeric, 2) AS p,
+   round(sum(profit) OVER (PARTITION BY account ORDER BY closed_at, id)::numeric, 2) AS cum FROM journal_entries) c),
+ 'lastTrade', (SELECT coalesce(json_object_agg(account, at), '{}') FROM (SELECT account, max(attempted_at) AS at FROM executed_trades WHERE status = 'filled' GROUP BY account) x)
+)`;
+const PERF_LIMITS = ["MAX_CONSECUTIVE_LOSSES", "MAX_CONCURRENT_POSITIONS", "MAX_DAILY_LOSS_PCT"];
 
 function dbApp(j) {
   must(isOwnerApp(j.app) && OWNER_APPS[j.app].db && OWNER_APPS[j.app].deploy, "app");

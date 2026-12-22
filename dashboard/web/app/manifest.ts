@@ -15,5 +15,10 @@ export default function manifest(): MetadataRoute.Manifest {
       { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
       { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
+    // Long-press the installed icon: straight to Forex AI's live results.
+    shortcuts: [
+      { name: "Forex AI performance", short_name: "Forex results", url: "/my-apps?app=forex-ai&tab=performance", icons: [{ src: "/icon-192.png", sizes: "192x192" }] },
+      { name: "My apps", url: "/my-apps" },
+    ],
   };
 }
