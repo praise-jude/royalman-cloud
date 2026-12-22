@@ -350,7 +350,7 @@ test("database updates: a version held back for one is installed after the admin
 test("performance: read-only query of the closed trades, plus the safety limits (no secrets)", () => {
   const cmds = [];
   const sys = {
-    run: (c, a) => { cmds.push([c, ...a]); return '{"summary":[{"account":"live","trades":2,"net":-3.5}],"months":[],"pairs":[],"reasons":[],"curve":[],"lastTrade":{}}\n'; },
+    run: (c, a) => { cmds.push([c, ...a]); return '{"summary":[{"account":"live","trades":2,"net":-3.5}, \n {"account":"demo","trades":1,"net":2}],"months":[],"pairs":[],"reasons":[],"curve":[],"lastTrade":{}}\n'; },
     read: () => TEXT, exists: () => true, write: () => {}, remove: () => {},
   };
   const r = ACTIONS.owner_perf(sys, { app: "forex-ai" });

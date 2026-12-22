@@ -881,7 +881,8 @@ FLUSH PRIVILEGES;
     const { a, db } = dbApp(j);
     const out = String(sys.run("runuser", ["-u", "postgres", "--", "psql", "-X", "-q", "-At", "-d", db.name,
       "-c", "SET default_transaction_read_only = on", "-c", PERF_SQL], undefined, { timeout: 30000 }) ?? "").trim();
-    const data = JSON.parse(out.split("\n").filter(Boolean).at(-1));
+    // The whole output is the one JSON value (json_agg puts line breaks between rows).
+    const data = JSON.parse(out.slice(out.indexOf("{")));
     const vars = sys.exists(a.file) ? readVars(sys.read(a.file)) : [];
     const limits = Object.fromEntries(PERF_LIMITS.map((k) => [k, vars.find((v) => v.key === k)?.value ?? null]));
     return { ...data, limits, at: new Date().toISOString() };
