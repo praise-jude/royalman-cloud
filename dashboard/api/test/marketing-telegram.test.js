@@ -80,3 +80,48 @@ test("Telegram: when Telegram refuses, the message is kept and the owner is told
   assert.equal((await admin.ctx.db.query("SELECT 1 FROM notifications WHERE kind = 'marketing' AND subject LIKE 'Telegram post%'")).rowCount, 1);
   admin.ctx.marketingFetch = fake;
 });
+
+test("WhatsApp Status / TikTok reminder: the next card goes to the owner's Telegram once per time, then the next card comes up", async () => {
+  const { createMarketingCheck, lagosNow } = await import("../src/lib/marketing.js");
+  const saved = admin.ctx.cfg.telegram;
+  admin.ctx.cfg.telegram = { token: TOKEN, chatId: "555" };
+  try {
+    const db = admin.ctx.db;
+    const a = (await staff("POST", "/api/marketing/cards", { brand: "royalman", title: "Status one", caption: "First write-up https://royalmancloud.com", image: PNG })).json().id;
+    const before = (await staff("GET", "/api/marketing")).json();
+    assert.equal(before.telegramAlerts, true);
+    assert.equal(before.settings.whatsapp.enabled, true, "on by itself");
+    assert.deepEqual(before.settings.whatsapp.times, ["08:00"]);
+    const first = before.next.whatsapp.id;
+
+    calls.length = 0;
+    const r = await staff("POST", "/api/marketing/remind", { platform: "whatsapp" });
+    assert.equal(r.statusCode, 200, r.body);
+    assert.deepEqual(calls.map((c) => c.method), ["sendPhoto", "sendMessage"]);
+    assert.equal(calls[0].init.body.get("chat_id"), "555");
+    assert.match(calls[0].init.body.get("caption"), /WhatsApp Status for today.*My status/s);
+    const { rows: [card] } = await db.query("SELECT caption FROM marketing_cards WHERE id = $1", [first]);
+    assert.equal(JSON.parse(calls[1].init.body).text, card.caption.trim(), "the write-up on its own, to copy");
+    assert.notEqual((await staff("GET", "/api/marketing")).json().next.whatsapp?.id, first, "the next card comes up");
+
+    // Scheduled: a TikTok time that is now → sent once, not twice.
+    const now = lagosNow();
+    const s = await staff("POST", "/api/marketing/settings", { tiktok: { enabled: true, times: [now.hm] } });
+    assert.equal(s.statusCode, 200, s.body);
+    calls.length = 0;
+    const check = createMarketingCheck(admin.ctx);
+    await check(); await check();
+    assert.equal(calls.filter((c) => c.method === "sendPhoto").length, 1);
+    assert.match(calls.find((c) => c.method === "sendPhoto").init.body.get("caption"), /TikTok post for today/);
+    const { rows } = await db.query("SELECT status, how, slot FROM marketing_posts WHERE platform = 'tiktok' AND slot IS NOT NULL");
+    assert.deepEqual(rows.map((x) => [x.status, x.how, x.slot]), [["posted", "auto", `${now.date} ${now.hm}`]]);
+
+    // Switched off → nothing; no Telegram set up → a plain message.
+    await staff("POST", "/api/marketing/settings", { tiktok: { enabled: false, times: ["07:00"] } });
+    assert.equal((await staff("POST", "/api/marketing/settings", { whatsapp: { enabled: true, times: [] } })).statusCode, 400, "a time is needed");
+    admin.ctx.cfg.telegram = { token: "", chatId: "" };
+    assert.match((await staff("POST", "/api/marketing/remind", { platform: "tiktok" })).json().error, /Telegram alerts aren't set up/);
+    assert.equal((await staff("POST", "/api/marketing/remind", { platform: "facebook" })).statusCode, 400);
+    void a;
+  } finally { admin.ctx.cfg.telegram = saved; }
+});

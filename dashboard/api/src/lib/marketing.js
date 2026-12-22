@@ -17,12 +17,18 @@ const DEFAULTS = {
   x: { enabled: false, times: ["12:00"], brands: ["royalman", "inventra"] },
   telegram: { enabled: false, times: ["11:00", "19:00"], brands: ["royalman", "inventra"] },
   threads: { enabled: false, times: ["13:00"], brands: ["royalman", "inventra"] },
+  // WhatsApp Status and TikTok can't be posted by software (no official way; unofficial tools get numbers banned), so
+  // at these times the next card is sent to the owner on Telegram, ready to share from the phone in a few taps.
+  whatsapp: { enabled: true, times: ["08:00"] },
+  tiktok: { enabled: true, times: ["19:00"] },
 };
+export const REMINDED = ["whatsapp", "tiktok"];
 const THREADS = "https://graph.threads.net/v1.0";
 
 export async function marketingSettings(db) {
   const v = (await db.query("SELECT value FROM settings WHERE key = 'marketing'")).rows[0]?.value ?? {};
-  return { facebook: { ...DEFAULTS.facebook, ...(v.facebook ?? {}) }, linkedin: { ...DEFAULTS.linkedin, ...(v.linkedin ?? {}) }, x: { ...DEFAULTS.x, ...(v.x ?? {}) }, telegram: { ...DEFAULTS.telegram, ...(v.telegram ?? {}) }, threads: { ...DEFAULTS.threads, ...(v.threads ?? {}) } };
+  return { facebook: { ...DEFAULTS.facebook, ...(v.facebook ?? {}) }, linkedin: { ...DEFAULTS.linkedin, ...(v.linkedin ?? {}) }, x: { ...DEFAULTS.x, ...(v.x ?? {}) }, telegram: { ...DEFAULTS.telegram, ...(v.telegram ?? {}) }, threads: { ...DEFAULTS.threads, ...(v.threads ?? {}) },
+    whatsapp: { ...DEFAULTS.whatsapp, ...(v.whatsapp ?? {}) }, tiktok: { ...DEFAULTS.tiktok, ...(v.tiktok ?? {}) } };
 }
 
 // "2026-12-15" and "13:05" in Lagos
@@ -355,6 +361,37 @@ export async function postNow(ctx, platform, cardId, { slot = null } = {}) {
   }
 }
 
+// WhatsApp Status / TikTok reminder: the next card goes to the owner's Telegram (the alerts chat) as a picture with the
+// steps, and its write-up in a message of its own (long-press → Copy). The card then counts as posted there, so the
+// next reminder (and the box in Admin → Marketing) moves on to the next card.
+const STEPS = {
+  whatsapp: (t) => `📲 WhatsApp Status for today: ${t}\n\n1. Tap this picture, then Share → WhatsApp → My status.\n2. The write-up is in the next message: long-press it → Copy, and paste it as the caption.`,
+  tiktok: (t) => `🎵 TikTok post for today: ${t}\n\n1. Tap this picture, then Save (it goes to your gallery).\n2. In TikTok tap + → Upload → pick the picture.\n3. The write-up is in the next message: long-press it → Copy, and paste it as the description.`,
+};
+export async function remindNow(ctx, platform, cardId, { slot = null } = {}) {
+  const { db } = ctx, t = ctx.cfg?.telegram;
+  if (!REMINDED.includes(platform)) throw new Error("No reminder for this one.");
+  if (!t?.token || !t?.chatId) throw new Error("Telegram alerts aren't set up on the server (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID).");
+  const { rows: [card] } = await db.query("SELECT id, title, caption, image, mime FROM marketing_cards WHERE id = $1", [cardId]);
+  if (!card) throw new Error("Card not found.");
+  const { rows: [row] } = await db.query("INSERT INTO marketing_posts (card_id, platform, how, status, slot) VALUES ($1, $2, $3, 'posting', $4) ON CONFLICT DO NOTHING RETURNING id",
+    [cardId, platform, slot ? "auto" : "manual", slot]);
+  if (!row) return { ok: false, skipped: true };
+  try {
+    const sent = await tgCall(ctx, t.token, "sendPhoto", { chat_id: t.chatId, caption: STEPS[platform](card.title).slice(0, 1024) },
+      { name: "photo", blob: new Blob([card.image], { type: card.mime }), filename: `card.${ext(card.mime)}` });
+    const text = String(card.caption ?? "").trim();
+    if (text) await tgCall(ctx, t.token, "sendMessage", { chat_id: t.chatId, text: text.slice(0, 4000), link_preview_options: { is_disabled: true } });
+    await db.query("UPDATE marketing_posts SET status = 'posted', external_id = $2, at = now() WHERE id = $1", [row.id, `reminder:${sent.message_id ?? ""}`]);
+    return { ok: true };
+  } catch (e) {
+    const error = String(e.message).slice(0, 300);
+    await db.query("UPDATE marketing_posts SET status = 'failed', error = $2, at = now() WHERE id = $1", [row.id, error]);
+    await tellOwner(ctx, `${PLATFORMS[platform].name} reminder didn't go out`, `${card.title}: ${error}. Open Admin → Marketing.`);
+    return { ok: false, error };
+  }
+}
+
 // WhatsApp / TikTok: the owner posted it by hand on the phone.
 export async function markPosted(db, platform, cardId) {
   const { rowCount } = await db.query("INSERT INTO marketing_posts (card_id, platform, how, status) SELECT id, $1, 'manual', 'posted' FROM marketing_cards WHERE id = $2", [platform, cardId]);
@@ -381,6 +418,21 @@ export function createMarketingCheck(ctx) {
         const card = await nextCard(ctx.db, platform, cfg.brands);
         if (!card) break;
         await postNow(ctx, platform, card.id, { slot }).catch(() => {});
+        break;
+      }
+    }
+    for (const platform of REMINDED) {
+      const cfg = s[platform];
+      if (!cfg.enabled || !ctx.cfg?.telegram?.token || !ctx.cfg?.telegram?.chatId) continue;
+      for (const t of [...cfg.times].sort()) {
+        const late = minutes(now.hm) - minutes(t);
+        if (late < 0 || late > WINDOW_MIN) continue;
+        const slot = `${now.date} ${t}`;
+        const { rowCount } = await ctx.db.query("SELECT 1 FROM marketing_posts WHERE platform = $1 AND slot = $2", [platform, slot]);
+        if (rowCount) continue;
+        const card = await nextCard(ctx.db, platform);
+        if (!card) break;
+        await remindNow(ctx, platform, card.id, { slot }).catch(() => {});
         break;
       }
     }

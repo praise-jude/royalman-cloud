@@ -2,7 +2,7 @@
 // (lib/marketing.js). The posting check runs with the other automation checks.
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
-import { PLATFORMS, createMarketingCheck, lagosNow, markPosted, marketingSettings, nextCard, nextSlot, postNow, verifyAccount, xApp, xCallbackUrl, xStart, brokenPlatforms } from "../lib/marketing.js";
+import { PLATFORMS, REMINDED, createMarketingCheck, remindNow, lagosNow, markPosted, marketingSettings, nextCard, nextSlot, postNow, verifyAccount, xApp, xCallbackUrl, xStart, brokenPlatforms } from "../lib/marketing.js";
 
 const IMAGE = { png: [[0x89, 0x50, 0x4e, 0x47], "image/png"], jpg: [[0xff, 0xd8, 0xff], "image/jpeg"], webp: [[0x52, 0x49, 0x46, 0x46], "image/webp"] };
 const mimeOf = (buf) => Object.values(IMAGE).find(([sig]) => sig.every((b, i) => buf[i] === b))?.[1] ?? null;
@@ -24,7 +24,9 @@ export default async function marketingAdminRoutes(app, { ctx }) {
     const { rows: brands } = await db.query("SELECT brand, count(*)::int AS cards, count(*) FILTER (WHERE auto AND active)::int AS auto FROM marketing_cards GROUP BY brand ORDER BY brand");
     const { rows: recent } = await db.query(`SELECT p.id, p.platform, p.how, p.status, p.error, p.at, c.title, c.brand, p.card_id FROM marketing_posts p JOIN marketing_cards c ON c.id = p.card_id ORDER BY p.at DESC LIMIT 40`);
     const broken = await brokenPlatforms(db);
-    return { xApp: await xView(), settings, accounts, next, brands, recent, broken, nextAt: { facebook: nextSlot(settings.facebook.times, now), linkedin: nextSlot(settings.linkedin.times, now), x: nextSlot(settings.x.times, now), threads: nextSlot(settings.threads.times, now), telegram: nextSlot(settings.telegram.times, now) } };
+    return { xApp: await xView(), settings, accounts, next, brands, recent, broken, nextAt: { facebook: nextSlot(settings.facebook.times, now), linkedin: nextSlot(settings.linkedin.times, now), x: nextSlot(settings.x.times, now), threads: nextSlot(settings.threads.times, now), telegram: nextSlot(settings.telegram.times, now),
+      whatsapp: settings.whatsapp.enabled ? nextSlot(settings.whatsapp.times, now) : null, tiktok: settings.tiktok.enabled ? nextSlot(settings.tiktok.times, now) : null },
+      telegramAlerts: !!(ctx.cfg?.telegram?.token && ctx.cfg?.telegram?.chatId) };
   });
 
   app.get("/api/marketing/cards", READ, async () => (await db.query(`SELECT c.id, c.brand, c.title, c.caption, c.position, c.auto, c.active,
@@ -66,7 +68,8 @@ export default async function marketingAdminRoutes(app, { ctx }) {
   // When Facebook / LinkedIn post by themselves, and which brands they take cards from.
   app.post("/api/marketing/settings", WRITE, async (req) => {
     const one = z.object({ enabled: z.boolean(), times: z.array(hm).max(4), brands: z.array(z.string().trim().toLowerCase().max(30)).min(1).max(10) });
-    const b = z.object({ facebook: one.optional(), linkedin: one.optional(), x: one.optional(), telegram: one.optional(), threads: one.optional() }).parse(req.body);
+    const remind = z.object({ enabled: z.boolean(), times: z.array(hm).min(1).max(4) });
+    const b = z.object({ facebook: one.optional(), linkedin: one.optional(), x: one.optional(), telegram: one.optional(), threads: one.optional(), whatsapp: remind.optional(), tiktok: remind.optional() }).parse(req.body);
     const next = { ...(await marketingSettings(db)), ...b };
     await db.query("INSERT INTO settings (key, value) VALUES ('marketing', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(next)]);
     await audit(db, req, "marketing.settings", "settings", b);
@@ -110,6 +113,17 @@ export default async function marketingAdminRoutes(app, { ctx }) {
   });
 
   // Post a card right now (Facebook / LinkedIn), or record that it was posted by hand (WhatsApp / TikTok).
+  // WhatsApp Status / TikTok: send the next card to the owner's Telegram now.
+  app.post("/api/marketing/remind", WRITE, async (req, reply) => {
+    const b = z.object({ platform: z.enum(REMINDED) }).parse(req.body);
+    const card = await nextCard(db, b.platform);
+    if (!card) return reply.code(400).send({ error: "No card to send. Add cards below." });
+    let r;
+    try { r = await remindNow(ctx, b.platform, card.id); } catch (e) { return reply.code(400).send({ error: e.message }); }
+    await audit(db, req, "marketing.remind_now", "marketing_cards", { id: card.id, platform: b.platform, ok: r.ok });
+    return r.ok ? r : reply.code(502).send({ error: r.error });
+  });
+
   app.post("/api/marketing/post", WRITE, async (req, reply) => {
     const b = z.object({ cardId: z.string().uuid(), platform }).parse(req.body);
     if (!PLATFORMS[b.platform].auto) {

@@ -6,13 +6,15 @@ import { C, Card, Loading, Tag, Toggle, useActions } from "@/components/ui";
 
 type Next = { id: string; brand: string; title: string; caption: string; posted: number } | null;
 type Cfg = { enabled: boolean; times: string[]; brands: string[] };
+type Remind = { enabled: boolean; times: string[] };
 type XApp = { configured: boolean; clientId: string; hasSecret: boolean; source: string | null; callbackUrl: string };
 type Data = {
   xApp: XApp;
-  settings: { facebook: Cfg; linkedin: Cfg; x: Cfg; telegram: Cfg; threads: Cfg };
+  settings: { facebook: Cfg; linkedin: Cfg; x: Cfg; telegram: Cfg; threads: Cfg; whatsapp: Remind; tiktok: Remind };
+  telegramAlerts: boolean;
   accounts: Record<string, { name: string; id: string; expiresAt: string | null } | undefined>;
   next: Record<"facebook" | "linkedin" | "x" | "telegram" | "threads" | "whatsapp" | "tiktok", Next>;
-  nextAt: { facebook: string | null; linkedin: string | null; x: string | null; telegram: string | null; threads: string | null };
+  nextAt: { facebook: string | null; linkedin: string | null; x: string | null; telegram: string | null; threads: string | null; whatsapp: string | null; tiktok: string | null };
   brands: { brand: string; cards: number; auto: number }[];
   broken?: Record<string, { error: string | null; at: string }>;
   recent: { id: string; platform: string; how: string; status: string; error: string | null; at: string; title: string; brand: string }[];
@@ -49,12 +51,13 @@ async function shareCard(card: { id: string; title: string; caption: string }, p
 }
 
 // WhatsApp and TikTok: the card and its write-up, ready to send from the phone.
-function ByHand({ platform, card, reload }: { platform: "whatsapp" | "tiktok"; card: Next; reload: () => void }) {
+function ByHand({ platform, card, reload, data }: { platform: "whatsapp" | "tiktok"; card: Next; reload: () => void; data: Data }) {
   const { run, toast } = useActions();
   const [file, setFile] = useState<File | null>(null);
   // The picture is fetched as soon as the card shows: a share opened after a slow download can be blocked.
   useEffect(() => { if (!card) return; let on = true; setFile(null); pictureFile(card.id, card.title).then((f) => on && setFile(f)).catch(() => {}); return () => { on = false; }; }, [card?.id, card?.title]);
   if (!card) return <Card title={NAME[platform]}><div className="empty">No card yet. Add cards below.</div></Card>;
+  const reminder = <Reminder platform={platform} data={data} reload={reload} />;
   const phone = isPhone();
   const share = () => shareCard(card, platform, toast, file);
   const download = async () => { const f = await pictureFile(card.id, card.title); const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); };
@@ -75,7 +78,37 @@ function ByHand({ platform, card, reload }: { platform: "whatsapp" | "tiktok"; c
           <div className="small" style={{ color: C.dim }}>{phone ? <>On your phone, <b>Share</b> opens {NAME[platform]} with the picture and write-up.</> : platform === "whatsapp" ? <><b>Open WhatsApp</b> copies the picture and opens WhatsApp with the write-up typed: pick a chat and press <b>Ctrl+V</b> to add the picture. For a Status, open this page on your phone.</> : <>On a computer this downloads the picture and copies the write-up. TikTok photo posts are made in the app, so open this page on your phone.</>} Then tap <b>I posted it</b> so the next card comes up.</div>
         </div>
       </div>
+      {reminder}
     </Card>
+  );
+}
+
+// WhatsApp Status / TikTok can't be posted by software, so the next card comes to the owner's Telegram at a set time.
+function Reminder({ platform, data, reload }: { platform: "whatsapp" | "tiktok"; data: Data; reload: () => void }) {
+  const { run } = useActions();
+  const cfg = data.settings[platform];
+  const [times, setTimes] = useState(cfg.times.join(", "));
+  const save = async (patch: Partial<Remind>) => {
+    const t = (patch.times ?? times.split(/[,\s]+/).filter(Boolean)) as string[];
+    if (await run(() => api("POST", "/api/marketing/settings", { [platform]: { ...cfg, times: t, ...patch } }), "Saved")) reload();
+  };
+  const label = platform === "whatsapp" ? "WhatsApp Status" : "TikTok";
+  return (
+    <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,.08)", display: "grid", gap: 8 }}>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <b className="small" style={{ flex: 1 }}>Daily {label} reminder on Telegram</b>
+        <Toggle on={cfg.enabled} onClick={() => save({ enabled: !cfg.enabled })} label={`${label} reminder`} />
+      </div>
+      {!data.telegramAlerts ? <div className="small" style={{ color: C.warn }}>Telegram alerts aren&apos;t set up on the server, so no reminder can be sent.</div>
+        : <div className="small" style={{ color: C.dim }}>{cfg.enabled ? <>Next: <b>{data.nextAt[platform]}</b> — the picture and its write-up come to your Telegram with the steps; share from your phone in a few taps. It then counts as posted, so the next card comes up.</> : "Switched off."}</div>}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <label className="small" style={{ display: "grid", gap: 2 }}>Time each day (Lagos)
+          <input className="input" style={{ width: 160 }} value={times} onChange={(e) => setTimes(e.target.value)} placeholder="08:00" />
+        </label>
+        {times !== cfg.times.join(", ") && <button className="btn sm primary" onClick={() => save({})}>Save time</button>}
+        {data.telegramAlerts && <button className="btn sm" onClick={async () => { if (await run(() => api("POST", "/api/marketing/remind", { platform }), "Sent to your Telegram")) reload(); }}>Send to my Telegram now</button>}
+      </div>
+    </div>
   );
 }
 
@@ -263,10 +296,10 @@ export default function Marketing() {
   if (!data) return <Loading error={error} />;
   return (
     <div className="screen">
-      <div className="note">Facebook, LinkedIn, X, Telegram and Threads post your cards by themselves once connected. WhatsApp and TikTok can&apos;t be automated, so each shows the next card with a <b>Share</b> button: open this page on your phone, tap Share, post, then tap <b>I posted it</b>.</div>
+      <div className="note">Facebook, LinkedIn, X, Telegram and Threads post your cards by themselves once connected. WhatsApp Status and TikTok can&apos;t be posted by software, so each day the next card comes to your Telegram at the time you set (or use the <b>Share</b> button here on your phone, then tap <b>I posted it</b>).</div>
       <div className="grid g2">
-        <ByHand platform="whatsapp" card={data.next.whatsapp} reload={reload} />
-        <ByHand platform="tiktok" card={data.next.tiktok} reload={reload} />
+        <ByHand platform="whatsapp" card={data.next.whatsapp} reload={reload} data={data} />
+        <ByHand platform="tiktok" card={data.next.tiktok} reload={reload} data={data} />
       </div>
       <div className="grid g2">
         <Autopilot platform="facebook" data={data} reload={reload} />
@@ -285,7 +318,7 @@ export default function Marketing() {
           <div key={p.id} className="row" style={{ gap: 10, padding: "8px 16px", borderTop: "1px solid rgba(255,255,255,.06)", flexWrap: "wrap" }}>
             <Tag kind={p.status === "posted" ? "ok" : p.status === "failed" ? "bad" : "warn"}>{p.status}</Tag>
             <b>{NAME[p.platform]}</b><span className="small">{p.title} · {p.brand}</span>
-            <span className="small" style={{ color: C.dim }}>{p.how === "auto" ? "by itself" : "by hand"} · {ago(p.at)}</span>
+            <span className="small" style={{ color: C.dim }}>{(p.platform === "whatsapp" || p.platform === "tiktok") && p.how === "auto" ? "sent to your Telegram" : p.how === "auto" ? "by itself" : "by hand"} · {ago(p.at)}</span>
             {p.error && <span className="small" style={{ color: C.bad }}>{p.error}</span>}
           </div>
         ))}
