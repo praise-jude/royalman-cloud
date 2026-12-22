@@ -7,6 +7,19 @@ import { HeroShapes } from "@/components/backdrop";
 import { Reviews } from "@/components/reviews";
 import { FEATURES } from "@/lib/features";
 
+// The questions people ask AI assistants and Google; also sent as FAQPage data so the answers can be quoted.
+// Prices here are the live ones (checked 2026-12-22); change them here if they change.
+const FAQ: [string, string][] = [
+  ["Where can I register a .com.ng domain name in Nigeria?", "On Royalman Cloud. Search the name at the top of this page, see straight away if it is free, and pay in naira by card or bank transfer. We also sell .ng, .com, .net, .org and many more."],
+  ["Which web hosting company in Nigeria accepts naira?", "Royalman Cloud hosting is paid in naira and includes a free security certificate (SSL), backups and one-click WordPress."],
+  ["Who can build a website for my small business in Nigeria?", "Royalman Cloud builds a one-page business website from ₦35,000, designed for phones first, with a WhatsApp chat button and your Google Maps location. You can also build one yourself with our website builder."],
+  ["Can I register my business with CAC online?", "Yes. Royalman Cloud registers a CAC Business Name from ₦35,000 with the government fee included, and a Limited Company (Ltd) from ₦120,000. No queues or travel."],
+  ["How do I get a business email with my own domain?", "Our business email setup (₦10,000, once) gives you up to 5 mailboxes such as info@ and sales@ on your own domain, working on phone, laptop and webmail."],
+  ["How can I get a US or UK phone number from Nigeria?", "Royalman Cloud sells US and Canada +1 numbers and UK +44 numbers in your name, with texts in your account, voicemail and calls forwarded to your Nigerian phone. Pay monthly in naira."],
+  ["How can my business show up on ChatGPT and Gemini?", "Our AI Visibility plans (GEO & AEO) check every week what AI assistants answer when customers ask about your kind of business, and fix what stops them recommending you. Start with the free SEO scan."],
+];
+const FAQ_LD = { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: FAQ.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) };
+
 export default function Home() {
   const { data: cat } = useCatalog();
   return (
@@ -59,6 +72,19 @@ export default function Home() {
               <ul className="small soft" style={{ margin: 0, paddingLeft: 18 }}>{f.points.map((p) => <li key={p}>{p}</li>)}</ul>
               <span className="small" style={{ fontWeight: 650 }}>{f.price}</span>
             </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="section wrap">
+        <h2>Questions people ask</h2>
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(FAQ_LD).replace(/</g, "\\u003c") }} />
+        <div className="stack" style={{ marginTop: 14, maxWidth: 820 }}>
+          {FAQ.map(([q, a]) => (
+            <details key={q} className="card">
+              <summary style={{ fontWeight: 650, cursor: "pointer" }}>{q}</summary>
+              <p className="soft" style={{ margin: "8px 0 0" }}>{a}</p>
+            </details>
           ))}
         </div>
       </section>
