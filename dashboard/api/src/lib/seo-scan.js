@@ -6,6 +6,7 @@ import { isIP } from "node:net";
 import { defaultNet, normaliseDomain, scan } from "./doctor/scan.js";
 import { isPrivateIp } from "./uptime.js";
 import { measure } from "./page-weight.js";
+import { runAiReadiness } from "./ai-readiness.js";
 
 // Anyone can start this scan, so every request (redirects and links included) must go to a public address: a website
 // that redirects to 127.0.0.1 or a private network never gets our server to fetch it.
@@ -89,13 +90,17 @@ export async function runSeoScan(domain, { net } = {}) {
   const count = (l) => issues.filter((i) => i.level === l).length;
   const areas = {};
   for (const a of ["Google", "Speed", "Security", "Mobile", "Website"]) areas[a] = scoreOf(issues.filter((i) => i.area === a));
+  // GEO/AEO: scored on its own, so the Google score (and clients' score alerts) don't change.
+  const ai = r.status === "offline" || r.status === "unknown" ? null : await runAiReadiness(domain, r.html ?? "", net ?? publicNet()).catch(() => null);
   return {
+    ai,
     score: scoreOf(issues), status: r.status, issues, counts: { critical: count("critical"), important: count("important"), minor: count("minor") }, areas,
     facts: { responseMs: r.responseMs, weight: r.facts?.weight ?? null, sslDaysLeft: r.facts?.ssl?.daysLeft ?? null, links: r.facts?.links?.checked ?? null },
   };
 }
 
 // What a visitor who hasn't paid sees: the score and how many problems of each kind, never what they are or how to fix them.
-export const lockResult = (r) => r && { ...r, facts: {}, issues: r.issues.map((i, n) => ({ code: `locked-${n}`, level: i.level, area: i.area, locked: true })) };
+export const lockResult = (r) => r && { ...r, facts: {}, issues: r.issues.map((i, n) => ({ code: `locked-${n}`, level: i.level, area: i.area, locked: true })),
+  ai: r.ai ? { score: r.ai.score, bots: r.ai.bots, issues: r.ai.issues.map((i, n) => ({ code: `ai-locked-${n}`, level: levelOf(i.severity), area: i.area, locked: true })) } : r.ai };
 
 export { normaliseDomain };

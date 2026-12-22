@@ -9,13 +9,14 @@ import { type ServicePackage } from "@/lib/services";
 
 type Issue = { code: string; level: "critical" | "important" | "minor"; area: string; locked?: boolean; title?: string; description?: string; advice?: string | null };
 type Result = { score: number; status: string; issues: Issue[]; counts: { critical: number; important: number; minor: number }; areas: Record<string, number>;
-  facts: { responseMs: number | null; weight: { grade: string; bytes: number; seconds: number } | null; sslDaysLeft: number | null } };
+  facts: { responseMs: number | null; weight: { grade: string; bytes: number; seconds: number } | null; sslDaysLeft: number | null };
+  ai?: { score: number; bots: { name: string; who: string; kind: "search" | "training"; allowed: boolean }[]; issues: (Issue & { severity?: string })[] } | null };
 type Scan = { id: string; domain: string; status: "running" | "done" | "failed"; score: number | null; result: Result | null; error: string | null; lead: boolean; locked: boolean; fix: ServicePackage | null };
 
 const LEVEL: Record<string, [string, string]> = { critical: ["Critical", "bad"], important: ["Important", "warn"], minor: ["Minor", "gold"] };
 const colour = (n: number) => (n >= 80 ? "var(--ok)" : n >= 50 ? "var(--warn)" : "var(--bad)");
 const verdict = (n: number) => (n >= 90 ? "Excellent — keep it up" : n >= 80 ? "Good, with a few things to fix" : n >= 50 ? "Needs work — you're losing visitors" : "Poor — Google struggles to show this website");
-const STEPS = ["Finding the website", "Checking it answers and how fast", "Checking the security certificate", "Reading the page the way Google does", "Testing links and pictures", "Working out your score"];
+const STEPS = ["Finding the website", "Checking it answers and how fast", "Checking the security certificate", "Reading the page the way Google does", "Testing links and pictures", "Checking if ChatGPT, Perplexity and Gemini can read it", "Working out your score"];
 
 function Ring({ score }: { score: number }) {
   const r = 52, c = 2 * Math.PI * r;
@@ -74,6 +75,7 @@ function Scanner() {
         <span className="tag gold" style={{ alignSelf: "flex-start" }}>Free · no sign-up</span>
         <h1 style={{ fontSize: "clamp(32px, 6vw, 52px)", lineHeight: 1.05, margin: 0 }}>Is your website showing up on <span style={{ color: "var(--gold)" }}>Google?</span></h1>
         <p className="soft" style={{ fontSize: 18, margin: 0 }}>Scan your website free and see what&apos;s holding you back from getting more customers: a score out of 100, and how many problems you have, from critical to minor. We fix them for you.</p>
+        <p className="small muted" style={{ margin: 0 }}>Now with an <b>AI answers score (GEO &amp; AEO)</b>: can ChatGPT, Perplexity and Gemini find and recommend you?</p>
         <form onSubmit={start} className="row" style={{ gap: 10, marginTop: 6 }}>
           <input className="input" required inputMode="url" autoComplete="url" placeholder="yourbusiness.com.ng" value={url} onChange={(e) => setUrl(e.target.value)} style={{ flex: "1 1 260px", height: 50, fontSize: 16 }} aria-label="Your website address" />
           <button className="btn primary" disabled={busy} style={{ height: 50, padding: "0 22px", fontSize: 16 }}>{busy ? "Starting…" : "Scan my website free →"}</button>
@@ -109,6 +111,8 @@ function Scanner() {
             ))}
           </div>
         </div>
+
+        {res.ai && <AiCard ai={res.ai} locked={scan.locked} />}
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
           <div className="stack" style={{ gap: 12, flex: "999 1 480px", minWidth: 0 }}>
@@ -171,11 +175,51 @@ function Scanner() {
       </>}
 
       {!scan && (
-        <div className="grid g3" style={{ gap: 14 }}>
+        <div className="grid" style={{ gap: 14, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
           {[["Google (SEO)", "Title, description, headings, text, structured data, sitemap and robots.txt: what Google needs to show you."],
             ["Speed and phones", "How fast the page answers and how heavy it is on mobile data, and whether it's set up for phones."],
-            ["Security and errors", "The padlock (SSL), security settings, broken links and pictures that don't load."]].map(([t, d]) => (
+            ["Security and errors", "The padlock (SSL), security settings, broken links and pictures that don't load."],
+            ["AI answers (GEO & AEO)", "Whether ChatGPT, Perplexity, Gemini and Claude can read your website, understand your business and quote you when people ask."]].map(([t, d]) => (
             <div key={t} className="card stack" style={{ gap: 6 }}><b>{t}</b><span className="soft small">{d}</span></div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// GEO / AEO: can AI assistants read the website and quote it? Its own score, next to the Google one.
+function AiCard({ ai, locked }: { ai: NonNullable<Result["ai"]>; locked: boolean }) {
+  const search = ai.bots.filter((b) => b.kind === "search"), training = ai.bots.filter((b) => b.kind === "training");
+  const Bot = ({ b }: { b: (typeof ai.bots)[number] }) => <span className="small" style={{ color: b.allowed ? "var(--ok)" : "var(--bad)" }}>{b.allowed ? "✓" : "✗"} <span style={{ color: "var(--text)" }}>{b.who}</span></span>;
+  return (
+    <div className="card stack" style={{ gap: 14 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "center" }}>
+        <Ring score={ai.score} />
+        <div className="stack" style={{ gap: 6, flex: "1 1 260px", minWidth: 0 }}>
+          <span className="tag gold" style={{ alignSelf: "flex-start" }}>New · GEO &amp; AEO</span>
+          <h2 style={{ margin: 0, fontSize: 22 }}>AI answers score</h2>
+          <span className="soft small">More people now ask ChatGPT, Gemini and Perplexity instead of searching Google. This score shows whether those AI assistants can read your website, understand your business and recommend it in their answers.</span>
+          <b style={{ color: colour(ai.score) }}>{ai.score >= 80 ? "AI assistants can read and quote you" : ai.score >= 50 ? "AI assistants may miss you" : "AI assistants struggle to recommend you"}</b>
+        </div>
+        <div className="stack" style={{ gap: 4, flex: "1 1 260px" }}>
+          <span className="xs muted">Can read your website to answer people</span>
+          {search.map((b) => <Bot key={b.name} b={b} />)}
+          <span className="xs muted" style={{ marginTop: 6 }}>Can learn about your business</span>
+          {training.map((b) => <Bot key={b.name} b={b} />)}
+        </div>
+      </div>
+      {ai.issues.length === 0 ? <span className="small">No AI problems found. 🎉</span> : locked ? (
+        <span className="small"><b>🔒 {ai.issues.length} AI problem{ai.issues.length === 1 ? "" : "s"} found</b> <span className="soft">({["critical", "important", "minor"].map((l) => `${ai.issues.filter((i) => i.level === l).length} ${LEVEL[l][0].toLowerCase()}`).join(", ")}). The details open with the full report.</span></span>
+      ) : (
+        <div className="grid" style={{ gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
+          {ai.issues.map((i) => (
+            <div key={i.code} className="card stack" style={{ gap: 6, padding: 14 }}>
+              <span className={`tag ${LEVEL[i.level]?.[1] ?? ""}`} style={{ alignSelf: "flex-start" }}>{LEVEL[i.level]?.[0] ?? i.level}</span>
+              <b>{i.title}</b>
+              <span className="soft small">{i.description}</span>
+              {i.advice && <span className="small"><b>How to fix:</b> {i.advice}</span>}
+            </div>
           ))}
         </div>
       )}
