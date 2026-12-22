@@ -10,7 +10,8 @@ import { type ServicePackage } from "@/lib/services";
 type Issue = { code: string; level: "critical" | "important" | "minor"; area: string; locked?: boolean; title?: string; description?: string; advice?: string | null };
 type Result = { score: number; status: string; issues: Issue[]; counts: { critical: number; important: number; minor: number }; areas: Record<string, number>;
   facts: { responseMs: number | null; weight: { grade: string; bytes: number; seconds: number } | null; sslDaysLeft: number | null };
-  ai?: { score: number; bots: { name: string; who: string; kind: "search" | "training"; allowed: boolean }[]; issues: (Issue & { severity?: string })[] } | null };
+  ai?: { score: number; bots: { name: string; who: string; kind: "search" | "training"; allowed: boolean }[]; issues: (Issue & { severity?: string })[] } | null;
+  ndpa?: { score: number; facts: { trackers?: string[] }; issues: Issue[] } | null };
 type Scan = { id: string; domain: string; status: "running" | "done" | "failed"; score: number | null; result: Result | null; error: string | null; lead: boolean; locked: boolean; fix: ServicePackage | null };
 
 const LEVEL: Record<string, [string, string]> = { critical: ["Critical", "bad"], important: ["Important", "warn"], minor: ["Minor", "gold"] };
@@ -113,6 +114,7 @@ function Scanner() {
         </div>
 
         {res.ai && <AiCard ai={res.ai} locked={scan.locked} />}
+        {res.ndpa && <NdpaCard d={res.ndpa} locked={scan.locked} />}
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
           <div className="stack" style={{ gap: 12, flex: "999 1 480px", minWidth: 0 }}>
@@ -215,6 +217,40 @@ function AiCard({ ai, locked }: { ai: NonNullable<Result["ai"]>; locked: boolean
       ) : (
         <div className="grid" style={{ gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
           {ai.issues.map((i) => (
+            <div key={i.code} className="card stack" style={{ gap: 6, padding: 14 }}>
+              <span className={`tag ${LEVEL[i.level]?.[1] ?? ""}`} style={{ alignSelf: "flex-start" }}>{LEVEL[i.level]?.[0] ?? i.level}</span>
+              <b>{i.title}</b>
+              <span className="soft small">{i.description}</span>
+              {i.advice && <span className="small"><b>How to fix:</b> {i.advice}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// NDPA (Nigeria Data Protection Act): privacy policy, cookie consent before trackers, a Reject button. Scored on its own.
+function NdpaCard({ d, locked }: { d: NonNullable<Result["ndpa"]>; locked: boolean }) {
+  const trackers = d.facts?.trackers ?? [];
+  return (
+    <div className="card stack" style={{ gap: 14 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "center" }}>
+        <Ring score={d.score} />
+        <div className="stack" style={{ gap: 6, flex: "1 1 320px", minWidth: 0 }}>
+          <span className="tag gold" style={{ alignSelf: "flex-start" }}>New · NDPA 2023</span>
+          <h2 style={{ margin: 0, fontSize: 22 }}>Data protection score</h2>
+          <span className="soft small">The Nigeria Data Protection Act asks every website that collects personal data for a privacy policy, and for consent before cookies and trackers run. This checks your homepage the way the NDPC&apos;s rules (GAID 2025) describe.</span>
+          <b style={{ color: colour(d.score) }}>{d.score >= 80 ? "Looks in line with the NDPA" : d.score >= 50 ? "Some NDPA gaps" : "Not yet in line with the NDPA"}</b>
+          {trackers.length > 0 && <span className="xs muted">Trackers found: {trackers.join(", ")}</span>}
+        </div>
+      </div>
+      <span className="small"><Link href="/ndpa">Get your privacy policy, cookie banner and NDPC checklist: NDPA kit →</Link></span>
+      {d.issues.length === 0 ? <span className="small">No data protection problems found on the homepage. 🎉</span> : locked ? (
+        <span className="small"><b>🔒 {d.issues.length} data protection problem{d.issues.length === 1 ? "" : "s"} found</b> <span className="soft">({["critical", "important", "minor"].map((l) => `${d.issues.filter((i) => i.level === l).length} ${LEVEL[l][0].toLowerCase()}`).join(", ")}). The details open with the full report.</span></span>
+      ) : (
+        <div className="grid" style={{ gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
+          {d.issues.map((i) => (
             <div key={i.code} className="card stack" style={{ gap: 6, padding: 14 }}>
               <span className={`tag ${LEVEL[i.level]?.[1] ?? ""}`} style={{ alignSelf: "flex-start" }}>{LEVEL[i.level]?.[0] ?? i.level}</span>
               <b>{i.title}</b>

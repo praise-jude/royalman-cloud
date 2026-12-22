@@ -20,6 +20,7 @@ import schoolFeeRoutes from "./school-fees.js";
 import bookingRoutes from "./bookings.js";
 import cartRoutes from "./cart.js";
 import aiVisibilityRoutes from "./ai-visibility.js";
+import ndpaRoutes from "./ndpa.js";
 import reminderRoutes from "./reminders.js";
 import shopAssistantRoutes from "./shop-assistant.js";
 import googleReviewRoutes from "./google-reviews.js";
@@ -114,6 +115,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(bookingRoutes, { ctx });
   await app.register(cartRoutes, { ctx });
   await app.register(aiVisibilityRoutes, { ctx });
+  await app.register(ndpaRoutes, { ctx });
   await app.register(reminderRoutes, { ctx });
   await app.register(shopAssistantRoutes, { ctx });
   await app.register(googleReviewRoutes, { ctx });

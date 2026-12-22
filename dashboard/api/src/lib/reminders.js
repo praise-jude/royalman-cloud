@@ -2,7 +2,7 @@
 // The owner is emailed 30, 7 and 1 days before, on the day, and once after it has passed.
 import { notifier } from "./virtual-accounts.js";
 
-export const KINDS = { cac: "CAC annual return", tax: "Tax filing", licence: "Licence or permit renewal", rent: "Rent", domain: "Domain or website renewal", other: "Other" };
+export const KINDS = { cac: "CAC annual return", tax: "Tax filing", licence: "Licence or permit renewal", rent: "Rent", domain: "Domain or website renewal", ndpa: "Data protection (NDPC)", other: "Other" };
 export const STEPS = { monthly: 1, quarterly: 3, yearly: 12 };
 const day = 86_400_000;
 // Today in Lagos (UTC+1, no daylight saving).
