@@ -14,7 +14,7 @@ export default async function paymentLinkRoutes(app, { ctx }) {
     const s = await linkSettings(db);
     const cid = req.customer.id;
     const { rows: links } = await db.query(`SELECT l.*, COALESCE(sum(p.amount) FILTER (WHERE p.status = 'paid'), 0) AS received, count(p.*) FILTER (WHERE p.status = 'paid')::int AS payments
-      FROM payment_links l LEFT JOIN payment_link_payments p ON p.link_id = l.id WHERE l.customer_id = $1 GROUP BY l.id ORDER BY l.created_at DESC`, [cid]);
+      FROM payment_links l LEFT JOIN payment_link_payments p ON p.link_id = l.id WHERE l.customer_id = $1 AND l.kind = 'link' GROUP BY l.id ORDER BY l.created_at DESC`, [cid]);
     const { rows: pays } = await db.query(`SELECT p.*, l.title FROM payment_link_payments p JOIN payment_links l ON l.id = p.link_id WHERE p.customer_id = $1 AND p.status = 'paid' ORDER BY p.paid_at DESC LIMIT 30`, [cid]);
     const { rows: wds } = await db.query("SELECT * FROM wallet_withdrawals WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 20", [cid]);
     return {
@@ -34,7 +34,7 @@ export default async function paymentLinkRoutes(app, { ctx }) {
     if (!b.success) return bad(reply, 400, "give the link a title (3–80 letters) and, if it's a fixed price, an amount in naira (₦100 or more)");
     if (b.data.amountNaira && b.data.amountNaira * 100 > Number(s.max_payment_kobo)) return bad(reply, 400, `the most one payment can be is ₦${(Number(s.max_payment_kobo) / 100).toLocaleString("en-NG")}`);
     if (b.data.slug && !isSlug(b.data.slug)) return bad(reply, 400, "the link name can use small letters, numbers and dashes (3–40)");
-    const { rows: [n] } = await db.query("SELECT count(*)::int AS n FROM payment_links WHERE customer_id = $1", [req.customer.id]);
+    const { rows: [n] } = await db.query("SELECT count(*)::int AS n FROM payment_links WHERE customer_id = $1 AND kind = 'link'", [req.customer.id]);
     if (n.n >= 100) return bad(reply, 400, "up to 100 payment links — switch off or reuse one");
     const slug = b.data.slug || newSlug(b.data.title);
     const { rows: [l] } = await db.query("INSERT INTO payment_links (customer_id, slug, title, description, amount) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (slug) DO NOTHING RETURNING *",
@@ -45,13 +45,13 @@ export default async function paymentLinkRoutes(app, { ctx }) {
   app.patch("/api/account/payment-links/:id", { config: { customer: true } }, async (req, reply) => {
     const b = z.object({ active: z.boolean().optional(), title: z.string().trim().min(3).max(80).optional(), description: z.string().trim().max(500).nullable().optional() }).parse(req.body ?? {});
     const { rows: [l] } = await db.query(`UPDATE payment_links SET active = COALESCE($3, active), title = COALESCE($4, title), description = CASE WHEN $5::boolean THEN $6 ELSE description END
-      WHERE id = $1 AND customer_id = $2 RETURNING id`, [req.params.id, req.customer.id, b.active ?? null, b.title ?? null, b.description !== undefined, b.description ?? null]).catch(() => ({ rows: [] }));
+      WHERE id = $1 AND customer_id = $2 AND kind = 'link' RETURNING id`, [req.params.id, req.customer.id, b.active ?? null, b.title ?? null, b.description !== undefined, b.description ?? null]).catch(() => ({ rows: [] }));
     if (!l) return bad(reply, 404, "link not found");
     return { ok: true };
   });
 
   // ---------- the public pay page (royalmancloud.com/pay/<slug>) ----------
-  const publicLink = async (slug) => (isSlug(slug) ? (await db.query("SELECT l.*, c.name AS seller FROM payment_links l JOIN customers c ON c.id = l.customer_id WHERE l.slug = $1 AND c.status NOT IN ('closed', 'suspended')", [slug])).rows[0] : null);
+  const publicLink = async (slug) => (isSlug(slug) ? (await db.query("SELECT l.*, c.name AS seller FROM payment_links l JOIN customers c ON c.id = l.customer_id WHERE l.slug = $1 AND l.kind = 'link' AND c.status NOT IN ('closed', 'suspended')", [slug])).rows[0] : null);
   app.get("/api/public/pay/:slug", { config: { public: true } }, async (req, reply) => {
     const l = await publicLink(req.params.slug);
     const s = await linkSettings(db);

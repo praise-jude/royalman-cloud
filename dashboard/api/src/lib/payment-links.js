@@ -38,7 +38,7 @@ export async function startPayment(ctx, link, { amount, name, email, phone, note
 // Korapay says it's paid (asked by us — a redirect or webhook is never proof): credit the seller once.
 export async function confirmLinkPayment(ctx, reference) {
   const { db } = ctx;
-  const { rows: [p] } = await db.query("SELECT p.*, l.title FROM payment_link_payments p JOIN payment_links l ON l.id = p.link_id WHERE p.reference = $1", [reference]);
+  const { rows: [p] } = await db.query("SELECT p.*, l.title, l.kind FROM payment_link_payments p JOIN payment_links l ON l.id = p.link_id WHERE p.reference = $1", [reference]);
   if (!p) return null;
   if (p.status !== "pending") return p;
   const v = await ctx.payments.verify(reference);
@@ -50,6 +50,8 @@ export async function confirmLinkPayment(ctx, reference) {
   const net = Number(p.amount) - Number(p.fee);
   await creditWallet(db, p.customer_id, net, `Payment link "${p.title}" · ${p.payer_name} paid ${ngn(p.amount)} (fee ${ngn(p.fee)})`, { transferRef: `paylink:${reference}`, kind: "credit" });
   const { rows: [done] } = await db.query("UPDATE payment_link_payments SET status = 'paid', paid_at = now() WHERE id = $1 AND status = 'pending' RETURNING *", [p.id]);
+  // A booking deposit: the booking is confirmed and the business told about it (with the booking's details) instead.
+  if (done && p.kind === "booking") { await (await import("./bookings.js")).onDepositPaid(ctx, reference).catch((e) => ctx.log?.warn?.({ err: e.message }, "booking deposit")); return done; }
   if (done) await notifier(ctx)(p.customer_id, "payment_link", `${ngn(net)} received — ${p.payer_name} paid "${p.title}"`,
     `${p.payer_name} (${p.payer_email}) paid ${ngn(p.amount)} for "${p.title}".${p.note ? ` Their note: "${p.note}".` : ""} After the ${ngn(p.fee)} fee, ${ngn(net)} is in your wallet.`, `payment_link:${reference}`);
   return done ?? p;

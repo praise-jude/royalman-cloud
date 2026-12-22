@@ -5,6 +5,7 @@ import { audit } from "../lib/audit.js";
 import { createFeePoller, feeSettings } from "../lib/school-fees.js";
 import { createReminderCheck } from "../lib/reminders.js";
 import { createLinkPoller, decideWithdrawal, linkSettings, withdrawable } from "../lib/payment-links.js";
+import { createBookingWorker } from "../lib/bookings.js";
 import { assistantSettings } from "../lib/shop-assistant.js";
 import { referralSettings } from "../lib/referrals.js";
 
@@ -12,6 +13,7 @@ export default async function paymentLinksAdminRoutes(app, { ctx }) {
   const { db } = ctx;
   ctx.automation?.addCheck?.(createLinkPoller(ctx));
   ctx.automation?.addCheck?.(createFeePoller(ctx));
+  ctx.automation?.addCheck?.(createBookingWorker(ctx));
   ctx.automation?.addCheck?.(createReminderCheck(ctx));
 
   app.get("/api/payment-links/admin", { config: { perm: "read" } }, async () => {
