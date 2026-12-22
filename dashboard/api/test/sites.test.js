@@ -54,7 +54,13 @@ test("render: everything a customer types is escaped; no script ever reaches the
     name: `<script>alert(1)</script>Ada`, tagline: `"><img src=x onerror=alert(1)>`, about: "line1\nline2",
     services: [{ name: "<b>x</b>", price: "₦1,000", description: "</style><script>bad()</script>" }], whatsapp: "08031234567", instagram: "@ada.fabrics",
   });
-  assert.ok(!/<script/i.test(html), "no script tags");
+  // The only <script> is our business-details data for AI/Google (JSON, never run); what the customer typed is inside it
+  // with every "<" written as \u003c, so it can't end the block.
+  const ld = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g) ?? [];
+  assert.equal(ld.length, 1);
+  assert.ok(!ld[0].slice(35, -9).includes("<"), "nothing inside can close it");
+  assert.equal(JSON.parse(ld[0].slice(35, -9)).name, "<script>alert(1)</script>Ada");
+  assert.ok(!/<script/i.test(html.replace(ld[0], "")), "no other script tags");
   assert.ok(!/onerror=/i.test(html.replace(/&quot;&gt;&lt;img src=x onerror=alert\(1\)&gt;/g, "")), "attribute injection escaped");
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;Ada/);
   assert.match(html, /line1<br>line2/);

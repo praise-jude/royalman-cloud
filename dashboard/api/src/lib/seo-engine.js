@@ -29,7 +29,9 @@ export const PAGES = [
   ["/result-portal", "School result checker portal"],
   ["/email", "Business email with your own domain"],
   ["/ssl", "SSL certificates (padlock / https)"],
-  ["/seo-scan", "Free website SEO scan: a score out of 100 and what to fix to show up on Google"],
+  ["/seo-scan", "Free website SEO scan: a score out of 100 and what to fix to show up on Google, plus an AI answers score (GEO & AEO)"],
+  ["/ai-visibility", "AI Visibility (GEO & AEO): get recommended by ChatGPT, Gemini and Perplexity; weekly AI answer tracking and fixes"],
+  ["/bookings", "Online bookings with deposits for salons, clinics, tutors and other appointment businesses"],
   ["/website-doctor", "AI Website Doctor: watches a website and repairs common problems"],
   ["/monitoring", "Website uptime monitoring with alerts"],
   ["/migration", "Move a website to Royalman Cloud"],
@@ -91,6 +93,9 @@ export const STARTER_KEYWORDS = [
   ["how to set up WhatsApp Business for my shop", "/services"],
   ["why is my website not showing on Google", "/seo-scan"],
   ["free website SEO check", "/seo-scan"],
+  ["how to get my business recommended by ChatGPT", "/ai-visibility"],
+  ["GEO and AEO services in Nigeria", "/ai-visibility"],
+  ["online booking page with deposit for salons in Nigeria", "/bookings"],
 ];
 
 export const SEO_DEFAULTS = { on: false, perWeek: 3, autoPublish: true };

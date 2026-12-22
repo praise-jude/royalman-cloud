@@ -209,6 +209,7 @@ function AiCard({ ai, locked }: { ai: NonNullable<Result["ai"]>; locked: boolean
           {training.map((b) => <Bot key={b.name} b={b} />)}
         </div>
       </div>
+      <span className="small"><Link href="/ai-visibility">See whether ChatGPT, Gemini and Perplexity recommend you each week, and let us fix these: AI Visibility →</Link></span>
       {ai.issues.length === 0 ? <span className="small">No AI problems found. 🎉</span> : locked ? (
         <span className="small"><b>🔒 {ai.issues.length} AI problem{ai.issues.length === 1 ? "" : "s"} found</b> <span className="soft">({["critical", "important", "minor"].map((l) => `${ai.issues.filter((i) => i.level === l).length} ${LEVEL[l][0].toLowerCase()}`).join(", ")}). The details open with the full report.</span></span>
       ) : (

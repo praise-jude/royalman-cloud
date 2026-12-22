@@ -5,6 +5,7 @@ import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
 import { zip } from "../lib/zip.js";
 import { autoRepair } from "../lib/wp-auto.js";
+import { wordpressDone } from "../lib/ai-visibility.js";
 
 const short = (n) => z.string().transform((s) => s.slice(0, n));
 const Report = z.object({
@@ -14,6 +15,8 @@ const Report = z.object({
     found: z.array(z.object({ path: short(400), type: z.enum(["changed", "extra", "upload", "suspicious"]), why: short(200) })).max(200) }).nullish().catch(null),
   quarantine: z.array(z.object({ id: short(40), path: short(400), at: short(40) })).max(100).default([]),
   referrers: z.record(z.string().max(100), z.number()).catch({}),
+  // Plugin 1.1+: its AI Visibility settings.
+  ai: z.object({ llms: z.boolean(), schema: z.boolean(), faq: z.number().int().min(0).max(50), allowBots: z.boolean(), robotsFile: z.boolean() }).nullish().catch(null),
 });
 
 export default async function wordpressRoutes(app, { ctx }) {
@@ -29,7 +32,11 @@ export default async function wordpressRoutes(app, { ctx }) {
     if (!site) return reply.code(401).send({ error: "Unknown connection code" });
     const b = z.object({ report: Report, results: z.array(z.object({ id: z.string().uuid(), ok: z.boolean(), detail: short(300) })).max(50).default([]) }).parse(req.body);
     await db.query("UPDATE wp_sites SET report = $2, last_seen_at = now() WHERE id = $1", [site.id, JSON.stringify(b.report)]);
-    for (const r of b.results) await db.query("UPDATE wp_commands SET done_at = now(), ok = $3, detail = $4 WHERE id = $1 AND site_id = $2", [r.id, site.id, r.ok, r.detail || null]);
+    if (b.report.ai) await db.query("UPDATE wp_sites SET ai = $2 WHERE id = $1", [site.id, JSON.stringify(b.report.ai)]);
+    for (const r of b.results) {
+      const { rows: [c] } = await db.query("UPDATE wp_commands SET done_at = now(), ok = $3, detail = $4 WHERE id = $1 AND site_id = $2 RETURNING kind, args", [r.id, site.id, r.ok, r.detail || null]);
+      if (c?.kind === "ai" && c.args?.fixId) await wordpressDone(db, c.args.fixId, r.ok, r.detail);
+    }
     await autoRepair(ctx, site, b.report, b.results);
     // Jobs not yet sent, or sent a while ago with no answer.
     const { rows: commands } = await db.query(`UPDATE wp_commands SET sent_at = now() WHERE site_id = $1 AND done_at IS NULL AND created_at > now() - interval '7 days'

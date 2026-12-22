@@ -1,6 +1,6 @@
 // Serves Site Builder websites (lib/sites.js) at <slug>.<APPS_BASE_DOMAIN> for the app router, plus their contact form
 // (POST /_contact → site_messages + an email to the owner). Rendered pages are kept for 10 seconds.
-import { isPro, pageSlugs, renderSite, siteCsp } from "../lib/sites.js";
+import { isPro, pageSlugs, renderSite, siteCsp, siteLlms } from "../lib/sites.js";
 
 const CACHE_MS = 10_000;
 
@@ -100,6 +100,14 @@ export function createSiteHost(cfg, { db, mailer, log }) {
     if (req.method === "POST" && url.pathname === "/_contact") { await contact(req, res, site); return true; }
     if (req.method !== "GET" && req.method !== "HEAD") { send(res, 405, "Method not allowed", { allow: "GET, HEAD" }); return true; }
     if (url.pathname === "/robots.txt") { res.writeHead(200, { "content-type": "text/plain" }); res.end(`User-agent: *\nAllow: /\nSitemap: https://${host}/sitemap.xml\n`); return true; }
+    if (url.pathname === "/llms.txt") {
+      let body;
+      try { body = siteLlms(site.published_content, `https://${host}/`, { pro }); } catch { body = null; }
+      if (!body) { notFound(res, host); return true; }
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" });
+      res.end(body);
+      return true;
+    }
     if (url.pathname === "/sitemap.xml") {
       const pages = pro ? pageSlugs(site.published_content.pages ?? []) : [];
       const urls = ["/", ...pages.map((p) => `/p/${p}`)].map((p) => `<url><loc>https://${host}${p}</loc></url>`).join("");

@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: Royalman Care
- * Description: Lets Royalman Cloud look after this website: better Google wording, a virus check and clean-up.
- * Version: 1.0.0
+ * Description: Lets Royalman Cloud look after this website: better Google wording, a virus check and clean-up, and AI Visibility (llms.txt, business details and questions for AI assistants).
+ * Version: 1.1.0
  * Author: Royalman Cloud
  * Author URI: https://royalmancloud.com
  * License: GPLv2 or later
@@ -11,11 +11,13 @@
  */
 
 // The plugin only ever calls out to Royalman Cloud and does a fixed list of jobs: set the home page's Google title and
-// description, look for infected files, move them aside (never delete) and put back original WordPress files.
+// description, look for infected files, move them aside (never delete) and put back original WordPress files, and
+// (AI Visibility) serve an llms.txt, print business details for AI (schema), show approved questions and answers, and
+// let AI search tools read the site.
 
 if (!defined('ABSPATH')) exit;
 
-define('ROYALMAN_CARE_VERSION', '1.0.0');
+define('ROYALMAN_CARE_VERSION', '1.1.0');
 if (!defined('ROYALMAN_CARE_API')) define('ROYALMAN_CARE_API', 'https://royalmancloud.com/api/public/wp/sync');
 
 /* ---------- talking to Royalman Cloud ---------- */
@@ -42,6 +44,7 @@ function royalman_care_sync($again = true) {
                 'scan' => get_option('royalman_care_scan', null),
                 'quarantine' => array_slice($quarantine, -100),
                 'referrers' => (object) array_slice($refs, 0, 30, true),
+                'ai' => royalman_care_ai_state(),
             ),
             'results' => array_values($results),
         )),
@@ -86,6 +89,8 @@ function royalman_care_run($c) {
             return royalman_care_restore(isset($args['id']) ? (string) $args['id'] : '');
         case 'repair':
             return royalman_care_repair(isset($args['path']) ? (string) $args['path'] : '');
+        case 'ai':
+            return royalman_care_ai_set($args);
         default:
             return 'This version of the plugin does not know that job. Update the plugin.';
     }
@@ -104,6 +109,94 @@ add_action('wp_head', function () {
     if (!is_front_page() || empty($seo['description']) || defined('WPSEO_VERSION') || class_exists('RankMath')) return;
     echo '<meta name="description" content="' . esc_attr($seo['description']) . '">' . "\n";
 }, 1);
+
+/* ---------- AI Visibility (GEO & AEO) ---------- */
+
+// Only these names can be let in.
+function royalman_care_ai_bots() { return array('OAI-SearchBot', 'ChatGPT-User', 'PerplexityBot', 'Claude-SearchBot', 'Bingbot'); }
+
+function royalman_care_ai_set($args) {
+    $ai = get_option('royalman_care_ai', array());
+    if (isset($args['llms'])) {
+        $t = str_replace("\0", '', (string) $args['llms']);
+        if (strlen($t) > 50000) return 'llms.txt is too long.';
+        $ai['llms'] = $t;
+    }
+    if (isset($args['schema'])) {
+        $data = is_array($args['schema']) ? $args['schema'] : json_decode((string) $args['schema'], true);
+        if (!is_array($data) || empty($data['@type'])) return 'The business details were not valid.';
+        $ai['schema'] = $data;
+    }
+    if (isset($args['faq'])) {
+        $faq = array();
+        foreach ((array) $args['faq'] as $f) {
+            if (!is_array($f) || empty($f['q']) || empty($f['a'])) continue;
+            $faq[] = array('q' => sanitize_text_field($f['q']), 'a' => sanitize_textarea_field($f['a']));
+            if (count($faq) >= 12) break;
+        }
+        $ai['faq'] = $faq;
+    }
+    if (isset($args['allowBots'])) $ai['allowBots'] = array_values(array_intersect(royalman_care_ai_bots(), (array) $args['allowBots']));
+    update_option('royalman_care_ai', $ai);
+    return true;
+}
+
+function royalman_care_ai_state() {
+    $ai = get_option('royalman_care_ai', array());
+    return array(
+        'llms' => !empty($ai['llms']),
+        'schema' => !empty($ai['schema']),
+        'faq' => isset($ai['faq']) ? count($ai['faq']) : 0,
+        'allowBots' => !empty($ai['allowBots']),
+        'robotsFile' => file_exists(ABSPATH . 'robots.txt'),
+    );
+}
+
+// /llms.txt (a real llms.txt file on the server, if there is one, is served by the web server first).
+add_action('init', function () {
+    $path = isset($_SERVER['REQUEST_URI']) ? strtok((string) wp_unslash($_SERVER['REQUEST_URI']), '?') : '';
+    if ($path !== '/llms.txt') return;
+    $ai = get_option('royalman_care_ai', array());
+    if (empty($ai['llms'])) return;
+    header('Content-Type: text/plain; charset=utf-8');
+    header('Cache-Control: public, max-age=3600');
+    echo $ai['llms'];
+    exit;
+}, 0);
+
+// Business details for AI on the home page. wp_json_encode writes "/" as "\/", so nothing in it can close the tag.
+add_action('wp_head', function () {
+    $ai = get_option('royalman_care_ai', array());
+    if (!is_front_page() || empty($ai['schema'])) return;
+    echo '<script type="application/ld+json">' . wp_json_encode($ai['schema']) . "</script>\n";
+}, 2);
+
+function royalman_care_faq_html() {
+    $ai = get_option('royalman_care_ai', array());
+    if (empty($ai['faq'])) return '';
+    $html = '<section class="royalman-faq"><h2>' . esc_html__('Questions and answers') . '</h2>';
+    $items = array();
+    foreach ($ai['faq'] as $f) {
+        $html .= '<h3>' . esc_html($f['q']) . '</h3><p>' . esc_html($f['a']) . '</p>';
+        $items[] = array('@type' => 'Question', 'name' => $f['q'], 'acceptedAnswer' => array('@type' => 'Answer', 'text' => $f['a']));
+    }
+    $html .= '</section><script type="application/ld+json">' . wp_json_encode(array('@context' => 'https://schema.org', '@type' => 'FAQPage', 'mainEntity' => $items)) . '</script>';
+    return $html;
+}
+// [royalman_faq] shows them wherever the owner puts it; otherwise they're added at the end of the home page.
+add_shortcode('royalman_faq', 'royalman_care_faq_html');
+add_filter('the_content', function ($content) {
+    if (!is_front_page() || !in_the_loop() || !is_main_query() || has_shortcode($content, 'royalman_faq')) return $content;
+    return $content . royalman_care_faq_html();
+}, 20);
+
+// Let AI search tools read the site (WordPress's own robots.txt; a real robots.txt file on the server can't be changed).
+add_filter('robots_txt', function ($output, $public) {
+    $ai = get_option('royalman_care_ai', array());
+    if (empty($ai['allowBots'])) return $output;
+    foreach ($ai['allowBots'] as $bot) $output = "User-agent: " . $bot . "\nAllow: /\n\n" . $output;
+    return $output;
+}, 99, 2);
 
 /* ---------- who sends visitors (website names only, nothing about the visitor) ---------- */
 

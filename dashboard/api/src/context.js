@@ -99,6 +99,7 @@ export async function createContext(cfg, deps = {}, log) {
   // WhatsApp (lib/whatsapp.js): the portal answers customers' messages; the admin worker sends alerts (index.js).
   {
     const queue = deps.hostQueue ?? hostQueueFor(cfg.hostingJobsDir), cdn = createCdn(cfg, { db, log });
+    ctx.hostQueue = queue; // AI Visibility writes llms.txt on hosted websites through the Doctor's file job
     ctx.whatsapp = createWhatsApp(cfg, { db, log, sealer });
     ctx.whatsappActions = whatsappActions({ db, cfg, hostQueue: queue, cdn });
     ctx.telegramBot = deps.telegramBot ?? createTelegramBot(cfg, { db, log });

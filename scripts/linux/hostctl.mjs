@@ -680,9 +680,9 @@ FLUSH PRIVILEGES;
     return { [j.option]: j.on };
   },
 
-  // robots.txt / sitemap.xml made by the Doctor — never over an existing file; removable again (only if unchanged).
+  // robots.txt / sitemap.xml / llms.txt made by the Doctor — never over an existing file; removable again (only if unchanged).
   doctor_write_file(sys, j) {
-    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(["robots.txt", "sitemap.xml"].includes(j.name), "file");
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(["robots.txt", "sitemap.xml", "llms.txt"].includes(j.name), "file");
     must(typeof j.content === "string" && j.content.length > 0 && j.content.length <= 500_000 && !j.content.includes(String.fromCharCode(0)), "content");
     if (!readSites(sys, j.user).some((s) => s.domain === j.domain)) throw new Error("that website isn't on this account");
     const file = `${docroot(j.user, j.domain)}/${j.name}`;
@@ -691,7 +691,7 @@ FLUSH PRIVILEGES;
     return { written: j.name };
   },
   doctor_remove_file(sys, j) {
-    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(["robots.txt", "sitemap.xml"].includes(j.name), "file");
+    must(isAccount(j.user), "account"); must(isDomain(j.domain), "domain"); must(["robots.txt", "sitemap.xml", "llms.txt"].includes(j.name), "file");
     must(typeof j.content === "string", "content");
     const file = `${docroot(j.user, j.domain)}/${j.name}`;
     let now = null; try { now = asUser(sys, j.user, ["cat", "--", file]); } catch { return { removed: false }; }

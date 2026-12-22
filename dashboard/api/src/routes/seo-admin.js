@@ -7,6 +7,7 @@ import { DEFAULT_SITES, PAGES, addKeywords, checkAllSites, createSeoAI, createSe
 import { ENGINES, crawlSummary, syncSearchData, weeklyReport } from "../lib/seo-data.js";
 import { writeFixes } from "../lib/seo-fixes.js";
 import { normaliseDomain } from "../lib/seo-scan.js";
+import { createAiVisibilityWorker, enginesOf, syncAiSites } from "../lib/ai-visibility.js";
 import { checkClient, clientReport, createSeoClientWorker, normaliseUrl, sendClientReport, syncClients, writeClientArticle } from "../lib/seo-clients.js";
 
 const CHECKLIST = ["google", "bing", "business"];
@@ -16,7 +17,31 @@ export default async function seoAdminRoutes(app, { ctx }) {
   ctx.automation?.addCheck?.(createSeoWorker(ctx));
   ctx.automation?.addCheck?.(createSeoFreshPinger(ctx));
   ctx.automation?.addCheck?.(createSeoClientWorker(ctx));
+  ctx.automation?.addCheck?.(createAiVisibilityWorker(ctx));
   const OWNER = { config: { perm: "ai.manage" } };
+
+  // AI Visibility (GEO & AEO): which engines have keys, and every website on a plan.
+  app.get("/api/seo/ai-visibility", OWNER, async () => {
+    await syncAiSites(ctx);
+    const { rows } = await db.query(`SELECT s.id, s.url, s.name, s.plan, s.status, s.ai_score, s.first_ai_score, s.checked_at, s.tracked_at, c.email,
+        (SELECT count(*)::int FROM ai_questions q WHERE q.site_id = s.id) AS questions,
+        (SELECT count(*)::int FROM ai_fixes f WHERE f.site_id = s.id AND f.status = 'draft') AS waiting,
+        (SELECT count(*)::int FROM ai_fixes f WHERE f.site_id = s.id AND f.status = 'manual') AS manual
+      FROM ai_sites s LEFT JOIN customers c ON c.id = s.customer_id ORDER BY s.created_at DESC LIMIT 300`);
+    const { rows: pk } = await db.query("SELECT id, price, active FROM service_packages WHERE id IN ('ai-visibility', 'ai-visibility-business')");
+    const on = await enginesOf(ctx);
+    return { engines: Object.fromEntries(["perplexity", "gemini"].map((e) => [e, e in on])), packages: pk.map((p) => ({ ...p, price: Number(p.price) })), sites: rows };
+  });
+  // The owner pastes an engine's API key: kept sealed, never shown again. An empty value removes it.
+  app.put("/api/seo/ai-visibility/keys", OWNER, async (req) => {
+    const b = z.object({ engine: z.enum(["perplexity", "gemini"]), key: z.string().trim().max(300).regex(/^[A-Za-z0-9_\-.]*$/, "paste only the key") }).parse(req.body ?? {});
+    const saved = { ...(await getSetting(db, "ai_visibility_keys", {}) ?? {}) };
+    if (b.key) saved[b.engine] = await ctx.sealer.seal(b.key); else delete saved[b.engine];
+    await setSetting(db, "ai_visibility_keys", saved);
+    ctx.aiEnginesAt = 0;
+    await audit(db, req, "seo.ai_key", b.engine, { set: !!b.key });
+    return { ok: true };
+  });
   // Search data for the dashboard: per engine totals, the top phrases, and the ones close to page 1.
   async function searchView() {
     const status = await getSetting(db, "seo_search_status", {});

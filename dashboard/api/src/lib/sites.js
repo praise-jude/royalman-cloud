@@ -106,6 +106,37 @@ export const imageIds = (c) => [c.logo, c.hero, ...c.gallery, ...c.services.map(
 
 // opts: { imgBase: "https://royalmancloud.com", preview: bool, sent: bool, pro: bool, page: "<page slug>", url }
 // Returns null when opts.page names a page that doesn't exist.
+// For AI assistants and Google (GEO / AEO): the business card as schema.org data, only from what the owner typed in.
+export function businessSchema(c, { url = "", imgBase = "" } = {}) {
+  const tel = intl(c.phone);
+  const same = [c.instagram && `https://instagram.com/${c.instagram}`, c.facebook && `https://facebook.com/${c.facebook}`, c.tiktok && `https://tiktok.com/@${c.tiktok}`].filter(Boolean);
+  const data = {
+    "@context": "https://schema.org", "@type": c.address ? "LocalBusiness" : "Organization", name: c.name,
+    ...(c.tagline || c.about ? { description: (c.about || c.tagline).slice(0, 500) } : {}),
+    ...(url ? { url } : {}), ...(tel ? { telephone: `+${tel}` } : {}), ...(c.email ? { email: c.email } : {}),
+    ...(c.address ? { address: c.address } : {}), ...(c.hours ? { openingHours: c.hours.replace(/\s+/g, " ").slice(0, 200) } : {}),
+    ...(c.logo ? { logo: `${imgBase}/api/public/site-images/${c.logo}` } : {}), ...(c.hero ? { image: `${imgBase}/api/public/site-images/${c.hero}` } : {}),
+    ...(same.length ? { sameAs: same } : {}),
+    ...(c.services.length ? { makesOffer: c.services.slice(0, 30).map((x) => ({ "@type": "Offer", itemOffered: { "@type": "Service", name: x.name, ...(x.description ? { description: x.description } : {}) }, ...(x.price ? { description: `Price: ${x.price}` } : {}) })) } : {}),
+  };
+  // Inside <script>: "<" written as \u003c so nothing a customer typed can close the tag.
+  return JSON.stringify(data).replace(/</g, "\\u003c");
+}
+
+// /llms.txt for a builder site: a plain summary for AI assistants, only from the owner's own content.
+export function siteLlms(raw, url, { pro = false } = {}) {
+  const c = contentSchema.parse(raw);
+  const tel = intl(c.phone), wa = intl(c.whatsapp);
+  const lines = [`# ${c.name}`, "", c.tagline ? `> ${c.tagline}` : null, c.tagline ? "" : null, c.about || null, c.about ? "" : null,
+    c.address ? `Address: ${c.address}` : null, c.hours ? `Opening hours: ${c.hours.replace(/\s+/g, " ")}` : null,
+    tel ? `Phone: +${tel}` : null, wa ? `WhatsApp: https://wa.me/${wa}` : null, c.email ? `Email: ${c.email}` : null, `Website: ${url}`];
+  const services = (pro ? c.services : c.services.slice(0, FREE_LIMITS.services)).filter((x) => !x.soldOut);
+  if (services.length) lines.push("", "## What we offer", ...services.map((x) => `- ${x.name}${x.price ? ` (${x.price})` : ""}${x.description ? `: ${x.description}` : ""}`));
+  const slugs = pageSlugs(c.pages);
+  if (pro && c.pages.length) lines.push("", "## Pages", ...c.pages.map((p, i) => `- [${p.title}](${url.replace(/\/$/, "")}/p/${slugs[i]})`));
+  return `${lines.filter((l) => l !== null).join("\n").replace(/\n{3,}/g, "\n\n")}\n`;
+}
+
 export function renderSite(template, raw, opts = {}) {
   let c = contentSchema.parse(raw);
   if (!opts.pro) c = { ...c, gallery: c.gallery.slice(0, FREE_LIMITS.gallery), services: c.services.slice(0, FREE_LIMITS.services).map((x) => ({ ...x, image: null })), pages: [] };
@@ -197,7 +228,7 @@ nav a[aria-current]{color:${color};font-weight:700}
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${pageIdx >= 0 ? `${esc(c.pages[pageIdx].title)} — ` : ""}${esc(c.name)}${pageIdx < 0 && c.tagline ? ` — ${esc(c.tagline)}` : ""}</title><meta name="description" content="${esc(desc)}"><meta name="theme-color" content="${color}">
 <meta property="og:title" content="${esc(c.name)}"><meta property="og:description" content="${esc(desc)}">${c.hero ? `<meta property="og:image" content="${img(c.hero)}">` : ""}${opts.url ? `<link rel="canonical" href="${esc(opts.url)}">` : ""}
-${c.logo ? `<link rel="icon" href="${img(c.logo)}">` : ""}${c.googleVerification ? `<meta name="google-site-verification" content="${esc(c.googleVerification)}">` : ""}<style>${css}</style></head><body>
+${pageIdx < 0 ? `<script type="application/ld+json">${businessSchema(c, { url: opts.url ?? "", imgBase: opts.imgBase ?? "" })}</script>` : ""}${c.logo ? `<link rel="icon" href="${img(c.logo)}">` : ""}${c.googleVerification ? `<meta name="google-site-verification" content="${esc(c.googleVerification)}">` : ""}<style>${css}</style></head><body>
 <header><div class="bar"><a class="brand" href="${home || "#top"}">${c.logo ? `<img src="${img(c.logo)}" alt="">` : ""}<span>${esc(c.name)}</span></a><nav>${nav}</nav></div></header>
 <main id="top">${pageIdx >= 0 ? pageMain(c.pages[pageIdx]) : `<section class="hero"><div class="wrap"><h1>${esc(c.name)}</h1>${c.tagline ? `<p>${esc(c.tagline)}</p>` : ""}
 ${waLink ? `<a class="btn" href="${waLink}" target="_blank" rel="noopener">Chat on WhatsApp</a>` : ""}${tel ? `<a class="btn ghost" href="tel:+${tel}">Call us</a>` : ""}${!waLink && !tel ? `<a class="btn" href="#contact">Contact us</a>` : ""}</div></section>

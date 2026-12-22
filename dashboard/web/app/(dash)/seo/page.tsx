@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { api, ago, useApi } from "@/lib/api";
-import { C, Card, Loading, Rules, Tag, Toggle, useActions } from "@/components/ui";
+import { C, Card, Loading, Rules, Tag, Toggle, useActions, useToast } from "@/components/ui";
 import { useCan } from "@/components/shell";
 import { EmailedTag, OutreachHistory, useOutreach } from "@/components/outreach";
 import { QuickCheck } from "@/components/quick-check";
@@ -145,6 +145,7 @@ export default function Seo() {
       </Card>
 
       <Clients data={data} reload={reload} />
+      <AiVisibility />
 
       <Card title="Get found: three one-time steps for you" note="Only you can sign in to these. Tick each one when done.">
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -471,5 +472,54 @@ function Reach({ data, reload }: { data: any; reload: () => void }) {
         </div>
       </Card>
     </>
+  );
+}
+
+// AI Visibility (GEO & AEO): which AI engines are connected, the two plans, and every website on a plan.
+function AiVisibility() {
+  const { data, reload } = useApi<{ engines: Record<string, boolean>; packages: { id: string; price: number; active: boolean }[]; sites: any[] }>("/api/seo/ai-visibility", { interval: 120000 });
+  const toast = useToast();
+  const [keys, setKeys] = useState<Record<string, string>>({});
+  if (!data) return null;
+  const where: Record<string, string> = { perplexity: "perplexity.ai → Settings → API", gemini: "aistudio.google.com → Get API key" };
+  const saveKey = async (engine: string, key: string) => {
+    try { await api("PUT", "/api/seo/ai-visibility/keys", { engine, key }); setKeys({ ...keys, [engine]: "" }); toast(key ? "Key saved (sealed) — answer tracking starts within the hour" : "Key removed"); reload(); }
+    catch (e: any) { toast(e.message, true); }
+  };
+  const naira = (k: number) => "₦" + (k / 100).toLocaleString("en-NG");
+  const name: Record<string, string> = { perplexity: "Perplexity", gemini: "Google Gemini" };
+  const off = Object.values(data.engines).every((x) => !x);
+  return (
+    <Card title={`AI Visibility · GEO & AEO (${data.sites.filter((s) => s.status === "active").length} active)`} flush
+      note="Websites on an AI Visibility plan (and Monthly SEO clients, who get Starter free). Checked weekly; AI answers tracked weekly once an engine is connected.">
+      <div style={{ padding: "12px 16px", display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        {Object.entries(data.engines).map(([e, on]) => <Tag key={e} kind={on ? "ok" : "warn"}>{name[e] ?? e}: {on ? "connected" : "no key"}</Tag>)}
+        {data.packages.map((p) => <Tag key={p.id} kind={p.active ? "ok" : "dim"}>{p.id === "ai-visibility" ? "Starter" : "Business"} {naira(p.price)}/month · {p.active ? "on sale" : "off"}</Tag>)}
+      </div>
+      <div style={{ padding: "0 16px 12px", display: "grid", gap: 8 }}>
+        {Object.entries(data.engines).map(([e, on]) => (
+          <form key={e} className="row" style={{ gap: 8, flexWrap: "wrap" }} onSubmit={(ev) => { ev.preventDefault(); if (keys[e]) void saveKey(e, keys[e]); }}>
+            <span style={{ width: 130 }}>{name[e] ?? e} key</span>
+            <input className="input" type="password" autoComplete="off" style={{ flex: "1 1 240px" }} placeholder={on ? "Connected — paste a new key to replace it" : `From ${where[e]}`} value={keys[e] ?? ""} onChange={(ev) => setKeys({ ...keys, [e]: ev.target.value.trim() })} />
+            <button className="btn sm primary" disabled={!keys[e]}>Save</button>
+            {on && <button type="button" className="btn sm" onClick={() => { if (confirm(`Remove the ${name[e] ?? e} key?`)) void saveKey(e, ""); }}>Remove</button>}
+          </form>
+        ))}
+        <div className="note">Keys are stored sealed and never shown again. Each answer checked costs about ₦10–₦50 on that company&apos;s bill.{off ? " Switch the plans on in Client services when you're ready to sell them." : ""}</div>
+      </div>
+      {!data.sites.length ? <div className="empty">No websites yet.</div> : (
+        <table className="t"><thead><tr><th>Website</th><th>Plan</th><th>AI score</th><th>Questions</th><th>Fixes</th><th>Checked</th></tr></thead>
+          <tbody>{data.sites.map((s) => (
+            <tr key={s.id} style={{ opacity: s.status === "active" ? 1 : 0.55 }}>
+              <td><b>{s.url.replace(/^https:\/\//, "")}</b><div className="note">{s.email ?? "—"}</div></td>
+              <td>{s.plan}{s.status !== "active" ? " (paused)" : ""}</td>
+              <td>{s.ai_score ?? "—"}{s.first_ai_score != null && s.ai_score != null ? <span className="note"> from {s.first_ai_score}</span> : null}</td>
+              <td>{s.questions}</td>
+              <td>{s.waiting ? <Tag kind="gold">{s.waiting} waiting for OK</Tag> : null} {s.manual ? <Tag kind="dim">{s.manual} to paste — offer to do it</Tag> : null}</td>
+              <td className="note">{s.checked_at ? ago(s.checked_at) : "not yet"}</td>
+            </tr>
+          ))}</tbody></table>
+      )}
+    </Card>
   );
 }
