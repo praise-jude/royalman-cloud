@@ -253,3 +253,39 @@ test("SSL certificates: off sale until switched on; OV needs CAC number and addr
   assert.equal(req.details.csr, csr);
   assert.ok(req.renews_at, "yearly: a renewal date is set");
 });
+
+test("services can be paid from the wallet: CAC registration paid, too little refused, the order still payable by card", async () => {
+  const { creditWallet } = await import("../src/lib/wallet.js");
+  const list = (await staff("GET", "/api/client-services")).json();
+  const cac = list.packages.find((p) => p.id === "cac-business-name");
+  assert.equal((await staff("PUT", "/api/client-services/packages/cac-business-name", { ...cac, active: true, price: 3500000 })).statusCode, 200);
+  const me = await customer("wallet-cac@example.com");
+  const { rows: [c] } = await admin.ctx.db.query("SELECT id FROM customers WHERE email = 'wallet-cac@example.com'");
+
+  // Not enough in the wallet: refused, nothing taken, the invoice stays payable.
+  await creditWallet(admin.ctx.db, c.id, 1000000, "transfer received");
+  const o1 = (await order(me, [{ kind: "service", packageId: "cac-business-name", details }])).json();
+  const low = await me("POST", `/api/account/invoices/${o1.invoice.id}/pay-wallet`, {});
+  assert.equal(low.statusCode, 402, low.body);
+  assert.match(low.json().error, /not enough in your wallet/);
+  assert.equal((await me("GET", "/api/account/wallet")).json().balance, 1000000);
+  assert.equal((await me("GET", `/api/account/orders/${o1.id}`)).json().invoice.status, "pending");
+
+  // Enough: paid, the balance goes down by exactly the invoice, the team sees the request, a second try changes nothing.
+  await creditWallet(admin.ctx.db, c.id, 3000000, "transfer received");
+  const ok = await me("POST", `/api/account/invoices/${o1.invoice.id}/pay-wallet`, {});
+  assert.equal(ok.statusCode, 200, ok.body);
+  assert.equal(ok.json().balance, 500000);
+  const paid = (await me("GET", `/api/account/orders/${o1.id}`)).json();
+  assert.equal(paid.invoice.status, "paid");
+  assert.equal((await me("POST", `/api/account/invoices/${o1.invoice.id}/pay-wallet`, {})).statusCode, 409);
+  assert.equal((await me("GET", "/api/account/wallet")).json().balance, 500000);
+  assert.ok((await staff("GET", "/api/client-services")).json().requests.some((r) => r.package_id === "cac-business-name" || r.packageId === "cac-business-name"), "the CAC request reaches the team");
+
+  // Someone else's invoice, and a wallet top-up, can't be paid from this wallet.
+  const other = await customer("wallet-other@example.com");
+  assert.equal((await other("POST", `/api/account/invoices/${o1.invoice.id}/pay-wallet`, {})).statusCode, 404);
+  const t = await order(me, [{ kind: "wallet_topup", amount: 500000 }]);
+  assert.equal(t.statusCode, 201, t.body);
+  assert.equal((await me("POST", `/api/account/invoices/${t.json().invoice.id}/pay-wallet`, {})).statusCode, 400);
+});

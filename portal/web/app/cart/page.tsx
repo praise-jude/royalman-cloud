@@ -22,6 +22,9 @@ export default function Cart() {
   // A client of an agency pays the agency's price (our price + its service fee), shown before checkout.
   const [agency, setAgency] = useState<{ name: string; markupPct: number } | null>(null);
   useEffect(() => { if (me) api("GET", "/api/account/my-agency").then((a: any) => setAgency(a?.slug ? a : null)).catch(() => {}); }, [me]);
+  // Wallet balance (kobo): when it covers the order, the customer can pay from it instead of Korapay.
+  const [wallet, setWallet] = useState<number | null>(null);
+  useEffect(() => { if (me) api<{ balance: number }>("GET", "/api/account/wallet").then((w) => setWallet(Number(w.balance))).catch(() => setWallet(null)); }, [me]);
   useEffect(() => { try { const c = localStorage.getItem("rc_discount"); if (c) setCode(c); } catch { /* none */ } }, []);
   const applyCode = async (c = code) => {
     setCodeErr(null);
@@ -50,7 +53,8 @@ export default function Cart() {
   useEffect(() => { if (me && items.length) syncCart(total); }, [me, total, items.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const needsContact = items.some((i) => i.kind.startsWith("domain_")) && ov && !ov.hasContact;
 
-  const checkout = async () => {
+  const canWallet = wallet !== null && total > 0 && wallet >= total && !items.some((i) => i.kind === "wallet_topup");
+  const checkout = async (method: "korapay" | "wallet" = "korapay") => {
     if (cat?.preLaunch) { setErr("Ordering opens soon — we are not taking payments yet."); return; }
     setBusy(true); setErr(null);
     try {
@@ -60,6 +64,13 @@ export default function Cart() {
       if (!key || sessionStorage.getItem("rc_checkout_sig") !== sig) { key = crypto.randomUUID(); sessionStorage.setItem("rc_checkout_key", key); sessionStorage.setItem("rc_checkout_sig", sig); }
       const order = await api("POST", "/api/account/orders", { idempotencyKey: key, ...(promo ? { discountCode: promo.code } : {}), items: items.map(({ label, ...rest }) => rest) });
       cart.clear(); sessionStorage.removeItem("rc_checkout_key"); try { localStorage.removeItem("rc_discount"); } catch { /* none */ }
+      if (method === "wallet") {
+        // Paid from the wallet: straight to the order. If the wallet can't cover the final total (agency fee, tax), the
+        // order page explains and still offers Korapay — the order is already placed, so nothing is lost.
+        try { await api("POST", `/api/account/invoices/${order.invoice.id}/pay-wallet`, {}); window.location.href = `/account/orders/${order.id}?paid=wallet`; }
+        catch (x: any) { window.location.href = `/account/orders/${order.id}?walletError=${encodeURIComponent(x.message)}`; }
+        return;
+      }
       const pay = await api("POST", `/api/account/invoices/${order.invoice.id}/pay`, {});
       window.location.href = pay.authorizationUrl;
     } catch (x: any) {
@@ -111,7 +122,10 @@ export default function Cart() {
           {me && needsContact && <div className="card stack"><h3>Registrant details</h3><ContactForm defaults={{ name: me.name, email: me.email, phone: me.phone }} onSaved={loadMe} /></div>}
           {me && !me.emailVerified && <div className="banner warn">Confirm your email address (check your inbox) before checking out.</div>}
           {err && <div className="err" role="alert">{err}</div>}
-          {me && <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn primary" style={{ height: 48, padding: "0 28px" }} disabled={busy || needsContact || !me.emailVerified} onClick={checkout}>{busy ? "Creating order…" : "Place order & pay with Korapay"}</button></div>}
+          {me && <div className="row" style={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
+            {canWallet && <button className="btn" style={{ height: 48, padding: "0 28px" }} disabled={busy || needsContact || !me.emailVerified} onClick={() => checkout("wallet")}>{busy ? "Creating order…" : `Pay from wallet (balance ${ngn(wallet!)})`}</button>}
+            <button className="btn primary" style={{ height: 48, padding: "0 28px" }} disabled={busy || needsContact || !me.emailVerified} onClick={() => checkout("korapay")}>{busy ? "Creating order…" : "Place order & pay with Korapay"}</button>
+          </div>}
         </>}
       </div>
     </>

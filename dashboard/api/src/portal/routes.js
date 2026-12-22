@@ -7,6 +7,7 @@ import { burnPasswordCheck, hashPassword, newTotpSecret, otpauthUrl, randomToken
 import { isDomainItem, parseDomain, promoActive } from "../lib/billing.js";
 import { receiptData, receiptPdf } from "../lib/receipts.js";
 import { sendWelcome } from "../lib/customer-emails.js";
+import { balance as walletBalance, payOrderFromWallet } from "../lib/wallet.js";
 
 const email = z.string().email().max(200).transform((s) => s.toLowerCase());
 const password = z.string().min(10, "at least 10 characters").max(200);
@@ -434,6 +435,21 @@ export default async function portalRoutes(app, { ctx }) {
     if (!ctx.payments) return reply.code(503).send({ error: "payments are temporarily unavailable" });
     const r = await ctx.payments.initialize({ email: req.customer.email, amount: Number(inv.amount_kobo), reference: inv.reference, callbackUrl: `${cfg.portalUrl}/account/payment-return`, metadata: { invoice: inv.number } });
     return { authorizationUrl: r.authorizationUrl, testMode: ctx.payments.testMode };
+  });
+
+  // Pays the invoice from the customer's wallet balance (same path as the Domain API: the wallet is charged, then the
+  // payment is confirmed like a Korapay one, so the order is delivered the same way; refunded at once if that fails).
+  // A wallet top-up can't be paid from the wallet itself.
+  app.post("/api/account/invoices/:id/pay-wallet", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "pay-wallet", 10))) return;
+    const inv = await ownInvoice(req.customer.id, req.params.id);
+    if (inv.status !== "pending") return reply.code(409).send({ error: `invoice is ${inv.status}` });
+    const { rows: [order] } = await db.query("SELECT id, number FROM orders WHERE id = $1 AND customer_id = $2", [inv.order_id, req.customer.id]);
+    if (!order) return reply.code(404).send({ error: "order not found" });
+    const { rows: [topup] } = await db.query("SELECT 1 FROM order_items WHERE order_id = $1 AND kind = 'wallet_topup' LIMIT 1", [order.id]);
+    if (topup) return reply.code(400).send({ error: "a wallet top-up can't be paid from the wallet — pay it by card or transfer" });
+    await payOrderFromWallet(ctx, req.customer.id, { number: order.number, invoice: inv });
+    return { status: "paid", orderId: order.id, invoiceId: inv.id, balance: await walletBalance(db, req.customer.id) };
   });
 
   // After the redirect back: verify with the payment provider server-side. The redirect itself proves nothing.
