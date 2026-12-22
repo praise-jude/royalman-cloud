@@ -64,6 +64,21 @@ test("API Doctor: finds the real problems and never calls anything but GET", asy
   assert.equal(down.issues[0].code, "down");
   assert.equal(down.issues[0].level, "critical");
 
+  // Someone enters a website's homepage: the doctor looks for the API at the usual places.
+  const siteNet = (jsonAt) => ({
+    tls: async () => ({ validTo: new Date(Date.now() + 90 * 86_400_000).toISOString(), error: null }),
+    fetch: async (url) => new URL(url).pathname === jsonAt ? resp(200, '{"ok":true}', { "content-type": "application/json" }) : resp(200, "<html></html>", { "content-type": "text/html" }),
+  });
+  const home = await runApiDoctor("https://shop.ng", { net: siteNet("/api/public/status") });
+  const hi = home.issues.find((i) => i.code.startsWith("standards_html"));
+  assert.equal(hi.code, "standards_html_home");
+  assert.equal(hi.severity, "low");
+  assert.match(hi.description, /https:\/\/shop\.ng\/api\/public\/status/);
+  const none = await runApiDoctor("https://shop.ng/", { net: siteNet("/nothing") });
+  assert.equal(none.issues.find((i) => i.code.startsWith("standards_html")).title, "This is a web page, not an API");
+  const deep = await runApiDoctor("https://shop.ng/v1/items", { net: siteNet("/api/public/status") });
+  assert.equal(deep.issues.find((i) => i.code.startsWith("standards_html")).title, "The address returns a web page, not data");
+
   assert.throws(() => parseApiUrl("ftp://x.com"), /http/);
   assert.throws(() => parseApiUrl("https://user:pw@x.com"), /password/);
   assert.throws(() => parseApiUrl("localhost"), /public address/);

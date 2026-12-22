@@ -47,6 +47,9 @@ import smsRoutes from "./sms.js";
 import officeRoutes from "./office.js";
 import leadfinderRoutes from "./leadfinder.js";
 
+// Read-only public answers with nothing private in them: prices, system status, the NDPC tier calculator.
+export const OPEN_DATA = new Set(["/api/public/status", "/api/public/catalog", "/api/public/ndpa/tier"]);
+
 export async function buildPortalApp(cfg, deps = {}) {
   cfg = { ...cfg, service: "portal" };
   const app = Fastify({ logger: deps.logger ?? logger(cfg), trustProxy: true, bodyLimit: 256 * 1024 });
@@ -63,7 +66,12 @@ export async function buildPortalApp(cfg, deps = {}) {
   const origins = new Set([new URL(cfg.portalUrl).origin, ...cfg.allowedOrigins]);
   // Cloudflare (in front of every page) replaces a 502/504 coming from us with its own HTML error page, so the customer
   // would see "Bad gateway" instead of our message. Errors from a partner (bank, registrar, GitHub…) go out as 424.
-  app.addHook("onSend", async (_req, reply, payload) => { if (reply.statusCode === 502 || reply.statusCode === 504) reply.code(424); return payload; });
+  app.addHook("onSend", async (req, reply, payload) => {
+    if (reply.statusCode === 502 || reply.statusCode === 504) reply.code(424);
+    // Open data any website may read from the browser (no cookies are sent or read on these).
+    if ((req.method === "GET" || req.method === "HEAD") && OPEN_DATA.has(req.routeOptions.url)) reply.header("access-control-allow-origin", "*").header("vary", "Origin");
+    return payload;
+  });
   app.addHook("onRequest", async (req, reply) => {
     const c = req.routeOptions.config || {};
     if (!req.routeOptions.url) return;

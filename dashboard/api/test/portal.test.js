@@ -60,8 +60,14 @@ test("pricing: retail below wholesale + minimum markup is rejected; extra years 
 });
 
 test("catalog and search use the registrar; taken names are never shown as available", async () => {
-  const cat = (await portal.inject({ url: "/api/public/catalog" })).json();
+  const catRes = await portal.inject({ url: "/api/public/catalog", headers: { origin: "https://someone-else.ng" } });
+  const cat = catRes.json();
   assert.ok(cat.tlds.some((t) => t.tld === "com.ng"));
+  // Open data: any website may read prices from the browser; nothing private (domain search, accounts) gets the header.
+  assert.equal(catRes.headers["access-control-allow-origin"], "*");
+  const searchRes = await portal.inject({ url: "/api/public/domains/search?q=royalshop.com", headers: { origin: "https://someone-else.ng" } });
+  assert.equal(searchRes.headers["access-control-allow-origin"], undefined);
+  assert.equal((await portal.inject({ url: "/api/account/me", headers: { origin: "https://someone-else.ng" } })).headers["access-control-allow-origin"], undefined);
   const s = (await portal.inject({ url: "/api/public/domains/search?q=royalshop.com" })).json();
   assert.equal(s.results[0].domain, "royalshop.com");
   assert.ok(s.results.every((r) => r.available));

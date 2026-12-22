@@ -17,6 +17,9 @@ export function parseApiUrl(input) {
   return u;
 }
 
+// Where APIs usually answer, tried (in this order) when someone enters a website's homepage.
+export const API_GUESSES = ["/api/health", "/api/status", "/api/public/status", "/health", "/status", "/api", "/api/v1"];
+
 export async function runApiDoctor(input, { net = publicNet() } = {}) {
   const u = parseApiUrl(input);
   const issues = [];
@@ -24,7 +27,7 @@ export async function runApiDoctor(input, { net = publicNet() } = {}) {
   const call = async (url, opts = {}) => {
     const t0 = Date.now();
     try {
-      const r = await net.fetch(url, { signal: AbortSignal.timeout(15000), headers: { accept: "application/json, */*;q=0.5", "user-agent": "RoyalmanAPIDoctor/1.0 (+https://royalmancloud.com)", ...(opts.headers ?? {}) }, method: opts.method ?? "GET", redirect: opts.redirect });
+      const r = await net.fetch(url, { signal: AbortSignal.timeout(opts.timeout ?? 15000), headers: { accept: "application/json, */*;q=0.5", "user-agent": "RoyalmanAPIDoctor/1.0 (+https://royalmancloud.com)", ...(opts.headers ?? {}) }, method: opts.method ?? "GET", redirect: opts.redirect });
       const ms = Date.now() - t0;
       let body = "";
       if ((opts.method ?? "GET") === "GET") body = (await r.text().catch(() => "")).slice(0, 200_000);
@@ -51,7 +54,20 @@ export async function runApiDoctor(input, { net = publicNet() } = {}) {
   if (status >= 200 && status < 300) {
     if (/json/.test(ct)) {
       try { JSON.parse(first.body); } catch { add("standards_badjson", "high", "The API says JSON but sends broken data", "The answer is labelled as JSON, but it can't be read as JSON. Apps will crash when they read it.", "Make sure the endpoint returns valid JSON only, with no extra text, warnings or HTML before or after it."); }
-    } else if (/html/.test(ct)) add("standards_html", "medium", "The address returns a web page, not data", "It answers with HTML, not JSON, so an app expecting data can't read it. This often means the address points at the website instead of the API.", "Check the API path and base address, and set the Content-Type to application/json on API routes.");
+    } else if (/html/.test(ct)) {
+      // A website's homepage (someone typed just the domain): look for the API at the usual places before calling it a problem.
+      const home = u.pathname === "/" || u.pathname === "";
+      let found = null;
+      if (home) {
+        // All at once, 6 seconds each at most; the first in API_GUESSES order that answers with JSON wins.
+        const tries = await Promise.all(API_GUESSES.map((p) => call(new URL(p, u.origin).href, { timeout: 6000 })));
+        const i = tries.findIndex((c) => !c.error && c.r.status >= 200 && c.r.status < 300 && /json/i.test(c.r.headers.get("content-type") ?? ""));
+        if (i >= 0) found = new URL(API_GUESSES[i], u.origin).href;
+      }
+      if (found) add("standards_html_home", "low", "This is the website, not the API", `${u.href} is a web page. An API answering with data was found at ${found}.`, `Check ${found} (or your own API address) instead of the homepage.`);
+      else if (home) add("standards_html", "medium", "This is a web page, not an API", "The address is a website's homepage, which answers with HTML. No API answering with data was found at the usual addresses (/api, /api/health, /health, /status).", "Enter the full address of your API (for example https://yourdomain.com/api/health). If this address should be an API, set Content-Type: application/json on its routes.");
+      else add("standards_html", "medium", "The address returns a web page, not data", "It answers with HTML, not JSON, so an app expecting data can't read it. This often means the address points at the website instead of the API.", "Check the API path and base address, and set the Content-Type to application/json on API routes.");
+    }
     else if (!ct) add("standards_nocontenttype", "low", "No content type", "The answer doesn't say what kind of data it is.", "Send a Content-Type header, such as application/json.");
   }
 
