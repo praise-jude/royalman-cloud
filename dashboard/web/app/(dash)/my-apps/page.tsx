@@ -8,15 +8,15 @@ import { useCan } from "@/components/shell";
 import { VariablesPanel } from "@/components/owner-variables";
 
 type App = { id: string; name: string; buildTime: boolean; deploys: boolean; db: boolean };
-const TABS = ["performance", "deployments", "logs", "metrics", "variables"] as const;
+const TABS = ["deployments", "logs", "metrics", "variables"] as const;
 type Tab = (typeof TABS)[number];
-const TAB_NAME: Record<Tab, string> = { performance: "Performance", deployments: "Deployments", logs: "Logs", metrics: "Metrics", variables: "Variables" };
+const TAB_NAME: Record<Tab, string> = { deployments: "Deployments", logs: "Logs", metrics: "Metrics", variables: "Variables" };
 
 export default function MyApps() {
   const can = useCan();
   const { data: list, error } = useApi<{ apps: App[] }>("/api/owner-apps");
   const [appId, setAppId] = useState("forex-ai");
-  const [tab, setTab] = useState<Tab | null>(null);
+  const [tab, setTab] = useState<Tab>("deployments");
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get("app")) setAppId(q.get("app")!);
@@ -25,8 +25,8 @@ export default function MyApps() {
   if (!can("app.settings")) return <div className="screen"><Card title="My apps">Only an Admin can open this.</Card></div>;
   if (!list) return <Loading error={error} />;
   const app = list.apps.find((a) => a.id === appId) ?? list.apps[0];
-  const tabs = TABS.filter((t) => (t !== "deployments" || app.deploys) && (t !== "performance" || app.db));
-  const shown: Tab = tab && tabs.includes(tab) ? tab : tabs[0];
+  const tabs = TABS.filter((t) => t !== "deployments" || app.deploys);
+  const shown: Tab = tabs.includes(tab) ? tab : tabs[0];
   const go = (a: string, t: Tab = shown) => { setAppId(a); setTab(t); window.history.replaceState(null, "", `?app=${a}&tab=${t}`); };
 
   return (
@@ -35,124 +35,10 @@ export default function MyApps() {
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         {tabs.map((t) => <button key={t} className={`btn sm ${t === shown ? "on" : ""}`} style={t === shown ? { borderColor: "var(--gold)", color: "var(--gold)" } : undefined} onClick={() => go(app.id, t)}>{TAB_NAME[t]}</button>)}
       </div>
-      {shown === "performance" && <Performance key={app.id} app={app} />}
       {shown === "deployments" && <Deployments key={app.id} app={app} />}
       {shown === "logs" && <Logs key={app.id} app={app} />}
       {shown === "metrics" && <Metrics key={app.id} app={app} />}
       {shown === "variables" && <VariablesPanel key={app.id} appId={app.id} buildTime={app.buildTime} />}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Performance: Forex AI's closed trades, read live from its database each time (and every minute while open).
-type Perf = {
-  at: string; limits: Record<string, string | null>; lastTrade: Record<string, string>;
-  summary: { account: string; trades: number; net: number; wins: number; losses: number; avg_win: number | null; avg_loss: number | null; gross_win: number; gross_loss: number; first: string; last: string }[];
-  months: { account: string; month: string; trades: number; wins: number; net: number }[];
-  pairs: { account: string; pair: string; trades: number; wins: number; net: number; avg_r: number | null }[];
-  reasons: { account: string; reason: string; trades: number; net: number }[];
-  curve: { account: string; t: number; pair: string; p: number; cum: number }[];
-};
-const usd = (v: number | null | undefined) => (v == null ? "—" : `${v < 0 ? "−" : v > 0 ? "+" : ""}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
-const day = (d: string | number) => new Date(d).toLocaleDateString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short", year: "numeric" });
-const REASON: Record<string, string> = { take_profit: "Reached take-profit", stop_loss: "Hit stop-loss", manual: "Closed by hand", other: "Closed early by the app (break-even / trailing)", invalidation: "Setup no longer valid" };
-const LIMIT: Record<string, string> = { MAX_CONSECUTIVE_LOSSES: "Stop after losses in a row", MAX_CONCURRENT_POSITIONS: "Most trades open at once", MAX_DAILY_LOSS_PCT: "Daily loss limit (%)" };
-
-function Performance({ app }: { app: App }) {
-  const { data, error, reload } = useApi<Perf>(`/api/owner-apps/${app.id}/performance`, { interval: 60000 });
-  const [acct, setAcct] = useState("live");
-  if (!data) return <Loading error={error} />;
-  const accounts = data.summary.map((s) => s.account).sort((a, b) => (a === "live" ? -1 : b === "live" ? 1 : a.localeCompare(b)));
-  const a = accounts.includes(acct) ? acct : accounts[0];
-  const s = data.summary.find((x) => x.account === a);
-  if (!s) return <Card title="Performance">No closed trades yet.</Card>;
-  const pf = s.gross_loss ? s.gross_win / s.gross_loss : null;
-  const aw = s.avg_win ?? 0, al = Math.abs(s.avg_loss ?? 0);
-  const breakEven = aw + al ? al / (aw + al) : null; // win rate needed with these average sizes
-  const winRate = s.trades ? s.wins / s.trades : 0;
-  const lossesPerWin = aw ? al / aw : null;
-  const verdict = s.net >= 0 && (pf ?? 0) >= 1
-    ? { c: C.ok, t: `Making money on ${a}: gains are ${pf?.toFixed(2)}× the losses.` }
-    : { c: C.bad, t: `Losing money on ${a}: it wins ${Math.round(winRate * 100)}% of trades, but ${lossesPerWin && lossesPerWin > 1 ? `one average loss wipes out ${lossesPerWin.toFixed(1)} average wins` : "the losses are bigger than the wins"}. With these sizes it needs ${breakEven ? Math.round(breakEven * 100) : "—"}% winning trades just to break even.` };
-  const tiles: [string, string, string, string?][] = [
-    ["Total profit / loss", usd(s.net), `${day(s.first)} – ${day(s.last)}`, s.net < 0 ? C.bad : s.net > 0 ? C.ok : undefined],
-    ["Closed trades", String(s.trades), `${s.wins} won · ${s.losses} lost`],
-    ["Winning trades", pct(s.wins, s.trades), breakEven ? `needs ${Math.round(breakEven * 100)}% to break even` : ""],
-    ["Average win / loss", `${usd(s.avg_win)} / ${usd(s.avg_loss)}`, lossesPerWin ? `1 loss = ${lossesPerWin.toFixed(1)} wins` : ""],
-    ["Profit factor", pf ? pf.toFixed(2) : "—", "gains ÷ losses · above 1.3 is good", pf == null ? undefined : pf >= 1 ? C.ok : C.bad],
-    ["Last trade placed", data.lastTrade[a] ? ago(data.lastTrade[a]) : "—", data.lastTrade[a] ? day(data.lastTrade[a]) : "none yet"],
-  ];
-  const months = data.months.filter((m) => m.account === a).slice().reverse();
-  const pairs = data.pairs.filter((p) => p.account === a);
-  const reasons = data.reasons.filter((r) => r.account === a);
-  const curve = data.curve.filter((c) => c.account === a);
-  const money = (v: number) => <span style={{ color: v < 0 ? C.bad : v > 0 ? C.ok : undefined, fontWeight: 600 }}>{usd(v)}</span>;
-  return (
-    <>
-      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <div className="tabs" style={{ margin: 0 }}>{accounts.map((x) => <button key={x} className={x === a ? "on" : ""} onClick={() => setAcct(x)}>{x === "live" ? "Live account" : x === "demo" ? "Demo account" : x}</button>)}</div>
-        <span style={{ flex: 1 }} />
-        <span className="note" style={{ marginTop: 0 }}>Updated {new Date(data.at).toLocaleTimeString("en-GB", { timeZone: "Africa/Lagos", hour: "2-digit", minute: "2-digit", second: "2-digit" })} · refreshes every minute</span>
-        <button className="btn sm" onClick={reload}>Refresh</button>
-      </div>
-      <div className="card" style={{ padding: "12px 16px", borderColor: verdict.c }}><b style={{ color: verdict.c }}>{s.net >= 0 && (pf ?? 0) >= 1 ? "✓ " : "⚠ "}</b>{verdict.t}</div>
-      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))" }}>
-        {tiles.map(([k, v, n, c]) => <div key={k} className="card" style={{ padding: "12px 14px" }}><div className="note" style={{ marginTop: 0 }}>{k}</div><div style={{ fontSize: 20, fontWeight: 700, color: c }}>{v}</div>{n && <div className="note">{n}</div>}</div>)}
-      </div>
-      <Card title="Profit / loss over time" note="Running total after each closed trade (US$). Hover to see each trade."><PnlLine points={curve} /></Card>
-      <div className="grid g340">
-        <Card flush title="By month">
-          <div className="row note" style={{ marginTop: 0 }}><span style={{ flex: 1 }}>Month</span><span style={{ width: 60 }}>Trades</span><span style={{ width: 60 }}>Won</span><span style={{ width: 90, textAlign: "right" }}>Profit</span></div>
-          {months.map((m) => <div key={m.month} className="row"><span style={{ flex: 1 }}>{new Date(`${m.month}-15`).toLocaleDateString("en-GB", { month: "long", year: "numeric" })}</span><span style={{ width: 60 }}>{m.trades}</span><span style={{ width: 60 }}>{pct(m.wins, m.trades)}</span><span style={{ width: 90, textAlign: "right" }}>{money(m.net)}</span></div>)}
-        </Card>
-        <Card flush title="How trades closed" note="Where the money was made and lost">
-          {reasons.map((r) => <div key={r.reason} className="row"><span style={{ flex: 1 }}>{REASON[r.reason] ?? r.reason}</span><span style={{ width: 70 }} className="small">{r.trades} trades</span><span style={{ width: 90, textAlign: "right" }}>{money(r.net)}</span></div>)}
-        </Card>
-      </div>
-      <Card flush title="By pair" note="Worst first">
-        <div className="row note" style={{ marginTop: 0 }}><span style={{ flex: 1 }}>Pair</span><span style={{ width: 60 }}>Trades</span><span style={{ width: 60 }}>Won</span><span style={{ width: 80 }}>Avg R</span><span style={{ width: 90, textAlign: "right" }}>Profit</span></div>
-        {pairs.map((p) => <div key={p.pair} className="row"><span style={{ flex: 1 }} className="mono">{p.pair}</span><span style={{ width: 60 }}>{p.trades}</span><span style={{ width: 60 }}>{pct(p.wins, p.trades)}</span><span style={{ width: 80 }}>{p.avg_r == null ? "—" : p.avg_r.toFixed(2)}</span><span style={{ width: 90, textAlign: "right" }}>{money(p.net)}</span></div>)}
-      </Card>
-      <Card title="Safety limits now" note="Change them under Variables (then Save and restart).">
-        <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>{Object.entries(data.limits).map(([k, v]) => <div key={k}><div className="note" style={{ marginTop: 0 }}>{LIMIT[k] ?? k}</div><div style={{ fontWeight: 700, fontSize: 18 }}>{v ?? "not set"}</div></div>)}</div>
-      </Card>
-    </>
-  );
-}
-
-// Running profit/loss: one series, one axis, a zero line; hover shows the trade.
-function PnlLine({ points }: { points: Perf["curve"] }) {
-  const [hover, setHover] = useState<number | null>(null);
-  if (points.length < 2) return <div className="note">Not enough trades yet.</div>;
-  const W = 900, H = 220, L = 64, R = 12, T = 12, B = 26;
-  const t0 = points[0].t, t1 = points[points.length - 1].t || t0 + 1;
-  const vals = [0, ...points.map((p) => p.cum)], lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo) * 0.1 || 1;
-  const min = lo - pad, max = hi + pad;
-  const x = (t: number) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - R), y = (v: number) => T + (1 - (v - min) / (max - min)) * (H - T - B);
-  const d = points.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.cum).toFixed(1)}`).join("");
-  const ticks = [min + pad, 0, max - pad].filter((v, i, arr) => arr.indexOf(v) === i);
-  const dates = [...Array(5)].map((_, i) => t0 + ((t1 - t0) * i) / 4);
-  const h = hover == null ? null : points[hover];
-  const fmt = (v: number) => usd(Math.round(v));
-  const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    const r = e.currentTarget.getBoundingClientRect(), tx = t0 + (((e.clientX - r.left) / r.width) * W - L) / (W - L - R) * (t1 - t0);
-    let best = 0; points.forEach((pt, i) => { if (Math.abs(pt.t - tx) < Math.abs(points[best].t - tx)) best = i; }); setHover(best);
-  };
-  const last = points[points.length - 1];
-  return (
-    <div style={{ position: "relative" }}>
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto", display: "block" }} onMouseMove={onMove} onMouseLeave={() => setHover(null)} role="img" aria-label={`Running profit and loss, now ${usd(last.cum)}, highest ${usd(hi)}, lowest ${usd(lo)}`}>
-        {ticks.map((v, i) => <g key={i}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke={v === 0 ? "rgba(236,237,239,.3)" : "rgba(255,255,255,.06)"} /><text x={L - 8} y={y(v) + 4} textAnchor="end" fontSize="11" fill="rgba(236,237,239,.45)">{v === 0 ? "$0" : fmt(v)}</text></g>)}
-        {dates.map((t, i) => <text key={i} x={x(t)} y={H - 6} textAnchor={i === 0 ? "start" : i === 4 ? "end" : "middle"} fontSize="11" fill="rgba(236,237,239,.45)">{new Date(t).toLocaleDateString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short" })}</text>)}
-        <path d={d} fill="none" stroke="var(--gold)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-        {h && <line x1={x(h.t)} x2={x(h.t)} y1={T} y2={H - B} stroke="rgba(236,237,239,.35)" strokeDasharray="3 3" />}
-        {h && <circle cx={x(h.t)} cy={y(h.cum)} r="4.5" fill="var(--gold)" stroke="var(--surface)" strokeWidth="2" />}
-      </svg>
-      {h && <div className="small" style={{ position: "absolute", top: 0, left: `${Math.min(72, (x(h.t) / W) * 100)}%`, background: "var(--surface)", border: "1px solid var(--border-strong)", borderRadius: 8, padding: "5px 9px", pointerEvents: "none" }}>
-        <b>{usd(h.cum)}</b> total · {day(h.t)}<br /><span className="mono">{h.pair}</span> {usd(h.p)}
-      </div>}
     </div>
   );
 }

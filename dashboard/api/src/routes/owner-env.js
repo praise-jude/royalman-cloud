@@ -87,11 +87,6 @@ export default async function ownerEnvRoutes(app, { ctx }) {
     if (!a.db) { reply.code(404).send({ error: `${a.name} has no database updates here.` }); return null; }
     return a;
   };
-  // Performance: closed trades per account, read live (read-only) from the app's database on every request.
-  app.get("/api/owner-apps/:app/performance", { config: { perm: "app.settings" } }, async (req, reply) => {
-    if (!dbApp(req, reply)) return;
-    try { return await queue().run({ action: "owner_perf", app: req.params.app }, { timeoutMs: 45_000 }); } catch (e) { return failed(reply, e); }
-  });
   app.get("/api/owner-apps/:app/database", { config: { perm: "app.settings" } }, async (req, reply) => {
     if (!dbApp(req, reply)) return;
     try { return await queue().run({ action: "owner_db_status", app: req.params.app }, { timeoutMs: 60_000 }); } catch (e) { return failed(reply, e); }
