@@ -136,6 +136,35 @@ export default async function billingAdminRoutes(app, { ctx }) {
     return { ok: true };
   });
 
+  // More extensions: everything the registrar sells that isn't added yet, priced with the saved pricing policy.
+  // The registrar's price list is read at most every 10 minutes (Dynadot answers one request a second).
+  let costCache = { at: 0, costs: null };
+  const registrarCosts = async () => {
+    if (!costCache.costs || Date.now() - costCache.at > 10 * 60_000) costCache = { at: Date.now(), costs: await ctx.registrar.costPrices() };
+    return costCache.costs;
+  };
+  const savedPolicy = async () => {
+    const p = (await db.query("SELECT value FROM settings WHERE key = 'pricing_policy'")).rows[0]?.value;
+    return p?.fx > 0 && p?.markupPct >= 0 ? { fx: Number(p.fx), markupPct: Number(p.markupPct), roundTo: Number(p.roundTo) || 100 } : null;
+  };
+  app.get("/api/billing/extensions/catalog", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    if (!ctx.registrar || cfg.registrar.provider === "simulator") return reply.code(400).send({ error: "connect a real registrar first" });
+    const { catalog } = await import("../lib/tld-catalog.js");
+    const { rows } = await db.query("SELECT tld FROM domain_extensions");
+    const policy = await savedPolicy();
+    return { provider: registrarName(cfg.registrar.provider), policy, items: catalog(await registrarCosts(), rows.map((r) => r.tld), policy) };
+  });
+  app.post("/api/billing/extensions/add", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    if (!ctx.registrar || cfg.registrar.provider === "simulator") return reply.code(400).send({ error: "connect a real registrar first" });
+    const b = z.object({ tlds: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9-]+(\.[a-z0-9-]+)?$/)).min(1).max(40), sell: z.boolean().default(true) }).parse(req.body ?? {});
+    const policy = await savedPolicy();
+    if (!policy) return reply.code(400).send({ error: "set the pricing policy (exchange rate and margin) first" });
+    const { addExtensions } = await import("../lib/tld-catalog.js");
+    const results = await addExtensions(db, ctx.registrar, cfg.registrar.provider, policy, b.tlds, { sell: b.sell, live: ctx.registrar.mode === "live", actor: req.user.name });
+    await audit(db, req, "billing.tld_add", results.filter((r) => r.ok).map((r) => `.${r.tld}`).join(" ") || "none", { results: results.map((r) => ({ tld: r.tld, ok: r.ok, onSale: r.onSale, reason: r.reason })) });
+    return { results };
+  });
+
   // Real availability call against the configured provider for a throwaway name in that TLD.
   app.post("/api/billing/extensions/:tld/verify", { config: { perm: "billing.manage" } }, async (req, reply) => {
     if (!ctx.registrar) return reply.code(503).send({ error: "registrar not configured" });

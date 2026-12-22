@@ -6,6 +6,67 @@ import { useCan } from "@/components/shell";
 
 const ngn = (k?: number | null) => (k === null || k === undefined ? "—" : "₦" + (Number(k) / 100).toLocaleString("en-NG", { maximumFractionDigits: 0 }));
 
+// More extensions from the registrar's own price list. Adding prices them with the pricing policy, checks each one
+// with the registrar and puts it on sale. Many new extensions are cheap for the first year and dear to renew: shown.
+function MoreExtensions({ onAdded }: { onAdded: () => void }) {
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [q, setQ] = useState("");
+  const [all, setAll] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const { toast } = useActions();
+  const go = async (fn: () => Promise<void>) => { try { await fn(); } catch (e: any) { toast(e.message, true); } };
+  const load = () => go(async () => { setLoading(true); try { setData(await api("GET", "/api/billing/extensions/catalog")); } finally { setLoading(false); } });
+  const add = () => go(async () => {
+    setLoading(true);
+    try {
+      const r = await api("POST", "/api/billing/extensions/add", { tlds: [...picked], sell: true });
+      const on = r.results.filter((x: any) => x.onSale).map((x: any) => `.${x.tld}`);
+      const off = r.results.filter((x: any) => x.ok && !x.onSale).map((x: any) => `.${x.tld}`);
+      const bad = r.results.filter((x: any) => !x.ok).map((x: any) => `.${x.tld} (${x.reason})`);
+      toast([on.length && `On sale: ${on.join(", ")}`, off.length && `Added but not on sale (registrar didn't confirm, press Verify): ${off.join(", ")}`, bad.length && `Not added: ${bad.join(", ")}`].filter(Boolean).join(" · "), !on.length);
+      setPicked(new Set()); onAdded(); setData(await api("GET", "/api/billing/extensions/catalog"));
+    } finally { setLoading(false); }
+  });
+  if (!data) return (
+    <Card title="Add more extensions" note="See every extension your registrar sells (Dynadot has 500+), priced with your policy above, and put the ones you want on sale.">
+      <button className="btn" disabled={loading} onClick={load}>{loading ? "Reading the registrar's price list…" : "Show extensions I can add"}</button>
+    </Card>
+  );
+  const s = q.trim().toLowerCase().replace(/^\./, "");
+  const items = (data.items as any[]).filter((i) => (s ? i.tld.includes(s) : all || i.recommended));
+  const toggle = (t: string) => setPicked((p) => { const n = new Set(p); n.has(t) ? n.delete(t) : n.add(t); return n; });
+  const cols = "28px 110px repeat(2, minmax(110px,1fr)) minmax(160px,2fr)";
+  return (
+    <Card flush title={`Add more extensions from ${data.provider}`} note={data.policy ? `Priced at ₦${data.policy.fx.toLocaleString()} per $1 + ${data.policy.markupPct}% margin. Customers see both the first-year and the renewal price.` : "Set the pricing policy above first."}>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", padding: "10px 16px" }}>
+        <input className="input" style={{ width: 220 }} placeholder="Search, e.g. shop or .ng" value={q} onChange={(e) => setQ(e.target.value)} />
+        {!s && <button className="btn sm" onClick={() => setAll(!all)}>{all ? "Show recommended only" : `Show all ${data.items.length}`}</button>}
+        <span style={{ flex: 1 }} />
+        <button className="btn primary" disabled={!picked.size || !data.policy || loading} onClick={add}>{loading ? "Adding and checking…" : `Add ${picked.size || ""} and put on sale`}</button>
+      </div>
+      <div className="thead" style={{ display: "grid", gridTemplateColumns: cols, gap: 12 }}><span></span><span>Extension</span><span>First year</span><span>Renews at</span><span>Notes</span></div>
+      {items.length === 0 && <div className="trow"><span className="note">Nothing matches. Dynadot doesn't sell it, or it's already added above.</span></div>}
+      {items.slice(0, 300).map((i) => (
+        <label key={i.tld} className="trow collapse" style={{ gridTemplateColumns: cols, cursor: "pointer" }}>
+          <input type="checkbox" checked={picked.has(i.tld)} onChange={() => toggle(i.tld)} aria-label={`Add .${i.tld}`} />
+          <b className="mono">.{i.tld}</b>
+          <span><span className="mono" style={{ fontWeight: 700 }}>{i.price ? ngn(i.price.register) : "—"}</span><span className="note" style={{ display: "block" }}>cost ${i.costUsd.register}</span></span>
+          <span><span className="mono" style={{ fontWeight: 700, color: i.renewJump >= 3 ? C.warn : undefined }}>{i.price ? ngn(i.price.renew) : "—"}</span><span className="note" style={{ display: "block" }}>cost ${i.costUsd.renew}</span></span>
+          <span className="small">
+            {i.recommended && <span style={{ color: C.ok }}>Recommended. </span>}
+            {i.renewJump >= 3 && <span style={{ color: C.warn }}>Cheap first year; renewal is {i.renewJump}× dearer. </span>}
+            {i.restricted && <span style={{ color: C.bad }}>{i.restricted}. </span>}
+            {!i.transfer && <span className="soft">No transfer in. </span>}
+            {i.note && <span className="soft">{i.note}.</span>}
+          </span>
+        </label>
+      ))}
+      {items.length > 300 && <div className="trow"><span className="note">Showing 300 of {items.length}. Search to find others.</span></div>}
+    </Card>
+  );
+}
+
 // Developer products (Monitoring Pro, …): price and the on-sale switch. Off sale = not offered to new customers;
 // anyone who already has the plan can still renew.
 function DevProducts({ manage }: { manage: boolean }) {
@@ -121,6 +182,7 @@ export default function Pricing() {
           </div>
         ))}
       </Card>
+      {manage && <MoreExtensions onAdded={reload} />}
       <DevProducts manage={manage} />
       <div className="footnote">Margin shown is on the first-year price: (retail − cost) ÷ retail. Estimated profit is shown on the Business screen; realised profit needs your registrar invoices reconciled.</div>
       {modalEl}

@@ -104,15 +104,23 @@ export function dynadot({ apiKey, env = "sandbox", allowPurchases = false, timeo
     },
 
     // Keyed by TLD (the product key for Dynadot extensions is the TLD itself), in USD.
+    // Dynadot sells more than 500 extensions, so every page is read (seen 2026-12-22: page 1 stopped at exactly 500).
     async costPrices() {
-      const r = await call("tld_price", { currency: "USD", count_per_page: 500, page_index: 1 });
-      const list = r.TldPrice ?? r.TldPriceList ?? r.TldPrices;
-      if (!Array.isArray(list)) throw new RegistrarError(`Dynadot tld_price: no price list in response (keys: ${Object.keys(r).join(", ")})`);
       const out = {};
-      for (const e of list) {
-        const tld = String(e.Tld ?? e.tld ?? "").replace(/^\./, "").toLowerCase();
-        const p = e.Price ?? e;
-        if (tld) out[tld] = { register: money(p.Register), renew: money(p.Renew), transfer: money(p.Transfer) };
+      for (let page = 1; page <= 10; page++) {
+        const r = await call("tld_price", { currency: "USD", count_per_page: 500, page_index: page });
+        const list = r.TldPrice ?? r.TldPriceList ?? r.TldPrices;
+        if (!Array.isArray(list)) {
+          if (page > 1) break; // past the last page
+          throw new RegistrarError(`Dynadot tld_price: no price list in response (keys: ${Object.keys(r).join(", ")})`);
+        }
+        let added = 0;
+        for (const e of list) {
+          const tld = String(e.Tld ?? e.tld ?? "").replace(/^\./, "").toLowerCase();
+          const p = e.Price ?? e;
+          if (tld && !out[tld]) { out[tld] = { register: money(p.Register), renew: money(p.Renew), transfer: money(p.Transfer) }; added++; }
+        }
+        if (list.length < 500 || !added) break; // last page, or the same page again
       }
       return out;
     },
