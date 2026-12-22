@@ -5,13 +5,36 @@
 // required (ADMIN_MFA_REQUIRED, the default). With codes off the dashboard stays reachable from this PC alone.
 import http from "node:http";
 import net from "node:net";
+import dns from "node:dns/promises";
 import { createStatusPage } from "./status-page.js";
 import { createSiteHost } from "./site-host.js";
 
 // Never served by an app, whatever its id: the storefront, the admin dashboard and the deploy status page.
-const RESERVED = new Set(["www", "cloud", "admin", "api", "mail", "status"]);
+const RESERVED = new Set(["www", "cloud", "admin", "api", "mail", "status", "mta-sts"]);
 
-export function createRouter(cfg, { db, runtime, log, mailer }) {
+// MTA-STS (RFC 8461) for the base domain: other mail servers fetch https://mta-sts.<base>/.well-known/mta-sts.txt
+// and then deliver to our MX hosts only over verified TLS. The MX list is read from DNS (cached for an hour), so the
+// policy follows the mail provider. MTA_STS_MODE: enforce (default), testing or none.
+export function mtaStsPolicy(mx, mode = "enforce") {
+  const hosts = [...new Set(mx.map((m) => String(m).toLowerCase().replace(/\.$/, "")).filter((h) => /^[a-z0-9*.-]+$/.test(h)))].sort();
+  if (!hosts.length) return null;
+  return `version: STSv1\nmode: ${["enforce", "testing", "none"].includes(mode) ? mode : "enforce"}\n${hosts.map((h) => `mx: ${h}`).join("\n")}\nmax_age: 604800\n`;
+}
+
+export function createRouter(cfg, { db, runtime, log, mailer, resolveMx = (d) => dns.resolveMx(d) }) {
+  const mtaStsHost = cfg.appsBaseDomain ? `mta-sts.${cfg.appsBaseDomain}` : null;
+  let mtaSts = { at: 0, body: null };
+  async function mtaStsFile(req, res) {
+    const url = new URL(req.url, "https://x");
+    if (url.pathname !== "/.well-known/mta-sts.txt") return page(res, 404, "Not found");
+    if (!mtaSts.body || Date.now() - mtaSts.at > 3_600_000) {
+      try { mtaSts = { at: Date.now(), body: mtaStsPolicy((await resolveMx(cfg.appsBaseDomain)).map((m) => m.exchange), process.env.MTA_STS_MODE || "enforce") }; }
+      catch (e) { log?.warn({ err: e.message }, "mta-sts: MX lookup failed"); }
+    }
+    if (!mtaSts.body) return page(res, 404, "No mail servers");
+    res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" });
+    res.end(mtaSts.body);
+  }
   let hosts = new Map(); // host → app id
   let hosting = new Set(); // web hosting sites (docs/HOSTING.md) → nginx on 127.0.0.1:<hostingPort>
   const statusHost = cfg.appsBaseDomain ? `status.${cfg.appsBaseDomain}` : null;
@@ -41,6 +64,7 @@ export function createRouter(cfg, { db, runtime, log, mailer }) {
   const server = http.createServer((req, res) => {
     const t = target(req);
     if (t.host === statusHost) return status(req, res);
+    if (t.host === mtaStsHost) return void mtaStsFile(req, res).catch(() => { if (!res.headersSent) page(res, 500, "Try again"); });
     if (t.admin && !t.port) return page(res, 403, "The admin dashboard is only available on the server PC while admin authenticator codes are off (ADMIN_MFA_REQUIRED=false). Turn them on to use it from anywhere.");
     if (!t.id && !t.admin) {
       return sites(req, res, t.host).then((done) => { if (!done) page(res, 404, `No application is deployed at ${t.host}.`); })

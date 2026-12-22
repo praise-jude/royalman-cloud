@@ -67,3 +67,20 @@ test("config: admin host defaults to admin.<APPS_BASE_DOMAIN> and joins a set AL
     assert.equal(loadConfig().adminHost, "");
   } finally { process.env = prev; }
 });
+
+test("MTA-STS: mta-sts.<base> serves the policy for the domain's own mail servers, read from DNS", async () => {
+  const { mtaStsPolicy } = await import("../src/runtime/router.js");
+  assert.equal(mtaStsPolicy(["mx2.zoho.com.", "MX.zoho.com", "mx.zoho.com"]), "version: STSv1\nmode: enforce\nmx: mx.zoho.com\nmx: mx2.zoho.com\nmax_age: 604800\n");
+  assert.equal(mtaStsPolicy([]), null);
+  const r = createRouter({ appsBaseDomain: "example.com", routerPort: 0 }, { db: { query: async () => ({ rows: [{ id: "mta-sts", domain: null }] }) }, runtime: { portOf: () => null },
+    resolveMx: async (d) => (d === "example.com" ? [{ exchange: "mx.zoho.com", priority: 10 }] : []) });
+  await r.listen();
+  routers.push(r);
+  const at = (path) => new Promise((resolve, reject) => http.get({ host: "127.0.0.1", port: r.address().port, path, headers: { host: "mta-sts.example.com" } }, (res) => {
+    let body = ""; res.on("data", (c) => (body += c)); res.on("end", () => resolve({ status: res.statusCode, type: res.headers["content-type"], body }));
+  }).on("error", reject));
+  const ok = await at("/.well-known/mta-sts.txt");
+  assert.equal(ok.status, 200); assert.match(ok.type, /^text\/plain/);
+  assert.equal(ok.body, "version: STSv1\nmode: enforce\nmx: mx.zoho.com\nmax_age: 604800\n");
+  assert.equal((await at("/")).status, 404, "only the policy file, and never an app called mta-sts");
+});
