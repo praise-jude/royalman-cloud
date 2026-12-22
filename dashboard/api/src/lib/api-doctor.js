@@ -21,7 +21,8 @@ export function parseApiUrl(input) {
 export const API_GUESSES = ["/api/health", "/api/status", "/api/public/status", "/health", "/status", "/api", "/api/v1"];
 
 export async function runApiDoctor(input, { net = publicNet() } = {}) {
-  const u = parseApiUrl(input);
+  let u = parseApiUrl(input);
+  const entered = u.href;
   const issues = [];
   const add = (code, severity, title, description, advice) => issues.push({ code, severity, level: levelOf(severity), area: areaOfApi(code), title, description, advice });
   const call = async (url, opts = {}) => {
@@ -35,7 +36,16 @@ export async function runApiDoctor(input, { net = publicNet() } = {}) {
     } catch (e) { return { error: e.cause?.code || e.name === "TimeoutError" ? (e.name === "TimeoutError" ? "timeout" : e.cause.code) : e.message, ms: Date.now() - t0 }; }
   };
 
-  const first = await call(u.href);
+  let first = await call(u.href);
+  // Someone typed a website's homepage: if the site's API answers at one of the usual places, check that address
+  // instead (speed, security, browser access…) rather than grading the web page as an API.
+  const isHome = u.pathname === "/" || u.pathname === "";
+  if (isHome && !first.error && first.r.status >= 200 && first.r.status < 300 && /html/i.test(first.r.headers.get("content-type") ?? "")) {
+    // All at once, 6 seconds each at most; the first in API_GUESSES order that answers with JSON wins.
+    const tries = await Promise.all(API_GUESSES.map((p) => call(new URL(p, u.origin).href, { timeout: 6000 })));
+    const i = tries.findIndex((c) => !c.error && c.r.status >= 200 && c.r.status < 300 && /json/i.test(c.r.headers.get("content-type") ?? ""));
+    if (i >= 0) { u = new URL(API_GUESSES[i], u.origin); first = tries[i]; }
+  }
   if (first.error) {
     add("down", "critical", "The API doesn't answer", `${u.href} didn't respond (${first.error}). Apps and websites that use it get errors.`, first.error === "timeout" ? "The server took over 15 seconds: check it is running and not overloaded." : "Check the server is running, the address is right, and the firewall allows web traffic.");
     return finish(u, issues, { reachable: false });
@@ -55,17 +65,8 @@ export async function runApiDoctor(input, { net = publicNet() } = {}) {
     if (/json/.test(ct)) {
       try { JSON.parse(first.body); } catch { add("standards_badjson", "high", "The API says JSON but sends broken data", "The answer is labelled as JSON, but it can't be read as JSON. Apps will crash when they read it.", "Make sure the endpoint returns valid JSON only, with no extra text, warnings or HTML before or after it."); }
     } else if (/html/.test(ct)) {
-      // A website's homepage (someone typed just the domain): look for the API at the usual places before calling it a problem.
-      const home = u.pathname === "/" || u.pathname === "";
-      let found = null;
-      if (home) {
-        // All at once, 6 seconds each at most; the first in API_GUESSES order that answers with JSON wins.
-        const tries = await Promise.all(API_GUESSES.map((p) => call(new URL(p, u.origin).href, { timeout: 6000 })));
-        const i = tries.findIndex((c) => !c.error && c.r.status >= 200 && c.r.status < 300 && /json/i.test(c.r.headers.get("content-type") ?? ""));
-        if (i >= 0) found = new URL(API_GUESSES[i], u.origin).href;
-      }
-      if (found) add("standards_html_home", "low", "This is the website, not the API", `${u.href} is a web page. An API answering with data was found at ${found}.`, `Check ${found} (or your own API address) instead of the homepage.`);
-      else if (home) add("standards_html", "medium", "This is a web page, not an API", "The address is a website's homepage, which answers with HTML. No API answering with data was found at the usual addresses (/api, /api/health, /health, /status).", "Enter the full address of your API (for example https://yourdomain.com/api/health). If this address should be an API, set Content-Type: application/json on its routes.");
+      // Still a web page here means no API was found at the usual places (homepage) or the path is the website's.
+      if (isHome) add("standards_html", "medium", "This is a web page, not an API", "The address is a website's homepage, which answers with HTML. No API answering with data was found at the usual addresses (/api, /api/health, /health, /status).", "Enter the full address of your API (for example https://yourdomain.com/api/health). If this address should be an API, set Content-Type: application/json on its routes.");
       else add("standards_html", "medium", "The address returns a web page, not data", "It answers with HTML, not JSON, so an app expecting data can't read it. This often means the address points at the website instead of the API.", "Check the API path and base address, and set the Content-Type to application/json on API routes.");
     }
     else if (!ct) add("standards_nocontenttype", "low", "No content type", "The answer doesn't say what kind of data it is.", "Send a Content-Type header, such as application/json.");
@@ -110,7 +111,7 @@ export async function runApiDoctor(input, { net = publicNet() } = {}) {
   if (!probe.error && probe.r.status === 200) add("notfound_soft", "low", "Unknown addresses answer \"OK\"", "A made-up path returned success, so apps can't tell a typo from a real answer.", "Return 404 with a short JSON error for paths that don't exist.");
   else if (!probe.error && probe.r.status >= 500) add("notfound_error", "medium", "Unknown addresses crash the API", `A made-up path caused a server error (${probe.r.status}) instead of a clean 404.`, "Add a catch-all route that returns 404.");
 
-  return finish(u, issues, { reachable: true, status, avgMs: avg, maxMs: max, contentType: ct || null, compressed: !!enc });
+  return finish(u, issues, { reachable: true, foundFrom: u.href !== entered ? entered : undefined, status, avgMs: avg, maxMs: max, contentType: ct || null, compressed: !!enc });
 }
 
 function finish(u, issues, facts) {

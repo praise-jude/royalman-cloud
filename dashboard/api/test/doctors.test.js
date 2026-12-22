@@ -70,10 +70,9 @@ test("API Doctor: finds the real problems and never calls anything but GET", asy
     fetch: async (url) => new URL(url).pathname === jsonAt ? resp(200, '{"ok":true}', { "content-type": "application/json" }) : resp(200, "<html></html>", { "content-type": "text/html" }),
   });
   const home = await runApiDoctor("https://shop.ng", { net: siteNet("/api/public/status") });
-  const hi = home.issues.find((i) => i.code.startsWith("standards_html"));
-  assert.equal(hi.code, "standards_html_home");
-  assert.equal(hi.severity, "low");
-  assert.match(hi.description, /https:\/\/shop\.ng\/api\/public\/status/);
+  assert.equal(home.target, "shop.ng/api/public/status");
+  assert.equal(home.facts.foundFrom, "https://shop.ng/");
+  assert.ok(!home.issues.some((i) => i.code.startsWith("standards_html")), "the found API is checked, not the web page");
   const none = await runApiDoctor("https://shop.ng/", { net: siteNet("/nothing") });
   assert.equal(none.issues.find((i) => i.code.startsWith("standards_html")).title, "This is a web page, not an API");
   const deep = await runApiDoctor("https://shop.ng/v1/items", { net: siteNet("/api/public/status") });
