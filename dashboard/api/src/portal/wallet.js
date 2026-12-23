@@ -7,8 +7,12 @@ export default async function walletRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
   const view = async (customerId) => {
     const { rows: tx } = await db.query("SELECT amount, kind, description, balance_after, created_at FROM wallet_tx WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 100", [customerId]);
+    const { rows: [w] } = await db.query("SELECT owed FROM wallets WHERE customer_id = $1", [customerId]);
+    const { rows: debts } = await db.query("SELECT amount, kind, description, owed_after, created_at FROM debt_tx WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 50", [customerId]);
     return {
       balance: await balance(db, customerId), minTopup: MIN_TOPUP, maxTopup: MAX_TOPUP,
+      // Money owed to Royalman: shown to the customer, never spendable.
+      owed: Number(w?.owed ?? 0), owedHistory: debts.map((d) => ({ amount: Number(d.amount), kind: d.kind, description: d.description, owedAfter: Number(d.owed_after), at: d.created_at })),
       tx: tx.map((t) => ({ amount: Number(t.amount), kind: t.kind, description: t.description, balanceAfter: Number(t.balance_after), at: t.created_at })),
       bank: { available: (await vaEnabled(db)) && ctx.payments?.kind === "korapay", account: await myAccount(db, customerId) },
     };

@@ -4,7 +4,8 @@ import { api, ngn, useApi } from "@/lib/api";
 import { cart, topupLabel, topupTotal } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
-type Wallet = { balance: number; minTopup: number; maxTopup: number; tx: { amount: number; kind: string; description: string; balanceAfter: number; at: string }[];
+type Wallet = { balance: number; minTopup: number; maxTopup: number;
+  owed: number; owedHistory: { amount: number; kind: string; description: string; owedAfter: number; at: string }[]; tx: { amount: number; kind: string; description: string; balanceAfter: number; at: string }[];
   bank: { available: boolean; account: { number: string; name: string; bank: string; createdAt: string } | null } };
 const KIND: Record<string, string> = { topup: "Added", charge: "Paid", refund: "Refund", adjust: "Adjustment", credit: "Credit from us" };
 
@@ -25,6 +26,23 @@ export default function WalletPage() {
         <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}><h2 style={{ fontSize: 18, margin: 0 }}>Wallet</h2><b style={{ fontSize: 28 }}>{ngn(data.balance)}</b></div>
         <span className="small soft">Pay for renewals, domains, numbers, SMS and more in one tap. Uptime refunds are paid in here by themselves.</span>
       </div>
+
+      {(data.owed > 0 || data.owedHistory.length > 0) && (
+        <div className="card stack" style={{ gap: 8, borderColor: data.owed > 0 ? "var(--warn, #d9a400)" : undefined }}>
+          <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}><h3 style={{ margin: 0 }}>{data.owed > 0 ? "You owe Royalman" : "Money owed"}</h3><b style={{ fontSize: 24 }}>{ngn(data.owed)}</b></div>
+          {data.owed > 0
+            ? <span className="small soft">This is the balance still due for a service we are doing for you. It isn't wallet money. Pay it to Royalman in cash or by transfer, and we will mark it paid here.</span>
+            : <span className="small soft">You don't owe anything. Thank you!</span>}
+          <div className="stack" style={{ gap: 4 }}>
+            {data.owedHistory.slice(0, 10).map((t, i) => (
+              <div key={i} className="row between small" style={{ gap: 8 }}>
+                <span>{t.description}<span className="muted xs"> · {new Date(t.at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</span></span>
+                <span style={{ whiteSpace: "nowrap", color: t.amount < 0 ? "var(--ok)" : undefined }}>{t.amount < 0 ? `−${ngn(-t.amount)} paid` : `+${ngn(t.amount)}`}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="card stack" style={{ gap: 10 }}>
         <h3 style={{ margin: 0 }}>Your own bank account number</h3>

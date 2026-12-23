@@ -23,6 +23,9 @@ async function customer(email) {
   const cookie = r.cookies.find((c) => c.name === "rc_customer").value;
   return (method, url, payload) => portal.inject({ method, url, payload, headers: { cookie: `rc_customer=${cookie}` } });
 }
+// One admin session for the whole file: a second sign-in of an admin with 2-step codes on would need a code.
+let staffSession;
+const staffLogin = async () => (staffSession ??= await login(admin, "praise@royalman.ng"));
 const buy = (me, body, key = crypto.randomUUID()) => me("POST", "/api/account/vtu/buy", { idempotencyKey: key, ...body });
 
 test("request ids start with the Lagos date and time", () => {
@@ -96,7 +99,7 @@ test("wallet: opens for top-ups when call forwarding is on sale (even with airti
 
 test("admin wallets: find, credit, deduct (not below zero), history, audited", async () => {
   const { db } = admin.ctx;
-  const staff = await login(admin, "praise@royalman.ng");
+  const staff = await staffLogin();
   const me = await customer("banktransfer@example.com");
   await me("GET", "/api/account/vtu");
   const { rows: [c] } = await db.query("SELECT id FROM customers WHERE email = 'banktransfer@example.com'");
@@ -110,4 +113,50 @@ test("admin wallets: find, credit, deduct (not below zero), history, audited", a
   assert.equal(h.length, 2);
   assert.match(h[1].description, /Bank transfer 25 Nov/);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM audit_log WHERE action LIKE 'wallet.%'")).rows[0].n, 2);
+});
+
+test("money owed: the Soji case — wallet money turned into a debt can't be spent; payments bring it down; customer sees it", async () => {
+  const { db } = admin.ctx;
+  const staff = await staffLogin();
+  const readonly = await login(admin, "ada@royalman.ng");
+  const me = await customer("owes@example.com");
+  const { rows: [c] } = await db.query("SELECT id FROM customers WHERE email = 'owes@example.com'");
+  const owed = (body) => staff("POST", `/api/wallets/${c.id}/owed`, body);
+
+  // What was done by hand: ₦120,000 credited, ₦50,000 deducted → ₦70,000 sitting in the wallet as spendable money.
+  await staff("POST", `/api/wallets/${c.id}/adjust`, { amountNaira: 120000, reason: "CAC registration" });
+  await staff("POST", `/api/wallets/${c.id}/adjust`, { amountNaira: -50000, reason: "Paid cash" });
+
+  assert.equal((await readonly("POST", `/api/wallets/${c.id}/owed`, { action: "owed", amountNaira: 1, reason: "test" })).statusCode, 403);
+  assert.match((await owed({ action: "from_wallet", amountNaira: 80000, reason: "CAC balance" })).json().error, /only has ₦70,000/);
+  assert.match((await owed({ action: "paid", amountNaira: 100, reason: "cash" })).json().error, /only owe ₦0/);
+  assert.match((await owed({ action: "owed", amountNaira: 100, reason: "" })).json().error, /reason/);
+
+  // The fix: move the ₦70,000 out of the wallet into money owed.
+  const r = (await owed({ action: "from_wallet", amountNaira: 70000, reason: "CAC Ltd registration — balance due" })).json();
+  assert.deepEqual(r, { owed: 7_000_000, balance: 0 });
+  // Nothing to spend now: airtime from the wallet is refused.
+  await db.query(`UPDATE settings SET value = '{"on_sale": true, "bill_fee_kobo": 10000}' WHERE key = 'vtu'`);
+  assert.equal((await buy(me, { serviceId: "mtn", phone: "08031234567", amount: 500 })).statusCode, 402);
+
+  // The customer sees what they owe, apart from the wallet.
+  let w = (await me("GET", "/api/account/wallet")).json();
+  assert.equal(w.balance, 0);
+  assert.equal(w.owed, 7_000_000);
+  assert.match(w.owedHistory[0].description, /CAC Ltd registration/);
+
+  // Payments come in: part, then the rest; it can't go below zero.
+  assert.equal((await owed({ action: "paid", amountNaira: 20000, reason: "Cash 24 Dec" })).json().owed, 5_000_000);
+  assert.match((await owed({ action: "paid", amountNaira: 60000, reason: "too much" })).json().error, /only owe ₦50,000/);
+  assert.equal((await owed({ action: "paid", amountNaira: 50000, reason: "Transfer 2 Jan" })).json().owed, 0);
+  w = (await me("GET", "/api/account/wallet")).json();
+  assert.equal(w.owed, 0);
+  assert.equal(w.balance, 0, "payments of a debt never become wallet money");
+
+  const list = (await staff("GET", "/api/wallets?q=owes@")).json();
+  assert.equal(list.customers[0].owed, 0);
+  const detail = (await staff("GET", `/api/wallets/${c.id}`)).json();
+  assert.equal(detail.owedHistory.length, 3);
+  assert.ok(detail.owedHistory.every((d) => d.by), "who recorded each change is kept");
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM audit_log WHERE action LIKE 'wallet.owed_%'")).rows[0].n, 3);
 });
