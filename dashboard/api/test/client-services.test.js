@@ -289,3 +289,28 @@ test("services can be paid from the wallet: CAC registration paid, too little re
   assert.equal(t.statusCode, 201, t.body);
   assert.equal((await me("POST", `/api/account/invoices/${t.json().invoice.id}/pay-wallet`, {})).statusCode, 400);
 });
+
+test("owner account: everything free and delivered at once, no money counted; wallet top-ups still cost money", async () => {
+  const cac = (await staff("GET", "/api/client-services")).json().packages.find((p) => p.id === "cac-business-name");
+  assert.equal((await staff("PUT", "/api/client-services/packages/cac-business-name", { ...cac, active: true, price: 3500000 })).statusCode, 200);
+  const me = await customer("owner-free@example.com");
+  assert.equal((await me("GET", "/api/account/me")).json().customer.ownerFree, false);
+  await admin.ctx.db.query("UPDATE customers SET owner_free = true WHERE email = 'owner-free@example.com'");
+  const r = await order(me, [{ kind: "service", packageId: "cac-business-name", details }]);
+  assert.equal(r.statusCode, 201, r.body);
+  const o = r.json();
+  assert.equal(Number(o.total), 0);
+  assert.equal(Number(o.invoice.amount_kobo), 0);
+  assert.equal(o.invoice.status, "paid");
+  assert.ok(["paid", "fulfilling"].includes(o.status), o.status);
+  assert.ok((await staff("GET", "/api/client-services")).json().requests.some((x) => (x.customer_email ?? x.email) === "owner-free@example.com" || x.order_id === o.id || x.orderId === o.id), "the request reaches the team");
+  const money = (await staff("GET", "/api/money")).json();
+  assert.ok(!JSON.stringify(money).includes("owner-free@example.com"), "₦0 orders are not money in");
+  // A wallet top-up is real money: it is still charged.
+  await admin.ctx.db.query("INSERT INTO wallets (customer_id) SELECT id FROM customers WHERE email = 'owner-free@example.com' ON CONFLICT DO NOTHING");
+  const tr = await order(me, [{ kind: "wallet_topup", amount: 500000 }]);
+  assert.equal(tr.statusCode, 201, tr.body);
+  const t = tr.json();
+  assert.ok(Number(t.invoice.amount_kobo) >= 500000);
+  assert.equal(t.invoice.status, "pending");
+});

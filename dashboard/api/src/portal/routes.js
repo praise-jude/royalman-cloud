@@ -14,7 +14,7 @@ const password = z.string().min(10, "at least 10 characters").max(200);
 const LOCK_AFTER = 8;
 
 function publicCustomer(c) {
-  return { id: c.id, email: c.email, name: c.name, phone: c.phone, company: c.company, country: c.country, emailVerified: !!c.email_verified_at, totpEnabled: c.totp_enabled, status: c.status, emailNews: c.email_news !== false };
+  return { id: c.id, email: c.email, name: c.name, phone: c.phone, company: c.company, country: c.country, emailVerified: !!c.email_verified_at, totpEnabled: c.totp_enabled, status: c.status, emailNews: c.email_news !== false, ownerFree: c.owner_free === true };
 }
 
 export default async function portalRoutes(app, { ctx }) {

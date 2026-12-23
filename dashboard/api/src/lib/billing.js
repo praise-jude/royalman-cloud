@@ -257,7 +257,11 @@ export function createBilling(ctx) {
       if (needed !== null && bal.available < needed) throw bad("domain registration is briefly unavailable — please try again later", 503);
     }
     let discount = 0, discountCode = null;
-    if (rawCode) {
+    // The owner's own account: everything free (no discount code used up), except wallet top-ups, which are real money.
+    const ownerFree = customer.owner_free === true;
+    if (ownerFree) {
+      for (const l of lines) if (l.kind !== "wallet_topup") { discount += l.amount + l.tax; l.amount = 0; l.tax = 0; }
+    } else if (rawCode) {
       const d = await findDiscount(db, customer.id, rawCode);
       discount = applyDiscount(lines, d.percent);
       if (!discount) throw bad(`the code ${d.code} doesn't apply to these items`);
@@ -296,6 +300,11 @@ export function createBilling(ctx) {
         [customer.id, o.id, `INV-${inv}`, subtotal + tax, tax, `rc_${crypto.randomBytes(10).toString("hex")}`]);
       return o.id;
     });
+    // Nothing to pay on the owner's account: confirmed here like a payment of ₦0, so it is delivered the usual way.
+    if (ownerFree && subtotal + tax === 0) {
+      const { rows: [inv] } = await db.query("SELECT reference, currency FROM invoices WHERE order_id = $1", [orderId]);
+      await confirmPayment({ reference: inv.reference, amount: 0, currency: inv.currency ?? "NGN", providerTxnId: `owner:${orderId}`, source: "owner", raw: { owner: true } });
+    }
     return getOrder(customer.id, orderId);
   }
 

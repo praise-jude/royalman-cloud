@@ -64,6 +64,8 @@ export default function Cart() {
       if (!key || sessionStorage.getItem("rc_checkout_sig") !== sig) { key = crypto.randomUUID(); sessionStorage.setItem("rc_checkout_key", key); sessionStorage.setItem("rc_checkout_sig", sig); }
       const order = await api("POST", "/api/account/orders", { idempotencyKey: key, ...(promo ? { discountCode: promo.code } : {}), items: items.map(({ label, ...rest }) => rest) });
       cart.clear(); sessionStorage.removeItem("rc_checkout_key"); try { localStorage.removeItem("rc_discount"); } catch { /* none */ }
+      // The owner's account: the order is already confirmed at no charge.
+      if (order.invoice?.status === "paid") { window.location.href = `/account/orders/${order.id}?paid=owner`; return; }
       if (method === "wallet") {
         // Paid from the wallet: straight to the order. If the wallet can't cover the final total (agency fee, tax), the
         // order page explains and still offers Korapay — the order is already placed, so nothing is lost.
@@ -120,11 +122,16 @@ export default function Cart() {
 
           {me === null && <div className="card row between"><span>Sign in or create an account to check out.</span><span className="row"><Link href="/login?next=/cart" className="btn">Sign in</Link><Link href="/register?next=/cart" className="btn primary">Create account</Link></span></div>}
           {me && needsContact && <div className="card stack"><h3>Registrant details</h3><ContactForm defaults={{ name: me.name, email: me.email, phone: me.phone }} onSaved={loadMe} /></div>}
+          {me?.ownerFree && <div className="banner">Owner account: everything in this cart is free and set up straight away (wallet top-ups still cost money).</div>}
           {me && !me.emailVerified && <div className="banner warn">Confirm your email address (check your inbox) before checking out.</div>}
           {err && <div className="err" role="alert">{err}</div>}
           {me && <div className="row" style={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
+            {me.ownerFree && !items.some((i) => i.kind === "wallet_topup") ? (
+              <button className="btn primary" style={{ height: 48, padding: "0 28px" }} disabled={busy || needsContact || !me.emailVerified} onClick={() => checkout("korapay")}>{busy ? "Creating order…" : "Get it free (owner account)"}</button>
+            ) : <>
             {canWallet && <button className="btn" style={{ height: 48, padding: "0 28px" }} disabled={busy || needsContact || !me.emailVerified} onClick={() => checkout("wallet")}>{busy ? "Creating order…" : `Pay from wallet (balance ${ngn(wallet!)})`}</button>}
             <button className="btn primary" style={{ height: 48, padding: "0 28px" }} disabled={busy || needsContact || !me.emailVerified} onClick={() => checkout("korapay")}>{busy ? "Creating order…" : "Place order & pay with Korapay"}</button>
+            </>}
           </div>}
         </>}
       </div>

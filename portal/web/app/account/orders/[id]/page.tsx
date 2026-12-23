@@ -16,6 +16,7 @@ export default function Order({ params }: { params: Promise<{ id: string }> }) {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get("paid") === "wallet") setNote("Paid from your wallet. Thank you!");
+    if (q.get("paid") === "owner") setNote("Owner account: no payment needed. It is being set up now.");
     if (q.get("walletError")) setErr(`Your order is placed but not paid yet: ${q.get("walletError")}`);
   }, []);
   if (error) return <div className="banner warn">{error}</div>;
