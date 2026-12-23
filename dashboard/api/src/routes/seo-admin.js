@@ -7,7 +7,7 @@ import { DEFAULT_SITES, PAGES, addKeywords, checkAllSites, createSeoAI, createSe
 import { ENGINES, crawlSummary, syncSearchData, weeklyReport } from "../lib/seo-data.js";
 import { writeFixes } from "../lib/seo-fixes.js";
 import { normaliseDomain } from "../lib/seo-scan.js";
-import { createAiVisibilityWorker, enginesOf, syncAiSites } from "../lib/ai-visibility.js";
+import { FIX_NAMES, applyFix, checkSite, createAiVisibilityWorker, enginesOf, syncAiSites } from "../lib/ai-visibility.js";
 import { checkClient, clientReport, createSeoClientWorker, normaliseUrl, sendClientReport, syncClients, writeClientArticle } from "../lib/seo-clients.js";
 
 const CHECKLIST = ["google", "bing", "business"];
@@ -31,6 +31,45 @@ export default async function seoAdminRoutes(app, { ctx }) {
     const { rows: pk } = await db.query("SELECT id, price, active FROM service_packages WHERE id IN ('ai-visibility', 'ai-visibility-business')");
     const on = await enginesOf(ctx);
     return { engines: Object.fromEntries(["perplexity", "gemini"].map((e) => [e, e in on])), packages: pk.map((p) => ({ ...p, price: Number(p.price) })), sites: rows };
+  });
+  // One website's fixes, so the owner can apply them from here (same steps as the customer's Approve button).
+  const aiSite = async (id) => z.string().uuid().safeParse(id).success ? (await db.query("SELECT * FROM ai_sites WHERE id = $1", [id])).rows[0] : null;
+  app.get("/api/seo/ai-visibility/:id/fixes", OWNER, async (req, reply) => {
+    const s = await aiSite(req.params.id);
+    if (!s) return reply.code(404).send({ error: "website not found" });
+    const { rows } = await db.query("SELECT id, kind, content, status, via, note, updated_at FROM ai_fixes WHERE site_id = $1 AND status <> 'dismissed' ORDER BY (status IN ('draft', 'failed', 'manual')) DESC, created_at", [s.id]);
+    return { site: { id: s.id, url: s.url, status: s.status }, fixes: rows.map((f) => ({ ...f, name: FIX_NAMES[f.kind] ?? f.kind })) };
+  });
+  // approve: apply it (by itself where we can, otherwise it becomes "to paste"); dismiss: not needed;
+  // done: the owner pasted a "to paste" fix on the website by hand.
+  app.post("/api/seo/ai-visibility/:id/fixes/:fid/:action", OWNER, async (req, reply) => {
+    const s = await aiSite(req.params.id);
+    const action = req.params.action;
+    if (!s || !["approve", "dismiss", "done"].includes(action) || !z.string().uuid().safeParse(req.params.fid).success) return reply.code(404).send({ error: "not found" });
+    const { rows: [f] } = await db.query("SELECT * FROM ai_fixes WHERE id = $1 AND site_id = $2", [req.params.fid, s.id]);
+    if (!f) return reply.code(404).send({ error: "fix not found" });
+    let out;
+    if (action === "dismiss") {
+      await db.query("UPDATE ai_fixes SET status = 'dismissed', updated_at = now() WHERE id = $1", [f.id]);
+      out = { status: "dismissed" };
+    } else if (action === "done") {
+      if (f.status !== "manual") return reply.code(409).send({ error: "only a fix waiting to be pasted can be marked done" });
+      await db.query("UPDATE ai_fixes SET status = 'applied', via = 'manual', note = 'Added to the website by hand.', updated_at = now() WHERE id = $1", [f.id]);
+      out = { status: "applied" };
+    } else {
+      if (!["draft", "failed", "manual"].includes(f.status)) return reply.code(409).send({ error: "this fix is already being applied" });
+      const done = await applyFix(ctx, s, f);
+      out = { status: done.status, via: done.via, note: done.note };
+    }
+    await audit(db, req, `seo.ai_fix_${action}`, f.id, { site: s.url, kind: f.kind });
+    return out;
+  });
+  // Check the website again now (score, readiness and fixes), instead of waiting for the weekly check.
+  app.post("/api/seo/ai-visibility/:id/check", OWNER, async (req, reply) => {
+    const s = await aiSite(req.params.id);
+    if (!s) return reply.code(404).send({ error: "website not found" });
+    const fresh = await checkSite(ctx, s);
+    return { aiScore: fresh.ai_score };
   });
   // The owner pastes an engine's API key: kept sealed, never shown again. An empty value removes it.
   app.put("/api/seo/ai-visibility/keys", OWNER, async (req) => {

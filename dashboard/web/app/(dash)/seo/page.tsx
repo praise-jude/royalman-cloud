@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { api, ago, useApi } from "@/lib/api";
 import { C, Card, Loading, Rules, Tag, Toggle, useActions, useToast } from "@/components/ui";
 import { useCan } from "@/components/shell";
@@ -480,6 +480,18 @@ function AiVisibility() {
   const { data, reload } = useApi<{ engines: Record<string, boolean>; packages: { id: string; price: number; active: boolean }[]; sites: any[] }>("/api/seo/ai-visibility", { interval: 120000 });
   const toast = useToast();
   const [keys, setKeys] = useState<Record<string, string>>({});
+  // The website whose fixes are open below its row, and what is being done right now.
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [fixes, setFixes] = useState<any[] | null>(null);
+  const [busyFix, setBusyFix] = useState<string | null>(null);
+  const loadFixes = async (id: string) => { try { setFixes((await api("GET", `/api/seo/ai-visibility/${id}/fixes`)).fixes); } catch (e: any) { toast(e.message, true); } };
+  const toggle = (id: string) => { if (openId === id) { setOpenId(null); return; } setOpenId(id); setFixes(null); void loadFixes(id); };
+  const fixAct = async (siteId: string, key: string, call: () => Promise<any>, done: (r: any) => string) => {
+    setBusyFix(key);
+    try { const r = await call(); toast(done(r)); await loadFixes(siteId); reload(); } catch (e: any) { toast(e.message, true); } finally { setBusyFix(null); }
+  };
+  const copy = async (text: string) => { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { toast("Couldn't copy — select the text instead", true); } };
+  const shown = (f: any) => { if (f.kind !== "faq") return String(f.content ?? ""); try { return JSON.parse(f.content).map((x: any) => `${x.q}\n${x.a}`).join("\n\n"); } catch { return String(f.content ?? ""); } };
   if (!data) return null;
   const where: Record<string, string> = { perplexity: "perplexity.ai → Settings → API", gemini: "aistudio.google.com → Get API key" };
   const saveKey = async (engine: string, key: string) => {
@@ -508,17 +520,43 @@ function AiVisibility() {
         <div className="note">Keys are stored sealed and never shown again. Each answer checked costs about ₦10–₦50 on that company&apos;s bill.{off ? " Switch the plans on in Client services when you're ready to sell them." : ""}</div>
       </div>
       {!data.sites.length ? <div className="empty">No websites yet.</div> : (
-        <table className="t"><thead><tr><th>Website</th><th>Plan</th><th>AI score</th><th>Questions</th><th>Fixes</th><th>Checked</th></tr></thead>
-          <tbody>{data.sites.map((s) => (
-            <tr key={s.id} style={{ opacity: s.status === "active" ? 1 : 0.55 }}>
+        <table className="t"><thead><tr><th>Website</th><th>Plan</th><th>AI score</th><th>Questions</th><th>Fixes</th><th>Checked</th><th></th></tr></thead>
+          <tbody>{data.sites.map((s) => (<Fragment key={s.id}>
+            <tr style={{ opacity: s.status === "active" ? 1 : 0.55 }}>
               <td><b>{s.url.replace(/^https:\/\//, "")}</b><div className="note">{s.email ?? "—"}</div></td>
               <td>{s.plan}{s.status !== "active" ? " (paused)" : ""}</td>
               <td>{s.ai_score ?? "—"}{s.first_ai_score != null && s.ai_score != null ? <span className="note"> from {s.first_ai_score}</span> : null}</td>
               <td>{s.questions}</td>
               <td>{s.waiting ? <Tag kind="gold">{s.waiting} waiting for OK</Tag> : null} {s.manual ? <Tag kind="dim">{s.manual} to paste — offer to do it</Tag> : null}</td>
               <td className="note">{s.checked_at ? ago(s.checked_at) : "not yet"}</td>
+              <td style={{ whiteSpace: "nowrap" }}>
+                <button className={`btn sm ${s.waiting || s.manual ? "primary" : ""}`} onClick={() => toggle(s.id)}>{openId === s.id ? "Close" : s.waiting || s.manual ? "Fix now" : "Fixes"}</button>{" "}
+                <button className="btn sm" disabled={busyFix === `chk${s.id}`} onClick={() => fixAct(s.id, `chk${s.id}`, () => api("POST", `/api/seo/ai-visibility/${s.id}/check`), (r) => `Checked: AI score ${r.aiScore ?? "—"}`)}>{busyFix === `chk${s.id}` ? "Checking…" : "Check now"}</button>
+              </td>
             </tr>
-          ))}</tbody></table>
+            {openId === s.id && (
+              <tr><td colSpan={7} style={{ background: "var(--panel-2, rgba(255,255,255,.03))" }}>
+                {!fixes ? <span className="note">Loading…</span> : !fixes.length ? <span className="note">No fixes for this website: nothing to do. Press Check now after changing the website.</span> : (
+                  <div style={{ display: "grid", gap: 12 }}>
+                    {fixes.map((f) => (
+                      <div key={f.id} style={{ display: "grid", gap: 6 }}>
+                        <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                          <b style={{ textTransform: "capitalize" }}>{f.name}</b>
+                          <Tag kind={f.status === "applied" ? "ok" : f.status === "failed" ? "bad" : f.status === "manual" ? "warn" : f.status === "applying" ? "dim" : "gold"}>{f.status === "draft" ? "waiting for OK" : f.status === "manual" ? "to paste on the website" : f.status}</Tag>
+                          {["draft", "failed"].includes(f.status) && <button className="btn sm primary" disabled={!!busyFix || s.status !== "active"} onClick={() => fixAct(s.id, f.id, () => api("POST", `/api/seo/ai-visibility/${s.id}/fixes/${f.id}/approve`), (r) => r.status === "applied" ? "Fixed on the website" : r.status === "applying" ? "Sent to the website — done within the hour" : "Ready to paste: copy it to the website, then press Mark done")}>{busyFix === f.id ? "Applying…" : "Approve & fix"}</button>}
+                          {f.status === "manual" && <button className="btn sm" onClick={() => copy(f.kind === "faq" ? shown(f) : String(f.content ?? ""))}>Copy</button>}
+                          {f.status === "manual" && <button className="btn sm primary" disabled={!!busyFix} onClick={() => fixAct(s.id, f.id, () => api("POST", `/api/seo/ai-visibility/${s.id}/fixes/${f.id}/done`), () => "Marked done — press Check now to update the score")}>Mark done</button>}
+                          {["draft", "failed", "manual"].includes(f.status) && <button className="btn sm" disabled={!!busyFix} onClick={() => fixAct(s.id, f.id, () => api("POST", `/api/seo/ai-visibility/${s.id}/fixes/${f.id}/dismiss`), () => "Removed")}>Not needed</button>}
+                        </div>
+                        {f.note && <div className="note">{f.note}</div>}
+                        {f.status !== "applied" && <pre style={{ whiteSpace: "pre-wrap", maxHeight: 220, overflow: "auto", margin: 0, fontSize: 12.5 }}>{shown(f)}</pre>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </td></tr>
+            )}
+          </Fragment>))}</tbody></table>
       )}
     </Card>
   );

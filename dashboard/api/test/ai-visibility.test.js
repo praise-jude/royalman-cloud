@@ -188,3 +188,23 @@ test("gemini: a free key without Google Search falls back to a plain answer; a b
   await g("again?"); // search stays off for a while: no wasted call
   assert.deepEqual(seen, ["gemini-flash-latest", "gemini-flash-lite-latest"]);
 });
+
+test("admin: the owner opens a website's fixes, approves one (ready to paste), marks it done, removes another, checks again", async () => {
+  const db = admin.ctx.db;
+  const { rows: [s] } = await db.query("INSERT INTO ai_sites (url, name, plan) VALUES ('https://owner-fix-test.ng', 'Fix Test', 'business') RETURNING id");
+  const { rows: [a] } = await db.query("INSERT INTO ai_fixes (site_id, kind, content, status) VALUES ($1, 'faq', $2, 'draft') RETURNING id", [s.id, JSON.stringify([{ q: "Where are you?", a: "Ikeja." }])]);
+  const { rows: [b] } = await db.query("INSERT INTO ai_fixes (site_id, kind, content, status) VALUES ($1, 'llms', '# Hi', 'draft') RETURNING id", [s.id]);
+  const list = (await staff("GET", `/api/seo/ai-visibility/${s.id}/fixes`)).json();
+  assert.ok(list.fixes.some((f) => f.id === a.id && f.status === "draft" && f.name === "questions and answers"));
+  assert.equal((await staff("POST", `/api/seo/ai-visibility/${s.id}/fixes/${a.id}/done`)).statusCode, 409, "only a fix to paste can be marked done");
+  const ap = (await staff("POST", `/api/seo/ai-visibility/${s.id}/fixes/${a.id}/approve`)).json();
+  assert.equal(ap.status, "manual", "a website we don't host: ready to paste");
+  assert.equal((await staff("POST", `/api/seo/ai-visibility/${s.id}/fixes/${a.id}/done`)).json().status, "applied");
+  assert.equal((await staff("POST", `/api/seo/ai-visibility/${s.id}/fixes/${b.id}/dismiss`)).json().status, "dismissed");
+  assert.ok(!(await staff("GET", `/api/seo/ai-visibility/${s.id}/fixes`)).json().fixes.some((f) => f.id === b.id), "removed ones are hidden");
+  assert.equal((await staff("POST", `/api/seo/ai-visibility/${s.id}/fixes/${a.id}/nonsense`)).statusCode, 404);
+  assert.equal((await staff("GET", "/api/seo/ai-visibility/00000000-0000-0000-0000-000000000000/fixes")).statusCode, 404);
+  const chk = await staff("POST", `/api/seo/ai-visibility/${s.id}/check`);
+  assert.equal(chk.statusCode, 200, chk.body);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM audit_log WHERE action LIKE 'seo.ai_fix_%'")).rows[0].n, 3, "approve, done, dismiss");
+});
