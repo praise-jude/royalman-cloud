@@ -64,7 +64,7 @@ export default async function shopAssistantRoutes(app, { ctx }) {
     if (!(await take(reply, `shop-chat:${req.headers["cf-connecting-ip"] || req.ip}`, 8))) return;
     const a = await shop(req.params.slug);
     if (!(await open(a))) return bad(reply, 404, "this shop page isn't available");
-    const b = z.object({ messages: z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().trim().min(1).max(2000) })).min(1).max(40) }).safeParse(req.body ?? {});
+    const b = z.object({ place: z.enum(["page", "website"]).default("page"), messages: z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().trim().min(1).max(2000) })).min(1).max(40) }).safeParse(req.body ?? {});
     if (!b.success || b.data.messages.at(-1).role !== "user" || b.data.messages.at(-1).text.length > 600) return bad(reply, 400, "write a short message");
     const offline = `I can't chat right now.${a.whatsapp ? ` Please message the shop on WhatsApp: ${a.whatsapp}.` : " Please try again later."}`;
     if (!ai()?.configured) return { text: offline, order: null };
@@ -73,7 +73,7 @@ export default async function shopAssistantRoutes(app, { ctx }) {
     const u = await one(`INSERT INTO shop_assistant_usage (assistant_id, day, messages) VALUES ($1,$2,1)
       ON CONFLICT (assistant_id, day) DO UPDATE SET messages = shop_assistant_usage.messages + 1 RETURNING messages`, [a.id, today()]);
     if (u.messages > Number(s.daily_cap)) return { text: offline, order: null };
-    try { return await shopReply(ai(), a, b.data.messages.slice(-12), { canPay: await canPay(a) }); }
+    try { return await shopReply(ai(), a, b.data.messages.slice(-12), { canPay: await canPay(a), place: b.data.place }); }
     catch (e) { req.log.warn({ err: e.message }, "shop assistant failed"); return { text: offline, order: null }; }
   });
   app.post("/api/public/shop/:slug/checkout", { config: { public: true } }, async (req, reply) => {

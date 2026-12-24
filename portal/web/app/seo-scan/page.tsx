@@ -76,7 +76,7 @@ function Scanner() {
         <span className="tag gold" style={{ alignSelf: "flex-start" }}>Free · no sign-up</span>
         <h1 style={{ fontSize: "clamp(32px, 6vw, 52px)", lineHeight: 1.05, margin: 0 }}>Is your website showing up on <span style={{ color: "var(--gold)" }}>Google?</span></h1>
         <p className="soft" style={{ fontSize: 18, margin: 0 }}>Scan your website free and see what&apos;s holding you back from getting more customers: a score out of 100, and how many problems you have, from critical to minor. We fix them for you.</p>
-        <p className="small muted" style={{ margin: 0 }}>Now with an <b>AI answers score (GEO &amp; AEO)</b>: can ChatGPT, Perplexity and Gemini find and recommend you?</p>
+        <p className="small muted" style={{ margin: 0 }}>Now with an <b>AI answers score (GEO &amp; AEO)</b>: can ChatGPT, Perplexity and Gemini find and recommend you? Want security and speed checked too? Get the <Link href="/website-report">full website report</Link>.</p>
         <form onSubmit={start} className="row" style={{ gap: 10, marginTop: 6 }}>
           <input className="input" required inputMode="url" autoComplete="url" placeholder="yourbusiness.com.ng" value={url} onChange={(e) => setUrl(e.target.value)} style={{ flex: "1 1 260px", height: 50, fontSize: 16 }} aria-label="Your website address" />
           <button className="btn primary" disabled={busy} style={{ height: 50, padding: "0 22px", fontSize: 16 }}>{busy ? "Starting…" : "Scan my website free →"}</button>

@@ -50,6 +50,23 @@ export default function Shop() {
           <span className="muted xs">{a.used} of {data.dailyCap} assistant replies used today.</span>
         </div>
       )}
+      {a && data.onSale && (() => {
+        // The same assistant as a chat bubble on the customer's own website: one line to paste before </body>.
+        const origin = new URL(a.url).origin;
+        const snippet = `<script src="${origin}/chat.js" data-shop="${a.slug}" async></script>`;
+        return (
+          <div className="card stack" style={{ gap: 8 }}>
+            <b>Put it on your website</b>
+            <span className="soft small">Add a chat bubble to your own website: visitors ask questions and order, answered by this same assistant. Paste this line just before <code>&lt;/body&gt;</code> on your website (WordPress: Appearance → Theme File Editor → footer.php, or a &quot;header and footer scripts&quot; plugin; Wix and others: &quot;Custom code&quot;).</span>
+            <pre style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", margin: 0, padding: 10, borderRadius: 8, border: "1px solid var(--border)", fontSize: 13 }}>{snippet}</pre>
+            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+              <button className="btn sm" onClick={async () => { await navigator.clipboard?.writeText(snippet).catch(() => {}); toast("Code copied"); }}>Copy code</button>
+              <a className="btn sm ghost" href={`${origin}/embed/chat.html#shop=${encodeURIComponent(a.slug)}`} target="_blank" rel="noreferrer">Preview the chat window</a>
+            </div>
+            <span className="muted xs">Optional: add data-color=&quot;#0a7d32&quot; for your colour, data-label=&quot;Ask us&quot;, or data-position=&quot;left&quot;. Nothing on your website is read or changed; the chat opens from Royalman Cloud.</span>
+          </div>
+        );
+      })()}
       {data.onSale && (
         <form onSubmit={save} className="card stack" style={{ gap: 10 }}>
           <label className="field">Shop name<input className="input" required minLength={2} maxLength={60} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>

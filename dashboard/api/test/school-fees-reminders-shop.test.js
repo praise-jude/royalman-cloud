@@ -135,9 +135,9 @@ test("shop assistant: off until switched on; the price comes from the seller's l
   const slug = saved.json().url.split("/").pop();
   assert.equal((await seller.me("PUT", "/api/account/shop", { ...body, about: "Open daily" })).statusCode, 200, "saving again keeps the same page");
 
-  let asked = 0;
+  let asked = 0, prompts = [];
   pctx.shopAI = { configured: true, async chat({ system, tools }) {
-    asked++;
+    asked++; prompts.push(system);
     assert.match(system, /Bag of rice: ₦75,000/);
     await tools[0].run(tools[0].parse({ items: [{ name: "Bag of rice", quantity: 2 }] }));
     return "That is two bags.";
@@ -145,7 +145,13 @@ test("shop assistant: off until switched on; the price comes from the seller's l
   const chat = () => pub("POST", `/api/public/shop/${slug}/chat`, { messages: [{ role: "user", text: "I want 2 bags of rice" }] });
   const first = (await chat()).json();
   assert.equal(first.order.total, 15_000_000);
-  for (let i = 0; i < 11; i++) await chat();
+  assert.match(prompts[0], /shop's web page/);
+  // The same assistant in the chat bubble on the seller's own website (/chat.js): told where it is.
+  const web = await pub("POST", `/api/public/shop/${slug}/chat`, { place: "website", messages: [{ role: "user", text: "Do you deliver?" }] });
+  assert.equal(web.statusCode, 200, web.body);
+  assert.match(prompts[1], /chat bubble on the business's own website/);
+  assert.equal((await pub("POST", `/api/public/shop/${slug}/chat`, { place: "elsewhere", messages: [{ role: "user", text: "hi" }] })).statusCode, 400);
+  for (let i = 0; i < 10; i++) await chat();
   assert.equal(asked, 10, "the day's limit holds");
 
   const out = await pub("POST", `/api/public/shop/${slug}/checkout`, { items: [{ name: "Bag of rice", quantity: 2, price: 1 }], name: "Bola", email: "bola@example.com", phone: "08031112222", address: "Wuse 2" });

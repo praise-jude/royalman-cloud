@@ -27,6 +27,7 @@ import googleReviewRoutes from "./google-reviews.js";
 import marketplaceRoutes from "./marketplace.js";
 import seoRoutes from "./seo.js";
 import doctorChecksRoutes from "./doctor-checks.js";
+import websiteReportRoutes from "./website-report.js";
 import wordpressRoutes from "./wordpress.js";
 import sslRoutes from "./ssl.js";
 import doctorRoutes from "./doctor.js";
@@ -132,6 +133,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(marketplaceRoutes, { ctx });
   await app.register(seoRoutes, { ctx });
   await app.register(doctorChecksRoutes, { ctx });
+  await app.register(websiteReportRoutes, { ctx });
   await app.register(wordpressRoutes, { ctx });
   await app.register(sslRoutes, { ctx });
   await app.register(doctorRoutes, { ctx });

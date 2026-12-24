@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Chat</title>
+<!-- The chat window opened by /chat.js on a business's own website. Plain page (no site header or footer); it talks to
+     the same assistant API as /shop/<slug>. Everything shown is set with textContent, never as HTML. -->
+<style>
+  :root { --c: #1f6feb; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #14171c; background: #fff; }
+  .app { display: flex; flex-direction: column; height: 100%; }
+  header { background: var(--c); color: #fff; padding: 12px 16px; }
+  header b { display: block; font-size: 16px; }
+  header span { font-size: 12px; opacity: .9; }
+  #log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: #f5f6f8; }
+  .m { max-width: 85%; padding: 8px 12px; border-radius: 14px; white-space: pre-wrap; word-wrap: break-word; }
+  .them { align-self: flex-start; background: #fff; border: 1px solid #e3e5e9; }
+  .me { align-self: flex-end; background: var(--c); color: #fff; }
+  .note { font-size: 12px; color: #6b7280; align-self: center; }
+  form { display: flex; gap: 8px; padding: 10px; border-top: 1px solid #e3e5e9; background: #fff; }
+  input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid #cfd3da; border-radius: 10px; font: inherit; }
+  button { padding: 10px 14px; border: 0; border-radius: 10px; background: var(--c); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #order { display: none; padding: 10px 12px; border-top: 1px solid #e3e5e9; background: #fff; max-height: 55%; overflow-y: auto; }
+  #order form { flex-direction: column; padding: 0; border: 0; }
+  .row { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+  .total { font-size: 20px; font-weight: 700; margin: 4px 0 6px; }
+  .err { color: #b42318; font-size: 13px; padding: 0 12px 6px; }
+  footer { text-align: center; font-size: 11px; color: #8a909a; padding: 4px 0 8px; background: #fff; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header><b id="name">Chat</b><span>Automated assistant · replies in seconds</span></header>
+  <div id="log" aria-live="polite"></div>
+  <div id="order"></div>
+  <div class="err" id="err" role="alert"></div>
+  <form id="f"><input id="t" maxlength="600" placeholder="Type your message" aria-label="Your message" autocomplete="off"><button id="send">Send</button></form>
+  <footer>Powered by <a href="https://royalmancloud.com/shop-assistant" target="_blank" rel="noopener">Royalman Cloud</a></footer>
+</div>
+<script>
+(function () {
+  var p = new URLSearchParams(location.hash.slice(1));
+  var slug = (p.get("shop") || "").toLowerCase();
+  var color = p.get("color") || "";
+  if (/^#[0-9a-fA-F]{3,8}$/.test(color)) document.documentElement.style.setProperty("--c", color);
+  var log = document.getElementById("log"), err = document.getElementById("err"), box = document.getElementById("order");
+  var input = document.getElementById("t"), send = document.getElementById("send");
+  var msgs = [], shop = null, busy = false;
+  var ngn = function (k) { return "₦" + (k / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 }); };
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function add(cls, text) { var e = el("div", "m " + cls, text); log.appendChild(e); log.scrollTop = log.scrollHeight; return e; }
+  function call(method, path, body) {
+    return fetch("/api/public/shop/" + encodeURIComponent(slug) + path, { method: method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || "Something went wrong — try again"); return j; }); });
+  }
+  function showOrder(o) {
+    box.textContent = ""; box.style.display = "block";
+    box.appendChild(el("b", null, "Your order"));
+    o.items.forEach(function (i) { var r = el("div", "row"); r.appendChild(el("span", null, i.quantity + " × " + i.name)); r.appendChild(el("span", null, ngn(i.price * i.quantity))); box.appendChild(r); });
+    box.appendChild(el("div", "total", ngn(o.total)));
+    var f = el("form");
+    var fields = [["name", "Your name", "text", true], ["phone", "Phone", "tel", true], ["email", "Email (for the receipt)", "email", true], ["address", "Delivery address (optional)", "text", false]];
+    var inputs = {};
+    fields.forEach(function (x) { var i = el("input"); i.placeholder = x[1]; i.type = x[2]; i.required = x[3]; i.setAttribute("aria-label", x[1]); i.maxLength = x[0] === "address" ? 200 : 160; inputs[x[0]] = i; f.appendChild(i); });
+    var pay = el("button", null, "Pay " + ngn(o.total)); f.appendChild(pay);
+    f.appendChild(el("span", "note", "Opens Korapay's secure payment page in a new tab."));
+    f.addEventListener("submit", function (e) {
+      e.preventDefault(); err.textContent = ""; pay.disabled = true;
+      // Open the tab now (still inside the tap), then send it to Korapay once the payment is ready.
+      var tab = window.open("", "_blank");
+      call("POST", "/checkout", { items: o.items.map(function (i) { return { name: i.name, quantity: i.quantity }; }), name: inputs.name.value, phone: inputs.phone.value, email: inputs.email.value, address: inputs.address.value })
+        .then(function (r) { if (tab) tab.location.href = r.checkoutUrl; else window.top.location.href = r.checkoutUrl; add("them", "The payment page is open in a new tab. Come back here if you have any questions."); })
+        .catch(function (x) { if (tab) tab.close(); err.textContent = x.message; })
+        .then(function () { pay.disabled = false; });
+    });
+    box.appendChild(f);
+  }
+  document.getElementById("f").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var t = input.value.trim();
+    if (!t || busy || !shop) return;
+    busy = true; send.disabled = true; err.textContent = "";
+    msgs.push({ role: "user", text: t }); add("me", t); input.value = "";
+    var typing = el("div", "note", "Typing…"); log.appendChild(typing); log.scrollTop = log.scrollHeight;
+    call("POST", "/chat", { place: "website", messages: msgs.slice(-12) })
+      .then(function (r) { msgs.push({ role: "assistant", text: r.text }); add("them", r.text); if (r.order && shop.canPay) showOrder(r.order); })
+      .catch(function (x) { msgs.pop(); input.value = t; err.textContent = x.message; })
+      .then(function () { typing.remove(); busy = false; send.disabled = false; input.focus(); });
+  });
+  if (!/^[a-z0-9-]{3,40}$/.test(slug)) { add("them", "This chat isn't set up yet."); send.disabled = true; return; }
+  call("GET", "").then(function (s) {
+    shop = s; document.getElementById("name").textContent = s.name; document.title = s.name;
+    add("them", "Hello! Welcome to " + s.name + ". How can I help you today?");
+    if (s.whatsapp) {
+      var a = el("a", "note", "Prefer a person? Chat on WhatsApp");
+      a.href = "https://wa.me/" + s.whatsapp.replace(/\D/g, "").replace(/^0/, "234"); a.target = "_blank"; a.rel = "noopener";
+      log.appendChild(a);
+    }
+  }).catch(function () { add("them", "This chat isn't available right now."); send.disabled = true; });
+})();
+</script>
+</body>
+</html>
