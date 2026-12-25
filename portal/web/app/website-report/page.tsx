@@ -38,6 +38,8 @@ function ReportPage() {
   const [lead, setLead] = useState({ name: "", email: "", phone: "" }), [sent, setSent] = useState(false), [leadErr, setLeadErr] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const id = params.get("id"), key = params.get("key");
+  // A badge on someone's website links here with ?domain=: the address is filled in, ready to check.
+  useEffect(() => { const d = params.get("domain"); if (d) setUrl((u) => u || d); }, [params]);
 
   useEffect(() => {
     if (!id) { setRep(null); return; }
@@ -175,6 +177,7 @@ function ReportPage() {
               <Link className="btn" href="/services#competitor-report">Competitor report</Link>
               <span className="soft small"><b>Website Care</b> runs this check every week, backs up your website and fixes what comes up. <Link href="/services#website-care">See Website Care</Link></span>
             </div>
+            {res.score >= 80 && <Badge domain={rep.domain} />}
             <div className="card stack" style={{ gap: 8 }}>
               <b>Keep it healthy, automatically</b>
               <span className="soft small">The AI Website Doctor watches your website around the clock and repairs common problems before customers notice.</span>
@@ -206,6 +209,23 @@ const when = (iso?: string, day = true) => {
   const d = new Date(iso), t = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   return day ? `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${t}` : t;
 };
+
+// "Put your score on your website": the badge and the one line to paste.
+function Badge({ domain }: { domain: string }) {
+  const host = domain.replace(/^www\./, "");
+  const code = `<a href="https://royalmancloud.com/website-report?domain=${host}"><img src="https://royalmancloud.com/api/public/website-badge/${host}.svg" alt="Website score checked by Royalman Cloud" height="22"></a>`;
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="card stack" style={{ gap: 8 }}>
+      <b>Show your score on your website</b>
+      <span className="soft small">A good score tells customers your website is safe and well kept. Paste this line where you want the badge (the footer is a good place). It always shows your latest score.</span>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={`/api/public/website-badge/${host}.svg`} alt={`Website score for ${host}`} height={22} style={{ alignSelf: "flex-start" }} />
+      <textarea className="input" readOnly value={code} rows={3} style={{ fontSize: 12, fontFamily: "monospace" }} aria-label="Badge code to paste" onFocus={(e) => e.target.select()} />
+      <button className="btn" type="button" onClick={async () => { await navigator.clipboard?.writeText(code).catch(() => {}); setCopied(true); }}>{copied ? "Copied ✓" : "Copy the code"}</button>
+    </div>
+  );
+}
 
 export default function Page() {
   return <Suspense fallback={<div className="wrap section muted">Loading…</div>}><ReportPage /></Suspense>;

@@ -155,14 +155,34 @@ async function xAccess(ctx, acct) {
   })().finally(() => { ctx.xRenewing = null; }));
 }
 
-// 280 characters, cut at a word end. The first paragraph is used when it already fits.
+// 280 characters, cut at a word end. The first paragraph is used when it already fits. When the caption has a link,
+// the link always stays: the opening paragraphs that fit, the short "👇" line before the link, then the link.
+const cutTo = (t, room) => {
+  if (t.length <= room) return t;
+  const cut = t.slice(0, room - 1), sp = cut.lastIndexOf(" ");
+  return `${(sp > room * 0.7 ? cut.slice(0, sp) : cut).trimEnd()}…`;
+};
 export function tweetText(caption) {
   const clean = String(caption ?? "").replace(/\r/g, "").trim();
   const first = clean.split(/\n\s*\n/)[0].trim();
+  const link = clean.match(/https?:\/\/\S+/)?.[0];
+  if (link && !first.includes(link)) {
+    if (clean.length <= 280) return clean;
+    const paras = clean.slice(0, clean.indexOf(link)).trim().split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+    const cta = paras.length > 1 && paras.at(-1).length <= 40 ? paras.pop() : "";
+    const tail = `${cta ? `\n\n${cta}` : ""}\n${cta ? "" : "\n"}${link}`;
+    const room = 280 - tail.length;
+    let body = cutTo(paras[0] ?? "", room);
+    for (const p of paras.slice(1)) {
+      const left = room - body.length - 2;
+      if (p.length <= left) { body += `\n\n${p}`; continue; }
+      if (left > 80) body += `\n\n${cutTo(p, left)}`;
+      break;
+    }
+    return `${body}${tail}`;
+  }
   const t = first.length >= 40 && first.length <= 280 ? first : clean;
-  if (t.length <= 280) return t;
-  const cut = t.slice(0, 276), sp = cut.lastIndexOf(" ");
-  return `${(sp > 200 ? cut.slice(0, sp) : cut).trimEnd()}…`;
+  return cutTo(t, 280);
 }
 
 async function postX(ctx, acct, card) {

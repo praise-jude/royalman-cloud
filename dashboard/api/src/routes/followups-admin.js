@@ -2,6 +2,7 @@
 // order yet — with a ready-written WhatsApp message (or email when there's no phone). Marking one as contacted
 // hides it for 7 days.
 import { audit } from "../lib/audit.js";
+import { followupEmail, followupsOn } from "../lib/report-followups.js";
 
 const naira = (kobo) => `₦${(Number(kobo) / 100).toLocaleString("en-NG")}`;
 
@@ -69,6 +70,43 @@ export default async function followupsAdminRoutes(app, { ctx }) {
         `Hi ${first(c.name)}, welcome to Royalman Cloud! Thanks for creating an account. Is there anything we can help you set up — a domain, website, US number or the Royal-VPN app?${offer} Just reply here.`,
         { at: c.created_at })),
     };
+  });
+
+  // Website Report leads: people who left their details on a free report. Automatic follow-up emails (two) are off
+  // until the owner switches them on; the preview shows exactly what would be sent.
+  app.get("/api/followups/report-leads", { config: { perm: "read" } }, async () => {
+    const { rows } = await db.query(`SELECT id, domain, score, name, email, phone, lead_at, followup1_at, followup2_at, followup_stop_at, result, owner_key
+      FROM website_checks WHERE lead_at > now() - interval '60 days' ORDER BY lead_at DESC LIMIT 100`);
+    const sample = rows[0] ?? { id: "00000000-0000-0000-0000-000000000000", domain: "adashop.com.ng", score: 72, name: "Ada Obi", owner_key: "x",
+      result: { areas: [{ label: "Speed", score: 55, counts: { important: 2, minor: 1 }, issues: [1, 2, 3] }, { label: "Google, links & mobile (SEO)", score: 70, counts: { critical: 1, minor: 2 }, issues: [1, 2, 3] }] } };
+    return {
+      enabled: await followupsOn(db),
+      preview: [followupEmail(sample, 1, site), followupEmail(sample, 2, site)],
+      leads: rows.map((r) => {
+        const wa = waNumber(r.phone);
+        const msg = `Hi ${String(r.name || "").split(/\s+/)[0] || "there"}, this is Royalman Cloud. Thanks for checking ${r.domain} with our Website Report (${r.score}/100). Would you like us to go through it with you? Your report: ${site}/website-report?id=${r.id}`;
+        return { id: r.id, domain: r.domain, score: r.score, name: r.name, email: r.email, phone: r.phone, at: r.lead_at,
+          first: r.followup1_at, second: r.followup2_at, stopped: r.followup_stop_at,
+          report: `${site}/website-report?id=${r.id}&key=${r.owner_key}`,
+          whatsapp: wa ? `https://wa.me/${wa}?text=${encodeURIComponent(msg)}` : null };
+      }),
+    };
+  });
+
+  app.put("/api/followups/report-leads/settings", { config: { perm: "ai.manage" } }, async (req) => {
+    const enabled = req.body?.enabled === true;
+    await db.query("INSERT INTO settings (key, value) VALUES ('report_followups', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ enabled })]);
+    await audit(db, req, "followup.report_emails", null, { enabled });
+    return { enabled };
+  });
+
+  // Stop the emails for one lead (e.g. after a phone call).
+  app.post("/api/followups/report-leads/:id/stop", { config: { perm: "support.reply" } }, async (req, reply) => {
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return reply.code(404).send({ error: "Not found" });
+    const { rowCount } = await db.query("UPDATE website_checks SET followup_stop_at = now() WHERE id = $1 AND followup_stop_at IS NULL", [req.params.id]);
+    if (!rowCount) return reply.code(404).send({ error: "Not found or already stopped" });
+    await audit(db, req, "followup.report_stop", req.params.id, {});
+    return { ok: true };
   });
 
   app.post("/api/followups/:customerId/done", { config: { perm: "support.reply" } }, async (req) => {

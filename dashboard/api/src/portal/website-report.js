@@ -6,6 +6,7 @@ import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
 import { runDoctor } from "../lib/doctors.js";
 import { normaliseDomain, runSeoScan } from "../lib/seo-scan.js";
+import { stopToken } from "../lib/report-followups.js";
 
 // The areas, in the order shown, each with the service that fixes it.
 export const AREAS = [
@@ -124,6 +125,26 @@ export default async function websiteReportRoutes(app, { ctx }) {
     return { ...base, result: { ...s.result, areas } };
   });
 
+  // A badge a business can put on its own website: its latest Website Report score (last 90 days), linking back to the
+  // report page. Plain SVG; any website may show it. No report yet: "check yours".
+  app.get("/api/public/website-badge/:file", { config: { public: true } }, async (req, reply) => {
+    const domain = normaliseDomain(String(req.params.file).replace(/\.svg$/i, ""));
+    const { rows: [w] } = domain ? await db.query(`SELECT score FROM website_checks WHERE regexp_replace(domain, '^www\\.', '') = regexp_replace($1, '^www\\.', '')
+      AND status = 'done' AND score IS NOT NULL AND created_at > now() - interval '90 days' ORDER BY created_at DESC LIMIT 1`, [domain]) : { rows: [] };
+    reply.header("content-type", "image/svg+xml; charset=utf-8").header("cache-control", "public, max-age=3600").header("access-control-allow-origin", "*");
+    return badgeSvg(w ? Number(w.score) : null);
+  });
+
+  // The stop link in a follow-up email: no more follow-ups to that email address.
+  app.get("/api/public/website-check/:id/stop", { config: { public: true } }, async (req, reply) => {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const { rows: [w] } = id.success ? await db.query("SELECT id, email, owner_key FROM website_checks WHERE id = $1", [id.data]) : { rows: [] };
+    const ok = w && w.email && String(req.query?.t ?? "") === stopToken(w.id, w.owner_key);
+    if (ok) await db.query("UPDATE website_checks SET followup_stop_at = now() WHERE email = $1 AND followup_stop_at IS NULL", [w.email]);
+    reply.code(ok ? 200 : 404).type("text/html; charset=utf-8");
+    return `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Royalman Cloud</title><body style="font-family:system-ui,sans-serif;max-width:520px;margin:60px auto;padding:0 20px;line-height:1.5"><h1 style="font-size:22px">${ok ? "Done: no more emails about your Website Report." : "This link doesn't work."}</h1><p>${ok ? "You won't get any more follow-up emails from us about it." : "It may have been copied wrongly. Reply to our email and we'll stop them for you."}</p><p><a href="/">Royalman Cloud</a></p></body>`;
+  });
+
   app.post("/api/public/website-check/:id/lead", { config: { public: true } }, async (req, reply) => {
     const id = z.string().uuid().parse(req.params.id);
     const b = z.object({ name: z.string().trim().min(2).max(80), email: z.string().trim().email().max(200), phone: z.string().trim().max(30).optional() }).parse(req.body ?? {});
@@ -135,4 +156,16 @@ export default async function websiteReportRoutes(app, { ctx }) {
     await ctx.automation?.notify?.(`🟢 ${line}`)?.catch?.(() => {});
     return { ok: true };
   });
+}
+
+// Two-part badge: "Website score · Royalman Cloud" | "95/100" (green 90+, amber 70+, red below; grey with no report).
+export function badgeSvg(score) {
+  const left = "Website score · Royalman Cloud", right = score == null ? "check yours" : `${score}/100`;
+  const colour = score == null ? "#6b7280" : score >= 90 ? "#15803d" : score >= 70 ? "#b45309" : "#b91c1c";
+  const w = (t) => Math.round(t.length * 6.6 + 16);
+  const lw = w(left), rw = w(right), all = lw + rw;
+  const label = score == null ? "Check your website score with Royalman Cloud" : `Website score ${score} out of 100, checked by Royalman Cloud`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${all}" height="22" role="img" aria-label="${label}"><title>${label}</title>`
+    + `<rect width="${all}" height="22" rx="4" fill="#111827"/><rect x="${lw}" width="${rw}" height="22" rx="4" fill="${colour}"/><rect x="${lw}" width="4" height="22" fill="${colour}"/>`
+    + `<g fill="#fff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11"><text x="8" y="15">${left}</text><text x="${lw + 8}" y="15" font-weight="bold">${right}</text></g></svg>`;
 }

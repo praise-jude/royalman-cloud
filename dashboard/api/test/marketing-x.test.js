@@ -178,3 +178,13 @@ test("X: disconnecting forgets the tokens", async () => {
   assert.equal((await staff("DELETE", "/api/marketing/accounts/x")).statusCode, 200);
   assert.equal((await admin.ctx.db.query("SELECT 1 FROM marketing_accounts WHERE platform = 'x'")).rowCount, 0);
 });
+
+test("X text keeps the link: opening paragraphs that fit, the 👇 line, then the link", async () => {
+  const caption = `🤖 A chatbot on your website that never sleeps.\n\n${"It answers customers and takes payment, day and night. ".repeat(5)}\n\nSet it up today 👇\nhttps://royalmancloud.com/shop-assistant\n💬 WhatsApp: +234 803 000 0000\n\n#RoyalmanCloud #NaijaBusiness`;
+  const t = tweetText(caption);
+  assert.ok(t.length <= 280, String(t.length));
+  assert.ok(t.startsWith("🤖 A chatbot on your website that never sleeps."));
+  assert.ok(t.endsWith("Set it up today 👇\nhttps://royalmancloud.com/shop-assistant"));
+  assert.match(t, /It answers customers/);
+  assert.ok(!t.includes("#RoyalmanCloud"), "hashtags and the WhatsApp line give way to the text");
+});

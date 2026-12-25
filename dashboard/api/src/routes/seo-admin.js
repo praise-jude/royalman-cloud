@@ -1,5 +1,6 @@
 // Admin → SEO engine (owner only, "ai.manage"): the switch, how many articles a week, auto-publish, the search phrases,
 // every article the AI wrote (read, edit, publish, hide), what was sent to search engines and the daily page check.
+import { createReportFollowupsWorker } from "../lib/report-followups.js";
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { getSetting, setSetting } from "./overview.js";
@@ -16,6 +17,7 @@ const CHECKLIST = ["google", "bing", "business"];
 export default async function seoAdminRoutes(app, { ctx }) {
   const { db } = ctx;
   ctx.automation?.addCheck?.(createSeoWorker(ctx));
+  ctx.automation?.addCheck?.(createReportFollowupsWorker(ctx));
   ctx.automation?.addCheck?.(createSeoFreshPinger(ctx));
   ctx.automation?.addCheck?.(createSeoClientWorker(ctx));
   ctx.automation?.addCheck?.(createAiVisibilityWorker(ctx));
