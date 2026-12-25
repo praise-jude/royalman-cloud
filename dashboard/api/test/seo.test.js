@@ -371,3 +371,21 @@ test("SEO autopilot: only pages that are new or changed are sent, once", async (
   assert.ok(sent[0].includes(`https://royalmancloud.com/blog/${a.slug}`));
   ctx.seoFetch = before;
 });
+
+test("new service pages go to IndexNow once, at start-up", async () => {
+  const { sendNewPages, PAGES } = await import("../src/lib/seo-engine.js");
+  const db = admin.ctx.db;
+  await db.query("DELETE FROM settings WHERE key = 'seo_pages_sent'");
+  const sent = [];
+  let status = 500;
+  const ctx = { ...admin.ctx, cfg: { ...admin.ctx.cfg, portalUrl: "https://royalmancloud.com" }, seoFetch: async (url, opts) => { sent.push(JSON.parse(opts.body).urlList); return { status }; } };
+  assert.ok(PAGES.some(([p]) => p === "/shop-assistant") && PAGES.some(([p]) => p === "/content-writer") && PAGES.some(([p]) => p === "/website-report"));
+  assert.equal((await sendNewPages(ctx)).sent, 0, "IndexNow failed: try again next start");
+  status = 202;
+  assert.equal((await sendNewPages(ctx)).sent, PAGES.length);
+  assert.ok(sent[1].includes("https://royalmancloud.com/content-writer"));
+  assert.equal((await sendNewPages(ctx)).sent, 0, "only once");
+  await db.query("UPDATE settings SET value = jsonb_set(value, '{paths}', (value->'paths') - '/shop-assistant') WHERE key = 'seo_pages_sent'");
+  assert.equal((await sendNewPages(ctx)).sent, 1);
+  assert.deepEqual(sent.at(-1), ["https://royalmancloud.com/shop-assistant"]);
+});

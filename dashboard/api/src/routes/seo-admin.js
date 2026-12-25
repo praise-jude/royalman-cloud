@@ -5,7 +5,7 @@ import { syncTutorials } from "../lib/tutorials.js";
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { getSetting, setSetting } from "./overview.js";
-import { DEFAULT_SITES, PAGES, addKeywords, checkAllSites, createSeoAI, createSeoFreshPinger, createSeoWorker, indexNow, publicPaths, runAudit, saveSeoSettings, seedKeywords, seoSettings, suggestKeywords, unknownPrices, writeArticle } from "../lib/seo-engine.js";
+import { DEFAULT_SITES, PAGES, addKeywords, checkAllSites, createSeoAI, createSeoFreshPinger, createSeoWorker, indexNow, publicPaths, sendNewPages, runAudit, saveSeoSettings, seedKeywords, seoSettings, suggestKeywords, unknownPrices, writeArticle } from "../lib/seo-engine.js";
 import { ENGINES, crawlSummary, syncSearchData, weeklyReport } from "../lib/seo-data.js";
 import { writeFixes } from "../lib/seo-fixes.js";
 import { normaliseDomain } from "../lib/seo-scan.js";
@@ -28,6 +28,7 @@ export default async function seoAdminRoutes(app, { ctx }) {
       ctx.log?.info?.({ n }, "tutorials published");
       await indexNow(ctx, [...changed.map((s) => `/blog/${s}`), "/blog"]);
     }).catch((e) => ctx.log?.warn?.({ err: e.message }, "tutorials"));
+    sendNewPages(ctx).catch((e) => ctx.log?.warn?.({ err: e.message }, "new pages to IndexNow")); // new service pages, once
   }
   ctx.automation?.addCheck?.(createSeoFreshPinger(ctx));
   ctx.automation?.addCheck?.(createSeoClientWorker(ctx));

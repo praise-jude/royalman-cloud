@@ -31,8 +31,16 @@ export const PAGES = [
   ["/result-portal", "School result checker portal"],
   ["/email", "Business email with your own domain"],
   ["/ssl", "SSL certificates (padlock / https)"],
+  ["/website-report", "Free website report: one score out of 100 for Google (SEO), AI answers (GEO & AEO), data protection, security, speed with Google's Core Web Vitals, and accessibility, with a PDF"],
   ["/seo-scan", "Free website SEO scan: a score out of 100 and what to fix to show up on Google, plus an AI answers score (GEO & AEO)"],
   ["/ai-visibility", "AI Visibility (GEO & AEO): get recommended by ChatGPT, Gemini and Perplexity; weekly AI answer tracking and fixes"],
+  ["/shop-assistant", "AI chatbot for your website and WhatsApp: answers from your prices, FAQs and documents, takes enquiries and orders, saves every chat; free to start, up to 5 chatbots on Pro"],
+  ["/content-writer", "AI content writer: drafts of blog posts, product descriptions, social and WhatsApp posts in English, Pidgin, Yoruba, Hausa, Igbo or French; you approve and publish them yourself"],
+  ["/payment-links", "Payment links: get paid online by card or bank transfer, in naira"],
+  ["/school-fees", "School fees collection online for Nigerian schools"],
+  ["/business-reminders", "Free business reminders: CAC annual returns, tax and licence renewal dates"],
+  ["/ndpa", "NDPA compliance kit: privacy policy and data protection for Nigerian websites"],
+  ["/support-centre", "Support centre: chat, tickets and help"],
   ["/bookings", "Online bookings with deposits for salons, clinics, tutors and other appointment businesses"],
   ["/website-doctor", "AI Website Doctor: watches a website and repairs common problems"],
   ["/monitoring", "Website uptime monitoring with alerts"],
@@ -480,6 +488,16 @@ export async function llmsTxt(ctx) {
 const DAY = 86_400_000;
 // Every 3 minutes: any guide published or changed since the last time goes to the search engines straight away.
 // Only what changed — re-sending the same pages over and over gets them refused. A refusal is retried after an hour.
+// Our own pages that were never sent to IndexNow (a new service page) go once, at start-up.
+export async function sendNewPages(ctx) {
+  const sent = new Set((await getSetting(ctx.db, "seo_pages_sent", { paths: [] })).paths ?? []);
+  const fresh = PAGES.map(([p]) => p).filter((p) => !sent.has(p));
+  if (!fresh.length) return { sent: 0 };
+  const r = await indexNow(ctx, fresh);
+  if (r.ok) await setSetting(ctx.db, "seo_pages_sent", { paths: [...sent, ...fresh] });
+  return { sent: r.ok ? fresh.length : 0, ...r };
+}
+
 export function createSeoFreshPinger(ctx) {
   let last = 0, busy = false;
   const test = ctx.cfg.env === "test";
