@@ -38,6 +38,7 @@ export default function Home() {
       </section>
 
       <section className="section wrap">
+        <h2 className="sr-only">What we do</h2>
         <div className="grid g3">
           {[
             ["Domains", "Search live availability, register in minutes, manage nameservers and transfer locks yourself.", "/domains/pricing", "See domain prices"],
@@ -52,6 +53,7 @@ export default function Home() {
       </section>
 
       <section className="section wrap">
+        <h2 className="sr-only">Why choose Royalman Cloud</h2>
         <div className="card" style={{ display: "grid", gap: 20, gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))" }}>
           {[
             ["Honest pricing", "Registration and renewal prices are always shown side by side. No hidden renewal jumps."],
