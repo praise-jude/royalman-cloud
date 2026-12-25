@@ -14,6 +14,8 @@ export const metadata: Metadata = {
   title: { default: "Royalman Cloud — Domains, Hosting & Cloud", template: "%s · Royalman Cloud" },
   openGraph: { title: "Royalman Cloud", description: "Your Domains. Your Hosting. Your Cloud.", url: "https://royalmancloud.com", siteName: "Royalman Cloud", images: [{ url: "/og-image.png", width: 1200, height: 630 }] },
   metadataBase: new URL("https://royalmancloud.com"),
+  // Every page names its own address as the main one (no query strings such as ?ref=), unless it sets its own.
+  alternates: { canonical: "./" },
   description: "Domains, web hosting, websites, CAC registration, cloud servers, SEO, website, email and API repairs, developer APIs, US and Canada numbers with voicemail, Royal-VPN and payment links. Pay in naira.",
   keywords: FEATURES.map((f) => f.title),
 };

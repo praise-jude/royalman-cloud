@@ -19,7 +19,7 @@ export default function Page() {
       <h2>A chatbot on your own website</h2>
       <p>No programmer needed: copy one line from your account and paste it into your website (WordPress, Wix or any other). A chat bubble appears in the corner; visitors ask about your products, prices, delivery and opening hours, and can order and pay. Nothing on your website is changed.</p>
       <p>On WhatsApp it is a web page you link to, not a bot inside your WhatsApp number. What it cannot answer, it sends to your WhatsApp.</p>
-      <p>Free to set up. The payment link fee applies to money paid online.</p>
+      <p>Free to set up, with 300 website chat messages a month. <b>Chatbot Pro</b> (₦5,000 a month, or ₦50,000 a year) answers without a monthly limit and removes the &quot;Powered by Royalman Cloud&quot; line. Your Royalman shop page stays free. The payment link fee applies to money paid online.</p>
       <p><Link className="btn primary" href="/account/shop">Create my shop page</Link></p>
     </Info>
   );

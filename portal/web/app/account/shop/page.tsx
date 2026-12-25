@@ -1,10 +1,13 @@
 "use client";
+import Link from "next/link";
+import { cart } from "@/lib/cart";
 import { useEffect, useState } from "react";
 import { api, ngn, useApi } from "@/lib/api";
 import { useToast } from "@/components/site";
 
 type Product = { name: string; priceNaira: number | string; note: string };
-type Data = { onSale: boolean; paymentsOn: boolean; emailVerified: boolean; dailyCap: number;
+type Chatbot = { pro: boolean; paidUntil: string | null; websiteMonthly: number; websiteUsed: number; badge: boolean };
+type Data = { chatbot?: Chatbot; onSale: boolean; paymentsOn: boolean; emailVerified: boolean; dailyCap: number;
   assistant: { name: string; slug: string; url: string; about: string; whatsapp: string; active: boolean; used: number; products: Product[] } | null;
   orders: { name: string; phone: string | null; order: string | null; amount: number; at: string }[] };
 
@@ -64,6 +67,19 @@ export default function Shop() {
               <a className="btn sm ghost" href={`${origin}/embed/chat.html#shop=${encodeURIComponent(a.slug)}`} target="_blank" rel="noreferrer">Preview the chat window</a>
             </div>
             <span className="muted xs">Optional: add data-color=&quot;#0a7d32&quot; for your colour, data-label=&quot;Ask us&quot;, or data-position=&quot;left&quot;. Nothing on your website is read or changed; the chat opens from Royalman Cloud.</span>
+            {data.chatbot && (data.chatbot.pro ? (
+              <span className="small"><span className="tag ok">Chatbot Pro</span> No monthly limit and no &quot;Powered by&quot; line, until {new Date(data.chatbot.paidUntil!).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}. {data.chatbot.websiteUsed} website messages this month.</span>
+            ) : (
+              <div className="stack" style={{ gap: 6, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+                <span className="small"><b>Free plan:</b> {Math.min(data.chatbot.websiteUsed, data.chatbot.websiteMonthly)} of {data.chatbot.websiteMonthly} website messages used this month{data.chatbot.websiteUsed >= data.chatbot.websiteMonthly ? ": the chatbot now sends visitors to your WhatsApp until next month." : "."} The chat window shows &quot;Powered by Royalman Cloud&quot;.</span>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <button className="btn sm primary" onClick={() => { cart.add({ kind: "dev_plan", productId: "chatbot_pro", cycle: "monthly", price: 500000, label: "Chatbot Pro · 1 month" }); toast("Added to cart"); }}>Chatbot Pro: ₦5,000/month</button>
+                  <button className="btn sm" onClick={() => { cart.add({ kind: "dev_plan", productId: "chatbot_pro", cycle: "annual", price: 5000000, label: "Chatbot Pro · 1 year" }); toast("Added to cart"); }}>₦50,000/year (2 months free)</button>
+                  <Link className="btn sm ghost" href="/cart">Go to cart</Link>
+                </div>
+                <span className="muted xs">Chatbot Pro: unlimited website chats (fair use), up to 1,000 replies a day, no &quot;Powered by&quot; line.</span>
+              </div>
+            ))}
           </div>
         );
       })()}

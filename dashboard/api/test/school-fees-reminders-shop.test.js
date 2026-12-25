@@ -162,3 +162,37 @@ test("shop assistant: off until switched on; the price comes from the seller's l
   const mine = (await seller.me("GET", "/api/account/shop")).json();
   assert.equal(mine.orders[0].order, "2 × Bag of rice · Wuse 2");
 });
+
+test("website chatbot: free up to 300 website messages a month with the Royalman line, told once; Chatbot Pro lifts both", async () => {
+  const seller = await customer("chatbot-plan@example.com");
+  assert.equal((await set("shop_assistant", { on_sale: true, daily_cap: 1000 })).statusCode, 200);
+  const saved = await seller.me("PUT", "/api/account/shop", { name: "Chioma Hair", about: "Lagos.", whatsapp: "08030000001", products: [{ name: "Wig", priceNaira: 50000 }] });
+  assert.equal(saved.statusCode, 200, saved.body);
+  const slug = saved.json().url.split("/").pop();
+  const { rows: [a] } = await admin.ctx.db.query("SELECT id, customer_id FROM shop_assistants WHERE slug = $1", [slug]);
+  let asked = 0;
+  pctx.shopAI = { configured: true, async chat() { asked++; return "Yes."; } };
+  const site = () => pub("POST", `/api/public/shop/${slug}/chat`, { place: "website", messages: [{ role: "user", text: "Hi" }] });
+  assert.equal((await pub("GET", `/api/public/shop/${slug}`)).json().badge, true);
+
+  // 300 already used this month (yesterday counts too, today is added to).
+  const day = new Date(Date.now() + 3_600_000).toISOString().slice(0, 10);
+  await admin.ctx.db.query("INSERT INTO shop_assistant_usage (assistant_id, day, messages, website) VALUES ($1, $2, 299, 299)", [a.id, day]);
+  assert.equal((await site()).json().text, "Yes.", "the 300th is answered");
+  const over = (await site()).json();
+  assert.match(over.text, /WhatsApp: 08030000001/);
+  await site();
+  assert.equal(asked, 1);
+  const { rows: told } = await admin.ctx.db.query("SELECT subject FROM notifications WHERE customer_id = $1 AND kind = 'chatbot_limit'", [a.customer_id]);
+  assert.equal(told.length, 1, "told once a month");
+  assert.equal((await pub("POST", `/api/public/shop/${slug}/chat`, { messages: [{ role: "user", text: "Hi" }] })).json().text, "Yes.", "the shop page itself isn't limited by the website plan");
+  let mine = (await seller.me("GET", "/api/account/shop")).json();
+  assert.deepEqual([mine.chatbot.pro, mine.chatbot.websiteUsed, mine.chatbot.websiteMonthly], [false, 302, 300]);
+
+  // Chatbot Pro: answering again, no Royalman line.
+  await admin.ctx.db.query("INSERT INTO dev_subscriptions (customer_id, product_id, paid_until) VALUES ($1, 'chatbot_pro', now() + interval '1 month')", [a.customer_id]);
+  assert.equal((await site()).json().text, "Yes.");
+  assert.equal((await pub("GET", `/api/public/shop/${slug}`)).json().badge, false);
+  mine = (await seller.me("GET", "/api/account/shop")).json();
+  assert.equal(mine.chatbot.pro, true);
+});

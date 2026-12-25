@@ -44,12 +44,15 @@ async function getPage(net, url, ms = 15_000) {
     const r = await net.fetch(url, { signal: AbortSignal.timeout(ms), headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.5" } });
     const type = r.headers?.get?.("content-type") ?? "";
     const body = /html|xml|text/i.test(type) || !type ? await readCapped(r, 2_000_000) : "";
-    return { status: r.status, ms: Date.now() - t0, body, type };
+    return { status: r.status, ms: Date.now() - t0, body, type, finalUrl: r.url || url };
   } catch (e) {
     return { status: 0, ms: Date.now() - t0, body: "", error: String(e.message ?? e).slice(0, 120) };
   }
 }
 
+// Sign-in and account screens are forms, not pages for Google: left out, including links that only lead to them.
+const PRIVATE = /\/(wp-admin|wp-login|cart|checkout|my-account|account|login|log-in|signin|sign-in|signup|sign-up|register|forgot-password|reset-password|logout|feed)(\/|$|\?)/i;
+export const isPrivate = (url) => { try { return PRIVATE.test(new URL(url).pathname); } catch { return false; } };
 const SKIP = /\.(jpe?g|png|gif|webp|svg|ico|pdf|zip|rar|docx?|xlsx?|pptx?|mp[34]|mov|avi|css|js|json|xml|txt|woff2?|ttf)(\?|$)/i;
 // The website's own pages: from its sitemap(s), then the links on the home page. The home page comes first.
 export async function pagesOf(net, domain, homeHtml) {
@@ -60,7 +63,7 @@ export async function pagesOf(net, domain, homeHtml) {
     if (out.size >= PAGE_LIMIT) return;
     let u;
     try { u = new URL(raw.replace(/&amp;/g, "&"), base); } catch { return; }
-    if (!/^https?:$/.test(u.protocol) || bare(u.hostname) !== own || SKIP.test(u.pathname) || /\/(wp-admin|wp-login|cart|checkout|my-account|login|feed)\b/i.test(u.pathname)) return;
+    if (!/^https?:$/.test(u.protocol) || bare(u.hostname) !== own || SKIP.test(u.pathname) || PRIVATE.test(u.pathname)) return;
     u.hash = "";
     u.protocol = "https:";
     u.hostname = domain;
@@ -141,8 +144,9 @@ export async function runAudit(ctx, domain) {
   const urls = await pagesOf(net, domain, home.body);
   const pages = [];
   for (let i = 0; i < urls.length; i += 3) {
-    const batch = await Promise.all(urls.slice(i, i + 3).map(async (u) => readPage(u, u === `https://${domain}/` && home.status ? home : await getPage(net, u))));
-    pages.push(...batch);
+    const got = await Promise.all(urls.slice(i, i + 3).map(async (u) => [u, u === `https://${domain}/` && home.status ? home : await getPage(net, u)]));
+    // A link that only leads to a sign-in screen (a members' page) isn't a page for Google.
+    for (const [u, r] of got) if (!(r.finalUrl && r.finalUrl !== u && isPrivate(r.finalUrl))) pages.push(readPage(u, r));
   }
   const issues = pageIssues(pages);
   const pagesScore = scoreOf(issues);

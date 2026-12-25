@@ -81,14 +81,15 @@ test("in-depth audit and competitor report: run by themselves once paid, deliver
   const site = {
     "https://adashop.ng/robots.txt": [200, "User-agent: *\nSitemap: https://adashop.ng/sitemap.xml"],
     "https://adashop.ng/sitemap.xml": [200, `<?xml version="1.0"?><urlset><url><loc>https://adashop.ng/</loc></url><url><loc>https://adashop.ng/shoes</loc></url><url><loc>https://adashop.ng/bags</loc></url><url><loc>https://adashop.ng/old</loc></url><url><loc>https://elsewhere.com/x</loc></url><url><loc>https://adashop.ng/logo.png</loc></url></urlset>`],
-    "https://adashop.ng/": [200, page("Ada Shop", 300, `<a href="/contact">Contact</a>`)],
+    "https://adashop.ng/": [200, page("Ada Shop", 300, `<a href="/contact">Contact</a><a href="/support">Help</a><a href="/signup">Join</a>`)],
+    "https://adashop.ng/support": [200, "<html><body>Log in</body></html>", "https://adashop.ng/login?next=/support"],
     "https://adashop.ng/shoes": [200, page("Products", 300, `<img src="s.jpg">`)],
     "https://adashop.ng/bags": [200, page("Products", 40)],
     "https://adashop.ng/old": [404, "gone"],
     "https://adashop.ng/contact": [200, page("Contact Ada Shop", 300)],
   };
   const seen = [];
-  admin.ctx.auditNet = { fetch: async (url) => { seen.push(url); const [s, b] = site[url] ?? [404, ""]; return new Response(b, { status: s, headers: { "content-type": url.endsWith(".xml") ? "application/xml" : "text/html" } }); } };
+  admin.ctx.auditNet = { fetch: async (url) => { seen.push(url); const [s, b, final] = site[url] ?? [404, ""]; const res = new Response(b, { status: s, headers: { "content-type": url.endsWith(".xml") ? "application/xml" : "text/html" } }); if (final) Object.defineProperty(res, "url", { value: final }); return res; } };
   const make = fakeChecks({ "adashop.ng": 60, "rival.ng": 85, "other.com.ng": 50 });
 
   const auditId = await request(me.id, "website-audit", "adashop.ng");
@@ -100,7 +101,7 @@ test("in-depth audit and competitor report: run by themselves once paid, deliver
   const { rows: audits } = await admin.ctx.db.query("SELECT * FROM website_audits WHERE customer_id = $1 ORDER BY kind", [me.id]);
   assert.deepEqual(audits.map((a) => [a.kind, a.status]), [["audit", "done"], ["competitor", "done"]], JSON.stringify(audits.map((a) => a.error)));
   const audit = audits.find((a) => a.kind === "audit").result;
-  assert.deepEqual(audit.pages.map((p) => p.url).sort(), ["https://adashop.ng/", "https://adashop.ng/bags", "https://adashop.ng/contact", "https://adashop.ng/old", "https://adashop.ng/shoes"], "own pages only, no pictures");
+  assert.deepEqual(audit.pages.map((p) => p.url).sort(), ["https://adashop.ng/", "https://adashop.ng/bags", "https://adashop.ng/contact", "https://adashop.ng/old", "https://adashop.ng/shoes"], "own pages only: no pictures, no sign-in screens or links that only lead to one");
   const codes = Object.fromEntries(audit.issues.map((i) => [i.code, i.pages]));
   assert.deepEqual(codes.audit_broken, ["https://adashop.ng/old"]);
   assert.deepEqual(codes.audit_title_duplicate.sort(), ["https://adashop.ng/bags", "https://adashop.ng/shoes"]);

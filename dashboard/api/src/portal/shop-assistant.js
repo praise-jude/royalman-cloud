@@ -3,6 +3,15 @@ import { z } from "zod";
 import { isSlug, linkSettings, newSlug, ngn, startPayment } from "../lib/payment-links.js";
 import { assistantSettings, orderText, priceOrder, shopReply } from "../lib/shop-assistant.js";
 import { today } from "../lib/reminders.js";
+import { activePlan } from "../lib/dev-plans.js";
+
+// The website chat bubble: free up to this many messages a month; Chatbot Pro (dev_products 'chatbot_pro') lifts it.
+export const FREE_WEBSITE_MONTHLY = 300;
+export async function chatbotPlan(db, customerId) {
+  const pro = await activePlan(db, customerId, "chatbot_pro");
+  return pro ? { pro: true, paidUntil: pro.paidUntil, websiteMonthly: Number(pro.limits.websiteMonthly ?? 1000000), dailyCap: Number(pro.limits.dailyCap ?? 1000), badge: false }
+    : { pro: false, paidUntil: null, websiteMonthly: FREE_WEBSITE_MONTHLY, dailyCap: null, badge: true };
+}
 
 export default async function shopAssistantRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
@@ -12,12 +21,16 @@ export default async function shopAssistantRoutes(app, { ctx }) {
   const one = async (sql, args) => (await db.query(sql, args)).rows[0];
   const url = (slug) => `${cfg.portalUrl}/shop/${slug}`;
   const used = async (id) => (await one("SELECT messages FROM shop_assistant_usage WHERE assistant_id = $1 AND day = $2", [id, today()]))?.messages ?? 0;
+  const month = () => today().slice(0, 7);
+  const websiteUsed = async (id) => Number((await one("SELECT COALESCE(sum(website), 0) AS n FROM shop_assistant_usage WHERE assistant_id = $1 AND to_char(day, 'YYYY-MM') = $2", [id, month()])).n);
 
   app.get("/api/account/shop", { config: { customer: true } }, async (req) => {
     const s = await assistantSettings(db), pay = await linkSettings(db);
     const a = await one("SELECT * FROM shop_assistants WHERE customer_id = $1", [req.customer.id]);
     const orders = a ? (await db.query("SELECT payer_name, payer_email, payer_phone, note, amount, fee, paid_at FROM payment_link_payments WHERE link_id = $1 AND status = 'paid' ORDER BY paid_at DESC LIMIT 30", [a.link_id])).rows : [];
+    const plan = await chatbotPlan(db, req.customer.id);
     return {
+      chatbot: { ...plan, websiteUsed: a ? await websiteUsed(a.id) : 0 },
       onSale: !!s.on_sale, paymentsOn: !!pay.on_sale, ready: !!ai()?.configured, dailyCap: Number(s.daily_cap), emailVerified: !!req.customer.email_verified_at,
       assistant: a ? { name: a.name, slug: a.slug, url: url(a.slug), about: a.about, whatsapp: a.whatsapp, active: a.active, used: await used(a.id),
         products: a.products.map((p) => ({ name: p.name, priceNaira: p.price / 100, note: p.note ?? "" })) } : null,
@@ -58,7 +71,7 @@ export default async function shopAssistantRoutes(app, { ctx }) {
   app.get("/api/public/shop/:slug", { config: { public: true } }, async (req, reply) => {
     const a = await shop(req.params.slug);
     if (!(await open(a))) return bad(reply, 404, "this shop page isn't available");
-    return { name: a.name, whatsapp: a.whatsapp, products: a.products.map((p) => ({ name: p.name, price: p.price, note: p.note })), canPay: await canPay(a) };
+    return { name: a.name, whatsapp: a.whatsapp, products: a.products.map((p) => ({ name: p.name, price: p.price, note: p.note })), canPay: await canPay(a), badge: (await chatbotPlan(db, a.customer_id)).badge };
   });
   app.post("/api/public/shop/:slug/chat", { config: { public: true } }, async (req, reply) => {
     if (!(await take(reply, `shop-chat:${req.headers["cf-connecting-ip"] || req.ip}`, 8))) return;
@@ -70,9 +83,22 @@ export default async function shopAssistantRoutes(app, { ctx }) {
     if (!ai()?.configured) return { text: offline, order: null };
     // The count goes up before the model is asked, so many buyers at once can't pass the day's limit.
     const s = await assistantSettings(db);
-    const u = await one(`INSERT INTO shop_assistant_usage (assistant_id, day, messages) VALUES ($1,$2,1)
-      ON CONFLICT (assistant_id, day) DO UPDATE SET messages = shop_assistant_usage.messages + 1 RETURNING messages`, [a.id, today()]);
-    if (u.messages > Number(s.daily_cap)) return { text: offline, order: null };
+    const plan = await chatbotPlan(db, a.customer_id);
+    const site = b.data.place === "website" ? 1 : 0;
+    const u = await one(`INSERT INTO shop_assistant_usage (assistant_id, day, messages, website) VALUES ($1,$2,1,$3)
+      ON CONFLICT (assistant_id, day) DO UPDATE SET messages = shop_assistant_usage.messages + 1, website = shop_assistant_usage.website + $3 RETURNING messages`, [a.id, today(), site]);
+    if (u.messages > (plan.dailyCap ?? Number(s.daily_cap))) return { text: offline, order: null };
+    // The free website chatbot stops at its monthly limit; the owner is told once a month how to lift it.
+    if (site && (await websiteUsed(a.id)) > plan.websiteMonthly) {
+      const { rowCount } = await db.query("UPDATE shop_assistants SET limit_told = $2 WHERE id = $1 AND limit_told IS DISTINCT FROM $2", [a.id, month()]);
+      if (rowCount) {
+        const { rows: [n] } = await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1,'chatbot_limit',$2,$3,$4) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id",
+          [a.customer_id, "Your website chatbot has used this month's free messages",
+            `The chatbot on your website has answered ${plan.websiteMonthly} messages this month, the free limit, so it now asks visitors to message you on WhatsApp instead. Chatbot Pro (₦5,000 a month) keeps it answering without a limit and removes the "Powered by Royalman Cloud" line: ${cfg.portalUrl}/account/shop`, `chatbot_limit:${a.id}:${month()}`]);
+        if (n) await ctx.mailer?.deliver?.(n.id)?.catch?.(() => {});
+      }
+      return { text: offline, order: null };
+    }
     try { return await shopReply(ai(), a, b.data.messages.slice(-12), { canPay: await canPay(a), place: b.data.place }); }
     catch (e) { req.log.warn({ err: e.message }, "shop assistant failed"); return { text: offline, order: null }; }
   });

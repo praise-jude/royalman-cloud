@@ -94,7 +94,7 @@
   });
   if (!/^[a-z0-9-]{3,40}$/.test(slug)) { add("them", "This chat isn't set up yet."); send.disabled = true; return; }
   call("GET", "").then(function (s) {
-    shop = s; document.getElementById("name").textContent = s.name; document.title = s.name;
+    shop = s; document.getElementById("name").textContent = s.name; document.title = s.name; if (s.badge === false) document.querySelector("footer").hidden = true;
     add("them", "Hello! Welcome to " + s.name + ". How can I help you today?");
     if (s.whatsapp) {
       var a = el("a", "note", "Prefer a person? Chat on WhatsApp");
