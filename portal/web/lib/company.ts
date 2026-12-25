@@ -17,6 +17,7 @@ export const COMPANY = {
     ["Instagram", "https://www.instagram.com/royalmandigital"],
     ["Facebook", "https://www.facebook.com/royalmandigitalconcepts"],
     ["Threads", "https://www.threads.com/@royalmandigital"],
+    ["X", "https://x.com/royalmancloud"],
   ] as [string, string][],
 };
 

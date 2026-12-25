@@ -28,6 +28,13 @@ function Logo({ name, size }: { name: string; size: number }) {
           <text x="12" y="17" textAnchor="middle" fontSize="15" fontWeight="700" fontFamily="Arial, sans-serif" fill="#fff">@</text>
         </svg>
       );
+    case "X":
+      return (
+        <svg viewBox="0 0 24 24" style={s} aria-hidden="true">
+          <rect x="1" y="1" width="22" height="22" rx="6" fill="#000" />
+          <path d="M6.2 6h3.5l2.7 3.8L15.6 6h1.9l-4.2 4.9L18 18h-3.5l-2.9-4.1L8 18H6.1l4.6-5.3z" fill="#fff" />
+        </svg>
+      );
     case "Telegram":
       return (
         <svg viewBox="0 0 24 24" style={s} aria-hidden="true">
