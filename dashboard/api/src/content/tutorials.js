@@ -338,6 +338,49 @@ Full reference: [deploying from GitHub](/hosting/github).
     ],
   },
   {
+    service: "Websites & hosting",
+    slug: "how-to-get-an-ssl-certificate-for-your-website",
+    keyword: "buy ssl certificate nigeria",
+    title: "How to get an SSL certificate (the padlock) for your website",
+    description: "Free SSL comes with our hosting. For websites hosted elsewhere, or when a bank wants a verified company, buy DV, wildcard, OV or EV in naira.",
+    page: "/ssl",
+    body: `
+## Quick answer
+If your website is hosted with Royalman Cloud, you already have SSL: a free certificate is issued and renewed for you, with nothing to buy. For a website, server or app hosted elsewhere, open [SSL certificates](/ssl), choose a certificate, enter your domain and pay in naira. You then prove you own the domain (by email, a DNS record or a file) and download your certificate from **My account → SSL certificates**.
+
+## Which certificate do I need?
+- **Hosted with us?** You have free SSL already. Buy OV or EV only if a bank, payment partner or tender asks for a verified company name.
+- **Standard SSL (DV), ₦15,000 a year:** any website or app that just needs the padlock. The domain is checked automatically.
+- **Wildcard SSL (DV), ₦115,000 a year:** one certificate for all your subdomains (shop., app., api.).
+- **Business SSL (OV), ₦75,000 a year:** shows your registered company name in the certificate. Needs your CAC number and address.
+- **Extended Validation SSL (EV), ₦180,000 a year:** the strictest check, for banks, fintechs and payment pages. Takes a few days and a short verification call.
+
+## Step 1: Order it
+1. Open [SSL certificates](/ssl) and press **Choose** on the certificate you need.
+2. Enter your domain and your business details (for OV and EV, as on your CAC documents).
+3. Pay with Korapay by card, bank transfer or USSD.
+
+## Step 2: Prove you own the domain
+Open **My account → SSL certificates**. The certificate authority needs proof that the domain is yours. Choose one way:
+- **By email:** they send a link to an address at your domain (such as admin@yourdomain.com). Press **Show the addresses I can use**, pick one, then click the link in the email. Look in spam too.
+- **By DNS record:** we show you one record to add where your domain's DNS is managed. Best if you can't receive email at the domain. It can take a few hours to be seen.
+- **By a file on your website:** we give you a small file to put on your website at a set address.
+
+If the domain's website is hosted with us, we prove it for you and it is usually issued within an hour.
+
+## Step 3: Download and install it
+When it is issued, the same page offers the **Certificate (.crt)**, the **CA bundle**, the **Private key** and **All in one (.pem)**. Install them on your server or hosting panel. Keep the private key secret. Need help installing it? Open a ticket in **My account → Support** and we'll help.
+
+## Renewing
+Certificates last a year. Renew from **My account → Services** before it ends, then install the new one the same way.
+`,
+    faq: [
+      { q: "Do I need to buy SSL if my website is hosted with Royalman Cloud?", a: "No. Every website we host gets a free certificate that is issued and renewed automatically. Buy OV or EV only if a bank or partner asks for a verified company name." },
+      { q: "What is the difference between DV, OV and EV?", a: "DV proves you control the domain. OV also checks your registered business and shows its name in the certificate. EV is the strictest business check, used by banks and payment pages." },
+      { q: "How long does a certificate take?", a: "DV is usually issued within a working day of proving the domain, often within an hour. OV and EV take a few working days because the business is checked." },
+    ],
+  },
+  {
     service: "Website checks",
     slug: "how-to-check-your-website-with-the-free-website-report",
     keyword: "free website checker nigeria",
@@ -391,6 +434,196 @@ When your website scores 80 or more, the report offers a small **Website score**
     ],
   },
   {
+    service: "Website checks",
+    slug: "how-to-use-the-ai-website-doctor",
+    keyword: "website maintenance service nigeria",
+    title: "How to keep your website healthy with the AI Website Doctor",
+    description: "The AI Website Doctor checks your website day and night, explains each problem in plain words and repairs what it safely can, with a restore point first.",
+    page: "/website-doctor",
+    body: `
+## Quick answer
+Open **My account → Website Doctor**. Websites hosted with Royalman Cloud are added by themselves and checked free. For a website hosted anywhere else, choose **Website Doctor Basic** (₦3,000 a month) or **Pro** (₦7,500 a month), press **Add website** and type its address. The Doctor checks it around the clock, emails you when something breaks and explains every problem in plain English.
+
+## What it finds
+- The website going down, and coming back.
+- An SSL certificate about to expire.
+- Broken links and missing images.
+- Private files that anyone can download (for example backups or settings files).
+- Slow pages, server errors and missing Google settings such as a sitemap.
+
+Only problems a real check confirmed are shown. Each one says what it means for your visitors, the likely cause and what to do.
+
+## Plans
+- **Free with hosting:** every website hosted with us, checked every hour with a full scan daily, AI explanations and one-click repairs. It is restarted automatically if it stops.
+- **Basic, ₦3,000 a month or ₦30,000 a year:** up to 3 websites hosted anywhere, checked every 30 minutes, 10 scans a day on demand, email and dashboard alerts.
+- **Pro, ₦7,500 a month or ₦75,000 a year:** up to 20 websites, checked every 5 minutes, automatic repairs, WhatsApp alerts and 50 scans a day.
+
+Yearly plans give you 2 months free. Plans are never charged automatically: you renew when you choose.
+
+## Step 1: Add your website
+1. Open **My account → Website Doctor**.
+2. Hosted with us? It is already there. Otherwise, choose a plan, then press **Add website** and type the address, for example *mybusiness.com.ng*.
+3. The first full scan takes about a minute. Press **Check now** any time for a fresh one.
+
+## Step 2: Read a problem
+Open a website to see its health score and its problems, most serious first. Press **Explain problem** for the AI's explanation from the evidence: **Likely cause**, **The fix** and **What to do**.
+
+## Step 3: Repair it
+On websites hosted with us, many problems have **Repair automatically**: restarting the website, adding security headers, blocking private files, creating a sitemap or robots.txt, and more. A restore point is taken first and the problem is checked again after. Bigger changes wait for you to press **Approve repair**, and you can **Roll back** from **Repair history**.
+
+On websites hosted elsewhere, you get the checks, explanations and alerts; follow **What to do**, or ask us to fix it.
+
+## Prove you own a website hosted elsewhere
+To unlock checks for private files, add the DNS TXT record (or the file) the page shows you, then press the check button. Your website shows **Verified ✓**.
+`,
+    faq: [
+      { q: "Is the Website Doctor free?", a: "Yes for every website hosted with Royalman Cloud. Websites hosted elsewhere need Basic (₦3,000 a month) or Pro (₦7,500 a month)." },
+      { q: "Will the Doctor change my website without asking?", a: "Only safe repairs on websites hosted with us run by themselves, always with a restore point first. Bigger changes wait for your approval, and every repair can be rolled back." },
+      { q: "How is it different from the free Website Report?", a: "The Website Report is a one-time check of your home page. The Doctor watches your website all the time, alerts you when it breaks and can repair it." },
+    ],
+  },
+  {
+    service: "Website checks",
+    slug: "how-to-monitor-your-website-uptime-for-free",
+    keyword: "free website uptime monitor",
+    title: "How to get an alert when your website goes down (free uptime monitoring)",
+    description: "Add your website and we check it every 5 minutes, free. You get an email when it goes down and when it's back, with uptime and response times.",
+    page: "/monitoring",
+    body: `
+## Quick answer
+Sign in, open **My account → Monitoring**, type your website address and press **Monitor this site**. We check it every 5 minutes, day and night. If it stops answering twice in a row, you get an email with the reason, and another when it is back, saying how long it was down. Up to 5 websites are free.
+
+## Step 1: Add your website
+1. Open [website monitoring](/monitoring) and press **Start monitoring, free** (or sign in and open **My account → Monitoring**).
+2. Type the address, for example *mybusiness.com.ng*, and an optional name such as *Shop website*.
+3. Press **Monitor this site**. The first check runs within a minute.
+
+It works for any website, hosted with us or anywhere else.
+
+## Step 2: Read the results
+Each website shows:
+- whether it is up now,
+- its **uptime** (the share of checks that worked),
+- its **response time** over the last 24 hours,
+- **Incidents**: each time it went down, why, and for how long.
+
+We only alert after two failed checks in a row, so one slow moment doesn't wake you up for nothing.
+
+## Step 3: Choose your alerts
+Under **Alerts**, keep **Email me when a website goes down and when it's back** ticked. With Monitoring Pro you can also add a webhook to Slack, Discord or your own app, and press **Send a test** to try it.
+
+## Free or Monitoring Pro?
+- **Free:** up to 5 websites, checked every 5 minutes, email alerts and 7 days of history.
+- **Monitoring Pro, ₦5,000 a month or ₦50,000 a year:** up to 50 websites, APIs or apps checked **every minute**, keyword checks, webhook alerts, 90 days of history and public status pages.
+
+## Pro extras
+- **Keyword check:** under a website's **Settings**, enter a word that must be on the page, such as *Add to cart*. The website counts as down if the word is missing, which catches error pages that still load.
+- **Status page:** press **Create status page** to give your customers a page at royalmancloud.com/status/your-name showing whether your services are up and how reliable they have been. It shows names, never your addresses.
+
+Want the problem fixed too, not just reported? The [AI Website Doctor](/blog/how-to-use-the-ai-website-doctor) explains and repairs problems.
+`,
+    faq: [
+      { q: "Is website monitoring really free?", a: "Yes. Up to 5 websites per account, checked every 5 minutes, with email alerts and 7 days of history." },
+      { q: "Why didn't I get an alert for a short outage?", a: "We alert after two failed checks in a row, so a single slow moment isn't reported. On the free plan that means about 10 minutes of downtime; Pro checks every minute." },
+      { q: "Can I monitor an API, not just a website?", a: "Yes. Any address that answers on the web can be monitored. Monitoring Pro adds keyword checks and webhook alerts, useful for APIs." },
+    ],
+  },
+  {
+    service: "Website checks",
+    slug: "how-to-get-your-business-recommended-by-chatgpt",
+    keyword: "how to get my business on chatgpt",
+    title: "How to get your business recommended by ChatGPT and Gemini (AI Visibility)",
+    description: "Find out free whether AI assistants can read your website, then let AI Visibility check what they answer every week and fix what stops them naming you.",
+    page: "/ai-visibility",
+    body: `
+## Quick answer
+More customers now ask ChatGPT, Gemini or Perplexity "where can I buy…" instead of searching Google. First, get your free **AI answers score** in the [Website Report](/website-report). Then, with **AI Visibility** (from ₦10,000 a month), we ask AI assistants your customers' questions every week, show you whether they named you, and fix what stops them: automatically where we can, with your OK where it matters.
+
+## Step 1: Get your free AI answers score
+Run the [free Website Report](/website-report) on your website. The **AI answers** part shows whether AI tools are allowed to read your website, whether they can understand your business details, and whether your pages answer the questions customers ask.
+
+## Step 2: Choose a plan
+- **AI Visibility Starter, ₦10,000 a month:** 1 website, 10 customer questions checked every week, your AI answers score and automatic fixes.
+- **AI Visibility Business, ₦25,000 a month:** 30 questions, questions-and-answers written for your website, and a monthly report by email.
+
+Customers on Monthly SEO get Starter included. Order in **My account → AI Visibility** and type your website address. Your website appears there within 10 minutes and the first check starts by itself.
+
+## Step 3: Add your customers' questions
+Write them the way a customer would ask, including your area, for example:
+- "Best place for braids in Ikeja?"
+- "Where can I buy solar panels in Abuja?"
+
+Press **Add** after each. Every week you see, for each question, whether you were **Named in** the answer, whether your **Website** was **quoted**, and who was recommended instead.
+
+## Step 4: Check your business details
+Under **Your business details**, press **Edit details** and fill in what you do, your area, opening hours and social media links. These are the only facts we use in the fixes: we never make up anything about your business.
+
+## Step 5: Apply the fixes
+Under **Fixes**, you see what we prepared:
+- an **llms.txt** summary of your business for AI tools,
+- your business details in the format AI reads (schema),
+- letting AI search tools read your website,
+- on Business, questions and answers for your website, written from your details.
+
+On Royalman websites and hosting, and on WordPress with our plugin, approved fixes go on by themselves. Anywhere else, press **Copy** and paste the code, or ask us to do it. Check every written answer is true before you approve it.
+
+## Be realistic
+AI answers change from day to day, and nobody can promise a place in them. What we can do is make sure nothing on your website stands in the way, and show you honestly, every week, what the AI assistants say.
+`,
+    faq: [
+      { q: "What are GEO and AEO?", a: "GEO (Generative Engine Optimization) helps AI assistants find, trust and recommend your business. AEO (Answer Engine Optimization) shapes your pages so their answers are the ones quoted. Both work together with SEO." },
+      { q: "How much does AI Visibility cost?", a: "Starter is ₦10,000 a month and Business is ₦25,000 a month. Starter is included with Monthly SEO." },
+      { q: "Can you guarantee ChatGPT will recommend my business?", a: "No one can. We check every week what AI assistants answer and remove what stops them from recommending you." },
+    ],
+  },
+  {
+    service: "Website checks",
+    slug: "how-to-make-your-website-ndpa-compliant",
+    keyword: "ndpa compliance for small business",
+    title: "How to make your business NDPA compliant: privacy policy, cookie banner, NDPC",
+    description: "Check free if you must register with the NDPC, then get an NDPA privacy policy, a cookie banner with Accept and Reject, a breach plan and deadline reminders.",
+    page: "/ndpa",
+    body: `
+## Quick answer
+The Nigeria Data Protection Act 2023 applies to every business that keeps customers' names, phone numbers or emails. Use the free check on our [NDPA page](/ndpa) to see whether you must register with the NDPC. Then get the **NDPA kit** (₦25,000, once): answer a few questions in about 5 minutes and we write your privacy policy, give you a cookie banner, work out your NDPC tier and remind you before every deadline.
+
+## What every business must do
+- Have a privacy policy that says what you collect, why, who you share it with and how long you keep it.
+- Ask before using cookies that aren't strictly needed, with clear Accept and Reject choices.
+- Keep personal data safe, and report a serious breach to the NDPC within 72 hours.
+- Answer people who ask to see or delete their data.
+
+Registering with the NDPC is only for organisations "of major importance": those handling the data of over 200 people in 6 months, and some sectors whatever their size, such as banks, fintechs, schools and hospitals.
+
+## Step 1: Free checks
+1. On the [NDPA page](/ndpa), answer the short calculator to see your likely tier.
+2. Run the free [Website Report](/website-report). Its **Data protection** score shows whether you have a privacy policy, whether trackers start before visitors agree, and whether your cookie notice has a Reject button.
+
+## Step 2: Get the kit and answer the questions
+1. Open **My account → NDPA kit** and press **Get the NDPA kit**. After payment your kit appears straight away.
+2. Under **Tell us about your business**, fill in your business name, website, address, the person in charge of data protection, what personal data you collect, what you use it for, and which tools you share it with.
+3. Press **Write my documents**.
+
+## Step 3: Put it on your website
+1. **Privacy policy:** press **Copy link** and link it in the footer of every page. We host it and keep it up to date with your answers.
+2. **Cookie banner:** press **Copy banner code** and paste the line just before the closing body tag on every page (in WordPress, use a header and footer plugin). It shows Accept and Reject in the middle of the screen, as the NDPC asks, plus a **Cookie settings** button.
+3. **Trackers:** so Google Analytics or a Meta Pixel waits for Accept, change each tracker's script tag as the page shows. Ask us in Support if you'd like us to do it.
+
+If your website uses no tracking or advertising cookies, the kit tells you that you don't need a banner.
+
+## Step 4: Keep up with deadlines
+Your NDPC tier, its registration and audit-return fees and every due date are added to your [business reminders](/blog/how-to-set-business-reminders-cac-annual-returns). You also get staff documents: steps for data requests, a breach plan, your record of processing activities and a privacy checklist. Change your answers any time and the documents update.
+
+## Good to know
+The kit is a starter kit, not legal advice. Royalman Cloud is not a licensed Data Protection Compliance Organisation (DPCO). If your tier must file a compliance audit return, it goes through a licensed DPCO.
+`,
+    faq: [
+      { q: "Does the NDPA apply to my small business?", a: "Yes, if you keep personal data such as customers' names, phone numbers or emails. Every business needs a privacy policy and cookie consent; only organisations of major importance must register with the NDPC." },
+      { q: "How much is the NDPA kit?", a: "₦25,000, paid once. You can change your answers any time and the documents update." },
+      { q: "Is the NDPA kit legal advice?", a: "No. It is a starter kit written from your answers. Royalman Cloud is not a licensed DPCO; audit returns are filed through a licensed DPCO." },
+    ],
+  },
+  {
     service: "Shop assistant & chatbot",
     slug: "how-to-add-an-ai-chatbot-to-your-website",
     keyword: "ai chatbot for website nigeria",
@@ -439,6 +672,51 @@ Your Royalman shop page stays free either way. The payment link fee applies to m
       { q: "Does the chatbot work on WordPress?", a: "Yes. Paste the one line in your theme's footer scripts setting, or in a header-and-footer plugin." },
       { q: "How much does the website chatbot cost?", a: "It is free for up to 300 website messages a month. Chatbot Pro is ₦5,000 a month or ₦50,000 a year, with no monthly limit and no \"Powered by\" line." },
       { q: "Can customers pay through the chatbot?", a: "Yes. When they order, payment opens Korapay in a new tab and the money goes to your Royalman wallet." },
+    ],
+  },
+  {
+    service: "Shop assistant & chatbot",
+    slug: "how-to-sell-on-whatsapp-with-the-shop-assistant",
+    keyword: "how to sell on whatsapp nigeria",
+    title: "How to sell on WhatsApp with your own shop page and AI assistant",
+    description: "Make a free shop page with your products and prices, share it on WhatsApp, and let the AI assistant answer buyers, take orders and payment for you.",
+    page: "/shop-assistant",
+    body: `
+## Quick answer
+Open **My account → Shop assistant**, add your shop name, your products and prices, and what buyers usually ask. Press **Create my shop page**, then **Share on WhatsApp**. Buyers who open the link chat with an AI assistant that answers from what you wrote, works out their order from your prices and takes payment into your Royalman wallet. It is free: you pay only the payment link fee on sales.
+
+## Why it helps
+You can't answer every "how much?" and "do you deliver to Lekki?" at 11pm. The assistant can, from your own words and prices, and it never invents a price. Anything it can't answer is sent to your WhatsApp number.
+
+## Step 1: Set up your shop
+1. Sign in and open **My account → Shop assistant**. Confirm your email first if asked.
+2. Enter your **Shop name**.
+3. Under **What should buyers know?**, write where you are, delivery areas and cost, opening hours, how long orders take and your returns policy.
+4. Enter **Your WhatsApp number** for questions the assistant can't answer.
+5. Under **Products and prices**, press **+ Add product** for each one: name, price and a note such as size or colour.
+6. Tick **My page is open to buyers** and press **Create my shop page**.
+
+## Step 2: Share it
+Under **Your page**, press **Copy link** or **Share on WhatsApp**. Good places for it:
+- your WhatsApp status and business profile,
+- your Instagram and Facebook bio,
+- your replies when someone asks for prices.
+
+## Step 3: Test it as a buyer
+Open your link on your phone and ask what a customer would: "How much is delivery to Ikeja?", "I want 2 of the black ones". Check each answer comes from what you wrote. If an answer is missing, add it to **What should buyers know?** and press **Save**.
+
+## Step 4: Get paid
+When a buyer orders, the assistant adds up the order from your prices and opens Korapay to pay by card, bank transfer or USSD. Each paid order shows under **Paid orders**, and the money goes to your wallet, ready to withdraw to your bank from **Payment links**.
+
+The fee is the same as payment links: 3% of each payment, minimum ₦50. Withdrawal to a Nigerian bank is ₦100, from ₦1,000.
+
+## Put it on your website too
+The same assistant can sit on your website as a chat bubble. See [how to add an AI chatbot to your website](/blog/how-to-add-an-ai-chatbot-to-your-website).
+`,
+    faq: [
+      { q: "Is the shop assistant free?", a: "Yes. The shop page and assistant are free; you pay only the payment link fee on money paid online (3%, minimum ₦50)." },
+      { q: "Will the assistant make up prices?", a: "No. It works out orders only from the products and prices you entered, and sends buyers to your WhatsApp for anything it can't answer." },
+      { q: "How do I get the money?", a: "Payments go to your Royalman wallet. Withdraw to your Nigerian bank from Payment links: ₦100 per withdrawal, from ₦1,000." },
     ],
   },
   {
@@ -535,6 +813,82 @@ Change your hours or rules any time under **Page settings**.
   },
   {
     service: "Business tools",
+    slug: "how-to-set-business-reminders-cac-annual-returns",
+    keyword: "cac annual returns reminder",
+    title: "How to never miss a CAC annual return, tax or licence date",
+    description: "Free business reminders: add your CAC annual return, tax filing, licence or rent date, and we email you 30, 7 and 1 days before it is due.",
+    page: "/business-reminders",
+    body: `
+## Quick answer
+Open **My account → Reminders**, press **Add reminder**, choose what it is (for example **CAC annual return**), enter the **Due date** and how often it **Repeats**, and save. We email you 30, 7 and 1 days before, on the day, and once after the date has passed. It is free.
+
+## What you can track
+- **CAC annual returns.** Business names file their annual return by 30 June each year (not in the year you registered). Companies file within 42 days after their annual general meeting.
+- **Tax filing dates.** Put the date your accountant or tax office gave you.
+- **Licences and permits**, for example NAFDAC, SCUML, a signage or a shop permit.
+- **Rent, domain, website** and anything else with a date.
+
+## Step by step
+1. Sign in and open **My account → Reminders**.
+2. Press **Add reminder** and choose the kind of date.
+3. Enter the **Due date**.
+4. Choose how it **Repeats**: **Every month**, **Every 3 months** or **Every year**.
+5. Add a **Note** if it helps, for example who files it.
+6. Save. You see "Reminder saved".
+
+## When we email you
+30 days before, 7 days before, 1 day before, on the day, and once after the date has passed if it is still open.
+
+## Want us to file it for you?
+We can file your CAC annual return and register new businesses. See [CAC registration](/cac-registration) and [how to order a done-for-you service](/blog/how-to-order-a-done-for-you-service).
+`,
+    faq: [
+      { q: "When is the CAC annual return due for a business name?", a: "Business names file by 30 June each year, but not in the year they were registered. Check the current rules with CAC." },
+      { q: "Are business reminders free?", a: "Yes. Add as many dates as you need; we email you before each one." },
+      { q: "When will I be reminded?", a: "30 days, 7 days and 1 day before the date, on the day, and once after it has passed." },
+    ],
+  },
+  {
+    service: "Business tools",
+    slug: "how-to-get-more-google-reviews",
+    keyword: "how to get more google reviews",
+    title: "How to get more Google reviews for your business",
+    description: "Send each customer your Google review link on WhatsApp, print a QR code for your counter, and hear privately from anyone unhappy first.",
+    page: "/account/google-reviews",
+    body: `
+## Quick answer
+More good reviews put your business higher on Google Maps. With the **Review collector** (₦7,500 a month), you get your own review page: send it to each customer on WhatsApp after a sale, or print its QR code for your counter. Happy customers post on Google in one tap; anyone unhappy can message you privately first, so you can make it right.
+
+## Before you start: your Google review link
+You need a Google Business Profile (your listing on Google Maps). To find your review link: search your business name on Google while signed in, press **Ask for reviews** and copy the link. No profile yet? Our **Google Maps setup** service can add you; see [Services](/services).
+
+## Step 1: Set up your review page
+1. Open **My account → Google reviews** and press **Get it**, then pay in the cart.
+2. Enter your **Business name** and paste **Your Google review link**, then press **Save Google link**.
+3. Not sure of the link? Under **How you look on Google Maps**, type your business name and town and press **Check**. If your listing is found, press **This is my business — use its review link**.
+
+## Step 2: Ask every customer
+After each sale, type the customer's name and phone, then press **Ask on WhatsApp**. WhatsApp opens with a short, polite message and your link, ready to send.
+
+Ask soon after the sale, while the customer is happy. Ask everyone, not only the ones you think will praise you: Google expects that.
+
+## Step 3: Print your QR code
+Under **QR code to print**, press **Download** and put it on your counter, receipts, delivery bags or menu.
+
+## Step 4: Read what customers said
+**What customers said** shows each rating and private message. The top shows the last 30 days: how many you asked and how many went to Google. Reply to every Google review, good or bad, from your Google Business Profile.
+
+## Keep it honest
+Never pay for reviews, write your own, or offer gifts only for 5 stars. Google removes fake reviews and can suspend the listing.
+`,
+    faq: [
+      { q: "How much is the review collector?", a: "₦7,500 a month. Asking customers on WhatsApp costs nothing extra." },
+      { q: "Where do I find my Google review link?", a: "Search your business name on Google while signed in, press Ask for reviews and copy the link. Or use Check on the review page to find your listing." },
+      { q: "Can I stop unhappy customers posting on Google?", a: "No, and you shouldn't try. Every customer can post on Google; the page also lets unhappy ones message you privately first, so you can fix the problem." },
+    ],
+  },
+  {
+    service: "Schools",
     slug: "how-to-collect-school-fees-online",
     keyword: "school fees collection software nigeria",
     title: "How to collect school fees and see who is owing",
@@ -581,40 +935,51 @@ With the [result portal](/result-portal), a school can hold a student's result u
     ],
   },
   {
-    service: "Business tools",
-    slug: "how-to-set-business-reminders-cac-annual-returns",
-    keyword: "cac annual returns reminder",
-    title: "How to never miss a CAC annual return, tax or licence date",
-    description: "Free business reminders: add your CAC annual return, tax filing, licence or rent date, and we email you 30, 7 and 1 days before it is due.",
-    page: "/business-reminders",
+    service: "Schools",
+    slug: "how-to-publish-school-results-online-with-pins",
+    keyword: "school result checker portal nigeria",
+    title: "How to publish school results online with scratch-card PINs",
+    description: "Upload each term's scores from Excel, and parents check report sheets at your school's own page with the admission number and a PIN card you sell.",
+    page: "/result-portal",
     body: `
 ## Quick answer
-Open **My account → Reminders**, press **Add reminder**, choose what it is (for example **CAC annual return**), enter the **Due date** and how often it **Repeats**, and save. We email you 30, 7 and 1 days before, on the day, and once after the date has passed. It is free.
+Open **My account → Result portal**, press **Add your school** and **Create result portal**. Each term, upload your scores as one spreadsheet (CSV) and we work out totals, grades, averages and class positions. Buy PIN cards (₦100 per PIN, from 50 PINs), print them and sell them to parents at your own price. Parents check results at your school's page with the admission number and a PIN.
 
-## What you can track
-- **CAC annual returns.** Business names file their annual return by 30 June each year (not in the year you registered). Companies file within 42 days after their annual general meeting.
-- **Tax filing dates.** Put the date your accountant or tax office gave you.
-- **Licences and permits**, for example NAFDAC, SCUML, a signage or a shop permit.
-- **Rent, domain, website** and anything else with a date.
+## What your school gets
+- Your own result page, such as royalmancloud.com/results/your-school.
+- Totals, grades (A to F), averages and class positions worked out for you.
+- A proper report sheet with the teacher's and principal's comments and the next term date, for parents to print or save as PDF.
+- Printable PIN cards. Each PIN works for one child, a few times.
 
-## Step by step
-1. Sign in and open **My account → Reminders**.
-2. Press **Add reminder** and choose the kind of date.
-3. Enter the **Due date**.
-4. Choose how it **Repeats**: **Every month**, **Every 3 months** or **Every year**.
-5. Add a **Note** if it helps, for example who files it.
-6. Save. You see "Reminder saved".
+## Step 1: Add your school
+1. Open **My account → Result portal** and press **Add your school**.
+2. Enter the school name, the address (shown on result sheets), motto, phone and the principal's or head teacher's name.
+3. Press **Create result portal**. You see the address where parents check results.
 
-## When we email you
-30 days before, 7 days before, 1 day before, on the day, and once after the date has passed if it is still open.
+## Step 2: Upload a term's results
+1. Under **Terms and results**, type the session (for example 2026/2027), choose the term, then press **Add term**.
+2. Press **download the template**. It has one row per student per subject.
+3. Fill it in Excel, then save it as **CSV**.
+4. Press **Upload results** on that term and choose the file.
+5. Press **Next term date** and type when the next term begins (it shows on the report sheet).
+6. Check the results, then press **Publish to parents**. Until then the term shows **Not published** and parents can't see it.
 
-## Want us to file it for you?
-We can file your CAC annual return and register new businesses. See [CAC registration](/cac-registration) and [how to order a done-for-you service](/blog/how-to-order-a-done-for-you-service).
+If anything is wrong in the file, the page lists **Fix these and upload again**. Uploading again replaces that term, so corrections are easy. **Unpublish** hides a term again.
+
+## Step 3: Buy and print PIN cards
+1. Under **PIN cards**, choose how many (from 50) and press **Buy PINs**, then pay in the cart. Each PIN costs ₦100.
+2. Press **Print cards**, print them and cut them out.
+3. Sell each card to parents at your own price.
+
+## Step 4: Tell parents
+Share your results page on your parents' WhatsApp groups on results day. Parents open the page, type the admission number and the PIN, and see the report sheet.
+
+Already have a school website? The result portal works alongside it. No website yet? See [school websites](/school-websites).
 `,
     faq: [
-      { q: "When is the CAC annual return due for a business name?", a: "Business names file by 30 June each year, but not in the year they were registered. Check the current rules with CAC." },
-      { q: "Are business reminders free?", a: "Yes. Add as many dates as you need; we email you before each one." },
-      { q: "When will I be reminded?", a: "30 days, 7 days and 1 day before the date, on the day, and once after it has passed." },
+      { q: "How much are result checker PINs?", a: "₦100 per PIN, bought in batches of at least 50. You sell the cards to parents at your own price." },
+      { q: "Can I correct a mistake after uploading?", a: "Yes. Fix the spreadsheet and upload it again: it replaces that term's results." },
+      { q: "Do you calculate positions and grades?", a: "Yes. From your scores we work out totals, grades (A to F), averages and class positions." },
     ],
   },
   {
@@ -629,7 +994,7 @@ We can file your CAC annual return and register new businesses. See [CAC registr
 Open **My account → Wallet**. Top up by card, or get **your own bank account number** and send money to it from any bank app. Then pay any invoice with **Pay from wallet**: no card details, no waiting.
 
 ## Why use the wallet?
-- Pay for renewals, domains, numbers, SMS and more in one tap.
+- Pay for renewals, domains, numbers and more in one tap.
 - Pay by bank transfer from your phone at any time, without opening Korapay.
 - Uptime refunds are paid into your wallet by themselves.
 
@@ -660,7 +1025,409 @@ The Wallet page lists every top-up and payment. If we have given you a credit, i
     faq: [
       { q: "Can I pay Royalman Cloud by bank transfer?", a: "Yes. Get your own bank account number in My account → Wallet, send money to it from any bank app, then pay invoices with \"Pay from wallet\". Korapay also accepts bank transfer at checkout." },
       { q: "Why do I need my BVN name for the account number?", a: "The bank account number is created in your name, so the name must match your BVN exactly." },
-      { q: "Can I use wallet money for any order?", a: "Yes, for renewals, domains, numbers, SMS, services and more. Wallet top-ups themselves are paid by card or transfer." },
+      { q: "Can I use wallet money for any order?", a: "Yes, for renewals, domains, numbers, services and more. Wallet top-ups themselves are paid by card or transfer." },
+    ],
+  },
+  {
+    service: "Payments & wallet",
+    slug: "how-to-earn-with-refer-and-earn",
+    keyword: "royalman cloud referral",
+    title: "How to earn wallet credit by referring friends (Refer & earn)",
+    description: "Share your link. When a friend signs up and pays for a first order of ₦5,000 or more, you both get ₦1,000 in your wallets.",
+    page: "/account/refer",
+    body: `
+## Quick answer
+Open **My account → Refer & earn**, press **Copy** or **Share on WhatsApp** to send your link. When a friend signs up through it and pays for their first order of **₦5,000 or more**, **you both get ₦1,000** in your Royalman wallets, to spend on domains, hosting and more.
+
+## Step 1: Find your link
+1. Sign in and open **My account → Refer & earn**.
+2. You see your own link and your code.
+3. Press **Copy** to copy the link, or **Share on WhatsApp** to send it with a short message.
+
+## Step 2: Share it where it helps
+The best referrals come from real help:
+- a friend asking how to get a .ng domain or a business website,
+- your WhatsApp status or business groups,
+- your clients, if you build websites for others.
+
+## Step 3: Your friend signs up and orders
+Your friend must create their account through your link, then pay for a first order of ₦5,000 or more, such as a domain, hosting or a service. Wallet top-ups don't count as an order.
+
+## Step 4: You both get ₦1,000
+When their order is paid, ₦1,000 goes into your wallet and ₦1,000 into theirs. Each friend earns you a reward once. The page shows **Friends joined**, **Rewards earned** and **Total earned**.
+
+## Spending your reward
+Wallet money pays for anything on Royalman Cloud at checkout. See [how to use your wallet](/blog/how-to-use-your-royalman-cloud-wallet).
+
+`,
+    faq: [
+      { q: "How much do I earn per referral?", a: "₦1,000 in your wallet, and your friend gets ₦1,000 too, once they pay for a first order of ₦5,000 or more." },
+      { q: "Does a wallet top-up count as my friend's first order?", a: "No. It must be an order such as a domain, hosting or a service." },
+      { q: "Can I withdraw referral rewards to my bank?", a: "Rewards are wallet credit to spend on Royalman Cloud services." },
+    ],
+  },
+  {
+    service: "Phone numbers & VPN",
+    slug: "how-to-get-a-us-or-canada-phone-number-in-nigeria",
+    keyword: "us phone number in nigeria",
+    title: "How to get a US or Canada phone number in Nigeria (texts, voicemail, calls)",
+    description: "Rent a real +1 US or Canada number for ₦5,000 a month, paid in naira. Texts arrive in your account and by email, with voicemail and call forwarding.",
+    page: "/numbers",
+    body: `
+## Quick answer
+Open [Virtual phone numbers](/numbers), choose **US** or **Canada**, pick an area code if you want one, choose how many months and pay in naira. A +1 number costs **₦5,000 a month** and is ready a few minutes after payment. Texts sent to it show in **My account → Numbers & voicemail** and are emailed to you. You can add voicemail and have calls ring your Nigerian phone.
+
+## What it is good for
+- A US or Canadian contact number for your business or clients abroad.
+- Receiving texts from services that need a +1 number. Some apps and banks don't accept virtual numbers for sign-up codes, so we can't promise every service will send to it.
+
+The number receives texts. Sending texts is not included.
+
+## Step 1: Order your number
+1. Open [Virtual phone numbers](/numbers).
+2. Choose **US phone number** or **Canada phone number**.
+3. Optional: type an **Area code**, such as 212 (New York) or 305 (Miami). Leave it empty to take any available number.
+4. Choose how many months to **Pay for**, press add to cart and pay by card or bank transfer.
+
+## Step 2: Find your number and texts
+Open **My account → Numbers & voicemail**. A few minutes after payment your number shows as **Active**.
+- **Copy number** copies it.
+- **Show texts** lists every text received, within seconds of arriving.
+- **Email me each text** sends each one to your email too.
+
+## Step 3 (optional): Calls to your Nigerian phone
+Under **Call forwarding**, type your Nigerian number and press **Switch on**. Calls to your +1 number then ring your phone. It costs **₦500 a minute** (rounded up), paid from your wallet, so fund your wallet first. Forwarding switches off by itself if your wallet runs low.
+
+## Step 4 (optional): Voicemail
+Press **Switch on voicemail** and write **Your greeting**. Callers leave a message that you play or **Download** in your account, with an email for each new one. If forwarding is on, your phone rings first for the time you choose. You can **Block caller** from any message. Messages are kept for 60 days.
+
+## Renewing
+Press **Renew 1 month** or **3 months** on your number. We email you before it is due. If a renewal is missed, texts pause and the number is given up 14 days later, after which it usually can't be got back.
+
+## Rules
+Use must follow our [acceptable use policy](/legal/aup): no fraud, spam or pretending to be someone else. Numbers used for abuse are closed without refund.
+`,
+    faq: [
+      { q: "How much is a US number from Nigeria?", a: "₦5,000 a month for a US or Canada number, paid in naira. Call forwarding to your Nigerian phone is ₦500 a minute from your wallet." },
+      { q: "Can I use it for WhatsApp or bank sign-up codes?", a: "Many services send codes to it, but some apps and banks don't accept virtual numbers, so we can't promise any particular one will." },
+      { q: "Can I send texts from the number?", a: "No. Numbers receive texts. Calls can ring your Nigerian phone with call forwarding, and callers can leave voicemail." },
+    ],
+  },
+  {
+    service: "Phone numbers & VPN",
+    slug: "how-to-get-a-uk-phone-number-from-nigeria",
+    keyword: "uk phone number from nigeria",
+    title: "How to get a UK (+44) phone number from Nigeria in your own name",
+    description: "A real +44 UK mobile number for ₦7,500 a month in naira. How to order it, which ID and proof of address to send, and how long approval takes.",
+    page: "/uk-number",
+    body: `
+## Quick answer
+Open [UK phone number](/uk-number), choose how many months and pay in naira: **₦7,500 a month**. Then, in **My account → Numbers & voicemail**, fill in a short form and upload your ID and a proof of address. UK rules require this for every number. Once the UK carrier approves them (a few working days), your number is ready, and your paid month starts that day.
+
+## What you need
+- **An ID:** international passport, national ID (NIN slip or card), driver's licence or voter's card. A business sends its CAC certificate instead.
+- **A proof of address from the last 3 months:** an electricity or water bill, bank statement or phone bill, showing your name (or the business name) and the address you enter.
+- Clear phone photos or PDFs, up to 4 MB each.
+
+You don't need to live in the UK.
+
+## Step 1: Order and pay
+1. Open [UK phone number](/uk-number).
+2. Choose 1, 3, 6 or 12 months and add it to your cart.
+3. Pay by card or bank transfer in naira.
+
+## Step 2: Send your papers
+1. Open **My account → Numbers & voicemail**. Your UK number shows **Send your papers**.
+2. Choose **In my own name** or **In my business's name**.
+3. Fill in your name, a phone number we can reach you on, and what you will use the number for.
+4. Enter your address exactly as it appears on your proof of address.
+5. Upload your ID (or CAC certificate) and your proof of address.
+6. Press **Send my papers**.
+
+Your files are stored encrypted, sent only to the UK carrier for this check, and deleted from our side once it is done.
+
+## Step 3: Wait for approval
+The number shows **Papers being checked**. This can take a few working days. We email you as soon as your number is ready.
+
+If the carrier can't accept your papers, you see the reason and can send them again. Changed your mind before the number is ready? Press **Cancel and refund to my wallet**.
+
+## Step 4: Use it
+Like the US and Canada numbers: texts show in your account and by email, voicemail with your own greeting, and call forwarding to your Nigerian phone at ₦500 a minute from your wallet. See [the US and Canada number guide](/blog/how-to-get-a-us-or-canada-phone-number-in-nigeria) for those steps.
+`,
+    faq: [
+      { q: "Can I get a UK number while living in Nigeria?", a: "Yes. You pay in naira and send your ID and proof of address from your account; the number is given once the UK carrier approves them." },
+      { q: "How much is a UK number?", a: "₦7,500 a month, paid in naira for 1, 3, 6 or 12 months at a time." },
+      { q: "Why do you need my ID?", a: "UK rules say every number must belong to a named person or business whose ID and address have been checked." },
+    ],
+  },
+  {
+    service: "Phone numbers & VPN",
+    slug: "how-to-install-and-use-royal-vpn-on-android",
+    keyword: "best vpn in nigeria",
+    title: "How to install and use Royal-VPN on Android",
+    description: "Download Royal-VPN, create your account and connect in one tap. Free plan, a 3-day Pro trial, and Pro from ₦1,500 a week, paid in naira.",
+    page: "/royal-vpn",
+    body: `
+## Quick answer
+Open [Royal-VPN](/royal-vpn) on your Android phone and tap **Download the app**. Open the downloaded file, allow installing if asked, then tap **Install**. Open Royal-VPN, create your account and tap **Connect**. New accounts get a **3-day free Pro trial**; after that use the free plan or pay in naira inside the app.
+
+## Why use a VPN?
+- **Public Wi-Fi** (hotels, airports, cafés): a VPN encrypts your connection so others on the network can't read it.
+- **Privacy:** your network sees only that you use a VPN, not the sites you visit. Royal-VPN keeps no activity logs.
+- **Reaching sites from other countries.**
+
+## Step 1: Download and install
+1. On your Android phone, open [royalmancloud.com/royal-vpn](/royal-vpn) and tap **Download the app**.
+2. If Chrome warns about the file, tap **Download anyway**.
+3. Open the downloaded file, from the notification or **Files → Downloads**.
+4. If asked, allow **Install unknown apps** for Chrome or Files, then tap **Install**.
+
+The app tells you when a new version is out. iPhone is coming; message us on WhatsApp to be told when it's ready.
+
+## Step 2: Create your account and connect
+1. Open Royal-VPN and create your account.
+2. Choose a server, such as Dallas (United States) or Nuremberg (Germany).
+3. Tap **Connect**. Your phone shows a key icon while the VPN is on.
+
+## Plans
+- **Free:** 1 device.
+- **Pro Weekly, ₦1,500 a week:** 3 devices.
+- **Pro, ₦6,000 for 30 days:** 3 devices.
+- **Family, ₦10,000 for 30 days:** 6 devices.
+- **VIP, ₦20,000 for 30 days:** 10 devices.
+
+Paid plans add ad and tracker blocking and a kill switch that stops traffic if the VPN drops. Every plan uses WireGuard encryption. Pay inside the app by card or bank transfer. Invite a friend and you both get 7 free days when they pay.
+
+## Tips
+- If a site is slow, try another server.
+- Use must be legal in your country and follow our [acceptable use policy](/legal/aup).
+`,
+    faq: [
+      { q: "Is Royal-VPN free?", a: "There is a free plan for 1 device, and new accounts get a 3-day Pro trial. Pro starts at ₦1,500 a week." },
+      { q: "Is Royal-VPN on the Play Store or iPhone?", a: "Download it for Android from royalmancloud.com/royal-vpn. The iPhone app is coming." },
+      { q: "Does Royal-VPN keep logs?", a: "It keeps no activity logs: the sites you visit are not recorded. See the Royal-VPN privacy policy." },
+    ],
+  },
+  {
+    service: "Developers",
+    slug: "how-to-get-a-cloud-vps-in-nigeria",
+    keyword: "buy vps in naira",
+    title: "How to get a cloud VPS (Linux server) paid in naira",
+    description: "Order a Linux server with root access, 2 vCPU, 4 GB RAM and 40 GB SSD for ₦18,000 a month. Ready in about 2 minutes; how to log in with SSH.",
+    page: "/vps",
+    body: `
+## Quick answer
+Open [Cloud VPS](/vps), choose the operating system and location, add your SSH key if you have one, and pay in naira: **Cloud VPS 2 is ₦18,000 a month** for 2 vCPU, 4 GB RAM, 40 GB SSD and 20 TB of traffic. About 2 minutes after payment, your server's IP address and root password are in **My account → Servers (VPS)**, and you log in with ssh root@your-IP.
+
+## Is a VPS right for me?
+A VPS is your own Linux server: install anything. Good for apps, bots, APIs, game servers, databases and learning Linux. It is **unmanaged**: you look after the software. For WordPress or a normal business website, [managed hosting](/blog/how-to-host-a-website-or-wordpress-on-royalman-cloud) is easier.
+
+## Step 1: Order
+1. Open [Cloud VPS](/vps).
+2. Choose the **Operating system**: Ubuntu 24.04, Debian 12 or Rocky 9.
+3. Choose the **Location**: Nuremberg or Falkenstein (Germany), or Helsinki (Finland).
+4. Choose how many months to **Pay for**.
+5. Optional: under **Add my SSH key**, paste your public key (it starts with ssh-ed25519 or ssh-rsa).
+6. Add it to your cart and pay by card or bank transfer.
+
+## Step 2: Log in
+1. Open **My account → Servers (VPS)**. Your server shows its **IP address**, with **Copy**.
+2. Press **Show password** to see the root password.
+3. On your computer, open a terminal (PowerShell on Windows) and type: ssh root@your-IP
+4. Enter the password (or nothing, if you added your SSH key).
+
+Once you change the root password on the server, press **Remove saved copy**.
+
+## Step 3: First things to do
+1. Update the system: apt update && apt upgrade (on Ubuntu or Debian).
+2. Create your own user and switch password logins off once your SSH key works.
+3. Turn on a firewall that allows only what you need (for example ports 22, 80 and 443).
+
+## Power and renewal
+**Restart**, **Power off** and **Power on** are in your account. We email you before each renewal. If a payment is missed, the server is switched off after 3 days (your files stay) and deleted 14 days after that. Renew and it comes back on within a minute.
+
+Use must follow our [acceptable use policy](/legal/aup): no spam, attacks or crypto-mining.
+`,
+    faq: [
+      { q: "How much is a VPS in naira?", a: "Cloud VPS 2 is ₦18,000 a month: 2 vCPU, 4 GB RAM, 40 GB SSD and 20 TB of traffic." },
+      { q: "How fast is the VPS ready?", a: "About 2 minutes after payment. The IP address and root password appear in My account → Servers (VPS)." },
+      { q: "Is the VPS managed?", a: "No. You get full root access and look after the software yourself. For a managed website, choose web hosting." },
+    ],
+  },
+  {
+    service: "Developers",
+    slug: "how-to-create-a-postgresql-database",
+    keyword: "managed postgresql nigeria",
+    title: "How to create a managed PostgreSQL database for your app",
+    description: "Create a PostgreSQL 16 database in one click, copy the connection string and connect over SSL. One free database; Starter from ₦3,000 a month.",
+    page: "/developers",
+    body: `
+## Quick answer
+Open **My account → Databases**, type a name such as *Shop DB* and press **Create database**. Copy the connection string straight away, save it somewhere safe and press **I've saved it**. Connect from your app with any PostgreSQL library, using sslmode=require. One small database is free; more space starts at ₦3,000 a month.
+
+## What you get
+- PostgreSQL 16, with encrypted connections.
+- Backups every night, kept for 7 days. Ask support to restore one.
+- Works with any PostgreSQL client or library: Node.js, Python, PHP, Prisma, Laravel and more.
+
+## Plans
+- **Free:** 1 database, 100 MB, 5 connections.
+- **PostgreSQL Starter, ₦3,000 a month or ₦30,000 a year:** up to 3 databases, 2 GB in total, 20 connections each.
+- **PostgreSQL Pro, ₦9,000 a month or ₦90,000 a year:** up to 10 databases, 10 GB in total, 50 connections each.
+
+## Step 1: Create the database
+1. Sign in and open **My account → Databases**.
+2. Type a name, for example *Shop DB*.
+3. Press **Create database**.
+
+## Step 2: Save the password
+The page shows the **Host**, **Port**, **Database & user** and the password once. Press **Copy connection string** and keep it in your app's settings (for example a DATABASE_URL environment variable), not in your code. Then press **I've saved it**.
+
+Lost it? Press **New password**: the old one stops working, so update your app.
+
+## Step 3: Connect from your app
+Use the connection string with sslmode=require, for example:
+- **Node.js:** pass it to the pg library as connectionString.
+- **Python:** psycopg.connect with the same string.
+- **A desktop tool** such as pgAdmin or DBeaver: enter the host, port, user and password, and set SSL to required.
+
+## Step 4: Need more?
+Need more databases or space? Choose PostgreSQL Starter or Pro on the same page and pay in the cart.
+
+## Deleting
+**Delete** removes the database and its data for good. Download what you need first.
+`,
+    faq: [
+      { q: "Is there a free PostgreSQL database?", a: "Yes: 1 database with 100 MB and 5 connections. PostgreSQL Starter (₦3,000 a month) gives 3 databases and 2 GB." },
+      { q: "Are the databases backed up?", a: "Yes, every night, kept for 7 days. Ask support to restore one." },
+      { q: "Why does my connection fail?", a: "Connections must be encrypted: add sslmode=require to the connection string, and check the password is the latest one." },
+    ],
+  },
+  {
+    service: "Developers",
+    slug: "how-to-run-cron-jobs-and-catch-webhooks",
+    keyword: "online cron job service",
+    title: "How to run cron jobs and catch webhooks without a server",
+    description: "We call your URLs on a schedule (Nigeria time) and catch webhooks from Korapay, Paystack or GitHub, stored, inspectable and forwarded with retries.",
+    page: "/developers",
+    body: `
+## Quick answer
+Open **My account → Cron & webhooks**. Press **Add a job**, give it a name, the URL to call and a schedule such as 30 8 * * 1 (every Monday at 8:30, Nigeria time). For webhooks, press **Create inbox** and give its address to Korapay, Paystack, GitHub or any service: every request is stored for you to see, and can be forwarded to your server with retries.
+
+## Scheduled jobs (cron)
+A job calls a URL on your website or app on a schedule, for example to send reminders every morning or clean up old records every night.
+
+1. Press **Add a job**.
+2. Enter a **Name**, such as *Nightly backup*, and the URL, such as https://yourapp.com/cron/task.
+3. Enter the schedule as minute hour day month weekday. Times are Nigeria time (WAT).
+4. Optional: choose the method and add **Headers and body** (sent with POST, PUT or PATCH), for example a secret header your app checks.
+5. Save. Press **Run now** to test it.
+
+Each run is recorded with the time, the result and your app's answer.
+
+## Schedule examples
+- Every day at 7:00: 0 7 * * *
+- Every Monday at 8:30: 30 8 * * 1
+- Every 15 minutes (Pro): */15 * * * *
+- On the 1st of every month at midnight: 0 0 1 * *
+
+## Webhook inboxes
+1. Under **Webhook inboxes**, enter a name such as *Korapay* and press **Create inbox**.
+2. Press **Copy** and paste the address into the service's webhook settings.
+3. Optional: enter **Forward to**, your server's address. We pass each request on, and keep retrying for hours if your server is down.
+4. Open the inbox to see exactly what arrived: time, headers, query and body. Nothing yet? Use the service's "send test" button.
+
+## Free or Pro?
+- **Free:** 2 jobs, at most once an hour, 1 inbox, 3 days of history.
+- **Cron & Webhooks Pro, ₦3,000 a month or ₦30,000 a year:** up to 50 jobs as often as every minute, retries and failure alerts, 10 inboxes and 30 days of history.
+`,
+    faq: [
+      { q: "What time zone do cron jobs use?", a: "Nigeria time (WAT). A job set to 0 7 * * * runs at 7am in Nigeria." },
+      { q: "Can I run a job every minute?", a: "Yes, with Cron & Webhooks Pro (₦3,000 a month). The free plan runs each job at most once an hour." },
+      { q: "What happens if my server is down when a webhook arrives?", a: "The request is stored in your inbox and we keep retrying the forward for hours, so nothing is lost." },
+    ],
+  },
+  {
+    service: "Marketplace & LeadFinder",
+    slug: "how-to-buy-or-sell-a-website-safely",
+    keyword: "buy and sell websites nigeria",
+    title: "How to buy or sell a website safely in Nigeria",
+    description: "List your website for sale, or buy one with your money held by Royalman until you confirm you have it. How offers, handover, fees and disputes work.",
+    page: "/marketplace",
+    body: `
+## Quick answer
+On the [website marketplace](/marketplace), every listing is checked by our team. A buyer pays by card, bank transfer or USSD, and **Royalman holds the money**; the seller is paid only after the buyer confirms they have the website. Sellers pay a 5% fee (minimum ₦5,000) when the sale completes. Buyers pay nothing extra.
+
+## Buying a website
+1. Open the [marketplace](/marketplace) and browse or search by category.
+2. Open a listing: what it does, its income and visitors (as the seller says), what it is built with and **What the buyer gets**.
+3. Press **Buy now** at the asking price, or **make an offer** and press **Send offer**. The seller accepts or declines.
+4. Pay. We hold the money; the seller doesn't get it yet.
+5. The seller hands the website over (domain, code, hosting and logins) and marks it handed over.
+6. Check everything, then press **I have the website — pay the seller** in **My account → Marketplace**.
+
+Something wrong? Press **Something's wrong** and **Open dispute**: our team reads both sides and decides. If you neither confirm nor dispute within 3 days of the handover, the money goes to the seller, so check promptly.
+
+Figures like visitors and income come from the seller. Ask for proof (analytics, bank statements) before you pay.
+
+## Selling a website
+1. Open **My account → Marketplace** and press **List a website for sale**.
+2. Fill in the name, address, category, asking price, income and visitors per month (optional), a one-line summary, the full description, what it is built with and **What the buyer gets**.
+3. Tick **Buyers can make offers below my price** if you are open to offers.
+4. Send it. Our team checks every listing, usually the same day, before it shows.
+
+When it sells, hand the website over as listed and press **I've handed it over**, saying what you did (for example "domain moved, code sent to their GitHub"). Once the buyer confirms, your money is ready to withdraw to your bank from **Payment links → Withdraw**.
+
+## Be honest
+Only list a website you own, and be truthful about income and visitors. Buyers can dispute a sale that doesn't match the listing.
+`,
+    faq: [
+      { q: "How does the marketplace protect buyers?", a: "Royalman holds the buyer's money until they confirm they have the website. If something is wrong, they open a dispute and our team decides." },
+      { q: "What does it cost to sell a website?", a: "Sellers pay 5% of the price (minimum ₦5,000) when the sale completes. Listing is free and buyers pay nothing extra." },
+      { q: "How long does the buyer have to check the website?", a: "3 days after the seller marks it handed over. Without a confirmation or dispute in that time, the seller is paid." },
+    ],
+  },
+  {
+    service: "Marketplace & LeadFinder",
+    slug: "how-to-find-web-design-clients-with-leadfinder-ai",
+    keyword: "how to find web design clients in nigeria",
+    title: "How to find web design clients with LeadFinder AI",
+    description: "For web developers and agencies: get businesses whose websites need work, with the problems we found, and an AI draft to contact them yourself.",
+    page: "/leadfinder",
+    body: `
+## Quick answer
+LeadFinder AI finds businesses whose websites need work (or who have none), checks each one and gives it a score from 0 to 100 with the reasons. Apply as a developer at [LeadFinder](/leadfinder). Once approved, claim a lead in **My account → LeadFinder AI**: your first lead is free, then **₦1,000 per lead** from your wallet. You see the business's public contact details and an AI-drafted message that you edit and send yourself.
+
+## Who can join
+Web developers, programmers, app developers, SEO specialists and digital agencies. We review every application.
+
+## Step 1: Apply
+1. Sign in, confirm your email and open **My account → LeadFinder AI**.
+2. Press **Apply as a developer**.
+3. Say what you build, a little about you, your city and state, and a portfolio link.
+4. Press **Send application**. We email you when it's approved.
+
+## Step 2: Choose a lead
+New batches are released every 3 days. Filter by industry, city or service (for example SEO), and by score: **50+ moderate**, **75+ high potential** or **90+ excellent**. Each lead shows the problems our check found (speed, SSL, mobile view, Google visibility, broken pages, no way to contact them) and the services **We'd suggest**.
+
+Tip: link Telegram or WhatsApp in **Settings** to be told the moment a new batch is out.
+
+## Step 3: Claim it
+Press **Claim free** (your first) or **Claim** with the price shown. Most leads go to one developer only. The business's name, website and published contact details then show under **My leads**. Contact them within the time shown, or the lead goes back to other developers.
+
+## Step 4: Contact them yourself
+Open the **AI draft**: a WhatsApp message, email or proposal written from what we found. Only problems our check confirmed are in it. Edit it, then press **Open in WhatsApp** or **Open in email** and send it yourself. If they say no, stop.
+
+## Step 5: Track it
+Record each step under **Stage** (contacted, proposal, won), the price, what the client said and a **Next follow-up** date for a reminder. If a lead is wrong, press **Report a problem**; if you can't use it, **Give back**.
+
+## What we promise, and what we don't
+We only use what a business publishes openly on its own website, never private data. We never message businesses for you, and never in bulk. We can't promise a lead becomes a client: that's up to your pitch.
+`,
+    faq: [
+      { q: "How much does a LeadFinder lead cost?", a: "Your first lead is free. After that each lead is ₦1,000 from your Royalman wallet; the price is shown before you claim." },
+      { q: "Does LeadFinder contact businesses for me?", a: "No. We draft a message from what our check found; you edit it and send it yourself, one business at a time." },
+      { q: "Where do the leads come from?", a: "Businesses' own public websites and the contact details they publish there. We never collect private or personal data." },
     ],
   },
   {

@@ -136,12 +136,33 @@ export async function siteFacts(ctx) {
   if (pl?.on_sale) lines.push(`Payment links, booking deposits and shop orders: ${pl.fee_pct}% of each payment, minimum ${p(pl.fee_min_kobo)}; withdrawal to a Nigerian bank ${p(pl.withdraw_fee_kobo)} per withdrawal, minimum withdrawal ${p(pl.withdraw_min_kobo)}.`);
   const sf = await getSetting(db, "school_fees", null);
   if (sf?.on_sale) lines.push(`School fees paid online: ${sf.fee_pct}% of each payment, minimum ${p(sf.fee_min_kobo)}.`);
+  // Phone numbers, calls, VPS, SMS, result PINs, referrals and LeadFinder: each from its live price, only when on sale.
+  const nums = await q("SELECT name, price_ngn FROM number_products WHERE on_sale ORDER BY sort");
+  if (nums.length) lines.push(`Virtual phone numbers: ${nums.map((n) => `${n.name} ${p(n.price_ngn * 100)} per month`).join("; ")}.`);
+  const calls = await getSetting(db, "number_calls", null);
+  if (calls?.on_sale) lines.push(`Call forwarding to a Nigerian phone: ${p(calls.per_minute_kobo)} per minute from the wallet.`);
+  const vps = await q("SELECT name, price_ngn FROM vps_plans WHERE active AND on_sale ORDER BY price_ngn");
+  if (vps.length) lines.push(`Cloud VPS: ${vps.map((v) => `${v.name} ${p(v.price_ngn * 100)} per month`).join("; ")}.`);
+  const sms = await getSetting(db, "sms", null);
+  if (sms?.on_sale) lines.push(`Bulk SMS: ${p(sms.price_kobo_per_page)} per page per number, from the wallet.`);
+  const pins = await getSetting(db, "result_pin_price", null);
+  if (pins?.on_sale) lines.push(`School result portal PIN cards: ${p(pins.kobo)} per PIN, at least ${pins.min} PINs.`);
+  const ref = await getSetting(db, "referrals", null);
+  if (ref?.on) lines.push(`Refer & earn: you and your friend each get ${p(ref.reward_kobo)} in your wallets when they pay for a first order of ${p(ref.min_order_kobo)} or more.`);
+  const lf = await getSetting(db, "leadfinder", null);
+  if (lf?.open && Number(lf.claim_price) > 0) lines.push(`LeadFinder AI: first ${lf.free_claims ?? 1} lead free, then ${p(lf.claim_price)} per lead from the wallet.`);
+  // Royal-VPN prices live on the VPN service (the same list its app and /royal-vpn show).
+  if (cfg.env !== "test") {
+    const vpn = await fetch("https://vpn.royalmancloud.com/api/plans", { signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const paid = (vpn?.plans ?? []).filter((x) => x.amountNaira > 0);
+    if (paid.length) lines.push(`Royal-VPN (Android app): free plan; ${paid.map((x) => `${x.name} ${p(x.amountNaira * 100)} per ${x.days === 7 ? "week" : `${x.days} days`}, ${x.devices} devices`).join("; ")}.`);
+  }
   const sp = sitePrices();
   lines.push(`Website builder: free plan; Website Pro ${p(sp.monthly)} per month or ${p(sp.annual)} per year.`);
   const dev = await q("SELECT name, price_monthly, price_annual FROM dev_products WHERE on_sale AND price_monthly > 0 ORDER BY sort");
   if (dev.length) lines.push(`Monthly plans: ${dev.map((d) => `${d.name} ${p(d.price_monthly)} per month or ${p(d.price_annual)} per year`).join("; ")}.`);
   const market = await getSetting(db, "site_market", null);
-  if (market?.on_sale) lines.push(`Website marketplace: buyers' money is held until they confirm they have the website; seller fee ${market.fee_pct ?? 5}%.`);
+  if (market?.on_sale) lines.push(`Website marketplace: buyers' money is held until they confirm they have the website; seller fee ${market.fee_pct ?? 5}%${market.fee_min_kobo ? `, minimum ${p(market.fee_min_kobo)}` : ""}.`);
   lines.push(`How it works:\n${HOW.map((h) => `- ${h}`).join("\n")}`);
   lines.push(`Pages (link only to these paths): ${PAGES.map(([path, what]) => `${path} = ${what}`).join("; ")}.`);
   return { text: lines.join("\n"), prices, base: cfg.portalUrl };
