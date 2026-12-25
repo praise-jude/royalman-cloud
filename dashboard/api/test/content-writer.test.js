@@ -40,7 +40,9 @@ test("content writer: off until switched on; drafts only; monthly limit; edit an
   const me = await customer("writer@example.com");
   const ask = { kind: "blog", topic: "Why a small shop needs a website", tone: "friendly", length: "medium", language: "English", keywords: ["website"] };
   assert.equal((await me("POST", "/api/account/writer", ask)).statusCode, 503);
+  assert.deepEqual((await portal.inject({ method: "GET", url: "/api/public/content-writer" })).json(), { onSale: false });
   assert.equal((await staff("POST", "/api/customer-apis/settings/content_writer", { on_sale: true, monthly: 2 })).statusCode, 200);
+  assert.deepEqual((await portal.inject({ method: "GET", url: "/api/public/content-writer" })).json(), { onSale: true });
   let system = "", sent = "", feature = "";
   pctx.writerAI = { configured: true, async chat(o) { system = o.system; sent = o.messages[0].content; feature = o.feature; return "TITLE: Your shop online\n---\nA website lets customers find you at night. [number of customers]"; } };
   const r = await me("POST", "/api/account/writer", ask);

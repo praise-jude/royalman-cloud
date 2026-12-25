@@ -62,6 +62,71 @@ export async function aiUsageReport(d, days = 30, fx = 0) {
   const rows = byFeature.map((r) => ({ feature: r.feature, provider: r.provider, model: r.model, calls: r.calls, input: num(r.input), output: num(r.output),
     cacheRead: num(r.cache_read), cacheWrite: num(r.cache_write), costUsd: r.unknown ? null : num(r.cost) }));
   const totalUsd = rows.reduce((s, r) => s + (r.costUsd ?? 0), 0);
-  return { days: n, fx, rows, byDay: byDay.map((r) => ({ day: r.day, calls: r.calls, costUsd: num(r.cost) })),
+  const [{ caps }, month] = await Promise.all([aiCaps(d), monthSpend(d)]);
+  const limits = Object.entries(AI_FEATURES).map(([feature, name]) => ({ feature, name, capUsd: caps[feature] ?? null, monthUsd: month[feature] ?? 0,
+    paused: caps[feature] != null && (month[feature] ?? 0) >= caps[feature] }));
+  return { days: n, fx, rows, limits, byDay: byDay.map((r) => ({ day: r.day, calls: r.calls, costUsd: num(r.cost) })),
     total: { calls: rows.reduce((s, r) => s + r.calls, 0), costUsd: totalUsd, costNgn: fx ? Math.round(totalUsd * fx) : null, unknownModels: rows.filter((r) => r.costUsd == null).map((r) => r.model) } };
+}
+
+// ---------- Monthly spending caps (Admin → AI services) ----------
+// settings 'ai_caps' = { caps: { feature: usd }, alerted: { "feature:warn" | "feature:cap": "YYYY-MM" } }.
+// A feature with a cap stops calling the AI once this month's logged spend (Lagos time) reaches it, until the 1st or
+// until the cap is raised; each place that calls the AI already has its own fallback (the Doctor's own text, a
+// template, a hand-over to a person, "try again later"). Checked in both processes straight from the database.
+export const AI_FEATURES = {
+  chatbot: "Chatbots (shop assistant)", support_chat: "Support chat (customers)", website_chat: "Website chat (visitors)",
+  content_writer: "AI content writer", website_doctor: "AI Website Doctor", leadfinder: "LeadFinder AI", seo_engine: "SEO engine",
+};
+export const monthOf = (now = Date.now()) => new Date(now + 3600_000).toISOString().slice(0, 7);
+export const pausedError = () => Object.assign(new Error("This AI feature is paused for now — please try again later."), { statusCode: 503, aiPaused: true });
+
+export async function aiCaps(d) {
+  const { rows: [r] } = await d.query("SELECT value FROM settings WHERE key = 'ai_caps'");
+  const caps = {};
+  for (const [k, v] of Object.entries(r?.value?.caps ?? {})) if (Number(v) > 0) caps[k] = Number(v);
+  return { caps, alerted: r?.value?.alerted ?? {} };
+}
+// This month's spend by feature, in US dollars (Groq's free plan counts as 0; unknown model prices are left out).
+export async function monthSpend(d, now = Date.now()) {
+  const { rows } = await d.query("SELECT feature, coalesce(sum(cost_usd), 0)::float AS usd FROM ai_usage WHERE day >= $1::date GROUP BY feature", [`${monthOf(now)}-01`]);
+  return Object.fromEntries(rows.map((r) => [r.feature, Number(r.usd)]));
+}
+// Throws pausedError() when the feature has reached its cap. Never blocks over a database problem.
+export async function assertAiAllowed(feature, { now = Date.now() } = {}) {
+  if (!db) return;
+  try {
+    const { rows: [r] } = await db.query(`SELECT (s.value->'caps'->>$1)::numeric AS cap,
+        (SELECT coalesce(sum(cost_usd), 0) FROM ai_usage WHERE feature = $1 AND day >= $2::date) AS spent
+      FROM settings s WHERE s.key = 'ai_caps'`, [feature, `${monthOf(now)}-01`]);
+    if (r && Number(r.cap) > 0 && Number(r.spent) >= Number(r.cap)) throw pausedError();
+  } catch (e) { if (e.aiPaused) throw e; }
+}
+export async function aiAllowed(feature, opts) { try { await assertAiAllowed(feature, opts); return true; } catch { return false; } }
+
+// Admin worker (automation check): Telegram once at 80% and once at the cap, per feature per month.
+export function createAiCapAlert(ctx, { warnShare = 0.8 } = {}) {
+  let last = 0;
+  return async () => {
+    if (Date.now() - last < (ctx.cfg.env === "test" ? 0 : 600_000)) return [];
+    last = Date.now();
+    const { db: d } = ctx;
+    const { caps } = await aiCaps(d);
+    if (!Object.keys(caps).length) return [];
+    const spend = await monthSpend(d), month = monthOf();
+    for (const [f, cap] of Object.entries(caps)) {
+      const usd = spend[f] ?? 0;
+      const level = usd >= cap ? "cap" : usd >= cap * warnShare ? "warn" : null;
+      if (!level) continue;
+      // Claim the alert atomically, so two workers never send it twice.
+      const { rowCount } = await d.query(`UPDATE settings SET value = jsonb_set(value, '{alerted}', coalesce(value->'alerted', '{}'::jsonb) || jsonb_build_object($1::text, $2::text))
+        WHERE key = 'ai_caps' AND coalesce(value->'alerted'->>$1, '') <> $2`, [`${f}:${level}`, month]);
+      if (!rowCount) continue;
+      const name = AI_FEATURES[f] ?? f;
+      await ctx.automation?.notify?.(level === "cap"
+        ? `🔴 AI spending cap reached: ${name} has spent $${usd.toFixed(2)} of its $${cap.toFixed(2)} this month, so it is paused until the 1st. Raise the cap in Admin → AI services to switch it back on.`
+        : `🟡 AI spending: ${name} has spent $${usd.toFixed(2)} of its $${cap.toFixed(2)} monthly cap (${Math.round((usd / cap) * 100)}%). It pauses at the cap.`);
+    }
+    return [];
+  };
 }

@@ -92,10 +92,18 @@ const usd = (n: number | null) => (n == null ? "unknown" : n < 0.01 && n > 0 ? "
 const tok = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 function AiUsage() {
   const [days, setDays] = useState(30);
-  const { data, error } = useApi<any>(`/api/ai-usage?days=${days}`, { interval: 60000 });
+  const { data, error, reload } = useApi<any>(`/api/ai-usage?days=${days}`, { interval: 60000 });
+  const can = useCan();
+  const { setModal, modalEl, report } = useActions();
   if (!data) return error ? <Card title="AI usage and cost"><div className="note">{error}</div></Card> : null;
   const t = data.total;
-  return (
+  const setCap = (l: any) => setModal({
+    title: `${l.name}: monthly limit`, cta: "Save",
+    body: `Spent ${usd(l.monthUsd)} this month. At the limit this feature pauses until the 1st (its fallback is used: the Doctor's own text, a template, a person, or "try again later") and you get a Telegram message, plus one at 80%. Leave empty for no limit.`,
+    fields: [{ key: "usd", label: "Monthly limit (USD)", placeholder: l.capUsd != null ? String(l.capUsd) : "No limit" }],
+    run: async (v) => { report(await api("PUT", "/api/ai-usage/caps", { caps: { [l.feature]: v.usd?.trim() ? Number(v.usd) : null } }), "Limit saved"); reload(); },
+  });
+  return (<>
     <Card title="AI usage and cost" note={`Royalman Cloud's own AI features, last ${data.days} days, at list price${data.fx ? ` · ₦ at ${data.fx}/USD` : ""}. Groq's free plan counts as $0.`}
       action={<select value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ height: 30, fontSize: 11.5 }}>{[7, 30, 90].map((d) => <option key={d} value={d}>{d} days</option>)}</select>}>
       <div className="grid g200" style={{ marginBottom: 12 }}>
@@ -124,6 +132,19 @@ function AiUsage() {
           </table>
         </div>
       )}
-    </Card>
+      <div className="label" style={{ margin: "16px 0 6px" }}>Monthly spending limits (this month, Lagos time)</div>
+      <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse" }}>
+        <tbody>
+          {(data.limits ?? []).map((l: any) => (
+            <tr key={l.feature} style={{ borderTop: "1px solid var(--border)" }}>
+              <td style={{ padding: "6px 8px" }}>{l.name}</td>
+              <td className="mono" style={{ padding: "6px 8px" }}>{usd(l.monthUsd)}{l.capUsd != null ? ` of $${l.capUsd.toFixed(2)}` : ""}</td>
+              <td style={{ padding: "6px 8px" }}>{l.paused ? <span style={{ color: C.bad, fontWeight: 700 }}>Paused</span> : l.capUsd != null ? <Bar pct={Math.min(100, (l.monthUsd / l.capUsd) * 100)} /> : <span style={{ color: C.dim }}>No limit</span>}</td>
+              <td style={{ padding: "6px 8px", textAlign: "right" }}>{can("billing.manage") && <button className="btn sm" onClick={() => setCap(l)}>{l.capUsd != null ? "Change" : "Set limit"}</button>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>{modalEl}</>
   );
 }

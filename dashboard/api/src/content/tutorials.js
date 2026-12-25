@@ -530,6 +530,78 @@ Want the problem fixed too, not just reported? The [AI Website Doctor](/blog/how
   },
   {
     service: "Website checks",
+    slug: "how-to-get-a-monthly-website-security-report",
+    keyword: "website security report",
+    title: "How to get a free monthly security report for your website",
+    description: "Every month we email you your website's uptime, outages, SSL certificate and security checks, free with uptime monitoring. How to get it and read it.",
+    page: "/monitoring",
+    body: `
+## Quick answer
+Add your website to [free uptime monitoring](/blog/how-to-monitor-your-website-uptime-for-free). On the 1st of every month you get one email covering last month for each website: its uptime, every outage, how many days the SSL certificate has left, and a security check with anything that needs fixing. It is free and on by default.
+
+## Step 1: Add your website to Monitoring
+Open **My account → Monitoring**, type your website address and press **Monitor this site**. The report covers every website you monitor (up to 5 in one email).
+
+## Step 2: Keep the report switched on
+Under **Alerts**, **Monthly security report** is ticked. Untick it and press **Save alerts** if you don't want it.
+
+## What the report tells you
+For each website:
+- **Uptime:** the share of our checks that worked last month, from the checks we really made, with the number of outages and how long the website was down in all.
+- **SSL certificate:** how many days it has left. Under 14 days, the report tells you to renew it now, because browsers block a website whose certificate has expired.
+- **Security score out of 100**, with each thing to fix and what to do about it: for example the website also opening without HTTPS, login cookies that aren't protected, or signs of a break-in such as hidden spam links.
+- Small settings worth tightening are counted, not listed, so the email stays short.
+
+If a website couldn't be checked (for example it blocks automated checks), the report says so instead of guessing.
+
+## Is it safe?
+Yes. We only read what any visitor's browser can see. Nothing on your website is logged into, changed or tested with attacks.
+
+## What next?
+- Something to fix? The [AI Website Doctor](/blog/how-to-use-the-ai-website-doctor) explains problems in plain words and can repair them.
+- Want SEO, AI answers, data protection and speed too? Run the [free Website Report](/blog/how-to-check-your-website-with-the-free-website-report).
+`,
+    faq: [
+      { q: "Is the monthly security report free?", a: "Yes. It comes with free uptime monitoring, for up to 5 websites, on the 1st of every month." },
+      { q: "Does the security check change my website?", a: "No. It only reads what any visitor can see. Nothing is logged into or changed." },
+      { q: "How do I stop the monthly email?", a: "Open My account → Monitoring, untick Monthly security report under Alerts and press Save alerts." },
+    ],
+  },
+  {
+    service: "Website checks",
+    slug: "how-to-see-all-your-websites-in-one-place",
+    keyword: "website health dashboard",
+    title: "How to see all your websites' health, uptime and reports in one place",
+    description: "All my websites puts every website on your account on one page, with uptime, Website Doctor health and the latest score, and shows what needs a look first.",
+    page: "/website-report",
+    body: `
+## Quick answer
+Sign in and open **My account → All my websites**. Every website on your account is there, whether you host it with us, built it with the website builder, monitor it or have the AI Website Doctor look after it, each with its uptime, health and latest score. Websites that need a look come first.
+
+## What each website shows
+- **Uptime, 30 days**, and the number of outages, from Monitoring.
+- **Doctor health** and how many problems are open, from the AI Website Doctor.
+- **Website score** from your latest in-depth audit or free Website Report.
+- **Response time:** how fast it answered our last check.
+
+A website gets **Needs a look** when it is down, the Doctor found a problem, uptime fell under 99%, the score is under 60, or HTTPS isn't ready yet. The reason is written under its name.
+
+## Step by step
+1. Open **My account → All my websites**.
+2. Start at the top: those are the websites that need attention.
+3. Press a button under a website to go to the service with the details: **Monitoring**, **Website Doctor**, **Hosting** or **Website builder**, **Latest audit**, or **Website Report**.
+4. No uptime yet? Press **Add uptime monitoring**. No score yet? Press **Run a free Website Report**.
+
+## No websites showing?
+The page only shows what other services know about. Build a [free website](/blog/how-to-make-a-free-business-website), [host one](/blog/how-to-host-a-website-or-wordpress-on-royalman-cloud), or add yours to [Monitoring](/blog/how-to-monitor-your-website-uptime-for-free) and it appears.
+`,
+    faq: [
+      { q: "Does All my websites check my websites again?", a: "No. It brings together what Monitoring, the Website Doctor, hosting, the website builder and your reports already found. Nothing is checked or changed from this page." },
+      { q: "Why does my website say Needs a look?", a: "It is down, the Website Doctor found a problem, uptime was under 99% in the last 30 days, its score is under 60, or HTTPS isn't ready. The reason is shown under its name." },
+    ],
+  },
+  {
+    service: "Website checks",
     slug: "how-to-get-your-business-recommended-by-chatgpt",
     keyword: "how to get my business on chatgpt",
     title: "How to get your business recommended by ChatGPT and Gemini (AI Visibility)",
@@ -656,7 +728,20 @@ Paste it just before </body> on your website:
 - **Your own HTML website:** paste it before </body> on each page, or in the shared footer.
 - **Website builders:** look for "custom code", "footer code" or "embed code".
 
-## Step 3 (optional): Make it yours
+## Step 3: Teach it your answers
+The more it knows, the better it answers. In **My account → Shop assistant**:
+- **Questions and answers:** press **+ Add a question** for each thing people always ask, such as *Do you deliver to Ibadan?*, and write your answer. The chatbot gives your answer.
+- **Documents:** press **Upload text files** or **+ Paste a document** to add your price guide, delivery policy, menu or service details (up to 20,000 characters in all). From a PDF or Word file, copy the text and paste it.
+
+It only answers from what you give it. Anything else, it says it doesn't know and points visitors to your WhatsApp.
+
+## Step 4: Get enquiries, not just chats
+Keep **Take enquiries** ticked. When a visitor wants a quote or a call back, the chatbot asks for their name and a phone number or email, and we email them to you straight away. Every enquiry is listed under **Enquiries (leads)**, with a link to read the chat.
+
+## Step 5: Read the conversations
+Under **Conversations** you can read every chat (kept for 180 days), and **Last 30 days** shows how many conversations, replies, leads, paid orders and sales the chatbot brought in. Visitors are told the shop can read the chat.
+
+## Step 6 (optional): Make it yours
 Add these to the line if you like:
 - **data-color="#1f6feb"** for the bubble colour,
 - **data-label="Chat with us"** for the text on hover,
@@ -664,7 +749,7 @@ Add these to the line if you like:
 
 ## Free or Chatbot Pro?
 - **Free:** up to 300 website chat messages a month, with a small "Powered by Royalman Cloud" line. Above that, visitors are sent to your WhatsApp and we email you once that month.
-- **Chatbot Pro (₦5,000 a month or ₦50,000 a year):** no monthly limit, up to 1,000 replies a day, and no "Powered by" line. Order it in **My account → Shop assistant**.
+- **Chatbot Pro (₦5,000 a month or ₦50,000 a year):** no monthly limit, up to 1,000 replies a day, no "Powered by" line, and **up to 5 chatbots**, for example one per branch or brand, each with its own answers, documents and enquiries. Order it in **My account → Shop assistant**, then press **+ New chatbot**.
 
 Your Royalman shop page stays free either way. The payment link fee applies to money paid online.
 `,
@@ -672,6 +757,8 @@ Your Royalman shop page stays free either way. The payment link fee applies to m
       { q: "Does the chatbot work on WordPress?", a: "Yes. Paste the one line in your theme's footer scripts setting, or in a header-and-footer plugin." },
       { q: "How much does the website chatbot cost?", a: "It is free for up to 300 website messages a month. Chatbot Pro is ₦5,000 a month or ₦50,000 a year, with no monthly limit and no \"Powered by\" line." },
       { q: "Can customers pay through the chatbot?", a: "Yes. When they order, payment opens Korapay in a new tab and the money goes to your Royalman wallet." },
+      { q: "Can the chatbot collect leads?", a: "Yes. With Take enquiries on, it asks visitors who want a quote or a call back for their name and phone or email, and we email the enquiry to you. It never asks for passwords or card details." },
+      { q: "Can I train the chatbot on my own documents?", a: "Yes. Add questions and answers, and upload or paste documents such as a price guide or delivery policy (up to 20,000 characters). It answers only from what you give it." },
     ],
   },
   {
@@ -885,6 +972,54 @@ Never pay for reviews, write your own, or offer gifts only for 5 stars. Google r
       { q: "How much is the review collector?", a: "₦7,500 a month. Asking customers on WhatsApp costs nothing extra." },
       { q: "Where do I find my Google review link?", a: "Search your business name on Google while signed in, press Ask for reviews and copy the link. Or use Check on the review page to find your listing." },
       { q: "Can I stop unhappy customers posting on Google?", a: "No, and you shouldn't try. Every customer can post on Google; the page also lets unhappy ones message you privately first, so you can fix the problem." },
+    ],
+  },
+  {
+    service: "Business tools",
+    slug: "how-to-write-blog-posts-and-product-descriptions-with-ai",
+    needs: "content_writer",
+    keyword: "ai content writer nigeria",
+    title: "How to write blog posts, product descriptions and social posts with AI",
+    description: "The AI content writer drafts blog posts, product descriptions, social and WhatsApp posts in your tone and language. You check, approve and publish them yourself.",
+    page: "/blog",
+    body: `
+## Quick answer
+Open **My account → AI content writer**, choose what to write, the language, tone and length, say what it is about and add any facts to use. Press **Write my draft**. You get a draft in under a minute: check it, fill in anything in [brackets], press **Approve**, then **Copy** and publish it yourself. Nothing is ever posted for you.
+
+## What it can write
+- Blog posts
+- Product or service descriptions
+- Social media posts and WhatsApp broadcast messages
+- About us pages and website pages
+- Emails and newsletters
+
+In English, Nigerian Pidgin, Yoruba, Hausa, Igbo or French.
+
+## Step 1: Write the brief
+1. Sign in and open **My account → AI content writer**. Confirm your email first if asked.
+2. Choose **What to write**, the **Language**, **Tone** (friendly, professional, persuasive, simple and clear, fun or formal) and **Length**.
+3. Under **What is it about?**, write one clear line, such as *Our new same-day cake delivery in Lekki*.
+4. Add your **Business name**, **Industry** and **Audience** (for example *busy mums in Lagos*), and up to 8 **Keywords** people search for.
+5. Under **Facts to use**, put prices, opening hours, offers and anything true you want in it.
+
+## Step 2: Check the draft
+The writer only uses facts you gave it. Where a number, price or name would help, it leaves a gap in [brackets], like [price] or [number of years], so nothing false goes out under your name. Fill those in, change anything that doesn't sound like you, and press **Save changes**.
+
+## Step 3: Approve and publish
+Press **Approve** when you're happy, then **Copy** and paste it into your blog, website, Facebook, Instagram or WhatsApp. Your drafts stay under **Your drafts** to open again later.
+
+## How many drafts?
+Each account has a number of free drafts a month, shown at the top of the page. A draft that fails doesn't count.
+
+## Tips
+- One topic per draft works best.
+- For a blog post, use the keyword your customers would type into Google, such as *cake delivery Lekki*.
+- Read it out loud before you post it.
+`,
+    faq: [
+      { q: "Does the AI content writer post for me?", a: "No. It only writes drafts. You check, approve and copy them, and publish them yourself." },
+      { q: "Will it make up facts about my business?", a: "No. It uses only the facts you give it and leaves gaps in [brackets] for anything else, such as prices or numbers, for you to fill in." },
+      { q: "Can it write in Pidgin or Yoruba?", a: "Yes: English, Nigerian Pidgin, Yoruba, Hausa, Igbo and French." },
     ],
   },
   {
@@ -1477,6 +1612,44 @@ Starting a business? [Business-in-a-box](/business-in-a-box) puts CAC registrati
       { q: "How long does CAC registration take with Royalman Cloud?", a: "Usually about 7 working days for a Business Name and 14 for a Limited Company, after we have your details. Follow it in My account → Services; the certificate comes by email." },
       { q: "Do I need a domain for business email?", a: "Yes, business email works on your own domain, such as info@yourbusiness.com.ng. You can register the domain in the same order." },
       { q: "How do I follow my order?", a: "Open My account → Services. Our team posts updates there and contacts you on the WhatsApp number you gave." },
+    ],
+  },
+  {
+    service: "Done-for-you services",
+    slug: "how-to-get-a-quote-for-custom-work",
+    keyword: "website design quote nigeria",
+    title: "How to get a quote for custom work and pay for it",
+    description: "Need something not on the services page? Ask in a support ticket, get a priced quotation, accept and pay from your wallet, and follow the work to completion.",
+    page: "/services",
+    body: `
+## Quick answer
+Open **My account → Support** and start a ticket describing what you need. Our team replies with a **quotation** on the ticket: each item, the total and how long it is valid. Press **Accept and pay** to pay from your Royalman wallet, or **Decline**. You then see the work move from **In progress** to **Completed** on the same ticket.
+
+## Step 1: Ask for what you need
+1. Sign in and open **My account → Support**.
+2. Start a new ticket. Say what you want built or done, your deadline and any examples you like. The more detail, the more exact the quote.
+
+## Step 2: Read the quotation
+You get an email and see the quotation on the ticket, marked **Quotation sent · awaiting payment**:
+- each item and its price, and the **Total**,
+- a note from the team, such as how long it takes,
+- the date it is **valid until**.
+
+Nothing is charged until you accept. Questions about it? Reply on the ticket.
+
+## Step 3: Accept and pay, or decline
+- **Accept and pay** takes the total from your wallet. If your wallet is short, [top it up](/blog/how-to-use-your-royalman-cloud-wallet) first by card or bank transfer, then come back.
+- **Decline** if it isn't right for you. You can ask for a new quote on the same ticket.
+
+A quote that has expired can't be paid; ask the team for a new one.
+
+## Step 4: Follow the work
+The quotation shows where the job is: **Approved and paid**, **In progress**, then **Completed**, and the team posts each step on the ticket and by email. If the team cancels a job you paid for, the money goes straight back to your wallet.
+`,
+    faq: [
+      { q: "Am I charged when I get a quote?", a: "No. You pay only if you press Accept and pay, from your Royalman wallet." },
+      { q: "What if my wallet doesn't have enough?", a: "Top up your wallet by card or bank transfer, then accept the quotation." },
+      { q: "What happens if a paid job is cancelled?", a: "The full amount goes back to your Royalman wallet straight away." },
     ],
   },
 ];

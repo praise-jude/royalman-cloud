@@ -10,6 +10,7 @@ export default async function contentWriterRoutes(app, { ctx }) {
   const used = async (id) => (await db.query("SELECT count(*)::int AS n FROM content_drafts WHERE customer_id = $1 AND created_at >= date_trunc('month', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'", [id])).rows[0].n;
   const view = (d) => ({ id: d.id, kind: d.kind, brief: d.brief, title: d.title, body: d.body, status: d.status, at: d.updated_at, approvedAt: d.approved_at });
 
+  app.get("/api/public/content-writer", { config: { public: true } }, async () => ({ onSale: !!(await writerSettings(db)).on_sale }));
   app.get("/api/account/writer", { config: { customer: true } }, async (req) => {
     const s = await writerSettings(db);
     const { rows } = await db.query("SELECT * FROM content_drafts WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 50", [req.customer.id]);

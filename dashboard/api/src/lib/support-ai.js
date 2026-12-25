@@ -5,7 +5,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { addUsage, emptyUsage, trackAi } from "./ai-usage.js";
+import { addUsage, assertAiAllowed, emptyUsage, trackAi } from "./ai-usage.js";
 
 const naira = (kobo) => `₦${(Number(kobo) / 100).toLocaleString("en-NG")}`;
 // Models that take the server-side refusal fallback ("default" form, Claude API).
@@ -126,6 +126,7 @@ export function createSupportAI(cfg, { db, registrar, log } = {}) {
 
   // Free Groq (OpenAI-compatible chat API) runs the same tools in a small loop of our own.
   async function groqReply(messages, toolList, system = SYSTEM, feature = "support_chat") {
+    await assertAiAllowed(feature);
     const used = emptyUsage();
     let calls = 0;
     try { return await groqLoop(messages, toolList, system, used, () => calls++); }
@@ -167,6 +168,7 @@ export function createSupportAI(cfg, { db, registrar, log } = {}) {
   const provider = client ? "anthropic" : ai.groqKey ? "groq" : null;
   // The tool runner yields each assistant message (each with its own usage); the last one is the answer.
   async function runAll(feature, params) {
+    await assertAiAllowed(feature);
     const used = emptyUsage();
     let final = null, calls = 0;
     try {

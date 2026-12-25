@@ -378,6 +378,7 @@ export function createLeadfinderAI(cfg, { fetchImpl = fetch } = {}) {
       if (!KINDS[kind]) throw fail(400, "choose WhatsApp, email, follow-up or proposal");
       if (!provider) return { text: plain(lead, dev, kind), by: "template" };
       try {
+        await (await import("./ai-usage.js")).assertAiAllowed("leadfinder");
         let t;
         if (provider === "claude") {
           const { default: Anthropic } = await import("@anthropic-ai/sdk");

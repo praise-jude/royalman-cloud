@@ -37,12 +37,26 @@ test("tutorials: published from the code, replace an AI article at the same addr
   const { db } = admin.ctx;
   // An older AI article already at the .ng address keeps its address and first date, but gets the team's text.
   await db.query("INSERT INTO seo_articles (slug, title, description, body, status, published_at) VALUES ('how-to-register-a-ng-domain-name-in-nigeria', 'Old', 'Old', 'old text', 'published', now() - interval '20 days')");
-  assert.equal(await syncTutorials(db), TUTORIALS.length);
+  // A tutorial for a service that is switched off (needs: the content writer) stays off the blog.
+  const live = TUTORIALS.filter((t) => !t.needs);
+  assert.ok(live.length < TUTORIALS.length);
+  assert.equal(await syncTutorials(db), live.length);
   assert.equal(await syncTutorials(db), 0, "nothing changes when nothing changed");
 
   const list = (await get("/api/public/blog")).json().articles;
   const tut = list.filter((a) => a.category === "tutorial");
-  assert.equal(tut.length, TUTORIALS.length);
+  assert.equal(tut.length, live.length);
+  const writer = TUTORIALS.find((t) => t.needs === "content_writer");
+  assert.equal((await get(`/api/public/blog/${writer.slug}`)).statusCode, 404);
+  // Switched on: it appears; off again: hidden.
+  await db.query("INSERT INTO settings (key, value) VALUES ('content_writer', '{\"on_sale\": true, \"monthly\": 10}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const shown = [];
+  assert.equal(await syncTutorials(db, undefined, shown), 1);
+  assert.deepEqual(shown, [writer.slug]);
+  assert.equal((await get(`/api/public/blog/${writer.slug}`)).statusCode, 200);
+  await db.query("UPDATE settings SET value = '{\"on_sale\": false, \"monthly\": 10}' WHERE key = 'content_writer'");
+  assert.equal(await syncTutorials(db), 1);
+  assert.equal((await get(`/api/public/blog/${writer.slug}`)).statusCode, 404);
   assert.ok(tut.every((a) => a.service));
   const ng = (await get("/api/public/blog/how-to-register-a-ng-domain-name-in-nigeria")).json();
   assert.equal(ng.category, "tutorial");

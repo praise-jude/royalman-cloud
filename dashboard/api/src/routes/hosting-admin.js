@@ -191,6 +191,15 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     // Merged into what's saved, so settings this form doesn't show (the SMS channel) are kept.
     await db.query("INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value", [req.params.key, JSON.stringify(b)]);
     await audit(db, req, `${req.params.key}.settings`, "settings", b);
+    // Tutorials for a service appear or hide with it (lib/tutorials.js "needs").
+    if (b.on_sale !== undefined) {
+      const { syncTutorials } = await import("../lib/tutorials.js");
+      const changed = [];
+      if (await syncTutorials(db, undefined, changed).catch(() => 0) && changed.length && cfg.env !== "test") {
+        const { indexNow } = await import("../lib/seo-engine.js");
+        indexNow(ctx, [...changed.map((s) => `/blog/${s}`), "/blog"]).catch(() => {});
+      }
+    }
     return b;
   });
   app.post("/api/customer-apis/check", { config: { perm: "billing.manage" } }, async (req) => {

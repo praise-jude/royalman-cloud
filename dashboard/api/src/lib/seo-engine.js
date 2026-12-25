@@ -11,7 +11,7 @@
 import { sitePrices } from "./sites.js";
 import { randomBytes } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
-import { trackAi } from "./ai-usage.js";
+import { assertAiAllowed, trackAi } from "./ai-usage.js";
 import { z } from "zod";
 import { getSetting, setSetting } from "../routes/overview.js";
 
@@ -201,6 +201,7 @@ export function createSeoAI(cfg, { fetchImpl = fetch, feature = "seo_engine" } =
   return {
     provider,
     async json(system, user, maxTokens = 8000) {
+      if (provider) await assertAiAllowed(feature);
       if (provider === "claude") {
         const r = await claude.messages.create({ model: ai.model || "claude-opus-5-5", max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] });
         trackAi(feature, "anthropic", ai.model || "claude-opus-5-5", r.usage);

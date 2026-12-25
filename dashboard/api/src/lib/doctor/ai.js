@@ -3,7 +3,7 @@
 // from its evidence; it never decides or runs a repair. Without an AI (or when it fails) the Doctor's own text is used,
 // so scans, alerts and repairs never depend on it.
 import Anthropic from "@anthropic-ai/sdk";
-import { trackAi } from "../ai-usage.js";
+import { assertAiAllowed, trackAi } from "../ai-usage.js";
 
 const SYSTEM = `You are the AI Website Doctor at Royalman Cloud, a Nigerian web hosting company. You explain one website problem to a business owner who is not technical.
 Use only the facts given (the check that found it and its evidence). Never invent errors, causes, files or numbers that aren't in the facts, and never say a repair was done.
@@ -37,7 +37,9 @@ export function createDoctorAI(cfg, { fetchImpl = fetch } = {}) {
     provider,
     async explain(issue, site) {
       if (!provider) return { text: plain(issue), by: "doctor" };
-      try { const t = provider === "claude" ? await viaClaude(facts(issue, site)) : await viaGroq(facts(issue, site)); return t ? { text: t.replace(/\*\*/g, ""), by: provider } : { text: plain(issue), by: "doctor" }; }
+      try {
+        await assertAiAllowed("website_doctor"); // a monthly cap pauses the AI; the Doctor's own text is used
+        const t = provider === "claude" ? await viaClaude(facts(issue, site)) : await viaGroq(facts(issue, site)); return t ? { text: t.replace(/\*\*/g, ""), by: provider } : { text: plain(issue), by: "doctor" }; }
       catch { return { text: plain(issue), by: "doctor" }; }
     },
   };

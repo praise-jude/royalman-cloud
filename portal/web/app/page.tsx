@@ -47,7 +47,7 @@ export default function Home() {
             ["Websites & business email", "We set up your website, info@yourbusiness email and Google Maps listing for you.", "/services", "Done-for-you services"],
             ["Found on Google & AI (SEO, AEO, GEO)", "We check every week what ChatGPT, Gemini and Google show for your customers' questions, and fix what keeps you out.", "/ai-visibility", "AI Visibility"],
             ["AI Website Doctor & care", "Your website watched day and night: downtime, security and expiring SSL, explained in plain words and repaired, with monthly care if you want it.", "/website-doctor", "Keep my website healthy"],
-            ["AI chatbot for your business", "A chat assistant on your website and WhatsApp that answers customers from your prices and takes orders. Free to start.", "/shop-assistant", "Build my chatbot"],
+            ["AI chatbot for your business", "A chat assistant on your website and WhatsApp that answers from your prices, FAQs and documents, takes enquiries and orders. Free to start.", "/shop-assistant", "Build my chatbot"],
           ].map(([t, d, h, cta]) => (
             <div key={t} className="card stack">
               <h3>{t}</h3><p className="soft">{d}</p><Link href={h} className="small" style={{ fontWeight: 650 }}>{cta} →</Link>

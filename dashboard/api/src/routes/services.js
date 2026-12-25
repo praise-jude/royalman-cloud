@@ -111,6 +111,23 @@ export default async function serviceRoutes(app, { ctx }) {
     const { aiUsageReport } = await import("../lib/ai-usage.js");
     return aiUsageReport(ctx.db, Number(req.query?.days) || 30, Number(ctx.cfg.pricing?.fx) || 0);
   });
+  // Monthly dollar cap per AI feature: at the cap the feature pauses until the 1st; Telegram at 80% and at the cap.
+  {
+    const { createAiCapAlert } = await import("../lib/ai-usage.js");
+    ctx.automation?.addCheck?.(createAiCapAlert(ctx));
+  }
+  app.put("/api/ai-usage/caps", { config: { perm: "billing.manage" } }, async (req) => {
+    const { AI_FEATURES, aiCaps } = await import("../lib/ai-usage.js");
+    const b = z.object({ caps: z.partialRecord(z.enum(Object.keys(AI_FEATURES)), z.number().min(0).max(100_000).nullable()) }).parse(req.body);
+    const before = await aiCaps(db);
+    const caps = { ...before.caps };
+    for (const [f, v] of Object.entries(b.caps)) { if (v) caps[f] = v; else delete caps[f]; }
+    // A changed cap may alert again this month; the others keep their "already told you" marks.
+    const alerted = Object.fromEntries(Object.entries(before.alerted).filter(([k]) => caps[k.split(":")[0]] === before.caps[k.split(":")[0]]));
+    await db.query("INSERT INTO settings (key, value) VALUES ('ai_caps', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ caps, alerted })]);
+    await audit(db, req, "ai_caps.settings", "settings", { caps });
+    return { caps };
+  });
   app.get("/api/ai", { config: { perm: "read" } }, async () => {
     const live = await litellmStatus(cfg.litellm).catch(() => null);
     const { rows: routes } = await db.query("SELECT * FROM ai_routes ORDER BY sort, app");
