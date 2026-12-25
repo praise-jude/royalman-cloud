@@ -28,6 +28,7 @@ test("tutorials: every one is complete and links only to our own pages", () => {
     assert.ok(!slugs.has(t.slug), `duplicate ${t.slug}`); slugs.add(t.slug);
     assert.ok(t.title.length <= 90 && t.description.length <= 170, `${t.slug}: title or description too long for Google`);
     for (const m of t.body.matchAll(/\]\(([^)]+)\)/g)) assert.match(m[1], /^\//, `${t.slug}: ${m[1]}`);
+    assert.ok(!/^ {2,}(?:[-*]|\d+[.)]) /m.test(t.body), `${t.slug}: no lists inside lists (the blog's markdown would restart the numbering)`);
     for (const m of t.body.matchAll(/\]\(\/blog\/([^)#]+)\)/g)) assert.ok(TUTORIALS.some((x) => x.slug === m[1]) || m[1] === "com-vs-comng-which-domain-suits-a-nigerian-business", `${t.slug} links to a missing guide: ${m[1]}`);
   }
 });

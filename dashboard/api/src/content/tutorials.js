@@ -4,6 +4,61 @@
 // [links](/our-page). The order here is the order on the blog; `service` groups them.
 export const TUTORIALS = [
   {
+    service: "Getting started",
+    slug: "how-to-create-your-royalman-cloud-account",
+    keyword: "royalman cloud sign up",
+    title: "How to create your Royalman Cloud account and keep it safe",
+    description: "Sign up in two minutes, confirm your email, add your registrant details, turn on 2-step sign-in and get alerts on WhatsApp or Telegram.",
+    page: "/register",
+    body: `
+## Quick answer
+Open [royalmancloud.com/register](/register), enter your full name, email, phone and a password of at least 10 characters, and press **Create account**. Confirm your email from the message we send. Then, in **My account → Settings**, turn on **Two-step sign-in** to keep your account safe.
+
+## What you need
+- An email address you check (we send receipts, renewals and alerts there).
+- Your phone number (optional, but it helps us recover your account and is used as a domain contact).
+- A phone with an authenticator app, such as Google Authenticator or Authy, for 2-step sign-in.
+
+## Step 1: Create your account
+1. Open [Create your account](/register).
+2. Enter your **Full name**, **Email**, phone and a **Password** of at least 10 characters.
+3. Tick that you agree to the terms of service, acceptable use policy and privacy policy.
+4. Press **Create account**.
+
+Already have an account? Press **Sign in** instead.
+
+## Step 2: Confirm your email
+Open the email we send and press the link. Until you do, checkout and some tools (payment links, bookings, the shop assistant) stay closed. No email? Check your spam folder.
+
+## Step 3: Add your registrant details (for domains)
+In **My account → Settings → Registrant contacts**, add the name, email, phone and address of the person or company who will own your domains. You need one before you register a domain, and NiRA requires accurate details for .ng domains.
+
+## Step 4: Turn on 2-step sign-in
+1. Open **My account → Settings** and find **Two-step sign-in**.
+2. Press **Turn on** and scan the code with your authenticator app.
+3. Type the 6-digit code from the app and press **Confirm**.
+
+From now on, you are asked for a code from the app each time you sign in. Even someone who learns your password can't get in without your phone.
+
+## Step 5 (optional): Alerts on WhatsApp or Telegram
+In **My account → Settings**, press **Link WhatsApp** or **Link Telegram** and follow the steps on the screen. You then get instant alerts (website down, renewals, money received) and can check your account by sending **STATUS**.
+
+## Change your password or emails
+- **Change password:** enter your current and new password. Every other device is signed out.
+- **Emails from us:** choose whether you want news and offers. Emails about your own orders, payments, domains and services are always sent.
+
+## What next?
+- [Register a domain](/blog/how-to-register-a-ng-domain-name-in-nigeria)
+- [Make a free business website](/blog/how-to-make-a-free-business-website)
+- [Check your website for free](/blog/how-to-check-your-website-with-the-free-website-report)
+`,
+    faq: [
+      { q: "Is it free to create a Royalman Cloud account?", a: "Yes. You only pay for what you order, such as a domain, hosting or a service." },
+      { q: "I didn't get the confirmation email. What do I do?", a: "Check your spam or promotions folder. If it isn't there, contact support and we will help." },
+      { q: "What is 2-step sign-in?", a: "After your password, you type a 6-digit code from an authenticator app on your phone. Someone who learns your password still can't get in." },
+    ],
+  },
+  {
     service: "Domain names",
     slug: "how-to-register-a-ng-domain-name-in-nigeria",
     keyword: "how to register a .ng domain name",
@@ -384,6 +439,182 @@ Your Royalman shop page stays free either way. The payment link fee applies to m
       { q: "Does the chatbot work on WordPress?", a: "Yes. Paste the one line in your theme's footer scripts setting, or in a header-and-footer plugin." },
       { q: "How much does the website chatbot cost?", a: "It is free for up to 300 website messages a month. Chatbot Pro is ₦5,000 a month or ₦50,000 a year, with no monthly limit and no \"Powered by\" line." },
       { q: "Can customers pay through the chatbot?", a: "Yes. When they order, payment opens Korapay in a new tab and the money goes to your Royalman wallet." },
+    ],
+  },
+  {
+    service: "Business tools",
+    slug: "how-to-get-paid-with-a-payment-link",
+    keyword: "payment link nigeria",
+    title: "How to get paid with a payment link (no website needed)",
+    description: "Make a payment link with a name and price, share it on WhatsApp, and the money lands in your Royalman wallet, ready to withdraw to your bank.",
+    page: "/payment-links",
+    body: `
+## Quick answer
+Open **My account → Payment links**, press **New link**, give it a name and a price, and press **Create link**. The link is copied: paste it on WhatsApp. Your customer pays by card, bank transfer or USSD, and the money lands in your Royalman wallet, ready to **Withdraw** to your bank.
+
+## What it costs
+- **3% of each payment, minimum ₦50.** No monthly fee.
+- Withdrawing to your Nigerian bank: **₦100 per withdrawal**, from **₦1,000**.
+
+## Step 1: Make a link
+1. Sign in and open **My account → Payment links**. (Confirm your email first if asked.)
+2. Press **New link** and type what the payment is for, for example *Ankara gown, size 12*.
+3. Choose the price: **Fixed ₦** (you set the amount) or **Customer types it** (good for donations, deposits or part payments).
+4. Add **Details for your customer** if you like, for example *Delivery in Lagos within 2 days*.
+5. Press **Create link**. You see "Link created and copied: send it to your customer".
+
+## Step 2: Share it
+Paste the link in a WhatsApp chat, your status, Instagram bio, SMS or email. Your customer opens it and pays through Korapay by card, bank transfer or USSD. No account is needed on their side.
+
+## Step 3: See your payments
+Under **Payments received** you see each payment, less the fee, as soon as Korapay confirms it. The money is added to your wallet. You can **Switch off** a link when you stop selling, and **Switch on** again later.
+
+## Step 4: Withdraw to your bank
+1. Press **Withdraw to your bank**.
+2. **Choose your bank** and enter your account number. We check the account name for you.
+3. Enter the amount and confirm.
+
+Our team checks each withdrawal first. You see **Waiting for approval**, then **Sending to your bank**. If a withdrawal doesn't go through, the money goes back into your wallet.
+
+## Tips
+- One link per product makes your payments easy to follow.
+- Prefer a chatbot that shows all your products and takes orders? See [how to add an AI chatbot to your website](/blog/how-to-add-an-ai-chatbot-to-your-website).
+`,
+    faq: [
+      { q: "How much does a Royalman payment link cost?", a: "3% of each payment, minimum ₦50, with no monthly fee. Withdrawing to your bank costs ₦100 per withdrawal, from ₦1,000." },
+      { q: "Does my customer need an account?", a: "No. They open the link and pay through Korapay by card, bank transfer or USSD." },
+      { q: "How do I get the money to my bank account?", a: "In My account → Payment links, press Withdraw to your bank, choose your bank and enter the amount. Our team checks each withdrawal, then it is sent." },
+    ],
+  },
+  {
+    service: "Business tools",
+    slug: "how-to-take-bookings-with-deposits",
+    keyword: "online booking with deposit nigeria",
+    title: "How to take online bookings with a deposit (salons, clinics, tutors)",
+    description: "Your own booking page: clients pick a service, a day and a free time, and pay a deposit so they turn up. Free; only 3% on deposits.",
+    page: "/bookings",
+    body: `
+## Quick answer
+Open **My account → Bookings**, press **Create my booking page**, set your opening hours and add your services with how long each takes (and a deposit if you want one). Share your page link, *royalmancloud.com/book/your-name*, on WhatsApp and Instagram. Clients book a free time themselves.
+
+## Who it is for
+Salons and barbers, makeup artists, clinics and dentists, tutors, photographers, car washes, consultants: anyone whose day runs on appointments.
+
+## What it costs
+The booking page is free. On deposits: **3% of each payment, minimum ₦50**. Deposits land in your Royalman wallet and you can withdraw them to your Nigerian bank account.
+
+## Step 1: Set up your booking page
+1. Sign in and open **My account → Bookings**. (Confirm your account email first if asked.)
+2. Under **Set up your booking page**, enter your **Business name**, and if you like your **Address**, **Business phone** and an **About** text (what you do, parking, what to bring).
+3. Set your opening hours for each day, and how many **clients you can take at the same time**.
+4. Press **Create my booking page**. You see "Your booking page is ready: now add your services".
+
+## Step 2: Add your services
+Press **Add service** and enter, for each one:
+- the name, for example *Braids (medium)*,
+- how long it takes,
+- the price,
+- the deposit, or **No deposit**.
+
+## Step 3: Share your page
+Copy your page link and share it on WhatsApp, Instagram or your website. Clients pick a service, a day and a free time. If you ask for a deposit, they pay it by card, bank transfer or USSD through Korapay.
+
+## Step 4: Manage your day
+- **Coming up** lists your bookings. A booking still unpaid shows **Waiting for deposit**.
+- You get a message for every booking and a summary of the day each morning. Clients get an email confirmation and a reminder the day before.
+- One tap sends a client a WhatsApp reminder from your own phone.
+- Mark a booking **Cancelled** or **Didn't come**. Booked someone by phone? Press **Add a booking** so your times stay correct.
+
+Change your hours or rules any time under **Page settings**.
+`,
+    faq: [
+      { q: "Is the booking page free?", a: "Yes. You only pay 3% (minimum ₦50) on deposits that clients pay online." },
+      { q: "Do clients have to pay a deposit?", a: "Only if you set one. Each service can have a deposit or No deposit." },
+      { q: "Will clients get a reminder?", a: "Yes. They get an email confirmation and a reminder the day before, and you can send a WhatsApp reminder from your own phone in one tap." },
+    ],
+  },
+  {
+    service: "Business tools",
+    slug: "how-to-collect-school-fees-online",
+    keyword: "school fees collection software nigeria",
+    title: "How to collect school fees and see who is owing",
+    description: "Upload your students, give each a private fee link, send reminders on WhatsApp or email, record money paid at school and let parents pay online.",
+    page: "/school-fees",
+    body: `
+## Quick answer
+Open **My account → School fees**, add your school and the fee (amount per student), then upload your students from the template. Every student gets a private fee link: send it on WhatsApp or press **Email reminders**. Parents pay all or part online by card, transfer or USSD, and you record money paid at the school yourself. You always see who has paid and who is owing.
+
+## What it costs
+Keeping your fee records and sending reminders is free. Fees paid online: **2% of each payment, minimum ₦100**. The money lands in your Royalman wallet, ready to withdraw to the school's bank account.
+
+## Step 1: Add your school and the fee
+1. Sign in and open **My account → School fees**.
+2. Press **Add your school** and enter the **School name**.
+3. Add the fee: what it is for (for example *First term 2027 tuition*), the **Amount per student (₦)** and, if you like, a **Pay by** date.
+
+## Step 2: Upload your students
+1. Press **Download template** and open it in Excel.
+2. Fill it in, one row per student, as the template shows.
+3. Save it as **CSV** and press **Upload students**.
+
+If some rows have a problem, you see **Fix these and upload again**, with each problem listed.
+
+## Step 3: Send the fee links
+- **Copy link** next to a student and send it to the parent on WhatsApp, or
+- press **Email reminders** to email every parent who still owes. Parents already reminded today are skipped.
+
+Each link is private to that student and shows what is paid and what is still owed.
+
+## Step 4: Record money paid at the school
+When a parent pays cash or by transfer to the school, record it next to the student as **Paid at school**. Remove a wrong entry with **Remove this entry**.
+
+## Step 5: See who is owing
+The list shows paid and owing at a glance. Press **Download list** for a spreadsheet to share with your bursar.
+
+## Hold results until fees are paid
+With the [result portal](/result-portal), a school can hold a student's result until the fees are paid.
+`,
+    faq: [
+      { q: "How much does it cost to collect school fees online?", a: "Keeping records and sending reminders is free. Fees paid online cost 2% of each payment, minimum ₦100." },
+      { q: "Can parents pay in parts?", a: "Yes. Parents can pay all or part of the fee online, and the link always shows what is still owed." },
+      { q: "Can I record cash paid at the school?", a: "Yes. Record it as Paid at school on the student, and the balance updates." },
+    ],
+  },
+  {
+    service: "Business tools",
+    slug: "how-to-set-business-reminders-cac-annual-returns",
+    keyword: "cac annual returns reminder",
+    title: "How to never miss a CAC annual return, tax or licence date",
+    description: "Free business reminders: add your CAC annual return, tax filing, licence or rent date, and we email you 30, 7 and 1 days before it is due.",
+    page: "/business-reminders",
+    body: `
+## Quick answer
+Open **My account → Reminders**, press **Add reminder**, choose what it is (for example **CAC annual return**), enter the **Due date** and how often it **Repeats**, and save. We email you 30, 7 and 1 days before, on the day, and once after the date has passed. It is free.
+
+## What you can track
+- **CAC annual returns.** Business names file their annual return by 30 June each year (not in the year you registered). Companies file within 42 days after their annual general meeting.
+- **Tax filing dates.** Put the date your accountant or tax office gave you.
+- **Licences and permits**, for example NAFDAC, SCUML, a signage or a shop permit.
+- **Rent, domain, website** and anything else with a date.
+
+## Step by step
+1. Sign in and open **My account → Reminders**.
+2. Press **Add reminder** and choose the kind of date.
+3. Enter the **Due date**.
+4. Choose how it **Repeats**: **Every month**, **Every 3 months** or **Every year**.
+5. Add a **Note** if it helps, for example who files it.
+6. Save. You see "Reminder saved".
+
+## When we email you
+30 days before, 7 days before, 1 day before, on the day, and once after the date has passed if it is still open.
+
+## Want us to file it for you?
+We can file your CAC annual return and register new businesses. See [CAC registration](/cac-registration) and [how to order a done-for-you service](/blog/how-to-order-a-done-for-you-service).
+`,
+    faq: [
+      { q: "When is the CAC annual return due for a business name?", a: "Business names file by 30 June each year, but not in the year they were registered. Check the current rules with CAC." },
+      { q: "Are business reminders free?", a: "Yes. Add as many dates as you need; we email you before each one." },
+      { q: "When will I be reminded?", a: "30 days, 7 days and 1 day before the date, on the day, and once after it has passed." },
     ],
   },
   {

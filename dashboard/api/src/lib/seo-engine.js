@@ -131,6 +131,11 @@ export async function siteFacts(ctx) {
     : "Web hosting: opening soon (do not quote hosting prices).");
   const svc = await q("SELECT name, price, billing, delivery_days FROM service_packages WHERE active ORDER BY sort, name LIMIT 40");
   if (svc.length) lines.push(`Done-for-you services: ${svc.map((s) => `${s.name} ${p(s.price)}${s.billing === "yearly" ? " per year" : s.billing === "monthly" ? " per month" : " one-time"}${s.delivery_days ? ` (ready in about ${s.delivery_days} day${s.delivery_days > 1 ? "s" : ""})` : ""}`).join("; ")}.`);
+  // Fees on money taken for customers: payment links (also bookings and shop orders) and school fees.
+  const pl = await getSetting(db, "payment_links", null);
+  if (pl?.on_sale) lines.push(`Payment links, booking deposits and shop orders: ${pl.fee_pct}% of each payment, minimum ${p(pl.fee_min_kobo)}; withdrawal to a Nigerian bank ${p(pl.withdraw_fee_kobo)} per withdrawal, minimum withdrawal ${p(pl.withdraw_min_kobo)}.`);
+  const sf = await getSetting(db, "school_fees", null);
+  if (sf?.on_sale) lines.push(`School fees paid online: ${sf.fee_pct}% of each payment, minimum ${p(sf.fee_min_kobo)}.`);
   const sp = sitePrices();
   lines.push(`Website builder: free plan; Website Pro ${p(sp.monthly)} per month or ${p(sp.annual)} per year.`);
   const dev = await q("SELECT name, price_monthly, price_annual FROM dev_products WHERE on_sale AND price_monthly > 0 ORDER BY sort");
