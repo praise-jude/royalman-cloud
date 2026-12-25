@@ -135,6 +135,32 @@ test("in-depth audit and competitor report: run by themselves once paid, deliver
   await websiteServicesRound(admin.ctx);
   assert.equal((await admin.ctx.db.query("SELECT count(*)::int AS n FROM website_audits WHERE customer_id = $1", [me.id])).rows[0].n, 2);
 
+  // After a repair: "Check again" keeps the first result as "before" and shows what changed.
+  const auditRow = audits.find((a) => a.kind === "audit");
+  site["https://adashop.ng/bags"] = [200, page("Bags", 300)];
+  site["https://adashop.ng/old"] = [200, page("Old offers", 300)];
+  pctx.auditNet = admin.ctx.auditNet;
+  pctx.websiteChecksFor = make;
+  assert.equal((await other("POST", `/api/account/website-reports/${auditRow.id}/recheck`, {})).statusCode, 409, "only the owner of the report");
+  const again = await me("POST", `/api/account/website-reports/${auditRow.id}/recheck`, {});
+  assert.equal(again.statusCode, 202, again.body);
+  await pctx.recheckJob;
+  const after = (await me("GET", `/api/account/website-reports/${auditRow.id}`)).json();
+  assert.equal(after.compare.before.score, auditRow.score, "the first result is kept as before");
+  assert.ok(after.score > auditRow.score, `better now: ${auditRow.score} → ${after.score}`);
+  const state = Object.fromEntries(after.compare.rows.map((x) => [x.code, x.state]));
+  assert.equal(state.audit_broken, "fixed");
+  assert.equal(state.audit_thin, "fixed");
+  assert.equal(state.audit_title_duplicate, "fixed");
+  assert.equal(state.audit_img_alt, "still");
+  assert.ok(after.nextRecheck, "a short wait before the next check");
+  assert.equal((await me("POST", `/api/account/website-reports/${auditRow.id}/recheck`, {})).statusCode, 409);
+  // A second check later still compares with the very first result.
+  await admin.ctx.db.query("UPDATE website_audits SET rechecked_at = now() - interval '1 hour' WHERE id = $1", [auditRow.id]);
+  assert.equal((await me("POST", `/api/account/website-reports/${auditRow.id}/recheck`, {})).statusCode, 202);
+  await pctx.recheckJob;
+  assert.equal((await me("GET", `/api/account/website-reports/${auditRow.id}`)).json().compare.before.score, auditRow.score);
+
   // A website that can't be reached: the team is told and the order waits for them.
   const failId = await request(me.id, "website-audit", "unreachable.ng");
   admin.ctx.websiteChecksFor = () => ({ seo: async () => { throw new Error("We couldn't find that website"); }, security: async () => { throw new Error("no"); }, speed: async () => { throw new Error("no"); } });

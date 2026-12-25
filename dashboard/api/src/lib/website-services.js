@@ -369,3 +369,38 @@ export function createWebsiteServicesWorker(ctx) {
     return [];
   };
 }
+
+// ---------- "Check again" after a repair ----------
+// A short copy of an audit result, kept as "before the repair": scores, page count and each problem with its pages.
+export const auditSummary = (res, checkedAt) => ({
+  score: res.score, pagesScore: res.pagesScore, reportScore: res.report?.score ?? null, pages: res.pages?.length ?? 0, checkedAt,
+  issues: (res.issues ?? []).map((i) => ({ code: i.code, level: i.level, title: i.title, pages: i.pages ?? [] })),
+});
+
+// Before → now, problem by problem: fixed (gone), better (fewer pages), still there, or new.
+export function compareAudits(before, now) {
+  const nowBy = new Map((now?.issues ?? []).map((i) => [i.code, i]));
+  const rows = (before?.issues ?? []).map((b) => {
+    const n = nowBy.get(b.code);
+    nowBy.delete(b.code);
+    const state = !n ? "fixed" : n.pages.length < b.pages.length ? "better" : "still";
+    return { code: b.code, title: b.title, level: b.level, before: b.pages.length, now: n?.pages.length ?? 0, state,
+      fixedPages: b.pages.filter((u) => !(n?.pages ?? []).includes(u)) };
+  });
+  for (const n of nowBy.values()) rows.push({ code: n.code, title: n.title, level: n.level, before: 0, now: n.pages.length, state: "new", fixedPages: [] });
+  return rows;
+}
+
+export const RECHECK_GAP_MINUTES = 30;
+export async function recheckAudit(ctx, id) {
+  const { db } = ctx;
+  const { rows: [a] } = await db.query("SELECT id, domain, score, result, before, created_at FROM website_audits WHERE id = $1", [id]);
+  try {
+    const res = await runAudit(ctx, a.domain);
+    const before = a.before ?? auditSummary(a.result, a.created_at);
+    await db.query("UPDATE website_audits SET before = $2, score = $3, result = $4, rechecked_at = now(), recheck_status = NULL, recheck_error = NULL WHERE id = $1",
+      [id, JSON.stringify(before), res.score, JSON.stringify(res)]);
+  } catch (e) {
+    await db.query("UPDATE website_audits SET recheck_status = 'failed', recheck_error = $2 WHERE id = $1", [id, String(e.message ?? e).slice(0, 300)]);
+  }
+}

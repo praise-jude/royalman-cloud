@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { BACKUP_PLANS, ONE_OFF } from "../lib/website-services.js";
+import { BACKUP_PLANS, ONE_OFF, RECHECK_GAP_MINUTES, auditSummary, compareAudits, recheckAudit } from "../lib/website-services.js";
 
 const PLANS = [...Object.keys(ONE_OFF), ...Object.keys(BACKUP_PLANS), "accessibility-fix"];
 
@@ -32,10 +32,30 @@ export default async function websiteServicesRoutes(app, { ctx }) {
 
   app.get("/api/account/website-reports/:id", C, async (req, reply) => {
     const id = uuid(req.params.id);
-    const { rows: [a] } = id ? await db.query("SELECT id, kind, domain, status, score, result, error, created_at, finished_at FROM website_audits WHERE id = $1 AND customer_id = $2", [id, req.customer.id]) : { rows: [] };
+    const { rows: [a] } = id ? await db.query(`SELECT id, kind, domain, status, score, result, error, created_at, finished_at, before, rechecked_at, recheck_error,
+        CASE WHEN recheck_status = 'running' AND recheck_started_at < now() - interval '15 minutes' THEN 'failed' ELSE recheck_status END AS recheck_status
+      FROM website_audits WHERE id = $1 AND customer_id = $2`, [id, req.customer.id]) : { rows: [] };
     if (!a) return reply.code(404).send({ error: "Report not found" });
     const { rows: pk } = await db.query("SELECT id, name, tagline, description, features, price, billing, needs_domain, delivery_days, category FROM service_packages WHERE active");
-    return { ...a, packages: Object.fromEntries(pk.map((p) => [p.id, { ...p, price: Number(p.price) }])) };
+    // "Before the repair" and the problem-by-problem comparison, once the audit has been checked again.
+    const compare = a.before && a.result ? { before: a.before, now: auditSummary(a.result, a.rechecked_at), rows: compareAudits(a.before, auditSummary(a.result, a.rechecked_at)) } : null;
+    const nextRecheck = a.rechecked_at ? new Date(new Date(a.rechecked_at).getTime() + RECHECK_GAP_MINUTES * 60_000) : null;
+    const { before, ...rest } = a;
+    return { ...rest, compare, canRecheck: a.kind === "audit" && a.status === "done" && a.recheck_status !== "running",
+      nextRecheck: nextRecheck && nextRecheck > new Date() ? nextRecheck : null, packages: Object.fromEntries(pk.map((p) => [p.id, { ...p, price: Number(p.price) }])) };
+  });
+
+  // "Check again": after fixing, run the same audit once more; the first result stays as "before the repair".
+  app.post("/api/account/website-reports/:id/recheck", C, async (req, reply) => {
+    const id = uuid(req.params.id);
+    const { rows: [a] } = id ? await db.query(`UPDATE website_audits SET recheck_status = 'running', recheck_error = NULL, recheck_started_at = now()
+      WHERE id = $1 AND customer_id = $2 AND kind = 'audit' AND status = 'done'
+        AND (recheck_status IS DISTINCT FROM 'running' OR recheck_started_at < now() - interval '15 minutes')
+        AND (rechecked_at IS NULL OR rechecked_at < now() - make_interval(mins => $3)) RETURNING id`, [id, req.customer.id, RECHECK_GAP_MINUTES]) : { rows: [] };
+    if (!a) return reply.code(409).send({ error: `You can check again ${RECHECK_GAP_MINUTES} minutes after the last check.` });
+    const job = recheckAudit(ctx, a.id);
+    if (ctx.cfg.env === "test") ctx.recheckJob = job;
+    return reply.code(202).send({ ok: true });
   });
 
   app.get("/api/account/offsite-backups/:id/download", C, async (req, reply) => {

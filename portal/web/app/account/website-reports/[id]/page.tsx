@@ -2,7 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { date, ngn, useApi } from "@/lib/api";
+import { api, date, ngn, useApi } from "@/lib/api";
 import { ServiceOrderForm } from "@/components/service-order";
 import type { ServicePackage } from "@/lib/services";
 
@@ -12,7 +12,55 @@ type Area = { key: string; label: string; score: number | null; error?: string; 
 type Report = { domain: string; score: number; counts: Record<Level, number>; areas: Area[]; priorities: string[] };
 type Page = { url: string; status: number; ms: number; error: string | null; title: string | null; words: number | null };
 type PageIssue = Issue & { pages: string[] };
-type Row = { id: string; kind: "audit" | "competitor" | "care"; domain: string; status: string; score: number | null; result: any; created_at: string; packages: Record<string, ServicePackage> };
+type Summary = { score: number; pagesScore: number; reportScore: number | null; pages: number; checkedAt: string | null };
+type Compare = { before: Summary; now: Summary; rows: { code: string; title: string; level: Level; before: number; now: number; state: "fixed" | "better" | "still" | "new"; fixedPages: string[] }[] };
+type Row = { id: string; kind: "audit" | "competitor" | "care"; domain: string; status: string; score: number | null; result: any; created_at: string; packages: Record<string, ServicePackage>;
+  compare: Compare | null; canRecheck: boolean; nextRecheck: string | null; rechecked_at: string | null; recheck_status: "running" | "failed" | null; recheck_error: string | null };
+const STATE = { fixed: ["Fixed", "ok"], better: ["Better", "gold"], still: ["Still there", "warn"], new: ["New", "bad"] } as const;
+
+// Before the repair → now: both scores, then each problem: fixed, better, still there or new.
+function BeforeNow({ c }: { c: Compare }) {
+  const pages = (n: number) => `${n} page${n === 1 ? "" : "s"}`;
+  return (
+    <div className="card stack" style={{ gap: 12 }}>
+      <b style={{ fontSize: 18 }}>Before the repair and now</b>
+      <div className="row" style={{ gap: 28, flexWrap: "wrap", alignItems: "flex-end" }}>
+        {([["Before", c.before], ["Now", c.now]] as const).map(([label, s]) => (
+          <div key={label} className="stack" style={{ gap: 2 }}>
+            <span className="muted small">{label}{s.checkedAt ? ` · ${date(s.checkedAt)}` : ""}</span>
+            <Score n={s.score} big />
+            <span className="small">Pages {s.pagesScore} · Home page {s.reportScore ?? "—"} · {pages(s.pages)} checked</span>
+          </div>
+        ))}
+        {c.now.score !== c.before.score && <b style={{ fontSize: 20, color: c.now.score > c.before.score ? "var(--ok)" : "var(--bad)" }}>{c.now.score > c.before.score ? "+" : ""}{c.now.score - c.before.score} points</b>}
+      </div>
+      {c.rows.length === 0 ? <span className="small" style={{ color: "var(--ok)" }}>There were no page problems before, and there are none now.</span> : c.rows.map((x) => (
+        <div key={x.code} className="row between" style={{ gap: 10, flexWrap: "wrap", paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+          <span className="small"><b>{x.title}</b>: {x.state === "new" ? `${pages(x.now)} now` : `${pages(x.before)} before, ${x.now ? pages(x.now) : "none"} now`}</span>
+          <span className={`tag ${STATE[x.state][1]}`}>{STATE[x.state][0]}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Recheck({ r, reload }: { r: Row; reload: () => void }) {
+  const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  if (r.kind !== "audit") return null;
+  const go = async () => { setErr(""); setBusy(true); try { await api("POST", `/api/account/website-reports/${r.id}/recheck`, {}); reload(); } catch (e: any) { setErr(e.message); } finally { setBusy(false); } };
+  return (
+    <div className="card stack" style={{ gap: 8 }}>
+      <b>Fixed something? Check again</b>
+      {r.recheck_status === "running" ? <span className="small" aria-live="polite">Checking your pages again… this takes a minute or two. This page updates by itself.</span> : <>
+        <span className="soft small">We run the same audit again. {r.compare ? "Your first result stays as \"before\", so you can see what changed." : "This result is kept as \"before\", so you can see what changed."}</span>
+        {r.recheck_status === "failed" && <span className="small" style={{ color: "var(--bad)" }}>The last check didn&apos;t finish{r.recheck_error ? `: ${r.recheck_error}` : ""}. Try again.</span>}
+        {r.nextRecheck ? <span className="small muted">You can check again after {new Date(r.nextRecheck).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.</span>
+          : <button className="btn primary" style={{ alignSelf: "flex-start" }} disabled={busy || !r.canRecheck} onClick={go}>{busy ? "Starting…" : "Check again now"}</button>}
+        {err && <span className="small" style={{ color: "var(--bad)" }}>{err}</span>}
+      </>}
+    </div>
+  );
+}
 
 const LEVEL: Record<Level, [string, string]> = { critical: ["Critical", "bad"], important: ["Important", "warn"], minor: ["Minor", "gold"] };
 const FIX: Record<string, string> = { seo: "seo-setup", ai: "ai-visibility", ndpa: "ndpa-kit", security: "webguard-fix", speed: "speed-booster-fix", access: "accessibility-fix" };
@@ -55,7 +103,10 @@ function Areas({ rep, packages }: { rep: Report; packages: Row["packages"] }) {
 
 export default function ReportPage() {
   const { id } = useParams<{ id: string }>();
-  const { data: r, error } = useApi<Row>(`/api/account/website-reports/${id}`);
+  const [poll, setPoll] = useState(false);
+  const { data: r, error, reload } = useApi<Row>(`/api/account/website-reports/${id}`, poll ? 5000 : 0);
+  const running = r?.recheck_status === "running";
+  if (running !== poll) setPoll(running);
   if (error) return <div className="banner warn">{error}</div>;
   if (!r) return <p className="muted">Loading…</p>;
   const res = r.result;
@@ -65,11 +116,13 @@ export default function ReportPage() {
       <div className="card row between" style={{ gap: 16, flexWrap: "wrap" }}>
         <div className="stack" style={{ gap: 4 }}>
           <h1 style={{ fontSize: 26, margin: 0 }}>{TITLE[r.kind]}: {r.domain}</h1>
-          <span className="muted small">{date(r.created_at)}{r.kind === "audit" && res ? ` · ${res.pages.length} pages checked` : ""}{r.kind === "competitor" && res ? ` · you came ${res.rank} of ${res.of}` : ""}</span>
+          <span className="muted small">{date(r.rechecked_at ?? r.created_at)}{r.kind === "audit" && res ? ` · ${res.pages.length} pages checked` : ""}{r.kind === "competitor" && res ? ` · you came ${res.rank} of ${res.of}` : ""}</span>
         </div>
         <Score n={r.score} big />
       </div>
 
+      {r.kind === "audit" && r.compare && <BeforeNow c={r.compare} />}
+      {r.kind === "audit" && r.status === "done" && <Recheck r={r} reload={reload} />}
       {r.kind === "audit" && res && <>
         <div className="card stack" style={{ gap: 8 }}>
           <b>Score parts</b>
