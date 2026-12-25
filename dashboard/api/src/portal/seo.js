@@ -13,17 +13,17 @@ export default async function seoRoutes(app, { ctx }) {
 
   app.get("/api/public/blog", { config: { public: true } }, async (req) => {
     const { page } = z.object({ page: z.coerce.number().int().min(1).max(500).default(1) }).parse(req.query ?? {});
-    const { rows } = await db.query(`SELECT slug, title, description, keyword, published_at, updated_at FROM seo_articles WHERE client_id IS NULL AND status = 'published'
+    const { rows } = await db.query(`SELECT slug, title, description, keyword, published_at, updated_at, category, service, position FROM seo_articles WHERE client_id IS NULL AND status = 'published'
       ORDER BY published_at DESC LIMIT 2001 OFFSET $1`, [(page - 1) * 2000]);
     return { articles: rows.slice(0, 2000), more: rows.length > 2000 };
   });
 
   app.get("/api/public/blog/:slug", { config: { public: true } }, async (req, reply) => {
     const slug = z.string().min(1).max(90).parse(req.params.slug);
-    const { rows: [a] } = await db.query("SELECT id, slug, title, description, body, faq, page, keyword, published_at, updated_at FROM seo_articles WHERE slug = $1 AND client_id IS NULL AND status = 'published'", [slug]);
+    const { rows: [a] } = await db.query("SELECT id, slug, title, description, body, faq, page, keyword, published_at, updated_at, category, service FROM seo_articles WHERE slug = $1 AND client_id IS NULL AND status = 'published'", [slug]);
     if (!a) return reply.code(404).send({ error: "Article not found" });
     const { rows: related } = await db.query(`SELECT slug, title FROM seo_articles WHERE client_id IS NULL AND status = 'published' AND id <> $1
-      ORDER BY (page IS NOT DISTINCT FROM $2) DESC, published_at DESC LIMIT 4`, [a.id, a.page]);
+      ORDER BY (service IS NOT DISTINCT FROM $3 AND $3 IS NOT NULL) DESC, (category = $4) DESC, (page IS NOT DISTINCT FROM $2) DESC, published_at DESC LIMIT 4`, [a.id, a.page, a.service, a.category]);
     const { id: _id, ...rest } = a;
     return { ...rest, related };
   });

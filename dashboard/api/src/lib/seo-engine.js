@@ -130,6 +130,8 @@ export async function siteFacts(ctx) {
     : "Web hosting: opening soon (do not quote hosting prices).");
   const svc = await q("SELECT name, price, billing, delivery_days FROM service_packages WHERE active ORDER BY sort, name LIMIT 40");
   if (svc.length) lines.push(`Done-for-you services: ${svc.map((s) => `${s.name} ${p(s.price)}${s.billing === "yearly" ? " per year" : s.billing === "monthly" ? " per month" : " one-time"}${s.delivery_days ? ` (ready in about ${s.delivery_days} day${s.delivery_days > 1 ? "s" : ""})` : ""}`).join("; ")}.`);
+  const dev = await q("SELECT name, price_monthly, price_annual FROM dev_products WHERE on_sale AND price_monthly > 0 ORDER BY sort");
+  if (dev.length) lines.push(`Monthly plans: ${dev.map((d) => `${d.name} ${p(d.price_monthly)} per month or ${p(d.price_annual)} per year`).join("; ")}.`);
   const market = await getSetting(db, "site_market", null);
   if (market?.on_sale) lines.push(`Website marketplace: buyers' money is held until they confirm they have the website; seller fee ${market.fee_pct ?? 5}%.`);
   lines.push(`How it works:\n${HOW.map((h) => `- ${h}`).join("\n")}`);

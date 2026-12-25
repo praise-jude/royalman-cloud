@@ -1,6 +1,7 @@
 // Admin → SEO engine (owner only, "ai.manage"): the switch, how many articles a week, auto-publish, the search phrases,
 // every article the AI wrote (read, edit, publish, hide), what was sent to search engines and the daily page check.
 import { createReportFollowupsWorker } from "../lib/report-followups.js";
+import { syncTutorials } from "../lib/tutorials.js";
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { getSetting, setSetting } from "./overview.js";
@@ -18,6 +19,8 @@ export default async function seoAdminRoutes(app, { ctx }) {
   const { db } = ctx;
   ctx.automation?.addCheck?.(createSeoWorker(ctx));
   ctx.automation?.addCheck?.(createReportFollowupsWorker(ctx));
+  // The team's tutorials (src/content/tutorials.js) go onto the blog at start-up (tests call syncTutorials themselves).
+  if (ctx.cfg.env !== "test") syncTutorials(ctx.db).then((n) => n && ctx.log?.info?.({ n }, "tutorials published")).catch((e) => ctx.log?.warn?.({ err: e.message }, "tutorials"));
   ctx.automation?.addCheck?.(createSeoFreshPinger(ctx));
   ctx.automation?.addCheck?.(createSeoClientWorker(ctx));
   ctx.automation?.addCheck?.(createAiVisibilityWorker(ctx));

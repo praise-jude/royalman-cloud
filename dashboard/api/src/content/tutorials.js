@@ -1,0 +1,306 @@
+// The team's step-by-step tutorials, one or more per service, shown on the blog under "Tutorials" (lib/tutorials.js).
+// Written from the real screens: button and menu names must match the website. Prices must be on the price list
+// (the SEO engine flags any that aren't). Markdown: ## / ### headings, paragraphs, "- " and "1. " lists, **bold**,
+// [links](/our-page). The order here is the order on the blog; `service` groups them.
+export const TUTORIALS = [
+  {
+    service: "Domain names",
+    slug: "how-to-register-a-ng-domain-name-in-nigeria",
+    keyword: "how to register a .ng domain name",
+    title: "How to register a .ng or .com.ng domain in Nigeria (step by step)",
+    description: "Register a .ng or .com.ng domain in about 10 minutes: search, add your details, pay in naira. Prices, NiRA rules and what happens after you pay.",
+    page: "/domains",
+    body: `
+## Quick answer
+Go to [royalmancloud.com/domains](/domains), type the name you want, press **Add to cart**, sign in, fill in your registrant details and pay with Korapay (card, bank transfer or USSD). A .ng or .com.ng domain costs **₦16,000** for the first year. It is usually active within minutes.
+
+## Before you start
+- **Choose the name.** Short, easy to spell, and the same as your business name if you can. Avoid hyphens.
+- **Choose the ending.** **.com.ng** is the classic choice for Nigerian businesses. **.ng** is shorter. Both are run by NiRA (the Nigeria Internet Registration Association) and both cost ₦16,000 for the first year with us. Not sure? Read [.com vs .com.ng: which suits your business](/blog/com-vs-comng-which-domain-suits-a-nigerian-business).
+- **Have your details ready:** your full name (or your business name), email, phone number and address. NiRA requires these to be accurate.
+
+## Step 1: Search for your name
+1. Open [royalmancloud.com/domains](/domains).
+2. Type the name you want, for example *adashop.com.ng*, and search.
+3. We check with the registrar live. You see **Available** with the price for the first year and the renewal price, or a message that it is taken.
+4. If your first choice is taken, try another ending (.ng, .com.ng, .com) or a small change such as adding your city.
+
+## Step 2: Add it to your cart
+Press **Add to cart**. In the cart, choose how many years (1 to 10); paying for more years now means fewer renewals to remember.
+
+## Step 3: Sign in or create an account
+In the cart, sign in, or press **Create account** and fill in your name, email and a password. We send you an email: **confirm your email address first**, because checkout stays closed until you do.
+
+## Step 4: Fill in your registrant details
+The registrant is the legal owner of the domain, so use your real details (or your company's):
+- **Registrant name**
+- **Email** and **Phone**
+- **Company** (optional)
+- **Street address**, **City**, **State** and **Postal code** (optional)
+
+NiRA may suspend a .ng domain registered with false details, so take a minute to get them right.
+
+## Step 5: Pay in naira
+Press **Place order & pay with Korapay** and pay by card, bank transfer or USSD. If you have money in your Royalman wallet, you can pay the invoice with **Pay from wallet** instead. We mark the order paid as soon as Korapay confirms the payment to us, usually within seconds.
+
+## Step 6: Wait for "Active"
+Open **My account → Domains**. Your new domain shows **Registration pending** until the registrar confirms it, usually within minutes, then **Active**. If anything goes wrong at the registrar, the page tells you, our team is notified and your refund is requested.
+
+## What to do next
+- **Point it to your website:** follow [how to point your domain to your website](/blog/how-to-point-your-domain-to-your-website).
+- **Get a website:** build one yourself with the [website builder](/website-builder), or let us build it with the [done-for-you services](/services).
+- **Get business email** such as info@yourbusiness.com.ng: see [our services](/services).
+
+## Renewal
+A .ng domain renews at **₦24,500 a year** and a .com.ng domain at **₦25,000 a year**. We email you 30, 14, 7 and 1 day before it expires, with a link to pay. We never charge your card by ourselves. All prices are on the [domain price list](/domains/pricing).
+`,
+    faq: [
+      { q: "How much does a .ng domain cost in Nigeria?", a: "With Royalman Cloud, a .ng or .com.ng domain costs ₦16,000 for the first year. After that, .ng renews at ₦24,500 a year and .com.ng at ₦25,000 a year." },
+      { q: "How long does it take to register a .ng domain?", a: "The steps take about 10 minutes. After you pay, the domain is usually active within minutes; it shows \"Registration pending\" in My account → Domains until the registrar confirms it." },
+      { q: "What documents do I need?", a: "No documents are uploaded when you register. You give the registrant's name, email, phone and address, and they must be accurate: NiRA may suspend a .ng domain with false details." },
+      { q: "Can I pay by bank transfer?", a: "Yes. Korapay lets you pay by card, bank transfer or USSD. You can also pay from your Royalman wallet." },
+      { q: "Can I move my domain to another company later?", a: "Yes. In My account → Domains → your domain, unlock it and press \"Email me the transfer code\". The code is sent to your account email." },
+    ],
+  },
+  {
+    service: "Domain names",
+    slug: "how-to-point-your-domain-to-your-website",
+    keyword: "how to point domain to website",
+    title: "How to point your domain to your website (nameservers)",
+    description: "Connect your Royalman Cloud domain to your website by changing its nameservers. Plus how to lock your domain and move it in or out.",
+    page: "/domains",
+    body: `
+## Quick answer
+Open **My account → Domains**, choose your domain, enter the nameservers your website host gave you under **Nameservers** (at least two) and press **Save nameservers**. The change can take up to 24 hours to reach every network.
+
+## What are nameservers?
+Nameservers tell the internet where your domain's settings live: which computer shows your website and which one receives your email. Your website host (or email provider) gives you their nameservers, usually two to four addresses that look like *ns1.somehost.com*.
+
+## Step by step
+1. Sign in and open **My account → Domains**.
+2. Choose the domain.
+3. Under **Nameservers**, replace the old ones with the ones your host gave you. Put each one in its own box, at least two.
+4. Press **Save nameservers**. You see "Nameservers updated at the registrar" when it is done.
+5. Wait. Most people see the change within an hour, but it can take up to 24 hours.
+
+## Hosting your website with us?
+If your website is on [Royalman Cloud hosting](/hosting), open **My account → Hosting**, press **Add your domain** next to your website and follow the steps on that screen.
+
+## Before you change nameservers: email
+Changing nameservers moves your email settings too. If you already receive email on this domain (for example info@yourbusiness.com.ng), ask your new host to copy your email records (MX, SPF and DKIM) before you switch, or your email may stop for a while.
+
+## Keep your domain safe: the transfer lock
+In **My account → Domains → your domain → Transfer lock & transfer out**, keep the domain **locked**. A locked domain can't be moved to another company, even by someone who gets hold of your details. Unlock it only when you want to move it.
+
+## Moving a domain to us
+Unlock it at your current registrar and ask them for the transfer code. Then go to [Transfer a domain to us](/domains/transfer), enter the domain and the code, and pay. A transfer adds one year to the domain.
+
+## Moving a domain away from us
+Press **Unlock domain**, then **Email me the transfer code**. We send the code to your account's email address; give it to your new registrar.
+`,
+    faq: [
+      { q: "How long do nameserver changes take?", a: "Usually less than an hour, but up to 24 hours for every network in the world to see the change." },
+      { q: "Will changing nameservers stop my email?", a: "It can, if your email records are not copied to the new nameservers first. Ask your new host to add your MX, SPF and DKIM records before you switch." },
+      { q: "Where do I get the transfer code for my domain?", a: "In My account → Domains → your domain, unlock it and press \"Email me the transfer code\". It goes to your account's email address." },
+    ],
+  },
+  {
+    service: "Website checks",
+    slug: "how-to-check-your-website-with-the-free-website-report",
+    keyword: "free website checker nigeria",
+    title: "How to check your website for free with the Website Report",
+    description: "One free check for Google, AI answers, security, speed, data protection and accessibility. How to run it, read the score and fix what it finds.",
+    page: "/website-report",
+    body: `
+## Quick answer
+Go to [royalmancloud.com/website-report](/website-report), type your website address and press **Check my website free**. In one to two minutes you get one score out of 100, a score for each of six areas and what to fix first. It is free, needs no sign-up and only looks at your website: nothing on it is changed.
+
+## What it checks
+- **Google, links & mobile (SEO):** title, description, headings, structured data, sitemap, broken links, phones.
+- **AI answers (GEO & AEO):** whether ChatGPT, Gemini and other assistants can read your website and recommend you.
+- **Data protection (NDPA):** privacy policy, cookie consent and trackers, as the NDPC describes.
+- **Security:** the padlock (SSL), security settings and files that should not be public.
+- **Speed:** how fast your home page starts to arrive and loads on a phone.
+- **Accessibility:** picture descriptions, form labels, zoom and headings, so blind and disabled visitors can use it.
+
+## Step by step
+1. Open [the Website Report](/website-report).
+2. Type your address, for example *adashop.com.ng*. No need for https:// or www.
+3. Press **Check my website free** and wait one to two minutes while each area is checked.
+4. Read your report: the overall score, the number of critical, important and minor problems, and **What to fix first**.
+
+## Reading the score
+- **90 to 100:** excellent. Keep it there.
+- **70 to 89:** good, with a few things to fix.
+- **Below 70:** customers and Google are likely being turned away. Fix the critical problems first.
+
+Each report says when it was checked. A report on the same website within 30 minutes shows the same result, and one connection can run 4 checks an hour.
+
+## Fixing the problems
+Each area has a **Fix it for me** button with the price of the fix, for example **SEO setup ₦20,000**, **Speed Booster ₦20,000**, **WebGuard ₦25,000**, **NDPA data protection kit ₦25,000** and **Accessibility fix ₦15,000**. The full list of problems in an area opens once its fix is ordered. Prefer to talk first? Leave your name and email on the report and we'll go through it with you, free.
+
+## Go deeper
+- **In-depth audit (₦5,000):** checks up to 30 pages of your website one by one, not just the home page.
+- **Competitor report (₦5,000):** puts your website side by side with up to 3 competitors.
+
+Both are ready in **My account → Website reports & backups** within the hour. After your website has been fixed, press **Check again now** on the audit: your first result stays as "before", so you see each problem marked **Fixed**, **Better**, **Still there** or **New**.
+
+## Show off a good score
+When your website scores 80 or more, the report offers a small **Website score** badge and one line to paste on your website (the footer is a good place). It always shows your latest score.
+
+## Keep it healthy
+[Website Care](/services) (₦15,000 a month) runs this check every week, backs up your website, warns you if the score drops or the website goes down, and our team fixes what comes up.
+`,
+    faq: [
+      { q: "Is the Website Report really free?", a: "Yes. The check, the score and the problem counts are free, with no sign-up. You pay only if you order a fix or a deeper report." },
+      { q: "Will the check change anything on my website?", a: "No. It only visits your website like a visitor and Google do. Nothing is changed or installed." },
+      { q: "Why does my report show the same score after I fixed something?", a: "A report on the same website within 30 minutes shows the saved result, and each report says when it was checked. Check again after 30 minutes for a fresh result." },
+    ],
+  },
+  {
+    service: "Shop assistant & chatbot",
+    slug: "how-to-add-an-ai-chatbot-to-your-website",
+    keyword: "ai chatbot for website nigeria",
+    title: "How to add an AI chatbot to your website (free to start)",
+    description: "Put an AI chat bubble on your website that answers customers, shows your products and takes payment. One line to paste; free to start.",
+    page: "/shop-assistant",
+    body: `
+## Quick answer
+Open **My account → Shop assistant**, add your products and business details, then copy the line under **Put it on your website** and paste it into your website just before the closing </body> tag. A chat bubble appears on every page, answering visitors day and night.
+
+## What the chatbot does
+- Answers questions about your products, prices, delivery areas, opening hours and returns, using the details you give it.
+- Shows your products and takes orders. Payment opens Korapay in a new tab, so the money comes to your Royalman wallet.
+- Speaks for your business only. It reads nothing on your website and changes nothing there.
+
+## Step 1: Set up your shop assistant
+1. Sign in and open **My account → Shop assistant**. (Confirm your email first if asked.)
+2. Under **Products and prices**, add each product or service with its price.
+3. In the details box, write what customers usually ask: where you are, delivery areas and cost, opening hours, how long orders take, returns.
+4. Press **Create my shop page**. You also get your own shop page link to **Share on WhatsApp**.
+5. Press **Preview the chat window** and ask it a few questions as a customer would.
+
+## Step 2: Put it on your website
+Under **Put it on your website**, copy the one line. It looks like this:
+
+*<script src="https://royalmancloud.com/chat.js" data-shop="your-shop" async></script>*
+
+Paste it just before </body> on your website:
+- **WordPress:** use your theme's footer scripts setting, or a "header and footer" plugin, and paste it in the footer box.
+- **Your own HTML website:** paste it before </body> on each page, or in the shared footer.
+- **Website builders:** look for "custom code", "footer code" or "embed code".
+
+## Step 3 (optional): Make it yours
+Add these to the line if you like:
+- **data-color="#1f6feb"** for the bubble colour,
+- **data-label="Chat with us"** for the text on hover,
+- **data-position="left"** to put the bubble on the left.
+
+## Free or Chatbot Pro?
+- **Free:** up to 300 website chat messages a month, with a small "Powered by Royalman Cloud" line. Above that, visitors are sent to your WhatsApp and we email you once that month.
+- **Chatbot Pro (₦5,000 a month or ₦50,000 a year):** no monthly limit, up to 1,000 replies a day, and no "Powered by" line. Order it in **My account → Shop assistant**.
+
+Your Royalman shop page stays free either way. The payment link fee applies to money paid online.
+`,
+    faq: [
+      { q: "Does the chatbot work on WordPress?", a: "Yes. Paste the one line in your theme's footer scripts setting, or in a header-and-footer plugin." },
+      { q: "How much does the website chatbot cost?", a: "It is free for up to 300 website messages a month. Chatbot Pro is ₦5,000 a month or ₦50,000 a year, with no monthly limit and no \"Powered by\" line." },
+      { q: "Can customers pay through the chatbot?", a: "Yes. When they order, payment opens Korapay in a new tab and the money goes to your Royalman wallet." },
+    ],
+  },
+  {
+    service: "Payments & wallet",
+    slug: "how-to-use-your-royalman-cloud-wallet",
+    keyword: "royalman cloud wallet",
+    title: "How to top up and pay with your Royalman Cloud wallet",
+    description: "Top up your Royalman Cloud wallet by card or with your own bank account number, then pay renewals and orders in one tap.",
+    page: "/account/wallet",
+    body: `
+## Quick answer
+Open **My account → Wallet**. Top up by card, or get **your own bank account number** and send money to it from any bank app. Then pay any invoice with **Pay from wallet**: no card details, no waiting.
+
+## Why use the wallet?
+- Pay for renewals, domains, numbers, SMS and more in one tap.
+- Pay by bank transfer from your phone at any time, without opening Korapay.
+- Uptime refunds are paid into your wallet by themselves.
+
+## Option 1: Top up by card
+1. Open **My account → Wallet**.
+2. Under **Top up by card**, enter the amount and press **Add to cart**.
+3. Go to your cart and pay with Korapay (card, bank transfer or USSD).
+4. The money appears in your wallet as soon as Korapay confirms the payment.
+
+## Option 2: Your own bank account number
+1. Open **My account → Wallet** and find **Your own bank account number**.
+2. Enter your **full name exactly as on your BVN** and press **Get my account number**.
+3. When you see "Your account number is ready", copy the bank name and account number.
+4. Send money to it from any Nigerian bank app or USSD. It lands in your Royalman wallet by itself.
+
+Save the number in your bank app: it is yours and stays the same.
+
+## Paying from your wallet
+1. Place your order as usual, or open **My account → Invoices** and choose an unpaid invoice.
+2. Press **Pay from wallet**.
+3. You see "Paid from your wallet. Thank you!" and the order goes ahead straight away.
+
+If the wallet doesn't have enough for the whole invoice, top it up first, or pay with Korapay instead.
+
+## Your wallet history
+The Wallet page lists every top-up and payment. If we have given you a credit, it shows as **Credit from us**; if you owe us money for something already delivered, it shows under **You owe Royalman**.
+`,
+    faq: [
+      { q: "Can I pay Royalman Cloud by bank transfer?", a: "Yes. Get your own bank account number in My account → Wallet, send money to it from any bank app, then pay invoices with \"Pay from wallet\". Korapay also accepts bank transfer at checkout." },
+      { q: "Why do I need my BVN name for the account number?", a: "The bank account number is created in your name, so the name must match your BVN exactly." },
+      { q: "Can I use wallet money for any order?", a: "Yes, for renewals, domains, numbers, SMS, services and more. Wallet top-ups themselves are paid by card or transfer." },
+    ],
+  },
+  {
+    service: "Done-for-you services",
+    slug: "how-to-order-a-done-for-you-service",
+    keyword: "business email setup cac registration nigeria",
+    title: "How to order a done-for-you service (business email, CAC, logo and more)",
+    description: "Let our team set things up for you: business email, CAC registration, Google Maps listing, logo and website. How to order and follow your order.",
+    page: "/services",
+    body: `
+## Quick answer
+Go to [royalmancloud.com/services](/services), choose the service, fill in the short form (business name, WhatsApp number and, if needed, your domain), press **Add to cart** and pay. Follow your order in **My account → Services**; our team messages you there and on WhatsApp.
+
+## Popular services and prices
+- **Business email setup:** ₦10,000, ready in about 2 days. info@yourbusiness, set up and working on your phone.
+- **Google Maps listing:** ₦8,000, ready in about 3 days.
+- **WhatsApp Business setup:** ₦10,000, ready in about a day.
+- **Logo & brand pack:** ₦20,000, ready in about 4 days.
+- **One-page business website:** ₦35,000, ready in about 5 days.
+- **CAC Business Name registration:** ₦35,000, government fees included.
+- **CAC Limited Company (Ltd) registration:** ₦120,000, government fees included.
+
+See every service and its current price on [the services page](/services).
+
+## Step by step
+1. Open [the services page](/services) and choose a service.
+2. Fill in the form. Most services ask for your **Business name** and a **WhatsApp number** we can reach you on; some also ask for the **Domain this is for**.
+3. Press **Add to cart**. You can add several services and a domain to the same order.
+4. Sign in (or create an account and confirm your email), then press **Place order & pay with Korapay**, or pay from your wallet.
+5. Open **My account → Services** to follow it. Our team messages you on WhatsApp if we need anything from you.
+
+## CAC registration: what to have ready
+The price is one-off with government fees included. After you pay, we message you on WhatsApp to collect:
+- two or three name choices, in order of preference;
+- what the business does, and its address;
+- for each owner or director: full name, phone, email, home address, date of birth, a valid ID (NIN slip, voter's card, driver's licence or passport), a passport photo and signature.
+
+It is usually ready in about 7 working days for a Business Name and 14 for a Limited Company after we have your details, and the certificate comes by email. Read more on [CAC registration](/cac-registration).
+
+## Business email: what to have ready
+You need a domain, for example yourbusiness.com.ng. No domain yet? [Register one](/blog/how-to-register-a-ng-domain-name-in-nigeria) in the same order. Tell us the addresses you want (for example info@ and sales@) and we set them up and help you add them to your phone.
+
+## Everything at once
+Starting a business? [Business-in-a-box](/business-in-a-box) puts CAC registration, a .com.ng domain, a website and business email together in one order.
+`,
+    faq: [
+      { q: "How long does CAC registration take with Royalman Cloud?", a: "Usually about 7 working days for a Business Name and 14 for a Limited Company, after we have your details. Follow it in My account → Services; the certificate comes by email." },
+      { q: "Do I need a domain for business email?", a: "Yes, business email works on your own domain, such as info@yourbusiness.com.ng. You can register the domain in the same order." },
+      { q: "How do I follow my order?", a: "Open My account → Services. Our team posts updates there and contacts you on the WhatsApp number you gave." },
+    ],
+  },
+];

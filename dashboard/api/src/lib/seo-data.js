@@ -219,6 +219,16 @@ export async function priceGuard(ctx) {
   for (const art of rows) {
     const wrong = unknownPrices([art.title, art.description, art.body, ...(art.faq ?? []).map((f) => f.a)].join("\n"), facts.prices).filter((p) => !(art.accepted_prices ?? []).includes(p));
     if (!wrong.length) continue;
+    // The team's tutorials are never rewritten by the AI: the price is flagged for the team to correct.
+    if (art.written_by === "team") {
+      const note = `Old price in the tutorial: ${wrong.slice(0, 3).join(", ")}. Correct it in src/content/tutorials.js.`;
+      if (art.note !== note) {
+        await db.query("UPDATE seo_articles SET note = $2 WHERE id = $1", [art.id, note]);
+        await ctx.automation?.notify?.(`🟡 SEO: the tutorial "${art.title}" quotes ${wrong.slice(0, 3).join(", ")}, which is no longer on your price list.`)?.catch?.(() => {});
+      }
+      out.flagged.push(art.slug);
+      continue;
+    }
     try {
       const r = await composeArticle(ctx, art.keyword ?? art.title, art.page, { exceptSlug: art.slug });
       if (r.note) throw new Error(r.note);
@@ -246,7 +256,7 @@ export async function tuneTitles(ctx, { max = 2 } = {}) {
   const { rows } = await db.query(`SELECT a.id, a.slug, a.title, a.description, sum(s.impressions)::int AS shown, sum(s.clicks)::int AS clicks,
       (array_agg(s.query ORDER BY s.impressions DESC))[1:5] AS queries
     FROM seo_articles a JOIN seo_search s ON s.engine = 'google' AND s.site = '' AND s.page = '/blog/' || a.slug
-    WHERE a.client_id IS NULL AND a.status = 'published' AND (a.title_tuned_at IS NULL OR a.title_tuned_at < now() - interval '30 days')
+    WHERE a.client_id IS NULL AND a.status = 'published' AND a.written_by <> 'team' AND (a.title_tuned_at IS NULL OR a.title_tuned_at < now() - interval '30 days')
     GROUP BY a.id HAVING sum(s.impressions) >= 100 AND sum(s.clicks)::float / sum(s.impressions) < 0.01
       AND sum(s.position * s.impressions) / sum(s.impressions) <= 10
     ORDER BY sum(s.impressions) DESC LIMIT $1`, [max]);
