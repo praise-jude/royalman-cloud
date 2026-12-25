@@ -11,6 +11,7 @@
 import { sitePrices } from "./sites.js";
 import { randomBytes } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
+import { trackAi } from "./ai-usage.js";
 import { z } from "zod";
 import { getSetting, setSetting } from "../routes/overview.js";
 
@@ -193,7 +194,7 @@ export function parseJson(text) {
   return JSON.parse(s.slice(a, b + 1));
 }
 
-export function createSeoAI(cfg, { fetchImpl = fetch } = {}) {
+export function createSeoAI(cfg, { fetchImpl = fetch, feature = "seo_engine" } = {}) {
   const ai = cfg.supportAi ?? {};
   const claude = ai.apiKey ? new Anthropic({ apiKey: ai.apiKey, maxRetries: 2, timeout: 240_000 }) : null;
   const provider = claude ? "claude" : ai.groqKey ? "groq" : null;
@@ -202,6 +203,7 @@ export function createSeoAI(cfg, { fetchImpl = fetch } = {}) {
     async json(system, user, maxTokens = 8000) {
       if (provider === "claude") {
         const r = await claude.messages.create({ model: ai.model || "claude-opus-5-5", max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] });
+        trackAi(feature, "anthropic", ai.model || "claude-opus-5-5", r.usage);
         if (r.stop_reason === "refusal") throw new Error("The AI declined to write this");
         return parseJson(r.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
       }
@@ -212,6 +214,7 @@ export function createSeoAI(cfg, { fetchImpl = fetch } = {}) {
             response_format: { type: "json_object" }, messages: [{ role: "system", content: system }, { role: "user", content: user }] }) });
         if (!res.ok) throw new Error(`AI ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
         const j = await res.json();
+        trackAi(feature, "groq", ai.groqModel || "openai/gpt-oss-120b", j.usage);
         return parseJson(j.choices?.[0]?.message?.content);
       }
       throw new Error("No AI is set up on the server (ANTHROPIC_API_KEY or GROQ_API_KEY)");

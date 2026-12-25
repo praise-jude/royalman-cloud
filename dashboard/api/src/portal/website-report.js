@@ -2,6 +2,8 @@
 // (security) and the Speed check run together on one website, with one overall score out of 100 and a "fix it for me"
 // service per area. Read-only: the website is only visited, never changed. Same pattern as the SEO scan: scores and
 // counts for everyone; the problems themselves open with the owner's key or once that area's fix has been ordered.
+import { reportPdf } from "../lib/report-pdf.js";
+import { pageSpeed, vitalsIssues } from "../lib/pagespeed.js";
 import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
 import { runDoctor } from "../lib/doctors.js";
@@ -29,19 +31,28 @@ export async function runWebsiteReport(ctx, domain) {
     seo: () => runSeoScan(domain, { net: ctx.seoScanNet }),
     security: () => runDoctor("security", domain, ctx),
     speed: () => runDoctor("speed", domain, ctx),
+    vitals: () => pageSpeed(domain, { key: ctx.cfg.pageSpeed?.key }),
   };
-  const [seo, security, speed] = await Promise.allSettled([run.seo(), run.security(), run.speed()]);
+  const [seo, security, speed, vitalsRun] = await Promise.allSettled([run.seo(), run.security(), run.speed(), run.vitals ? run.vitals() : Promise.resolve(null)]);
+  // Core Web Vitals (Google PageSpeed): measured numbers join the Speed area; its score becomes the average of our
+  // speed check and Google's phone score. If Google couldn't test the page, the Speed area is our check alone.
+  const vitals = vitalsRun.status === "fulfilled" ? vitalsRun.value : null;
+  if (speed.status === "fulfilled" && vitals) {
+    speed.value = { ...speed.value, issues: [...speed.value.issues, ...vitalsIssues(vitals)],
+      score: vitals.lab?.score != null ? Math.round((speed.value.score + vitals.lab.score) / 2) : speed.value.score };
+  }
   const got = {
-    seo: seo.status === "fulfilled" ? { score: seo.value.score, issues: seo.value.issues } : null,
-    ai: seo.status === "fulfilled" && seo.value.ai ? { score: seo.value.ai.score, issues: seo.value.ai.issues } : null,
+    seo: seo.status === "fulfilled" ? { score: seo.value.score, issues: seo.value.issues,
+      ...(seo.value.areas ? { parts: { google: seo.value.areas.Google, mobile: seo.value.areas.Mobile, health: seo.value.areas.Website } } : {}) } : null,
+    ai: seo.status === "fulfilled" && seo.value.ai ? { score: seo.value.ai.score, issues: seo.value.ai.issues, parts: seo.value.ai.parts } : null,
     ndpa: seo.status === "fulfilled" && seo.value.ndpa ? { score: seo.value.ndpa.score, issues: seo.value.ndpa.issues } : null,
     access: seo.status === "fulfilled" && seo.value.access?.score != null ? { score: seo.value.access.score, issues: seo.value.access.issues } : null,
     security: security.status === "fulfilled" ? { score: security.value.score, issues: security.value.issues } : null,
-    speed: speed.status === "fulfilled" ? { score: speed.value.score, issues: speed.value.issues } : null,
+    speed: speed.status === "fulfilled" ? { score: speed.value.score, issues: speed.value.issues, ...(vitals ? { vitals } : {}) } : null,
   };
   const why = { seo: seo.reason, ai: seo.reason, ndpa: seo.reason, access: seo.reason, security: security.reason, speed: speed.reason };
   const areas = AREAS.map((a) => got[a.key]
-    ? { key: a.key, label: a.label, score: got[a.key].score, counts: counts(got[a.key].issues), issues: got[a.key].issues.map(clean) }
+    ? { key: a.key, label: a.label, score: got[a.key].score, counts: counts(got[a.key].issues), issues: got[a.key].issues.map(clean), ...(got[a.key].parts ? { parts: got[a.key].parts } : {}), ...(got[a.key].vitals ? { vitals: got[a.key].vitals } : {}) }
     : { key: a.key, label: a.label, score: null, error: String(why[a.key]?.message ?? "not checked").slice(0, 200), counts: { critical: 0, important: 0, minor: 0 }, issues: [] });
   const scored = areas.filter((a) => a.score != null);
   if (!scored.length) throw new Error(String(seo.reason?.message ?? "We couldn't reach this website").slice(0, 300));
@@ -98,16 +109,18 @@ export default async function websiteReportRoutes(app, { ctx }) {
     return reply.code(202).send({ id: row.id });
   });
 
-  app.get("/api/public/website-check/:id", { config: { public: true } }, async (req, reply) => {
-    const id = z.string().uuid().safeParse(req.params.id);
-    if (!id.success) return reply.code(404).send({ error: "Report not found" });
+  // A report as the visitor may see it: problems in an area open only with the key (whoever ran it) or once its fix is
+  // ordered. Also its history: earlier checks of the same website (date and score only).
+  async function viewOf(idParam, key) {
+    const id = z.string().uuid().safeParse(idParam);
+    if (!id.success) return null;
     const { rows: [s] } = await db.query("SELECT id, domain, status, score, result, error, lead_at, owner_key, created_at FROM website_checks WHERE id = $1", [id.data]);
-    if (!s) return reply.code(404).send({ error: "Report not found" });
+    if (!s) return null;
     // A server restart can leave a check "running" for ever: after 5 minutes it counts as failed.
     if (s.status === "running" && Date.now() - new Date(s.created_at).getTime() > 300_000) { s.status = "failed"; s.error = "The check stopped before finishing"; }
     const base = { id: s.id, domain: s.domain, status: s.status, score: s.score, error: s.error, lead: Boolean(s.lead_at), createdAt: s.created_at };
     if (s.status !== "done") return { ...base, result: null };
-    const owner = req.query?.key === s.owner_key;
+    const owner = Boolean(key) && key === s.owner_key;
     const host = s.domain.replace(/^www\./, "");
     const { rows: ordered } = owner ? { rows: [] } : await db.query(`SELECT DISTINCT package_id FROM service_requests WHERE package_id = ANY($1) AND status <> 'cancelled'
       AND regexp_replace(lower(domain_name), '^www\\.', '') = $2`, [AREAS.map((a) => a.fix).concat(["seo-monthly", "ai-visibility-business"]), host]);
@@ -122,7 +135,23 @@ export default async function websiteReportRoutes(app, { ctx }) {
       return { ...a, locked: !open, issues: open ? a.issues : a.issues.map((i, n) => ({ code: `locked-${a.key}-${n}`, level: i.level, locked: true })),
         fix: !open && a.issues.length && fixes[fix] ? fixes[fix] : null };
     });
-    return { ...base, result: { ...s.result, areas } };
+    const { rows: history } = await db.query(`SELECT created_at AS at, score FROM website_checks WHERE regexp_replace(domain, '^www\\.', '') = $1
+      AND status = 'done' AND score IS NOT NULL AND created_at < $2 ORDER BY created_at DESC LIMIT 6`, [host, s.created_at]);
+    return { ...base, result: { ...s.result, areas }, history: history.map((h) => ({ at: h.at, score: Number(h.score) })) };
+  }
+
+  app.get("/api/public/website-check/:id", { config: { public: true } }, async (req, reply) => {
+    const v = await viewOf(req.params.id, req.query?.key);
+    return v ?? reply.code(404).send({ error: "Report not found" });
+  });
+
+  // The same report as a PDF to keep, print or send on: scores, problems (as open as on the page), what to fix first,
+  // and how the score is worked out.
+  app.get("/api/public/website-check/:id/pdf", { config: { public: true } }, async (req, reply) => {
+    const v = await viewOf(req.params.id, req.query?.key);
+    if (!v || v.status !== "done") return reply.code(404).send({ error: "Report not found" });
+    reply.header("content-type", "application/pdf").header("content-disposition", `attachment; filename="website-report-${v.domain.replace(/[^a-z0-9.-]/gi, "")}.pdf"`).header("cache-control", "private, no-store");
+    return reportPdf({ blocks: reportBlocks(v, ctx.cfg.portalUrl), footer: `Royalman Cloud Website Report for ${v.domain} - royalmancloud.com/website-report` });
   });
 
   // A badge a business can put on its own website: its latest Website Report score (last 90 days), linking back to the
@@ -168,4 +197,67 @@ export function badgeSvg(score) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${all}" height="22" role="img" aria-label="${label}"><title>${label}</title>`
     + `<rect width="${all}" height="22" rx="4" fill="#111827"/><rect x="${lw}" width="${rw}" height="22" rx="4" fill="${colour}"/><rect x="${lw}" width="4" height="22" fill="${colour}"/>`
     + `<g fill="#fff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11"><text x="8" y="15">${left}</text><text x="${lw + 8}" y="15" font-weight="bold">${right}</text></g></svg>`;
+}
+
+// How the score is worked out: shown on the page and printed in the PDF.
+export const METHOD = [
+  "Each area starts at 100 and loses points for every problem a real check found: more for critical problems, fewer for minor ones.",
+  "The website score is the average of the areas that could be checked. An area we couldn't check is left out of the average and says why; it never counts as passed.",
+  "Speed also uses Google PageSpeed when Google can test the page: real visitors' Core Web Vitals (if Google has enough of them) and a test load on a phone. Only numbers Google measured are shown.",
+  "We look at the home page the way Google, AI assistants and a visitor's phone do, plus robots.txt, the sitemap, llms.txt, the security certificate and the links on the page. Nothing on the website is changed.",
+  "AEO (answers): questions and answers, text that AI can read without JavaScript, and signs the page is current. GEO (AI recommendations): whether AI tools may read the website, business details in schema, contact details, an About page and llms.txt.",
+  "A good score can't promise a place on Google or in AI answers; it means nothing we checked stands in the way.",
+];
+const PART_NAMES = { google: "Google", mobile: "Mobile", health: "Website health", aeo: "AEO (answers)", geo: "GEO (AI recommendations)" };
+
+// The report as PDF blocks (lib/report-pdf.js).
+export function reportBlocks(v, portalUrl = "https://royalmancloud.com") {
+  const r = v.result;
+  const at = new Date(v.createdAt).toLocaleString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const n = (c) => `${c.critical} critical, ${c.important} important, ${c.minor} minor`;
+  const out = [
+    { type: "title", text: "Website Report" },
+    { type: "h3", text: v.domain },
+    { type: "p", text: `Checked ${at} (Nigeria time) by Royalman Cloud.` },
+    { type: "h2", text: `Website score: ${r.score} / 100` },
+    { type: "p", text: `Problems found: ${n(r.counts)}.` },
+  ];
+  for (const a of r.areas) out.push({ type: "li", text: a.score == null ? `${a.label}: not checked${a.error && a.error !== "not checked" ? ` (${a.error})` : ""}` : `${a.label}: ${a.score} / 100${a.parts ? ` (${Object.entries(a.parts).filter(([, s]) => s != null).map(([k, s]) => `${PART_NAMES[k] ?? k} ${s}`).join(", ")})` : ""}` });
+  if (v.history?.length) {
+    out.push({ type: "h2", text: "Earlier checks of this website" });
+    for (const h of v.history) out.push({ type: "li", text: `${new Date(h.at).toLocaleDateString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short", year: "numeric" })}: ${h.score} / 100` });
+  }
+  if (r.priorities?.length) {
+    out.push({ type: "h2", text: "What to fix first" });
+    for (const k of r.priorities) { const a = r.areas.find((x) => x.key === k); if (a) out.push({ type: "li", text: `${a.label}: ${n(a.counts)} (score ${a.score})` }); }
+  }
+  for (const a of r.areas) {
+    out.push({ type: "h2", text: `${a.label}${a.score != null ? `: ${a.score} / 100` : ""}` });
+    if (a.vitals) out.push(...vitalsBlocks(a.vitals));
+    if (a.score == null) { out.push({ type: "p", text: `${a.error && a.error !== "not checked" ? `Not checked: ${a.error}.` : "This area couldn't be checked."} It is left out of the website score.` }); continue; }
+    if (!a.issues.length) { out.push({ type: "p", text: "No problems found." }); continue; }
+    if (a.locked) {
+      out.push({ type: "p", text: `${a.issues.length} problem${a.issues.length === 1 ? "" : "s"} found (${n(a.counts)}). The details and how to fix them open with the fix${a.fix ? `, ${a.fix.name}` : ""}, or ask us to go through them with you.` });
+      continue;
+    }
+    for (const i of a.issues) {
+      out.push({ type: "h3", text: `${i.level[0].toUpperCase()}${i.level.slice(1)}: ${i.title ?? i.code}` });
+      if (i.description) out.push({ type: "p", text: i.description });
+      if (i.advice) out.push({ type: "p", text: `How to fix: ${i.advice}` });
+    }
+  }
+  out.push({ type: "h2", text: "How the score works" });
+  for (const m of METHOD) out.push({ type: "li", text: m });
+  out.push({ type: "h2", text: "Get help" });
+  out.push({ type: "p", text: `See this report online and order any fix: ${String(portalUrl ?? "").replace(/\/$/, "")}/website-report?id=${v.id}. WhatsApp and email support: royalmancloud.com/contact.` });
+  return out;
+}
+
+const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
+function vitalsBlocks(v) {
+  const out = [{ type: "h3", text: "Core Web Vitals (Google PageSpeed, phone)" }];
+  if (v.field) out.push({ type: "li", text: `Real visitors, last 28 days: ${[v.field.lcp != null && `LCP ${secs(v.field.lcp)}`, v.field.inp != null && `INP ${Math.round(v.field.inp)} ms`, v.field.cls != null && `CLS ${v.field.cls.toFixed(2)}`].filter(Boolean).join(", ")}${v.field.passed != null ? (v.field.passed ? " (passes)" : " (doesn't pass yet)") : ""}` });
+  else out.push({ type: "li", text: "Real visitors: Google doesn't have enough visits to this website yet to measure it." });
+  if (v.lab) out.push({ type: "li", text: `Test load: PageSpeed score ${v.lab.score} / 100${v.lab.lcp != null ? `, LCP ${secs(v.lab.lcp)}` : ""}${v.lab.cls != null ? `, CLS ${v.lab.cls.toFixed(2)}` : ""}${v.lab.tbt != null ? `, blocking time ${Math.round(v.lab.tbt)} ms` : ""}` });
+  return out;
 }

@@ -61,7 +61,7 @@ export async function runWebGuard(input, { net = publicNet() } = {}) {
   const done = (facts, summary) => finish("security", domain, issues, GUARD_AREAS, facts, summary);
 
   let home = await page(net, `https://${domain}/`);
-  let secure = !home.error;
+  let secure = !home.error, certDays = null;
   if (home.error) {
     const plain = await page(net, `http://${domain}/`);
     if (plain.error) {
@@ -80,7 +80,7 @@ export async function runWebGuard(input, { net = publicNet() } = {}) {
     const cert = await net.tls(domain).catch(() => null);
     if (cert?.error) add("cert_invalid", "critical", "The security certificate isn't valid", `Browsers reject it (${cert.error}) and warn visitors away.`, "Reissue the certificate for this exact domain.");
     else if (cert?.validTo) {
-      const days = Math.floor((new Date(cert.validTo) - Date.now()) / 86_400_000);
+      const days = certDays = Math.floor((new Date(cert.validTo) - Date.now()) / 86_400_000);
       if (days < 14) add("cert_expiring", days < 7 ? "critical" : "high", `The security certificate expires in ${days} day${days === 1 ? "" : "s"}`, "When it expires, browsers block the website.", "Renew it now and turn on automatic renewal.");
     }
     const plain = await page(net, `http://${domain}/`, { redirect: "manual" });
@@ -128,7 +128,7 @@ export async function runWebGuard(input, { net = publicNet() } = {}) {
     const uploads = await page(net, `${root}/wp-content/uploads/`);
     if (!uploads.error && uploads.r.status === 200 && /<title>Index of/i.test(uploads.body)) add("wp_listing", "medium", "Anyone can browse your uploaded files", "The uploads folder shows a list of every file, including ones never meant to be public.", "Turn off directory listing on the server.");
   }
-  return done({ reachable: true, wordpress }, wordpress ? "WordPress website" : "Website security check");
+  return done({ reachable: true, wordpress, https: secure, certDays }, wordpress ? "WordPress website" : "Website security check");
 }
 
 // ---------- Website Speed Booster ----------

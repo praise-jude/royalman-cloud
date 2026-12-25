@@ -383,13 +383,16 @@ export function createLeadfinderAI(cfg, { fetchImpl = fetch } = {}) {
           const { default: Anthropic } = await import("@anthropic-ai/sdk");
           claude ??= new Anthropic({ apiKey: ai.apiKey, maxRetries: 2, timeout: 60_000 });
           const r = await claude.messages.create({ model: ai.model || "claude-opus-5-5", max_tokens: 1500, output_config: { effort: "low" }, system: SYSTEM, messages: [{ role: "user", content: facts(lead, dev, kind) }] });
+          (await import("./ai-usage.js")).trackAi("leadfinder", "anthropic", ai.model || "claude-opus-5-5", r.usage);
           t = r.stop_reason === "refusal" ? null : r.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
         } else {
           const res = await fetchImpl(`${ai.groqBaseURL ?? "https://api.groq.com/openai/v1"}/chat/completions`, { method: "POST", signal: AbortSignal.timeout(45_000),
             headers: { authorization: `Bearer ${ai.groqKey}`, "content-type": "application/json" },
             body: JSON.stringify({ model: ai.groqModel || "openai/gpt-oss-120b", max_completion_tokens: 900, messages: [{ role: "system", content: SYSTEM }, { role: "user", content: facts(lead, dev, kind) }] }) });
           if (!res.ok) throw new Error(`AI ${res.status}`);
-          t = String((await res.json()).choices?.[0]?.message?.content ?? "").trim();
+          const j = await res.json();
+          (await import("./ai-usage.js")).trackAi("leadfinder", "groq", ai.groqModel || "openai/gpt-oss-120b", j.usage);
+          t = String(j.choices?.[0]?.message?.content ?? "").trim();
         }
         return t ? { text: t.replace(/\*\*/g, ""), by: provider } : { text: plain(lead, dev, kind), by: "template" };
       } catch { return { text: plain(lead, dev, kind), by: "template" }; }

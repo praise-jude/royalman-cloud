@@ -32,6 +32,26 @@ export default function Business() {
     run: async (v) => { await api("POST", `/api/billing/tickets/${td.id}/reply`, { body: v.body, close: v.close === "yes" }); toast("Reply sent"); reloadTicket(); reloadTickets(); },
   });
 
+  // Quotation on the ticket (lib/quotes.js): one priced line per row, "label: amount".
+  const sendQuote = () => setModal({
+    title: `Send a quotation on ${td.number}`, cta: "Send quotation", body: `${td.customer_name} accepts and pays from their wallet on the ticket, or declines. Emailed to ${td.email}.`,
+    fields: [{ key: "title", label: "What is it for?", placeholder: "Booking page with deposits" },
+      { key: "items", label: "Items, one per line: label: amount in ₦", placeholder: "Design and build: 45000\nSetup: 5000" },
+      { key: "note", label: "Note for the customer (optional)", placeholder: "Ready in 5 working days" },
+      { key: "days", label: "Valid for (days)", placeholder: "14" }],
+    run: async (v) => {
+      const items = String(v.items ?? "").split(/\n|;/).map((l) => /^(.+?)[:=]\s*₦?\s*([\d,]+(?:\.\d+)?)\s*$/.exec(l.trim())).filter(Boolean)
+        .map((m) => ({ label: m![1].trim(), amount: Math.round(Number(m![2].replace(/,/g, "")) * 100) }));
+      if (!items.length) throw new Error("write each item as label: amount, e.g. Setup: 5000");
+      await api("POST", `/api/billing/tickets/${td.id}/quotes`, { title: v.title, items, note: v.note || "", validDays: Number(v.days) || 14 });
+      toast("Quotation sent"); reloadTicket(); reloadTickets();
+    },
+  });
+  const moveQuote = async (q: any, status: string) => {
+    if (status === "cancelled" && !confirm(`Cancel "${q.title}"?${q.paidAt ? ` ${ngn(q.total)} goes back to the customer's wallet.` : ""}`)) return;
+    try { await api("POST", `/api/billing/quotes/${q.id}/status`, { status }); toast("Updated"); reloadTicket(); } catch (x: any) { toast(x.message); }
+  };
+
   const cancelOrder = (o: { id: string; number: string; total: number | string }) => setModal({
     title: `Cancel order ${o.number}?`, danger: true, cta: "Cancel order", body: `${ngn(o.total)}, not paid. The customer will no longer be asked to pay it.`,
     run: async () => { await api("POST", `/api/billing/orders/${o.id}/cancel`, {}); toast(`Order ${o.number} cancelled`); reloadOrders(); reloadOrder(); },
@@ -132,7 +152,7 @@ export default function Business() {
       )}
       {tab === "support" && ticket && (!td ? <Loading /> : <>
         <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => setTicket(null)}>← All tickets</button>
-        <Card title={<>{td.subject} <S s={td.status} /></>} note={`${td.number} · ${td.customer_name} <${td.email}>`} action={can("billing.manage") && td.status !== "closed" && <button className="btn primary sm" onClick={reply}>Reply</button>}>
+        <Card title={<>{td.subject} <S s={td.status} /></>} note={`${td.number} · ${td.customer_name} <${td.email}>`} action={can("billing.manage") && td.status !== "closed" && <span style={{ display: "flex", gap: 6 }}><button className="btn sm" onClick={sendQuote}>Send quotation</button><button className="btn primary sm" onClick={reply}>Reply</button></span>}>
           {td.messages.map((m: any, n: number) => (
             <div key={n} className="li" style={{ flexDirection: "column", gap: 4 }}>
               <span className="note" style={{ marginTop: 0 }}><b style={{ color: m.author_kind === "staff" ? C.gold : "var(--text)" }}>{m.author_name}</b> · {new Date(m.created_at).toLocaleString()}</span>
@@ -140,6 +160,19 @@ export default function Business() {
             </div>
           ))}
         </Card>
+        {td.quotes?.length > 0 && <Card title="Quotations">
+          {td.quotes.map((q: any) => (
+            <div key={q.id} className="li" style={{ justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+              <span><b>{q.title}</b> · <span className="mono">{ngn(q.total)}</span> · <span style={{ color: q.status === "completed" || q.status === "paid" ? C.ok : q.status === "in_progress" ? C.gold : C.dim }}>{q.label}</span>
+                <div className="note" style={{ marginTop: 2 }}>{q.items.map((i: any) => `${i.label} ${ngn(i.amount)}`).join(" · ")}{q.paidAt ? ` · paid ${new Date(q.paidAt).toLocaleDateString()}` : ` · valid until ${new Date(q.validUntil).toLocaleDateString()}`}</div></span>
+              {can("billing.manage") && <span style={{ display: "flex", gap: 6 }}>
+                {q.status === "paid" && <button className="btn sm" onClick={() => moveQuote(q, "in_progress")}>Start work</button>}
+                {(q.status === "paid" || q.status === "in_progress") && <button className="btn sm primary" onClick={() => moveQuote(q, "completed")}>Completed</button>}
+                {["sent", "paid", "in_progress"].includes(q.status) && <button className="btn sm" onClick={() => moveQuote(q, "cancelled")}>Cancel{q.paidAt ? " & refund" : ""}</button>}
+              </span>}
+            </div>
+          ))}
+        </Card>}
       </>)}
       {modalEl}
     </div>

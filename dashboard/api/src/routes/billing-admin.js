@@ -293,7 +293,30 @@ export default async function billingAdminRoutes(app, { ctx }) {
     const { rows: [t] } = await db.query("SELECT t.*, c.email, c.name AS customer_name FROM support_tickets t JOIN customers c ON c.id = t.customer_id WHERE t.id = $1", [req.params.id]).catch(() => ({ rows: [] }));
     if (!t) return reply.code(404).send({ error: "no such ticket" });
     const { rows: messages } = await db.query("SELECT author_kind, author_name, body, created_at FROM ticket_messages WHERE ticket_id = $1 ORDER BY created_at", [t.id]);
-    return { ...t, messages };
+    const { quotesOf } = await import("../lib/quotes.js");
+    return { ...t, messages, quotes: await quotesOf(db, t.id) };
+  });
+  // Quotations on a ticket (lib/quotes.js): send one, then in progress / completed / cancelled (refunds a paid one).
+  app.post("/api/billing/tickets/:id/quotes", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const b = z.object({ title: z.string().trim().min(3).max(120), note: z.string().trim().max(1000).default(""), validDays: z.number().int().min(1).max(60).default(14),
+      items: z.array(z.object({ label: z.string().trim().min(1).max(120), amount: z.number().int().min(100).max(1_000_000_000) })).min(1).max(20) }).parse(req.body ?? {});
+    const { rows: [t] } = await db.query("SELECT * FROM support_tickets WHERE id = $1", [req.params.id]).catch(() => ({ rows: [] }));
+    if (!t) return reply.code(404).send({ error: "no such ticket" });
+    const { createQuote } = await import("../lib/quotes.js");
+    try {
+      const q = await createQuote(ctx, t, { ...b, by: req.user.name });
+      await audit(db, req, "billing.quote_sent", t.number, { total: q.total });
+      return q;
+    } catch (e) { return reply.code(e.statusCode ?? 500).send({ error: e.message }); }
+  });
+  app.post("/api/billing/quotes/:id/status", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const { status } = z.object({ status: z.enum(["in_progress", "completed", "cancelled"]) }).parse(req.body ?? {});
+    const { moveQuote } = await import("../lib/quotes.js");
+    try {
+      const q = await moveQuote(ctx, req.params.id, status, req.user.name);
+      await audit(db, req, `billing.quote_${status}`, req.params.id, { total: q.total });
+      return q;
+    } catch (e) { return reply.code(e.statusCode ?? 500).send({ error: e.message }); }
   });
 
   app.post("/api/billing/tickets/:id/reply", { config: { perm: "billing.manage" } }, async (req, reply) => {

@@ -11,7 +11,7 @@ type Issue = { code: string; level: Level; title: string | null; description: st
 type Area = { key: string; label: string; score: number | null; error?: string; counts: Record<Level, number>; issues: Issue[] };
 type Report = { domain: string; score: number; counts: Record<Level, number>; areas: Area[]; priorities: string[] };
 type Page = { url: string; status: number; ms: number; error: string | null; title: string | null; words: number | null };
-type PageIssue = Issue & { pages: string[] };
+type PageIssue = Issue & { pages: string[]; links?: { url: string; status: number | string; on: string }[] };
 type Summary = { score: number; pagesScore: number; reportScore: number | null; pages: number; checkedAt: string | null };
 type Compare = { before: Summary; now: Summary; rows: { code: string; title: string; level: Level; before: number; now: number; state: "fixed" | "better" | "still" | "new"; fixedPages: string[] }[] };
 type Row = { id: string; kind: "audit" | "competitor" | "care"; domain: string; status: string; score: number | null; result: any; created_at: string; packages: Record<string, ServicePackage>;
@@ -135,10 +135,12 @@ export default function ReportPage() {
         <h2 style={{ fontSize: 22 }}>Problems across your pages</h2>
         {res.issues.length === 0 ? <div className="card small" style={{ color: "var(--ok)" }}>No problems found on the pages we checked.</div> : (res.issues as PageIssue[]).map((i) => (
           <div key={i.code} className="card stack" style={{ gap: 6 }}>
-            <div className="row" style={{ gap: 8 }}><span className={`tag ${LEVEL[i.level][1]}`}>{LEVEL[i.level][0]}</span><b>{i.title}</b><span className="muted small">{i.pages.length} page{i.pages.length === 1 ? "" : "s"}</span></div>
+            <div className="row" style={{ gap: 8 }}><span className={`tag ${LEVEL[i.level][1]}`}>{LEVEL[i.level][0]}</span><b>{i.title}</b><span className="muted small">{i.links ? `${i.links.length} link${i.links.length === 1 ? "" : "s"}` : `${i.pages.length} page${i.pages.length === 1 ? "" : "s"}`}</span></div>
             <span className="soft small">{i.description}</span>
             <span className="small"><b>How to fix:</b> {i.advice}</span>
-            <details><summary className="small">The pages</summary><ul className="small" style={{ margin: "6px 0 0", paddingLeft: 18, wordBreak: "break-all" }}>{i.pages.map((p) => <li key={p}><a href={p} target="_blank" rel="noopener noreferrer">{p}</a></li>)}</ul></details>
+            {i.links ? (
+              <details><summary className="small">The links</summary><ul className="small" style={{ margin: "6px 0 0", paddingLeft: 18, wordBreak: "break-all" }}>{i.links.map((l) => <li key={l.url}><a href={l.url} target="_blank" rel="noopener noreferrer">{l.url}</a> <span className="muted">({typeof l.status === "number" ? `error ${l.status}` : l.status}), on <a href={l.on} target="_blank" rel="noopener noreferrer">{l.on}</a></span></li>)}</ul></details>
+            ) : <details><summary className="small">The pages</summary><ul className="small" style={{ margin: "6px 0 0", paddingLeft: 18, wordBreak: "break-all" }}>{i.pages.map((p) => <li key={p}><a href={p} target="_blank" rel="noopener noreferrer">{p}</a></li>)}</ul></details>}
           </div>
         ))}
         <h2 style={{ fontSize: 22 }}>Every page we checked</h2>

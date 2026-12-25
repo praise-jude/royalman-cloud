@@ -2,7 +2,7 @@
 // one be made every month; each report is a private link the agency shares with its client.
 import { z } from "zod";
 import { makeReport, reportSettings } from "../lib/agency-reports.js";
-import { renderReport } from "../lib/agency-reports.js";
+import { renderReport, reportPdfOf } from "../lib/agency-reports.js";
 import { normaliseDomain } from "../lib/doctor/scan.js";
 
 export default async function agencyReportRoutes(app, { ctx }) {
@@ -73,5 +73,15 @@ export default async function agencyReportRoutes(app, { ctx }) {
     if (!rep) return reply.code(404).type("text/plain").send("Report not found");
     const { rows: [ag] } = await db.query("SELECT * FROM agencies WHERE id = $1", [rep.agency_id]);
     return reply.header("cache-control", "private, max-age=300").header("x-robots-tag", "noindex").type("text/html; charset=utf-8").send(renderReport(rep, ag));
+  });
+  // The same report as a white-label PDF (only the agency's name, never Royalman's).
+  app.get("/api/public/reports/:token/pdf", { config: { public: true } }, async (req, reply) => {
+    if (!/^[\w-]{20,40}$/.test(req.params.token)) return reply.code(404).type("text/plain").send("Report not found");
+    const { rows: [rep] } = await db.query("SELECT * FROM agency_reports WHERE token = $1", [req.params.token]);
+    if (!rep) return reply.code(404).type("text/plain").send("Report not found");
+    const { rows: [ag] } = await db.query("SELECT * FROM agencies WHERE id = $1", [rep.agency_id]);
+    const file = `${rep.data.domain}-report-${rep.period}.pdf`.replace(/[^\w.-]/g, "-");
+    return reply.header("cache-control", "private, max-age=300").header("x-robots-tag", "noindex").header("content-disposition", `attachment; filename="${file}"`)
+      .type("application/pdf").send(await reportPdfOf(rep, ag));
   });
 }

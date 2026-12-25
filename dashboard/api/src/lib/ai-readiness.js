@@ -121,5 +121,12 @@ export async function runAiReadiness(domain, html, net) {
   const r = aiChecks({ html, robots, llms });
   const order = { critical: 0, high: 1, medium: 2, low: 3 };
   const issues = r.issues.map((i) => ({ ...i, level: i.severity === "critical" ? "critical" : i.severity === "low" ? "minor" : "important", area: "AI answers" })).sort((a, b) => order[a.severity] - order[b.severity]);
-  return { score: scoreOf(issues), issues, bots: r.bots, facts: r.facts ?? {} };
+  // The same checks, split in two: AEO (can your answers be found and quoted) and GEO (can AI tell who you are and
+  // recommend you). AEO needs the home page itself, so without it there is no AEO score.
+  const part = (codes) => scoreOf(issues.filter((i) => codes.includes(i.code)));
+  return { score: scoreOf(issues), issues, bots: r.bots, facts: r.facts ?? {}, parts: { aeo: html ? part(AEO_CODES) : null, geo: part(GEO_CODES) } };
 }
+
+// Which AI check belongs to Answer Engine Optimization and which to Generative Engine Optimization.
+export const AEO_CODES = ["ai_faq_missing", "ai_js_only", "ai_not_fresh"];
+export const GEO_CODES = ["ai_blocked_all", "ai_search_blocked", "ai_training_blocked", "ai_schema_business", "ai_contact_missing", "ai_about_missing", "ai_llms_missing"];

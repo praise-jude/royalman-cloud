@@ -9,7 +9,7 @@ type Monitor = { id: string; name: string | null; url: string; status: "pending"
   lastCheckedAt: string | null; lastCode: number | null; lastMs: number | null; lastError: string | null; downSince: string | null; uptimePct: number | null };
 type Limits = { monitors: number; minInterval: number; statusPages: number; webhooks: boolean; keywords: boolean; historyDays: number };
 type Data = { plan: { pro: boolean; paidUntil: string | null; hadPro: boolean; limits: Limits }; pro: { id: string; name: string; description: string; monthly: number; annual: number; onSale: boolean; limits: Limits } | null;
-  alerts: { email: boolean; webhookUrl: string | null }; monitors: Monitor[] };
+  alerts: { email: boolean; webhookUrl: string | null; securityReport?: boolean }; monitors: Monitor[] };
 type History = { recent: { t: string; ms: number | null; ok: boolean }[]; days: { day: string; uptimePct: number | null }[]; incidents: { startedAt: string; endedAt: string | null; reason: string | null }[]; historyDays: number };
 type Page = { id: string; slug: string; title: string; monitorIds: string[]; url: string };
 
@@ -143,10 +143,11 @@ function Alerts({ d, reload }: { d: Data; reload: () => Promise<unknown> }) {
   const toast = useToast();
   const [email, setEmail] = useState(d.alerts.email);
   const [hook, setHook] = useState(d.alerts.webhookUrl ?? "");
-  useEffect(() => { setEmail(d.alerts.email); setHook(d.alerts.webhookUrl ?? ""); }, [d.alerts.email, d.alerts.webhookUrl]);
+  const [report, setReport] = useState(d.alerts.securityReport ?? true);
+  useEffect(() => { setEmail(d.alerts.email); setHook(d.alerts.webhookUrl ?? ""); setReport(d.alerts.securityReport ?? true); }, [d.alerts.email, d.alerts.webhookUrl, d.alerts.securityReport]);
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    try { await api("PUT", "/api/account/monitoring/alerts", { email, webhookUrl: hook.trim() || null }); toast("Saved"); await reload(); } catch (x: any) { toast(x.message); }
+    try { await api("PUT", "/api/account/monitoring/alerts", { email, webhookUrl: hook.trim() || null, securityReport: report }); toast("Saved"); await reload(); } catch (x: any) { toast(x.message); }
   };
   const test = async () => {
     try { const r = await api<{ ok: boolean; status: number }>("POST", "/api/account/monitoring/alerts/test", {}); toast(r.ok ? "Test sent — check your channel" : `The webhook answered ${r.status}`); } catch (x: any) { toast(x.message); }
@@ -155,6 +156,7 @@ function Alerts({ d, reload }: { d: Data; reload: () => Promise<unknown> }) {
     <form onSubmit={save} className="card stack" style={{ gap: 10 }}>
       <h2 style={{ fontSize: 18, margin: 0 }}>Alerts</h2>
       <label className="row small" style={{ gap: 8 }}><input type="checkbox" checked={email} onChange={(e) => setEmail(e.target.checked)} /> Email me when a website goes down and when it’s back</label>
+      <label className="row small" style={{ gap: 8 }}><input type="checkbox" checked={report} onChange={(e) => setReport(e.target.checked)} /> Monthly security report: on the 1st, last month’s uptime, outages, SSL certificate and security checks for each website (free)</label>
       <label className="field">Webhook {!d.plan.limits.webhooks && <span className="hint">(Pro)</span>}
         <input className="input" value={hook} disabled={!d.plan.limits.webhooks} placeholder="https://hooks.slack.com/… or your Discord / app webhook" onChange={(e) => setHook(e.target.value)} />
         <span className="hint">We POST JSON with <code>event</code>, <code>text</code> (Slack), <code>content</code> (Discord) and <code>monitor</code>.</span></label>

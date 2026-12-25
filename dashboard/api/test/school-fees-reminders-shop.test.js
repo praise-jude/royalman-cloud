@@ -196,3 +196,75 @@ test("website chatbot: free up to 300 website messages a month with the Royalman
   mine = (await seller.me("GET", "/api/account/shop")).json();
   assert.equal(mine.chatbot.pro, true);
 });
+
+test("chatbot builder: FAQs and documents reach the AI, leads are saved and emailed, conversations are kept, more chatbots on Pro", async () => {
+  const seller = await customer("chatbot-builder@example.com");
+  assert.equal((await set("shop_assistant", { on_sale: true, daily_cap: 1000 })).statusCode, 200);
+  const body = { name: "Ada Prints", about: "Printing in Ikeja.", whatsapp: "08030000002", products: [{ name: "Banner", priceNaira: 15000 }],
+    faqs: [{ q: "Do you print on Sundays?", a: "No, Monday to Saturday only." }], docs: [{ title: "Price guide", text: "Rush jobs: same day if ordered before 10am." }] };
+  const saved = await seller.me("PUT", "/api/account/shop", body);
+  assert.equal(saved.statusCode, 200, saved.body);
+  const slug = saved.json().url.split("/").pop();
+  assert.equal((await seller.me("PUT", "/api/account/shop", { ...body, docs: [{ title: "Too long", text: "x".repeat(20_001) }] })).statusCode, 400);
+  assert.equal((await seller.me("PUT", "/api/account/shop", { ...body, faqs: [{ q: "Question with no answer", a: "" }] })).statusCode, 400);
+
+  let prompt = "", names = [];
+  pctx.shopAI = { configured: true, async chat({ system, tools }) {
+    prompt = system; names = tools.map((t) => t.name);
+    const lead = tools.find((t) => t.name === "save_contact");
+    assert.match(await lead.run(lead.parse({ name: "Tunde", need: "500 flyers" })), /phone number or an email/);
+    assert.match(await lead.run(lead.parse({ name: "Tunde", phone: "0803 111 2222", need: "500 flyers by Friday" })), /Saved/);
+    return "Thanks Tunde, Ada Prints will call you.";
+  } };
+  const said = await pub("POST", `/api/public/shop/${slug}/chat`, { place: "website", chatId: "visitor-chat-1", messages: [{ role: "user", text: "Can someone call me about 500 flyers?" }] });
+  assert.equal(said.statusCode, 200, said.body);
+  assert.equal(said.json().lead, true);
+  assert.match(prompt, /Q: Do you print on Sundays\?\nA: No, Monday to Saturday only\./);
+  assert.match(prompt, /--- Price guide ---\nRush jobs/);
+  assert.match(prompt, /call save_contact/);
+  assert.ok(names.includes("save_contact"));
+  pctx.shopAI = { configured: true, async chat({ system, tools }) { prompt = system; names = tools.map((t) => t.name); return "Thanks Tunde, Ada Prints will call you."; } };
+  await pub("POST", `/api/public/shop/${slug}/chat`, { place: "website", chatId: "visitor-chat-1", messages: [{ role: "user", text: "Can someone call me about 500 flyers?" }, { role: "assistant", text: "Thanks" }, { role: "user", text: "Thank you" }] });
+
+  const mine = (await seller.me("GET", "/api/account/shop")).json();
+  assert.equal(mine.leads.length, 1);
+  assert.deepEqual([mine.leads[0].name, mine.leads[0].phone, mine.leads[0].email, mine.leads[0].need], ["Tunde", "0803 111 2222", null, "500 flyers by Friday"]);
+  assert.equal(mine.chats.length, 1);
+  assert.equal(mine.chats[0].turns, 2);
+  assert.equal(mine.stats.chats, 1);
+  assert.equal(mine.stats.leads, 1);
+  assert.equal(mine.stats.messages, 2);
+  assert.deepEqual(mine.assistant.faqs, body.faqs);
+  const convo = (await seller.me("GET", `/api/account/shop/chats/${mine.chats[0].id}`)).json();
+  assert.deepEqual(convo.messages.map((m) => m.text), ["Can someone call me about 500 flyers?", "Thanks Tunde, Ada Prints will call you.", "Thank you", "Thanks Tunde, Ada Prints will call you."]);
+  const { rows: [n] } = await admin.ctx.db.query("SELECT subject, body FROM notifications WHERE kind = 'chatbot_lead' AND customer_id = $1", [seller.id]);
+  assert.match(n.subject, /New enquiry from your chatbot: Tunde/);
+  assert.match(n.body, /Phone: 0803 111 2222/);
+  // Someone else can't read it.
+  const other = await customer("chatbot-builder-other@example.com");
+  assert.equal((await other.me("GET", `/api/account/shop/chats/${mine.chats[0].id}`)).statusCode, 404);
+  assert.equal((await other.me("GET", `/api/account/shop?id=${mine.assistant.id}`)).statusCode, 404);
+
+  // Lead capture off: no tool.
+  await seller.me("PUT", "/api/account/shop", { ...body, collectLeads: false });
+  await pub("POST", `/api/public/shop/${slug}/chat`, { messages: [{ role: "user", text: "hi" }] });
+  assert.ok(!names.includes("save_contact"));
+  assert.doesNotMatch(prompt, /save_contact/);
+
+  // A second chatbot is part of Pro; then up to 5.
+  const second = { name: "Ada Prints Abuja", about: "Abuja branch.", products: [], create: true };
+  assert.equal((await seller.me("PUT", "/api/account/shop", second)).statusCode, 402);
+  await admin.ctx.db.query("INSERT INTO dev_subscriptions (customer_id, product_id, paid_until) VALUES ($1, 'chatbot_pro', now() + interval '1 month')", [seller.id]);
+  const made = await seller.me("PUT", "/api/account/shop", second);
+  assert.equal(made.statusCode, 200, made.body);
+  const both = (await seller.me("GET", "/api/account/shop")).json();
+  assert.deepEqual(both.bots.map((b) => b.name), ["Ada Prints", "Ada Prints Abuja"]);
+  assert.equal(both.maxBots, 5);
+  const abuja = (await seller.me("GET", `/api/account/shop?id=${made.json().id}`)).json();
+  assert.equal(abuja.assistant.name, "Ada Prints Abuja");
+  assert.equal(abuja.leads.length, 0, "each chatbot has its own leads");
+  assert.equal((await seller.me("PUT", "/api/account/shop", { ...second, id: made.json().id, create: false, about: "Abuja, Wuse 2." })).statusCode, 200);
+  assert.equal((await other.me("DELETE", `/api/account/shop/${made.json().id}`)).statusCode, 404);
+  assert.equal((await seller.me("DELETE", `/api/account/shop/${made.json().id}`)).statusCode, 200);
+  assert.equal((await seller.me("GET", "/api/account/shop")).json().bots.length, 1);
+});

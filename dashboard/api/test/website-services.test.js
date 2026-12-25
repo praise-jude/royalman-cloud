@@ -86,7 +86,8 @@ test("in-depth audit and competitor report: run by themselves once paid, deliver
     "https://adashop.ng/shoes": [200, page("Products", 300, `<img src="s.jpg">`)],
     "https://adashop.ng/bags": [200, page("Products", 40)],
     "https://adashop.ng/old": [404, "gone"],
-    "https://adashop.ng/contact": [200, page("Contact Ada Shop", 300)],
+    "https://adashop.ng/contact": [200, page("Contact Ada Shop", 300, `<a href="/missing">Old offer</a><a href="https://partner.example/ok">Partner</a><a href="https://gone.example/page">Gone</a><a href="mailto:hi@adashop.ng">Mail</a><a href="/old">Old</a>`)],
+    "https://partner.example/ok": [200, "fine"],
   };
   const seen = [];
   admin.ctx.auditNet = { fetch: async (url) => { seen.push(url); const [s, b, final] = site[url] ?? [404, ""]; const res = new Response(b, { status: s, headers: { "content-type": url.endsWith(".xml") ? "application/xml" : "text/html" } }); if (final) Object.defineProperty(res, "url", { value: final }); return res; } };
@@ -109,7 +110,12 @@ test("in-depth audit and competitor report: run by themselves once paid, deliver
   assert.deepEqual(codes.audit_img_alt, ["https://adashop.ng/shoes"]);
   assert.equal(audit.issues[0].code, "audit_broken", "critical first");
   assert.equal(audit.report.score, Math.round((60 + 60 + 100 + 60 + 90 + 60) / 6), "the home page Website Report, six areas");
-  assert.ok(!seen.some((u) => u.includes("elsewhere.com")), "never leaves the website");
+  assert.ok(!seen.some((u) => u.includes("elsewhere.com")), "pages to audit come only from the website itself");
+  // Every link on the pages is followed once: broken ones are listed with the page they are on (a page that doesn't
+  // open, /old, is already under "Pages that don't open").
+  const links = audit.issues.find((i) => i.code === "audit_links_broken");
+  assert.deepEqual(links.links.map((l) => [l.url, l.status, l.on]).sort(), [["https://adashop.ng/missing", 404, "https://adashop.ng/contact"], ["https://gone.example/page", 404, "https://adashop.ng/contact"]]);
+  assert.ok(!links.pages.includes("https://adashop.ng/old") && seen.includes("https://partner.example/ok"));
 
   const comp = audits.find((a) => a.kind === "competitor").result;
   assert.equal(comp.rank, 2);

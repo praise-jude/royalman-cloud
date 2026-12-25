@@ -7,6 +7,7 @@ import { createReminderCheck } from "../lib/reminders.js";
 import { createLinkPoller, decideWithdrawal, linkSettings, withdrawable } from "../lib/payment-links.js";
 import { createBookingWorker } from "../lib/bookings.js";
 import { assistantSettings } from "../lib/shop-assistant.js";
+import { writerSettings } from "../lib/content-writer.js";
 import { referralSettings } from "../lib/referrals.js";
 
 export default async function paymentLinksAdminRoutes(app, { ctx }) {
@@ -30,9 +31,9 @@ export default async function paymentLinksAdminRoutes(app, { ctx }) {
     for (const w of wds) rows.push({ id: w.id, customer: w.customer_name, email: w.email, customerSince: w.customer_since, amount: Number(w.amount), fee: Number(w.fee),
       bank: w.bank_name, accountNumber: w.account_number, accountName: w.account_name, status: w.status, note: w.note, at: w.created_at,
       stillWithdrawable: w.status === "pending" ? await withdrawable(db, w.customer_id) : null });
-    const fees = await feeSettings(db), shop = await assistantSettings(db);
+    const fees = await feeSettings(db), shop = await assistantSettings(db), writer = await writerSettings(db);
     const { rows: [sf] } = await db.query("SELECT COALESCE(sum(amount), 0) AS volume, COALESCE(sum(fee), 0) AS fees FROM school_fee_payments WHERE method = 'online' AND status = 'paid' AND paid_at > now() - interval '30 days'");
-    return { fees: { ...fees, volume30: Number(sf.volume), earned30: Number(sf.fees) }, shop, links: s, referrals: r, kpis: { links: k.links, volume30: Number(k.volume30), fees30: Number(k.fees30) + Number(k.wfees30), rewards30: k.rewards30 }, withdrawals: rows };
+    return { fees: { ...fees, volume30: Number(sf.volume), earned30: Number(sf.fees) }, shop, writer, links: s, referrals: r, kpis: { links: k.links, volume30: Number(k.volume30), fees30: Number(k.fees30) + Number(k.wfees30), rewards30: k.rewards30 }, withdrawals: rows };
   });
 
   app.post("/api/payment-links/withdrawals/:id", { config: { perm: "billing.manage" } }, async (req, reply) => {

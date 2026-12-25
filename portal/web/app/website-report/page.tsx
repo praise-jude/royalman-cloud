@@ -9,9 +9,20 @@ import { type ServicePackage } from "@/lib/services";
 
 type Level = "critical" | "important" | "minor";
 type Issue = { code: string; level: Level; locked?: boolean; title?: string | null; description?: string | null; advice?: string | null };
-type Area = { key: string; label: string; score: number | null; error?: string; counts: Record<Level, number>; issues: Issue[]; locked: boolean; fix: ServicePackage | null };
+type Area = { key: string; label: string; score: number | null; error?: string; counts: Record<Level, number>; issues: Issue[]; locked: boolean; fix: ServicePackage | null; parts?: Record<string, number | null>; vitals?: Vitals };
+type Vitals = { field: { lcp: number | null; inp: number | null; cls: number | null; passed: boolean | null } | null; lab: { score: number | null; lcp: number | null; cls: number | null; tbt: number | null } | null };
 type Report = { id: string; domain: string; status: "running" | "done" | "failed"; score: number | null; error: string | null; lead: boolean; createdAt?: string;
-  result: { score: number; counts: Record<Level, number>; areas: Area[]; priorities: string[] } | null };
+  result: { score: number; counts: Record<Level, number>; areas: Area[]; priorities: string[] } | null; history?: { at: string; score: number }[] };
+const PART: Record<string, string> = { google: "Google", mobile: "Mobile", health: "Website health", aeo: "AEO (answers)", geo: "GEO (AI recommendations)" };
+// How the score is worked out (the same words as in the PDF: METHOD in the API's website-report.js).
+const METHOD = [
+  "Each area starts at 100 and loses points for every problem a real check found: more for critical problems, fewer for minor ones.",
+  "The website score is the average of the areas that could be checked. An area we couldn't check is left out of the average and says why; it never counts as passed.",
+  "Speed also uses Google PageSpeed when Google can test the page: real visitors' Core Web Vitals (if Google has enough of them) and a test load on a phone. Only numbers Google measured are shown.",
+  "We look at the home page the way Google, AI assistants and a visitor's phone do, plus robots.txt, the sitemap, llms.txt, the security certificate and the links on the page. Nothing on the website is changed.",
+  "AEO (answers): questions and answers, text that AI can read without JavaScript, and signs the page is current. GEO (AI recommendations): whether AI tools may read the website, business details in schema, contact details, an About page and llms.txt.",
+  "A good score can't promise a place on Google or in AI answers; it means nothing we checked stands in the way.",
+];
 
 const LEVEL: Record<Level, [string, string]> = { critical: ["Critical", "bad"], important: ["Important", "warn"], minor: ["Minor", "gold"] };
 const colour = (n: number) => (n >= 80 ? "var(--ok)" : n >= 50 ? "var(--warn)" : "var(--bad)");
@@ -104,6 +115,8 @@ function ReportPage() {
             {rep.createdAt && <span className="small muted">Checked {when(rep.createdAt)}</span>}
             <b style={{ color: colour(res.score) }}>{verdict(res.score)}</b>
             <div className="row" style={{ gap: 8 }}>{(["critical", "important", "minor"] as const).map((l) => <span key={l} className={`tag ${LEVEL[l][1]}`}>{res.counts[l]} {LEVEL[l][0]}</span>)}</div>
+            {!!rep.history?.length && <span className="small soft">Earlier: {rep.history.slice(0, 3).map((h) => `${h.score} on ${when(h.at)}`).join(" · ")}{rep.history[0].score !== res.score ? ` (${res.score > rep.history[0].score ? "up" : "down"} ${Math.abs(res.score - rep.history[0].score)} since the last check)` : ""}</span>}
+            <a className="btn sm" style={{ alignSelf: "flex-start" }} href={`/api/public/website-check/${rep.id}/pdf${key ? `?key=${encodeURIComponent(key)}` : ""}`} download>Download PDF report</a>
           </div>
           <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 10, flex: "1 1 360px" }}>
             {res.areas.map((a) => (
@@ -136,6 +149,8 @@ function ReportPage() {
                       {a.score == null ? <span className="small muted">Not checked: {a.error}</span>
                         : a.issues.length === 0 ? <span className="small" style={{ color: "var(--ok)" }}>No problems found</span>
                         : <div className="row" style={{ gap: 6 }}>{(["critical", "important", "minor"] as const).filter((l) => a.counts[l]).map((l) => <span key={l} className={`tag ${LEVEL[l][1]}`}>{a.counts[l]} {LEVEL[l][0]}</span>)}</div>}
+                      {a.vitals && <VitalsLine v={a.vitals} />}
+                      {a.parts && <span className="xs soft">{Object.entries(a.parts).filter(([, v]) => v != null).map(([k, v]) => `${PART[k] ?? k} ${v}`).join(" · ")}</span>}
                     </div>
                   </div>
                   {a.fix && paying !== a.key && <button className="btn primary" onClick={() => setPaying(a.key)}>Fix it for me: {naira(a.fix.price)}{a.fix.billing === "monthly" ? "/month" : ""}</button>}
@@ -178,6 +193,10 @@ function ReportPage() {
               <span className="soft small"><b>Website Care</b> runs this check every week, backs up your website and fixes what comes up. <Link href="/services#website-care">See Website Care</Link></span>
             </div>
             {res.score >= 80 && <Badge domain={rep.domain} />}
+            <details className="card">
+              <summary style={{ fontWeight: 650, cursor: "pointer" }}>How the score works</summary>
+              <ul className="small soft" style={{ margin: "8px 0 0", paddingLeft: 18 }}>{METHOD.map((m) => <li key={m}>{m}</li>)}</ul>
+            </details>
             <div className="card stack" style={{ gap: 8 }}>
               <b>Keep it healthy, automatically</b>
               <span className="soft small">The AI Website Doctor watches your website around the clock and repairs common problems before customers notice.</span>
@@ -229,4 +248,16 @@ function Badge({ domain }: { domain: string }) {
 
 export default function Page() {
   return <Suspense fallback={<div className="wrap section muted">Loading…</div>}><ReportPage /></Suspense>;
+}
+
+// Core Web Vitals from Google PageSpeed: real visitors when Google has them, and the test load on a phone.
+function VitalsLine({ v }: { v: Vitals }) {
+  const sec = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+  const f = v.field;
+  return (
+    <span className="xs soft">
+      {f ? <>Real visitors: {[f.lcp != null && `LCP ${sec(f.lcp)}`, f.inp != null && `INP ${Math.round(f.inp)} ms`, f.cls != null && `CLS ${f.cls.toFixed(2)}`].filter(Boolean).join(" · ")}{f.passed != null && <b style={{ color: f.passed ? "var(--ok)" : "var(--bad)" }}> {f.passed ? "passes" : "doesn't pass yet"}</b>}</> : "Real visitors: not enough visits for Google to measure yet"}
+      {v.lab?.score != null && <><br />Google PageSpeed (phone test): {v.lab.score}/100{v.lab.lcp != null ? ` · LCP ${sec(v.lab.lcp)}` : ""}</>}
+    </span>
+  );
 }

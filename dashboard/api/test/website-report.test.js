@@ -4,6 +4,7 @@ import { makeApp } from "./helpers.js";
 import { buildPortalApp } from "../src/portal/app.js";
 import { createContext } from "../src/context.js";
 import { seedCatalog } from "../src/seed.js";
+import { parsePageSpeed } from "../src/lib/pagespeed.js";
 
 let admin, portal, pctx;
 before(async () => {
@@ -106,4 +107,41 @@ test("website report: one connection gets 4 checks an hour and is told when to t
     assert.equal(got.status, "done");
     assert.ok(got.createdAt, "the report says when it was made");
   } finally { delete pctx.websiteReportLimit; }
+});
+
+test("website report: sub-scores (Google, mobile, health, AEO, GEO), earlier checks of the same website, and the PDF follows the same locks", async () => {
+  const { db } = admin.ctx;
+  const issue = (code, severity, area, title) => ({ code, severity, level: severity === "critical" ? "critical" : severity === "low" ? "minor" : "important", area, title, description: `${title}.`, advice: `Fix ${code}.` });
+  pctx.websiteChecks = {
+    seo: async () => ({ score: 85, areas: { Google: 90, Mobile: 70, Website: 100 }, issues: [issue("mobile_viewport", "medium", "Mobile", "No mobile viewport")],
+      ai: { score: 75, parts: { aeo: 85, geo: 90 }, issues: [issue("ai_faq_missing", "medium", "AI answers", "No questions and answers")] }, ndpa: { score: 100, issues: [] } }),
+    security: async () => ({ score: 100, issues: [] }), speed: async () => ({ score: 100, issues: [] }),
+    // Google PageSpeed: a lab score of 60, LCP 5.2 s; real-visitor data for this website too.
+    vitals: async () => parsePageSpeed({ lighthouseResult: { categories: { performance: { score: 0.6 } }, audits: { "largest-contentful-paint": { numericValue: 5200 }, "cumulative-layout-shift": { numericValue: 0.02 } } },
+      loadingExperience: { id: "https://ada-pdf.ng/", overall_category: "SLOW", metrics: { LARGEST_CONTENTFUL_PAINT_MS: { percentile: 4600 }, INTERACTION_TO_NEXT_PAINT: { percentile: 150 }, CUMULATIVE_LAYOUT_SHIFT_SCORE: { percentile: 3 } } } }),
+  };
+  await db.query("INSERT INTO website_checks (domain, ip_hash, status, score, result, created_at, finished_at) VALUES ('ada-pdf.ng', 'x', 'done', 61, '{}', now() - interval '3 days', now() - interval '3 days')");
+  const { id } = (await pub("POST", "/api/public/website-check", { url: "ada-pdf.ng" })).json();
+  await pctx.websiteCheckJob;
+  const rep = (await pub("GET", `/api/public/website-check/${id}`)).json();
+  const area = (k) => rep.result.areas.find((a) => a.key === k);
+  assert.deepEqual(area("seo").parts, { google: 90, mobile: 70, health: 100 });
+  assert.deepEqual(area("ai").parts, { aeo: 85, geo: 90 });
+  assert.deepEqual(rep.history.map((h) => h.score), [61], "the earlier check, date and score only");
+  const speed = area("speed");
+  assert.equal(speed.score, 80, "our speed check (100) and Google's phone score (60), averaged");
+  assert.deepEqual(speed.vitals.field, { lcp: 4600, inp: 150, cls: 0.03, passed: false });
+  assert.ok(speed.issues.every((i) => i.locked) && speed.counts.critical === 1, "slow LCP from real visitors is a critical problem (locked like the rest)");
+
+  const pdf = await pub("GET", `/api/public/website-check/${id}/pdf`);
+  assert.equal(pdf.statusCode, 200);
+  assert.equal(pdf.headers["content-type"], "application/pdf");
+  const text = pdf.rawPayload.toString("latin1");
+  assert.match(text, /^%PDF-1\.4/); assert.match(text, /%%EOF\s*$/);
+  assert.match(text, /ada-pdf\.ng/); assert.match(text, /Website score: \d+ \/ 100/); assert.match(text, /AEO \\\(answers\\\) 85/); assert.match(text, /How the score works/);
+  assert.doesNotMatch(text, /No mobile viewport/, "locked problems stay locked in the PDF");
+  assert.match(text, /Real visitors, last 28 days: LCP 4.6 s, INP 150 ms, CLS 0.03 \\\(doesn't pass yet\\\)/);
+  const key = (await db.query("SELECT owner_key FROM website_checks WHERE id = $1", [id])).rows[0].owner_key;
+  assert.match((await pub("GET", `/api/public/website-check/${id}/pdf?key=${key}`)).rawPayload.toString("latin1"), /No mobile viewport/, "the owner's key opens them");
+  assert.equal((await pub("GET", "/api/public/website-check/00000000-0000-0000-0000-000000000000/pdf")).statusCode, 404);
 });

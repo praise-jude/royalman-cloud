@@ -106,6 +106,11 @@ export default async function serviceRoutes(app, { ctx }) {
   });
 
   // ---------- AI ----------
+  // What Royalman Cloud's own AI features cost (lib/ai-usage.js): by feature and model, and per day.
+  app.get("/api/ai-usage", { config: { perm: "read" } }, async (req) => {
+    const { aiUsageReport } = await import("../lib/ai-usage.js");
+    return aiUsageReport(ctx.db, Number(req.query?.days) || 30, Number(ctx.cfg.pricing?.fx) || 0);
+  });
   app.get("/api/ai", { config: { perm: "read" } }, async () => {
     const live = await litellmStatus(cfg.litellm).catch(() => null);
     const { rows: routes } = await db.query("SELECT * FROM ai_routes ORDER BY sort, app");

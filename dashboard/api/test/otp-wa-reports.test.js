@@ -148,6 +148,17 @@ test("agency client reports: approved agencies only; charged per report; branded
   const r2 = (await me("POST", `/api/account/agency/reports/sites/${site.id}/report`, {})).json();
   const p2 = (await portal.inject({ method: "GET", url: new URL(r2.link).pathname })).body;
   assert.match(p2, /25 points better/); assert.match(p2, /Fixed since last month/); assert.match(p2, /No sitemap/);
+  // The same report as a white-label PDF.
+  assert.match(p2, /Download PDF/);
+  const pdf = await portal.inject({ method: "GET", url: `${new URL(r2.link).pathname}/pdf` });
+  assert.equal(pdf.statusCode, 200);
+  assert.match(pdf.headers["content-type"], /application\/pdf/);
+  assert.match(pdf.headers["content-disposition"], /attachment; filename=".+-report-\d{4}-\d{2}\.pdf"/);
+  const text = pdf.rawPayload.toString("latin1");
+  assert.match(text, /^%PDF-/);
+  assert.match(text, /Ada Designs/); assert.match(text, /Client Shop Ltd/); assert.match(text, /25 points better/); assert.match(text, /Fixed since last month/);
+  assert.ok(!/royalman/i.test(text), "white-label PDF: no Royalman name");
+  assert.equal((await portal.inject({ method: "GET", url: "/api/public/reports/not-a-real-token-at-all-xx/pdf" })).statusCode, 404);
   scanHealth = 70;
   // A check that can't run is refunded.
   const down = (await me("POST", "/api/account/agency/reports/sites", { domain: "down.example.com", clientName: "Down Ltd", monthly: false })).json();

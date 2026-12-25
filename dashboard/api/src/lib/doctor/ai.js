@@ -3,6 +3,7 @@
 // from its evidence; it never decides or runs a repair. Without an AI (or when it fails) the Doctor's own text is used,
 // so scans, alerts and repairs never depend on it.
 import Anthropic from "@anthropic-ai/sdk";
+import { trackAi } from "../ai-usage.js";
 
 const SYSTEM = `You are the AI Website Doctor at Royalman Cloud, a Nigerian web hosting company. You explain one website problem to a business owner who is not technical.
 Use only the facts given (the check that found it and its evidence). Never invent errors, causes, files or numbers that aren't in the facts, and never say a repair was done.
@@ -17,6 +18,7 @@ export function createDoctorAI(cfg, { fetchImpl = fetch } = {}) {
   async function viaClaude(text) {
     const r = await claude.messages.create({ model: ai.model || "claude-opus-5-5", max_tokens: 1500, output_config: { effort: "low" }, system: SYSTEM,
       messages: [{ role: "user", content: `Explain this website issue:\n${text}` }] });
+    trackAi("website_doctor", "anthropic", ai.model || "claude-opus-5-5", r.usage);
     if (r.stop_reason === "refusal") return null;
     return r.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim() || null;
   }
@@ -26,6 +28,7 @@ export function createDoctorAI(cfg, { fetchImpl = fetch } = {}) {
       body: JSON.stringify({ model: ai.groqModel || "openai/gpt-oss-120b", max_completion_tokens: 700, messages: [{ role: "system", content: SYSTEM }, { role: "user", content: `Explain this website issue:\n${text}` }] }) });
     if (!res.ok) throw new Error(`AI ${res.status}`);
     const j = await res.json();
+    trackAi("website_doctor", "groq", ai.groqModel || "openai/gpt-oss-120b", j.usage);
     return String(j.choices?.[0]?.message?.content ?? "").trim() || null;
   }
   // The Doctor's own words, used when there's no AI or it fails.

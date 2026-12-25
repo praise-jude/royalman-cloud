@@ -6,32 +6,70 @@ import { api, ngn, useApi } from "@/lib/api";
 import { useToast } from "@/components/site";
 
 type Product = { name: string; priceNaira: number | string; note: string };
+type Faq = { q: string; a: string };
+type Doc = { title: string; text: string };
 type Chatbot = { pro: boolean; paidUntil: string | null; websiteMonthly: number; websiteUsed: number; badge: boolean };
+type Lead = { id: string; name: string; phone: string | null; email: string | null; need: string; chatId: string | null; at: string };
+type Chat = { id: string; place: string; turns: number; first: string; at: string };
+type Stats = { chats: number; websiteChats: number; messages: number; leads: number; orders: number; sales: number };
 type Data = { chatbot?: Chatbot; onSale: boolean; paymentsOn: boolean; emailVerified: boolean; dailyCap: number;
-  assistant: { name: string; slug: string; url: string; about: string; whatsapp: string; active: boolean; used: number; products: Product[] } | null;
+  bots?: { id: string; name: string; slug: string; active: boolean }[]; maxBots?: number; stats?: Stats | null; leads?: Lead[]; chats?: Chat[];
+  assistant: { id: string; name: string; slug: string; url: string; about: string; whatsapp: string; active: boolean; used: number; products: Product[]; faqs?: Faq[]; docs?: Doc[]; collectLeads?: boolean } | null;
   orders: { name: string; phone: string | null; order: string | null; amount: number; at: string }[] };
+type Form = { name: string; about: string; whatsapp: string; active: boolean; products: Product[]; faqs: Faq[]; docs: Doc[]; collectLeads: boolean };
 
 const NEW: Product = { name: "", priceNaira: "", note: "" };
+const DOCS_MAX = 20000;
+const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lagos" });
+const EMPTY: Form = { name: "", about: "", whatsapp: "", active: true, products: [NEW], faqs: [], docs: [], collectLeads: true };
 
 // Account → Shop assistant: a chat page that answers buyers and takes payment.
 export default function Shop() {
   const toast = useToast();
-  const { data, error, reload } = useApi<Data>("/api/account/shop");
-  const [f, setF] = useState<{ name: string; about: string; whatsapp: string; active: boolean; products: Product[] } | null>(null);
+  const [sel, setSel] = useState<string | null>(null); // a chatbot's id; null = the first
+  const [creating, setCreating] = useState(false);
+  const { data, error, reload } = useApi<Data>(`/api/account/shop${sel ? `?id=${sel}` : ""}`);
+  const [f, setF] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState<{ id: string; messages: { role: string; text: string; at?: string }[] } | null>(null);
+  const formKey = creating ? "new" : data?.assistant?.id ?? (data ? "none" : null);
   useEffect(() => {
-    if (data && !f) setF(data.assistant ? { ...data.assistant, products: data.assistant.products.length ? data.assistant.products : [NEW] } : { name: "", about: "", whatsapp: "", active: true, products: [NEW] });
-  }, [data, f]);
+    if (!data || !formKey) return;
+    const s = data.assistant;
+    setF(creating || !s ? EMPTY : { name: s.name, about: s.about, whatsapp: s.whatsapp, active: s.active, products: s.products.length ? s.products : [NEW], faqs: s.faqs ?? [], docs: s.docs ?? [], collectLeads: s.collectLeads !== false });
+    setOpen(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formKey]);
   if (error && !data) return <div className="banner warn">{error}</div>;
   if (!data || !f) return <p className="muted">Loading…</p>;
-  const a = data.assistant;
+  const a = creating ? null : data.assistant;
+  const bots = data.bots ?? [], maxBots = data.maxBots ?? 1;
+  const docChars = f.docs.reduce((n, d) => n + d.text.length, 0);
+  const faq = (i: number, patch: Partial<Faq>) => setF({ ...f, faqs: f.faqs.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+  const doc = (i: number, patch: Partial<Doc>) => setF({ ...f, docs: f.docs.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+  const upload = async (files: FileList | null) => {
+    for (const file of Array.from(files ?? []).slice(0, 10 - f.docs.length)) {
+      if (!/\.(txt|md|csv)$/i.test(file.name) && !file.type.startsWith("text/")) { toast(`${file.name}: only text files (.txt, .md, .csv) — paste the text of a PDF or Word file instead`); continue; }
+      const text = (await file.text()).slice(0, DOCS_MAX);
+      setF((cur) => (cur ? { ...cur, docs: [...cur.docs, { title: file.name.replace(/\.[a-z]+$/i, "").slice(0, 100), text }] } : cur));
+    }
+  };
+  const readChat = async (id: string) => {
+    try { setOpen(await api("GET", `/api/account/shop/chats/${id}`)); } catch (x: any) { toast(x.message); }
+  };
+  const remove = async () => {
+    if (!a || !confirm(`Delete the chatbot "${a.name}"? Its page, saved chats and leads go with it. Paid orders stay under Payment links.`)) return;
+    try { await api("DELETE", `/api/account/shop/${a.id}`); toast("Deleted"); setSel(null); setCreating(false); reload(); } catch (x: any) { toast(x.message); }
+  };
   const product = (i: number, patch: Partial<Product>) => setF({ ...f, products: f.products.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true);
     try {
-      await api("PUT", "/api/account/shop", { name: f.name, about: f.about, whatsapp: f.whatsapp, active: f.active,
+      const r = await api<{ id: string }>("PUT", "/api/account/shop", { id: a?.id, create: creating, name: f.name, about: f.about, whatsapp: f.whatsapp, active: f.active, collectLeads: f.collectLeads,
+        faqs: f.faqs.filter((x) => x.q.trim() || x.a.trim()), docs: f.docs.filter((x) => x.text.trim()).map((x) => ({ title: x.title.trim() || "Document", text: x.text })),
         products: f.products.filter((p) => p.name.trim()).map((p) => ({ name: p.name, priceNaira: Number(p.priceNaira), note: p.note })) });
-      toast("Saved"); reload();
+      toast("Saved");
+      if (creating) { setCreating(false); setSel(r.id); } else reload();
     } catch (x: any) { toast(x.message); } finally { setBusy(false); }
   };
   return (
@@ -42,6 +80,26 @@ export default function Shop() {
         {!data.onSale && <p className="muted small" style={{ margin: 0 }}>The shop assistant opens soon.</p>}
         {data.onSale && !data.paymentsOn && <p className="muted small" style={{ margin: 0 }}>Online payment is off for now; buyers can still ask questions.</p>}
       </div>
+      {data.onSale && bots.length > 0 && (
+        <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          {bots.map((b) => <button key={b.id} className={`btn sm${!creating && data.assistant?.id === b.id ? " primary" : ""}`} onClick={() => { setCreating(false); setSel(b.id); }}>{b.name}{!b.active ? " (off)" : ""}</button>)}
+          {creating && <button className="btn sm primary">New chatbot</button>}
+          {!creating && (bots.length < maxBots
+            ? <button className="btn sm ghost" onClick={() => setCreating(true)}>+ New chatbot</button>
+            : <span className="muted xs">{maxBots === 1 ? "More chatbots (one per branch or brand, up to 5) come with Chatbot Pro." : `${bots.length} of ${maxBots} chatbots.`}</span>)}
+        </div>
+      )}
+      {a && data.stats && (
+        <div className="card stack" style={{ gap: 8 }}>
+          <b>Last 30 days</b>
+          <div className="row" style={{ gap: 18, flexWrap: "wrap" }}>
+            {([["Conversations", data.stats.chats], ["On your website", data.stats.websiteChats], ["Replies", data.stats.messages], ["Leads", data.stats.leads], ["Paid orders", data.stats.orders], ["Sales", ngn(data.stats.sales)]] as const).map(([k, v]) => (
+              <div key={k} className="stack" style={{ gap: 0 }}><span style={{ fontSize: 22, fontWeight: 700 }}>{v}</span><span className="muted xs">{k}</span></div>
+            ))}
+          </div>
+          <span className="muted xs">Conversations count from when saving chats started.</span>
+        </div>
+      )}
       {a && data.onSale && (
         <div className="card stack" style={{ gap: 8 }}>
           <b>Your page</b>
@@ -98,12 +156,80 @@ export default function Shop() {
             </div>
           ))}
           <button type="button" className="btn sm ghost" style={{ alignSelf: "flex-start" }} disabled={f.products.length >= 100} onClick={() => setF({ ...f, products: [...f.products, NEW] })}>+ Add product</button>
+          <b className="small">Questions and answers</b>
+          <span className="muted xs">The questions people always ask. The assistant gives your answer, word for word where it can.</span>
+          {f.faqs.map((x, i) => (
+            <div key={i} className="stack" style={{ gap: 4, borderTop: "1px solid var(--border)", paddingTop: 6 }}>
+              <div className="row" style={{ gap: 6 }}>
+                <input className="input" style={{ flex: 1 }} maxLength={200} placeholder="Question, e.g. Do you deliver to Ibadan?" value={x.q} onChange={(e) => faq(i, { q: e.target.value })} />
+                <button type="button" className="btn sm ghost" aria-label="Remove question" onClick={() => setF({ ...f, faqs: f.faqs.filter((_, j) => j !== i) })}>×</button>
+              </div>
+              <textarea className="input" rows={2} maxLength={1000} placeholder="Your answer" required={!!x.q.trim()} value={x.a} onChange={(e) => faq(i, { a: e.target.value })} />
+            </div>
+          ))}
+          <button type="button" className="btn sm ghost" style={{ alignSelf: "flex-start" }} disabled={f.faqs.length >= 50} onClick={() => setF({ ...f, faqs: [...f.faqs, { q: "", a: "" }] })}>+ Add a question</button>
+          <b className="small">Documents</b>
+          <span className="muted xs">Price guides, policies, menus, service details: upload text files or paste the text (from a PDF or Word file, copy and paste). {docChars.toLocaleString("en")} of {DOCS_MAX.toLocaleString("en")} characters used.</span>
+          {f.docs.map((x, i) => (
+            <div key={i} className="stack" style={{ gap: 4, borderTop: "1px solid var(--border)", paddingTop: 6 }}>
+              <div className="row" style={{ gap: 6 }}>
+                <input className="input" style={{ flex: 1 }} maxLength={100} placeholder="Title, e.g. Delivery policy" value={x.title} onChange={(e) => doc(i, { title: e.target.value })} />
+                <button type="button" className="btn sm ghost" aria-label="Remove document" onClick={() => setF({ ...f, docs: f.docs.filter((_, j) => j !== i) })}>×</button>
+              </div>
+              <textarea className="input" rows={4} maxLength={DOCS_MAX} placeholder="Paste the text here" value={x.text} onChange={(e) => doc(i, { text: e.target.value })} />
+            </div>
+          ))}
+          {docChars > DOCS_MAX && <span className="small" style={{ color: "var(--danger, #b42318)" }}>Too long: shorten the documents to {DOCS_MAX.toLocaleString("en")} characters in all.</span>}
+          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            <button type="button" className="btn sm ghost" disabled={f.docs.length >= 10} onClick={() => setF({ ...f, docs: [...f.docs, { title: "", text: "" }] })}>+ Paste a document</button>
+            <label className="btn sm ghost" style={{ cursor: "pointer" }}>Upload text files<input type="file" accept=".txt,.md,.csv,text/plain" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ""; }} /></label>
+          </div>
+          <label className="small"><input type="checkbox" checked={f.collectLeads} onChange={(e) => setF({ ...f, collectLeads: e.target.checked })} /> Take enquiries: when someone wants a quote or a call back, the assistant asks for their name and phone or email and we email them to you</label>
           <label className="small"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> My page is open to buyers</label>
           {!data.emailVerified && <span className="small muted">Confirm your email first.</span>}
-          <button className="btn primary" style={{ alignSelf: "flex-start" }} disabled={busy}>{a ? "Save" : "Create my shop page"}</button>
+          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            <button className="btn primary" disabled={busy || docChars > DOCS_MAX}>{a ? "Save" : creating ? "Create this chatbot" : "Create my shop page"}</button>
+            {creating && <button type="button" className="btn ghost" onClick={() => setCreating(false)}>Cancel</button>}
+            {a && bots.length > 1 && <button type="button" className="btn ghost" onClick={remove}>Delete this chatbot</button>}
+          </div>
         </form>
       )}
-      {data.orders.length > 0 && (
+      {a && (data.leads?.length ?? 0) > 0 && (
+        <div className="card stack" style={{ gap: 6 }}>
+          <b>Enquiries (leads)</b>
+          {data.leads!.map((l) => (
+            <div key={l.id} className="row between small" style={{ gap: 8, flexWrap: "wrap", borderTop: "1px solid var(--border)", paddingTop: 6 }}>
+              <span><b>{l.name}</b> · {[l.phone && <a key="p" href={`tel:${l.phone.replace(/\s/g, "")}`}>{l.phone}</a>, l.email && <a key="e" href={`mailto:${l.email}`}>{l.email}</a>].filter(Boolean).map((x, i) => <span key={i}>{i > 0 && " · "}{x}</span>)}
+                <div className="muted xs">{l.need || "—"} · {when(l.at)}</div></span>
+              {l.chatId && <button className="btn sm ghost" onClick={() => readChat(l.chatId!)}>Read the chat</button>}
+            </div>
+          ))}
+        </div>
+      )}
+      {a && (
+        <div className="card stack" style={{ gap: 6 }}>
+          <b>Conversations</b>
+          {(data.chats?.length ?? 0) === 0 ? <span className="muted small">No conversations yet. Chats are kept for 180 days.</span> : data.chats!.map((c) => (
+            <div key={c.id} className="stack" style={{ gap: 4, borderTop: "1px solid var(--border)", paddingTop: 6 }}>
+              <div className="row between small" style={{ gap: 8 }}>
+                <span>“{c.first}”<div className="muted xs">{c.place === "website" ? "On your website" : "Your shop page"} · {c.turns} {c.turns === 1 ? "reply" : "replies"} · {when(c.at)}</div></span>
+                <button className="btn sm ghost" onClick={() => (open?.id === c.id ? setOpen(null) : readChat(c.id))}>{open?.id === c.id ? "Close" : "Read"}</button>
+              </div>
+              {open?.id === c.id && (
+                <div className="stack" style={{ gap: 6, padding: 8, border: "1px solid var(--border)", borderRadius: 8 }}>
+                  {open.messages.map((m, i) => <div key={i} className="small" style={{ whiteSpace: "pre-wrap", fontWeight: m.role === "user" ? 600 : 400 }}>{m.role === "user" ? "Visitor: " : "Assistant: "}{m.text}</div>)}
+                </div>
+              )}
+            </div>
+          ))}
+          {open && !data.chats?.some((c) => c.id === open.id) && (
+            <div className="stack" style={{ gap: 6, padding: 8, border: "1px solid var(--border)", borderRadius: 8 }}>
+              {open.messages.map((m, i) => <div key={i} className="small" style={{ whiteSpace: "pre-wrap", fontWeight: m.role === "user" ? 600 : 400 }}>{m.role === "user" ? "Visitor: " : "Assistant: "}{m.text}</div>)}
+            </div>
+          )}
+        </div>
+      )}
+      {data.orders.length > 0 && !creating && (
         <div className="card stack" style={{ gap: 6 }}>
           <b>Paid orders</b>
           {data.orders.map((o, i) => (

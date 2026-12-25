@@ -22,6 +22,7 @@ import { createBilling } from "./lib/billing.js";
 import { createAppAlerts } from "./lib/app-alerts.js";
 import { createJobRunner } from "./lib/app-jobs.js";
 import { createSupportAI } from "./lib/support-ai.js";
+import { setAiUsageDb } from "./lib/ai-usage.js";
 import { createSupportChat } from "./lib/support-chat.js";
 import { createWhatsApp, whatsappActions } from "./lib/whatsapp.js";
 import { createTelegramBot } from "./lib/telegram-bot.js";
@@ -110,6 +111,7 @@ export async function createContext(cfg, deps = {}, log) {
       staff: (subject, body) => db.query("INSERT INTO notifications (kind, subject, body, channel) VALUES ('ssl_supplier', $1, $2, 'staff')", [subject, body]).catch(() => {}) });
   }
   ctx.supportAi = deps.supportAi ?? createSupportAI(cfg, { db, registrar: ctx.registrar, log });
+  setAiUsageDb(db); // every AI call logs its tokens and cost (lib/ai-usage.js)
   ctx.supportChat = createSupportChat({ db, cfg, supportAi: ctx.supportAi, log });
   ctx.close = async () => { ctx.automation?.stop(); ctx.uptime?.stop(); ctx.devPlans?.stop(); ctx.cron?.stop(); ctx.sitePro?.stop(); ctx.hosting?.stop(); await redis?.quit?.().catch(() => {}); if (ctx.ownsDb) await db.close(); };
   return ctx;

@@ -136,19 +136,73 @@ export function pageIssues(pages) {
   return out.sort((a, b) => order[a.severity] - order[b.severity]);
 }
 
+// ---------- broken links ----------
+const LINK_LIMIT = 150;
+// The <a href> links on a page, as full addresses (no mail, phone, JavaScript or same-page links).
+export function linksOf(html, base) {
+  const out = new Set();
+  for (const m of String(html ?? "").matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"'#][^"']*)["']/gi)) {
+    try {
+      const u = new URL(m[1].replace(/&amp;/g, "&").trim(), base);
+      if (!/^https?:$/.test(u.protocol) || PRIVATE.test(u.pathname)) continue;
+      u.hash = "";
+      out.add(u.href);
+    } catch { /* not a web address */ }
+    if (out.size >= 300) break;
+  }
+  return [...out];
+}
+
+// Follows each different link once (up to 150, 6 at a time, through the scan's safe fetch: public addresses only).
+// Broken: 404 or 410, a server error (500+), or a website that doesn't exist. Websites that refuse robots (401, 403,
+// 429…) are not counted as broken, because a visitor's browser may open them fine.
+export async function brokenLinks(net, pages, linksOn) {
+  const known = new Map(pages.map((p) => [p.url.replace(/\/$/, ""), p.status]));
+  const from = new Map();
+  for (const [page, links] of linksOn) for (const l of links) if (!from.has(l)) from.set(l, page);
+  // Pages the audit already opened are reported under "Pages that don't open", not twice.
+  const targets = [...from.keys()].filter((u) => !known.has(u.replace(/\/$/, ""))).slice(0, LINK_LIMIT);
+  const status = new Map();
+  const check = async (url) => {
+    const k = known.get(url.replace(/\/$/, ""));
+    if (k != null) return k;
+    try {
+      let r = await net.fetch(url, { method: "HEAD", signal: AbortSignal.timeout(10_000), headers: { "user-agent": UA } });
+      if ([405, 501].includes(r.status) || r.status === 404) {
+        // Some servers answer HEAD wrongly: a 404 or "method not allowed" is checked again with a normal request.
+        r = await net.fetch(url, { signal: AbortSignal.timeout(12_000), headers: { "user-agent": UA } });
+        r.body?.cancel?.().catch?.(() => {});
+      }
+      return r.status;
+    } catch (e) { return /ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(String(e?.cause?.code ?? e?.message ?? "")) ? "no website" : null; }
+  };
+  for (let i = 0; i < targets.length; i += 6) {
+    const got = await Promise.all(targets.slice(i, i + 6).map(async (u) => [u, await check(u)]));
+    for (const [u, st] of got) status.set(u, st);
+  }
+  return targets.filter((u) => { const st = status.get(u); return st === "no website" || st === 404 || st === 410 || (typeof st === "number" && st >= 500) || st === 0; })
+    .map((u) => ({ url: u, status: status.get(u) === 0 ? "no answer" : status.get(u), on: from.get(u) }));
+}
+
 // ---------- the in-depth audit ----------
 export async function runAudit(ctx, domain) {
   const net = netOf(ctx);
   const report = await runWebsiteReport(ctx, domain);
   const home = await getPage(net, `https://${domain}/`);
   const urls = await pagesOf(net, domain, home.body);
-  const pages = [];
+  const pages = [], linksOn = new Map();
   for (let i = 0; i < urls.length; i += 3) {
     const got = await Promise.all(urls.slice(i, i + 3).map(async (u) => [u, u === `https://${domain}/` && home.status ? home : await getPage(net, u)]));
     // A link that only leads to a sign-in screen (a members' page) isn't a page for Google.
-    for (const [u, r] of got) if (!(r.finalUrl && r.finalUrl !== u && isPrivate(r.finalUrl))) pages.push(readPage(u, r));
+    for (const [u, r] of got) if (!(r.finalUrl && r.finalUrl !== u && isPrivate(r.finalUrl))) { pages.push(readPage(u, r)); linksOn.set(u, linksOf(r.body, r.finalUrl || u)); }
   }
   const issues = pageIssues(pages);
+  // Every link on those pages (to the website's other pages and to other websites) is followed once.
+  const broken = await brokenLinks(net, pages, linksOn);
+  if (broken.length) issues.push({ code: "audit_links_broken", severity: "high", level: levelOf("high"), title: "Links that lead nowhere",
+    description: "Links on your pages go to a page that doesn't exist or gives an error. Visitors hit a dead end and Google trusts the website less.",
+    advice: "Change each link to the right page, or remove it. For your own pages that moved, add a 301 redirect from the old address.",
+    pages: broken.map((b) => b.url), links: broken });
   const pagesScore = scoreOf(issues);
   return { domain, checkedAt: new Date().toISOString(), score: Math.round((report.score + pagesScore) / 2), pagesScore, report, pages, issues };
 }

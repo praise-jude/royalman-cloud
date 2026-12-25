@@ -16,6 +16,7 @@ export default function ShopPage() {
   const [text, setText] = useState(""), [busy, setBusy] = useState(false), [err, setErr] = useState("");
   const [f, setF] = useState({ name: "", email: "", phone: "", address: "" });
   const end = useRef<HTMLDivElement>(null);
+  const [chatId] = useState(() => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`); // one conversation for the owner
   useEffect(() => { api<Shop>("GET", `/api/public/shop/${encodeURIComponent(slug)}`).then(setShop).catch(() => setShop(null)); }, [slug]);
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [msgs, busy]);
 
@@ -29,7 +30,7 @@ export default function ShopPage() {
     const next: Msg[] = [...msgs, { role: "user", text: t }];
     setMsgs(next); setText(""); setBusy(true); setErr("");
     try {
-      const r = await api<{ text: string; order: Order | null }>("POST", `/api/public/shop/${encodeURIComponent(slug)}/chat`, { messages: next.slice(-12).map((m) => ({ ...m, text: m.text.slice(0, 2000) })) });
+      const r = await api<{ text: string; order: Order | null }>("POST", `/api/public/shop/${encodeURIComponent(slug)}/chat`, { chatId, messages: next.slice(-12).map((m) => ({ ...m, text: m.text.slice(0, 2000) })) });
       setMsgs([...next, { role: "assistant", text: r.text }]);
       if (r.order) setOrder(r.order);
     } catch (x: any) { setErr(x.message); setMsgs(msgs); setText(t); } finally { setBusy(false); }
@@ -46,7 +47,7 @@ export default function ShopPage() {
     <div className="wrap section stack" style={{ maxWidth: 600, gap: 14 }}>
       <div className="stack" style={{ gap: 4 }}>
         <h1 style={{ fontSize: 28, margin: 0 }}>{shop.name}</h1>
-        <span className="small muted">Ask anything and place your order. You are chatting with an automated assistant.</span>
+        <span className="small muted">Ask anything and place your order. You are chatting with an automated assistant; the shop can read this chat.</span>
       </div>
       {shop.products.length > 0 && (
         <details className="card">

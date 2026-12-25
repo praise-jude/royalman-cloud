@@ -35,7 +35,7 @@
 </head>
 <body>
 <div class="app">
-  <header><b id="name">Chat</b><span>Automated assistant · replies in seconds</span></header>
+  <header><b id="name">Chat</b><span>Automated assistant · the shop can read this chat</span></header>
   <div id="log" aria-live="polite"></div>
   <div id="order"></div>
   <div class="err" id="err" role="alert"></div>
@@ -51,6 +51,8 @@
   var log = document.getElementById("log"), err = document.getElementById("err"), box = document.getElementById("order");
   var input = document.getElementById("t"), send = document.getElementById("send");
   var msgs = [], shop = null, busy = false;
+  // One id per conversation, so the shop owner sees it as one chat (saved for 180 days).
+  var chatId = "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
   var ngn = function (k) { return "₦" + (k / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 }); };
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function add(cls, text) { var e = el("div", "m " + cls, text); log.appendChild(e); log.scrollTop = log.scrollHeight; return e; }
@@ -87,7 +89,7 @@
     busy = true; send.disabled = true; err.textContent = "";
     msgs.push({ role: "user", text: t }); add("me", t); input.value = "";
     var typing = el("div", "note", "Typing…"); log.appendChild(typing); log.scrollTop = log.scrollHeight;
-    call("POST", "/chat", { place: "website", messages: msgs.slice(-12) })
+    call("POST", "/chat", { place: "website", chatId: chatId, messages: msgs.slice(-12) })
       .then(function (r) { msgs.push({ role: "assistant", text: r.text }); add("them", r.text); if (r.order && shop.canPay) showOrder(r.order); })
       .catch(function (x) { msgs.pop(); input.value = t; err.textContent = x.message; })
       .then(function () { typing.remove(); busy = false; send.disabled = false; input.focus(); });

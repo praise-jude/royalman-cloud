@@ -28,9 +28,10 @@ export default function Home() {
       <section className="hero wrap">
         <HeroShapes />
         <span className="tag gold">Royalman Digital Concepts</span>
-        <h1 style={{ marginTop: 16 }}>Your Domains. Your Hosting.<br /><span className="grad">Your Cloud.</span></h1>
-        <p className="lead">Register .com, .com.ng, .ng, .net and .org names, point them anywhere, and renew on time — with clear prices in naira and the renewal price shown up front.</p>
+        <h1 style={{ marginTop: 16 }}>Get online. Get found.<br /><span className="grad">Stay online.</span></h1>
+        <p className="lead">Domains, hosting and business websites, paid in naira. Then we help customers find you on Google and in AI answers like ChatGPT, and our AI Website Doctor finds and fixes problems before they cost you sales.</p>
         <SearchBox autoFocus />
+        <p className="small" style={{ marginTop: 12 }}>Already have a website? <Link href="/website-report" style={{ fontWeight: 650 }}>Check it free: Google, AI answers, security and speed →</Link></p>
         <div className="tldstrip">
           {cat?.tlds.slice(0, 6).map((t) => <span key={t.tld}><b>.{t.tld}</b> {ngn(t.promo ?? t.register)}{t.promo ? "*" : ""}</span>)}
         </div>
@@ -42,8 +43,11 @@ export default function Home() {
         <div className="grid g3">
           {[
             ["Domains", "Search live availability, register in minutes, manage nameservers and transfer locks yourself.", "/domains/pricing", "See domain prices"],
-            ["Web hosting", "Fast, isolated hosting for websites and apps, with free SSL and backups.", "/hosting", "View plans"],
+            ["Hosting, WordPress & VPS", "Fast, isolated hosting with free SSL, backups and one-click WordPress, or your own cloud server.", "/hosting", "View plans"],
             ["Websites & business email", "We set up your website, info@yourbusiness email and Google Maps listing for you.", "/services", "Done-for-you services"],
+            ["Found on Google & AI (SEO, AEO, GEO)", "We check every week what ChatGPT, Gemini and Google show for your customers' questions, and fix what keeps you out.", "/ai-visibility", "AI Visibility"],
+            ["AI Website Doctor & care", "Your website watched day and night: downtime, security and expiring SSL, explained in plain words and repaired, with monthly care if you want it.", "/website-doctor", "Keep my website healthy"],
+            ["AI chatbot for your business", "A chat assistant on your website and WhatsApp that answers customers from your prices and takes orders. Free to start.", "/shop-assistant", "Build my chatbot"],
           ].map(([t, d, h, cta]) => (
             <div key={t} className="card stack">
               <h3>{t}</h3><p className="soft">{d}</p><Link href={h} className="small" style={{ fontWeight: 650 }}>{cta} →</Link>

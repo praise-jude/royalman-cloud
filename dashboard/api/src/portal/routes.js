@@ -504,7 +504,16 @@ ${cfg.portalUrl || ""}` })?.catch?.(() => {});
     const { rows: [t] } = await db.query("SELECT * FROM support_tickets WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
     if (!t) return reply.code(404).send({ error: "not found" });
     const { rows: messages } = await db.query("SELECT author_kind, author_name, body, created_at FROM ticket_messages WHERE ticket_id = $1 ORDER BY created_at", [t.id]);
-    return { ...t, messages };
+    const { quotesOf } = await import("../lib/quotes.js");
+    return { ...t, messages, quotes: await quotesOf(db, t.id) };
+  });
+  // Quotations: accept (pays from the wallet) or decline (lib/quotes.js).
+  app.post("/api/account/quotes/:id", { config: { customer: true } }, async (req, reply) => {
+    if (!/^[0-9a-f-]{36}$/.test(req.params.id)) return reply.code(404).send({ error: "quote not found" });
+    const { accept } = z.object({ accept: z.boolean() }).parse(req.body ?? {});
+    const { answerQuote } = await import("../lib/quotes.js");
+    try { return await answerQuote(ctx, req.customer, req.params.id, accept); }
+    catch (e) { return reply.code(e.statusCode ?? 500).send({ error: e.message }); }
   });
 
   app.post("/api/account/tickets/:id/messages", { config: { customer: true } }, async (req, reply) => {

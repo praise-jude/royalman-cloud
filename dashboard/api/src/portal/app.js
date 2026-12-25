@@ -23,6 +23,8 @@ import aiVisibilityRoutes from "./ai-visibility.js";
 import ndpaRoutes from "./ndpa.js";
 import reminderRoutes from "./reminders.js";
 import shopAssistantRoutes from "./shop-assistant.js";
+import contentWriterRoutes from "./content-writer.js";
+import myWebsitesRoutes from "./my-websites.js";
 import googleReviewRoutes from "./google-reviews.js";
 import marketplaceRoutes from "./marketplace.js";
 import seoRoutes from "./seo.js";
@@ -130,6 +132,8 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(ndpaRoutes, { ctx });
   await app.register(reminderRoutes, { ctx });
   await app.register(shopAssistantRoutes, { ctx });
+  await app.register(contentWriterRoutes, { ctx });
+  await app.register(myWebsitesRoutes, { ctx });
   await app.register(googleReviewRoutes, { ctx });
   await app.register(marketplaceRoutes, { ctx });
   await app.register(seoRoutes, { ctx });

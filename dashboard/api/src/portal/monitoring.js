@@ -31,13 +31,13 @@ export default async function monitoringRoutes(app, { ctx }) {
   app.get("/api/account/monitors", { config: { customer: true } }, async (req) => {
     const l = await monitoringLimits(db, req.customer.id);
     const { rows: [p] } = await db.query("SELECT id, name, description, price_monthly, price_annual, on_sale, limits FROM dev_products WHERE id = 'monitoring_pro'");
-    const { rows: [a] } = await db.query("SELECT email, webhook_url FROM uptime_alert_settings WHERE customer_id = $1", [req.customer.id]);
+    const { rows: [a] } = await db.query("SELECT email, webhook_url, security_report FROM uptime_alert_settings WHERE customer_id = $1", [req.customer.id]);
     const { rows: [hadPro] } = await db.query("SELECT paid_until FROM dev_subscriptions WHERE customer_id = $1 AND product_id = 'monitoring_pro'", [req.customer.id]);
     return {
       max: l.monitors, // older screens read this
       plan: { pro: l.pro, paidUntil: l.paidUntil, hadPro: !!hadPro, limits: { monitors: l.monitors, minInterval: l.minInterval, statusPages: l.statusPages, webhooks: l.webhooks, keywords: l.keywords, historyDays: l.historyDays } },
       pro: p ? { id: p.id, name: p.name, description: p.description, monthly: Number(p.price_monthly), annual: Number(p.price_annual), onSale: p.on_sale, limits: p.limits } : null,
-      alerts: { email: a ? a.email : true, webhookUrl: a?.webhook_url ?? null },
+      alerts: { email: a ? a.email : true, webhookUrl: a?.webhook_url ?? null, securityReport: a ? a.security_report : true },
       monitors: (await db.query("SELECT * FROM uptime_monitors WHERE customer_id = $1 ORDER BY created_at", [req.customer.id])).rows.map(row),
     };
   });
@@ -107,7 +107,7 @@ export default async function monitoringRoutes(app, { ctx }) {
 
   // Alerts: email on/off; a webhook (Pro) that gets a JSON POST on every down / back-up.
   app.put("/api/account/monitoring/alerts", { config: { customer: true } }, async (req, reply) => {
-    const b = z.object({ email: z.boolean(), webhookUrl: z.string().trim().max(500).nullable() }).parse(req.body);
+    const b = z.object({ email: z.boolean(), webhookUrl: z.string().trim().max(500).nullable(), securityReport: z.boolean().optional() }).parse(req.body);
     let hook = b.webhookUrl || null;
     if (hook) {
       if (!(await monitoringLimits(db, req.customer.id)).webhooks) return bad(reply, 400, "webhook alerts are part of Monitoring Pro");
@@ -115,9 +115,10 @@ export default async function monitoringRoutes(app, { ctx }) {
       try { hook = await checkUrl(hook); } catch (e) { return bad(reply, 400, `webhook: ${e.message}`); }
     }
     await db.query(
-      `INSERT INTO uptime_alert_settings (customer_id, email, webhook_url, updated_at) VALUES ($1, $2, $3, now())
-       ON CONFLICT (customer_id) DO UPDATE SET email = EXCLUDED.email, webhook_url = EXCLUDED.webhook_url, updated_at = now()`, [req.customer.id, b.email, hook]);
-    return { ok: true, email: b.email, webhookUrl: hook };
+      `INSERT INTO uptime_alert_settings (customer_id, email, webhook_url, security_report, updated_at) VALUES ($1, $2, $3, COALESCE($4, true), now())
+       ON CONFLICT (customer_id) DO UPDATE SET email = EXCLUDED.email, webhook_url = EXCLUDED.webhook_url,
+         security_report = COALESCE($4, uptime_alert_settings.security_report), updated_at = now()`, [req.customer.id, b.email, hook, b.securityReport ?? null]);
+    return { ok: true, email: b.email, webhookUrl: hook, securityReport: b.securityReport ?? null };
   });
 
   app.post("/api/account/monitoring/alerts/test", { config: { customer: true } }, async (req, reply) => {

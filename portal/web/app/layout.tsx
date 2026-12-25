@@ -11,12 +11,12 @@ import { COMPANY, followLinks } from "@/lib/company";
 import { FEATURES } from "@/lib/features";
 
 export const metadata: Metadata = {
-  title: { default: "Royalman Cloud — Domains, Hosting & Cloud", template: "%s · Royalman Cloud" },
-  openGraph: { title: "Royalman Cloud", description: "Your Domains. Your Hosting. Your Cloud.", url: "https://royalmancloud.com", siteName: "Royalman Cloud", images: [{ url: "/og-image.png", width: 1200, height: 630 }] },
+  title: { default: "Royalman Cloud — Domains, Hosting, SEO & AI for Nigerian businesses", template: "%s · Royalman Cloud" },
+  openGraph: { title: "Royalman Cloud", description: "Get online. Get found. Stay online. Domains, hosting, websites, SEO and AI tools, paid in naira.", url: "https://royalmancloud.com", siteName: "Royalman Cloud", images: [{ url: "/og-image.png", width: 1200, height: 630 }] },
   metadataBase: new URL("https://royalmancloud.com"),
   // Every page names its own address as the main one (no query strings such as ?ref=), unless it sets its own.
   alternates: { canonical: "./" },
-  description: "Domains, web hosting, websites, CAC registration, cloud servers, SEO, website, email and API repairs, developer APIs, US and Canada numbers with voicemail, Royal-VPN and payment links. Pay in naira.",
+  description: "Domains, hosting and websites paid in naira, plus SEO and AI Visibility (GEO & AEO), an AI Website Doctor that finds and fixes problems, and an AI chatbot for your business.",
   keywords: FEATURES.map((f) => f.title),
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };

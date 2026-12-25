@@ -78,6 +78,35 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const monthName = (p) => `${MONTHS[Number(p.slice(5, 7)) - 1]} ${p.slice(0, 4)}`;
 const SEV = { critical: ["Urgent", "#b42318"], high: ["Important", "#c4320a"], medium: ["Worth fixing", "#b54708"], low: ["Minor", "#475467"], info: ["Note", "#475467"] };
 
+// The same report as a PDF, white-label: only the agency's name and contacts, never Royalman's.
+export async function reportPdfOf(rep, ag) {
+  const { reportPdf } = await import("./report-pdf.js");
+  const d = rep.data, health = d.health ?? 0;
+  const grade = health >= 90 ? "Excellent" : health >= 75 ? "Good" : health >= 50 ? "Needs attention" : "Poor";
+  const ssl = d.ssl ? (d.ssl.error ? `Problem: ${d.ssl.error}` : d.ssl.daysLeft != null ? `valid for ${d.ssl.daysLeft} more days` : "valid") : "no SSL (not secure)";
+  const w = d.weight;
+  const SEVN = { critical: "Urgent", high: "Important", medium: "Worth fixing", low: "Minor", info: "Note" };
+  const blocks = [
+    { type: "title", text: "Website health report" },
+    { type: "small", text: `${d.clientName} · ${d.domain} · ${monthName(d.period)} · prepared by ${ag.name}` },
+    { type: "h2", text: `Overall health: ${health}/100 (${grade})` },
+    { type: "p", text: d.previous?.health != null ? (health === d.previous.health ? `Same as ${monthName(d.previous.period)}.` : `${Math.abs(health - d.previous.health)} points ${health > d.previous.health ? "better" : "lower"} than ${monthName(d.previous.period)}.`) : "First report — next month shows the change." },
+    { type: "li", text: `Website: ${d.status === "up" ? "online" : "not reachable"}` },
+    { type: "li", text: `Speed (first answer): ${d.responseMs != null ? `${(d.responseMs / 1000).toFixed(2)} s` : "not measured"}` },
+    { type: "li", text: `Security (SSL): ${ssl}` },
+    { type: "li", text: `Page size: ${w ? `${(Number(w.bytes ?? 0) / 1_000_000).toFixed(1)} MB${w.seconds ? `, about ${Math.round(w.seconds)} s on 3G` : ""}` : "not measured"}` },
+    { type: "h2", text: "What we found" },
+    ...(d.issues.length ? d.issues.flatMap((i) => [{ type: "h3", text: `${SEVN[i.severity] ?? "Note"}: ${i.title}` }, ...(i.description ? [{ type: "p", text: i.description }] : []), ...(i.advice ? [{ type: "p", text: `What to do: ${i.advice}` }] : [])])
+      : [{ type: "p", text: "No problems found. Everything we check looks right this month." }]),
+    ...(d.previous?.fixed?.length ? [{ type: "h2", text: "Fixed since last month" }, ...d.previous.fixed.map((t) => ({ type: "li", text: t }))] : []),
+    ...(d.previous?.added?.length ? [{ type: "h2", text: "New this month" }, ...d.previous.added.map((t) => ({ type: "li", text: t }))] : []),
+    { type: "h2", text: "Questions?" },
+    { type: "p", text: [ag.email && `Email: ${ag.email}`, ag.whatsapp && `WhatsApp: ${ag.whatsapp}`].filter(Boolean).join(" · ") || `Contact ${ag.name}.` },
+    { type: "small", text: `Checked ${new Date(d.checkedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Lagos" })}. Only what any visitor can see was checked; nothing on the website was changed.` },
+  ];
+  return reportPdf({ blocks, footer: `${ag.name} · ${d.domain} · ${monthName(d.period)}` });
+}
+
 export function renderReport(rep, ag) {
   const d = rep.data;
   const color = /^#[0-9a-f]{6}$/i.test(ag.color ?? "") ? ag.color : "#0b1d51";
@@ -122,5 +151,5 @@ ${d.previous && (d.previous.fixed.length || d.previous.added.length) ? `<div cla
 <h2>What we found (${d.issues.length})</h2><ul class="iss">${issues}</ul>
 </main>
 <footer>Prepared by <b>${esc(ag.name)}</b>${contact ? ` · ${contact}` : ""} · Checked ${new Date(d.checkedAt).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lagos" })}</footer>
-</div><button class="print" onclick="window.print()">Save as PDF</button></body></html>`;
+</div><a class="print" style="text-decoration:none" href="${esc(rep.token)}/pdf">Download PDF</a></body></html>`;
 }

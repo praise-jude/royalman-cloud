@@ -1,4 +1,5 @@
 "use client";
+import { useState } from "react";
 import { api, useApi } from "@/lib/api";
 import { BADGE, Bar, C, Card, Loading, Rules, useActions } from "@/components/ui";
 import { useCan } from "@/components/shell";
@@ -21,6 +22,7 @@ export default function Ai() {
 
   return (
     <div className="screen">
+      <AiUsage />
       {data.stats && <div className="grid g200">
         {data.stats.map((s: any) => (
           <div key={s.label} className="card" style={{ padding: "14px 16px" }}>
@@ -79,5 +81,49 @@ export default function Ai() {
       </div>
       {modalEl}
     </div>
+  );
+}
+
+// Royalman Cloud's own AI features (support chat, chatbots, Website Doctor, SEO engine, LeadFinder, content writer):
+// tokens and cost at list price, from the API's ai_usage log.
+const FEATURE: Record<string, string> = { support_chat: "Support chat (signed in)", website_chat: "Website chat (visitors)", chatbot: "Customers' chatbots", website_doctor: "AI Website Doctor",
+  seo_engine: "SEO engine (blog)", leadfinder: "LeadFinder drafts", content_writer: "AI content writer" };
+const usd = (n: number | null) => (n == null ? "unknown" : n < 0.01 && n > 0 ? "<$0.01" : `$${n.toFixed(2)}`);
+const tok = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+function AiUsage() {
+  const [days, setDays] = useState(30);
+  const { data, error } = useApi<any>(`/api/ai-usage?days=${days}`, { interval: 60000 });
+  if (!data) return error ? <Card title="AI usage and cost"><div className="note">{error}</div></Card> : null;
+  const t = data.total;
+  return (
+    <Card title="AI usage and cost" note={`Royalman Cloud's own AI features, last ${data.days} days, at list price${data.fx ? ` · ₦ at ${data.fx}/USD` : ""}. Groq's free plan counts as $0.`}
+      action={<select value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ height: 30, fontSize: 11.5 }}>{[7, 30, 90].map((d) => <option key={d} value={d}>{d} days</option>)}</select>}>
+      <div className="grid g200" style={{ marginBottom: 12 }}>
+        {[["Cost", usd(t.costUsd)], ["In naira", t.costNgn != null ? `₦${t.costNgn.toLocaleString("en-NG")}` : "set PRICING_FX_NGN_PER_USD"], ["AI requests", t.calls.toLocaleString("en")]].map(([k, v]) => (
+          <div key={k} className="card" style={{ padding: "12px 14px" }}><div className="label">{k}</div><div className="mono" style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>{v}</div></div>
+        ))}
+      </div>
+      {t.unknownModels.length > 0 && <div className="note" style={{ marginBottom: 8 }}>No list price for {t.unknownModels.join(", ")} — their cost isn&apos;t in the total.</div>}
+      {data.rows.length === 0 ? <div className="note">No AI calls logged yet.</div> : (
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse" }}>
+            <thead><tr style={{ textAlign: "left", color: C.dim }}>{["Feature", "Model", "Requests", "Input", "Output", "Cached", "Cost"].map((h) => <th key={h} style={{ padding: "6px 8px", fontWeight: 600 }}>{h}</th>)}</tr></thead>
+            <tbody>
+              {data.rows.map((r: any) => (
+                <tr key={`${r.feature}-${r.provider}-${r.model}`} style={{ borderTop: "1px solid var(--border)" }}>
+                  <td style={{ padding: "6px 8px" }}>{FEATURE[r.feature] ?? r.feature}</td>
+                  <td className="mono" style={{ padding: "6px 8px" }}>{r.model}{r.provider === "groq" ? " (Groq)" : ""}</td>
+                  <td className="mono" style={{ padding: "6px 8px" }}>{r.calls.toLocaleString("en")}</td>
+                  <td className="mono" style={{ padding: "6px 8px" }}>{tok(r.input)}</td>
+                  <td className="mono" style={{ padding: "6px 8px" }}>{tok(r.output)}</td>
+                  <td className="mono" style={{ padding: "6px 8px" }}>{tok(r.cacheRead)}</td>
+                  <td className="mono" style={{ padding: "6px 8px", fontWeight: 700 }}>{usd(r.costUsd)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }

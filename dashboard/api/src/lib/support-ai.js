@@ -5,6 +5,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { addUsage, emptyUsage, trackAi } from "./ai-usage.js";
 
 const naira = (kobo) => `₦${(Number(kobo) / 100).toLocaleString("en-NG")}`;
 // Models that take the server-side refusal fallback ("default" form, Claude API).
@@ -124,7 +125,13 @@ export function createSupportAI(cfg, { db, registrar, log } = {}) {
   }
 
   // Free Groq (OpenAI-compatible chat API) runs the same tools in a small loop of our own.
-  async function groqReply(messages, toolList, system = SYSTEM) {
+  async function groqReply(messages, toolList, system = SYSTEM, feature = "support_chat") {
+    const used = emptyUsage();
+    let calls = 0;
+    try { return await groqLoop(messages, toolList, system, used, () => calls++); }
+    finally { if (calls) trackAi(feature, "groq", ai.groqModel, used, { calls }); }
+  }
+  async function groqLoop(messages, toolList, system, used, counted) {
     const msgs = [{ role: "system", content: system }, ...messages];
     const defs = toolList.map((t) => {
       const { $schema, ...parameters } = t.input_schema;
@@ -139,6 +146,7 @@ export function createSupportAI(cfg, { db, registrar, log } = {}) {
         }),
       });
       const j = await res.json().catch(() => ({}));
+      counted(); addUsage(used, j.usage);
       if (!res.ok) throw Object.assign(new Error(j.error?.message || `Groq ${res.status}`), { status: res.status });
       const msg = j.choices?.[0]?.message ?? {};
       if (!msg.tool_calls?.length) return (msg.content ?? "").trim();
@@ -157,16 +165,25 @@ export function createSupportAI(cfg, { db, registrar, log } = {}) {
   }
 
   const provider = client ? "anthropic" : ai.groqKey ? "groq" : null;
+  // The tool runner yields each assistant message (each with its own usage); the last one is the answer.
+  async function runAll(feature, params) {
+    const used = emptyUsage();
+    let final = null, calls = 0;
+    try {
+      for await (const m of client.beta.messages.toolRunner(params)) { final = m; calls++; addUsage(used, m.usage); }
+    } finally { if (calls) trackAi(feature, "anthropic", params.model, used, { calls }); }
+    return final;
+  }
   return {
     configured: !!provider,
     provider,
     model: provider === "groq" ? ai.groqModel : ai.model,
     // A plain tool-using chat for other assistants (shop-assistant.js): their own instructions and tools.
-    async chat({ system, messages, tools = [] }) {
+    async chat({ system, messages, tools = [], feature = "chatbot" }) {
       if (!provider) throw new Error("no AI provider configured");
       if (messages.at(-1)?.role !== "user") return "";
-      if (provider === "groq") return groqReply(messages, tools, system);
-      const final = await client.beta.messages.toolRunner({
+      if (provider === "groq") return groqReply(messages, tools, system, feature);
+      const final = await runAll(feature, {
         model: ai.model, max_tokens: 4000, system, output_config: { effort: "low" }, tools, messages, max_iterations: 4,
         ...(FALLBACK_MODELS.has(ai.model) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } : {}),
       });
@@ -193,9 +210,9 @@ export function createSupportAI(cfg, { db, registrar, log } = {}) {
       const system = customerId ? SYSTEM : SYSTEM + VISITOR_NOTE;
       const done = (text) => ({ text: text || "I've passed your question to our team — a person will reply here shortly.", handover: handover ?? (text ? null : "assistant gave no answer") });
       try {
-        if (provider === "groq") return done(await groqReply(messages, toolList, system));
+        if (provider === "groq") return done(await groqReply(messages, toolList, system, customerId ? "support_chat" : "website_chat"));
         const fallback = FALLBACK_MODELS.has(ai.model);
-        const final = await client.beta.messages.toolRunner({
+        const final = await runAll(customerId ? "support_chat" : "website_chat", {
           model: ai.model,
           max_tokens: 8000,
           system,

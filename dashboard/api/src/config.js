@@ -131,6 +131,8 @@ export function loadConfig(overrides = {}) {
     // Google Maps listing check (lib/reviews.js): Places API (New) key from Google Cloud; off when empty.
     google: { placesKey: env.GOOGLE_PLACES_API_KEY || "", apiKey: env.GOOGLE_API_KEY || env.GOOGLE_PLACES_API_KEY || "" },
     seoData: { googleKeyFile: env.GOOGLE_SEARCH_CONSOLE_KEY_FILE || ".secrets/google-search-console.json", bingKey: env.BING_WEBMASTER_API_KEY || "" },
+    // Google PageSpeed Insights (Core Web Vitals in the Website Report). Works without a key at a low daily quota.
+    pageSpeed: { key: env.PAGESPEED_API_KEY || "" },
     telegramBot: { token: env.TELEGRAM_CUSTOMER_BOT_TOKEN || "", username: env.TELEGRAM_CUSTOMER_BOT_USERNAME || "" },
     // Customer support chat assistant. Without a key the chat goes straight to the team.
     // Claude when ANTHROPIC_API_KEY is set, otherwise Groq's free plan with GROQ_API_KEY.

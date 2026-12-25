@@ -6,6 +6,7 @@ import { audit } from "../lib/audit.js";
 import { createHostQueue } from "../lib/hosting.js";
 import { createCdn } from "../lib/cdn.js";
 import { createReportWorker } from "../lib/agency-reports.js";
+import { createSecurityReportWorker } from "../lib/security-reports.js";
 import { createSslBalanceAlert } from "../lib/ssl-orders.js";
 
 const MIN_CPUS = 2; // the VPS has 2 CPU / 3.8 GB (owner, 2026-11-18); plans are sized to it at H4
@@ -16,6 +17,7 @@ export default async function hostingAdminRoutes(app, { ctx }) {
   const queue = ctx.hostQueue ?? createHostQueue(cfg.hostingJobsDir);
   const cdn = ctx.cdn ?? createCdn(cfg, { db, log: app.log });
   ctx.automation?.addCheck?.(createReportWorker(ctx)); // agencies' monthly client reports (lib/agency-reports.js)
+  ctx.automation?.addCheck?.(createSecurityReportWorker(ctx)); // monthly security report for monitored websites (lib/security-reports.js)
   ctx.automation?.addCheck?.(createSslBalanceAlert(ctx)); // Telegram alert when the GoGetSSL balance runs low
   const salesOpen = async () => (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value === true;
 
@@ -176,6 +178,7 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     // School fees (lib/school-fees.js): like payment links, our percentage stays above Korapay's. A cap of 0 = none.
     school_fees: z.object({ on_sale: z.boolean(), fee_pct: z.number().min(2).max(10), fee_min_kobo: z.number().int().min(0).max(1_000_000), fee_cap_kobo: z.number().int().min(0).max(10_000_000) }),
     shop_assistant: z.object({ on_sale: z.boolean(), daily_cap: z.number().int().min(10).max(2000) }),
+    content_writer: z.object({ on_sale: z.boolean(), monthly: z.number().int().min(1).max(500) }), // drafts per account per month
     referrals: z.object({ on: z.boolean(), reward_kobo: z.number().int().min(0).max(5_000_000), min_order_kobo: z.number().int().min(100_000).max(100_000_000) }),
     // Website marketplace (lib/marketplace.js): our fee comes off the seller's side and must cover Korapay's (≈1.5%).
     site_market: z.object({ on_sale: z.boolean(), fee_pct: z.number().min(2).max(20), fee_min_kobo: z.number().int().min(0).max(10_000_000), min_price_kobo: z.number().int().min(100_000).max(100_000_000),
