@@ -721,7 +721,11 @@ FLUSH PRIVILEGES;
     const oldDir = siteDir(j.user, j.from), newDir = siteDir(j.user, j.to);
     if (existsAs(sys, j.user, newDir)) throw new Error("a folder with the new name already exists");
     asUser(sys, j.user, ["mv", "-T", "--", oldDir, newDir]);
-    const renamed = { ...site, domain: j.to, aliases: [...new Set([...(site.aliases ?? []).filter((a) => a !== j.to), j.from])] };
+    // The old address then redirects to the new one (see nginxSites), except on WordPress: WordPress sends visitors to
+    // the address it was installed on, so a redirect back would loop; there the old name keeps serving the site.
+    const wordpress = existsAs(sys, j.user, `${docroot(j.user, j.to)}/wp-config.php`);
+    const moved = [...new Set([...(site.moved ?? []).filter((a) => a !== j.to), ...(wordpress ? [] : [j.from])])];
+    const renamed = { ...site, domain: j.to, aliases: [...new Set([...(site.aliases ?? []).filter((a) => a !== j.to), j.from])], moved };
     const sites = all.map((s) => (s.domain === j.from ? renamed : s));
     try {
       sys.write(sitesFile(j.user), JSON.stringify(sites), 0o600);

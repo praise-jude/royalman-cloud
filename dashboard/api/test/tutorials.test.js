@@ -62,5 +62,7 @@ test("tutorials: published from the code, replace an AI article at the same addr
   assert.match(w.body, /₦9,999/);
   assert.match(w.note, /src\/content\/tutorials\.js/);
   // The next start-up puts the team's text back.
-  assert.equal(await syncTutorials(db), 1);
+  const changed = [];
+  assert.equal(await syncTutorials(db, undefined, changed), 1);
+  assert.deepEqual(changed, ["how-to-use-your-royalman-cloud-wallet"], "only the changed tutorial is sent to IndexNow");
 });

@@ -190,8 +190,19 @@ export function nginxSites(user, sites, { suspended = false } = {}) {
     fastcgi_read_timeout 120s;`;
   return `# Royalman hosting account ${user} (generated — do not edit)\n` + sites.map((s) => {
     must(isDomain(s.domain), "domain");
-    const names = [s.domain, ...(s.aliases ?? [])];
+    // An old free address (after "Change your free address") sends visitors on to the new one with a 301, so links
+    // already shared still work and Google keeps one copy of the website. Other second names serve the site itself.
+    const moved = (s.moved ?? []).filter((m) => m !== s.domain && (s.aliases ?? []).includes(m));
+    const names = [s.domain, ...(s.aliases ?? []).filter((a) => !moved.includes(a))];
     names.forEach((n) => must(isDomain(n), "domain"));
+    moved.forEach((n) => must(isDomain(n), "domain"));
+    const tail = (moved.length ? `server {
+  listen 127.0.0.1:${NGINX_PORT};
+  server_name ${moved.join(" ")};
+  access_log off;
+  return 301 https://${s.domain}$request_uri;
+}
+` : "") + previewServers(user, s);
     const root = docroot(user, s.domain);
     // Website Doctor repairs (lib/doctor/repairs.js): security headers, and private files blocked by name.
     const sec = s.headers ? SECURITY_HEADERS : "";
@@ -219,7 +230,7 @@ ${s.blockSensitive ? BLOCK_SENSITIVE : ""}${sec ? `  ${sec}\n` : ""}`;
     proxy_read_timeout 120s;${sec ? `\n    ${sec}` : ""}
   }
 }
-${previewServers(user, s)}`;
+${tail}`;
     }
     // A built site (React, Vue…): routes the app handles itself fall back to index.html.
     let front = s.spa ? "try_files $uri $uri.html $uri/ /index.html =404;" : "try_files $uri $uri/ /index.php?$args;";
@@ -237,7 +248,7 @@ ${staticCache(sec)}  location / { ${front} }
     ${php}
   }
 }
-${previewServers(user, s)}`;
+${tail}`;
   }).join("\n");
 }
 

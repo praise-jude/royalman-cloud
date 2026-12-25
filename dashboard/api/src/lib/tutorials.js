@@ -3,7 +3,8 @@
 // seo_articles (written_by 'team', category 'tutorial'). The SEO engine never rewrites them: an old price is flagged.
 import { TUTORIALS } from "../content/tutorials.js";
 
-export async function syncTutorials(db, list = TUTORIALS) {
+// changedSlugs (optional array) collects the tutorials that were added or changed, so they can be sent to IndexNow.
+export async function syncTutorials(db, list = TUTORIALS, changedSlugs = null) {
   let changed = 0;
   for (const [i, t] of list.entries()) {
     const { rowCount } = await db.query(`
@@ -17,6 +18,7 @@ export async function syncTutorials(db, list = TUTORIALS) {
         OR seo_articles.service IS DISTINCT FROM EXCLUDED.service OR seo_articles.position <> EXCLUDED.position OR seo_articles.page IS DISTINCT FROM EXCLUDED.page)`,
       [t.slug, t.keyword ?? null, t.title, t.description, t.body.trim(), JSON.stringify(t.faq ?? []), t.page ?? null, t.service, i + 1]);
     changed += rowCount;
+    if (rowCount) changedSlugs?.push(t.slug);
   }
   return changed;
 }

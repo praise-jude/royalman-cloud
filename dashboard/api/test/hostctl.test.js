@@ -518,7 +518,13 @@ test("change free address: the folder moves as the customer, the old name stays 
   const mv = sys.cmds.find((x) => x.a.includes("mv"));
   assert.equal(mv.c, "runuser"); assert.deepEqual(mv.a.slice(-2), [`/srv/hosting/${ACCT}/sites/h-habc234.royalmancloud.com`, `/srv/hosting/${ACCT}/sites/ewah.royalmancloud.com`]);
   const conf = sys.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`);
-  assert.match(conf, /server_name ewah\.royalmancloud\.com h-habc234\.royalmancloud\.com;/); assert.match(conf, /sites\/ewah\.royalmancloud\.com\/public_html/);
+  assert.match(conf, /server_name ewah\.royalmancloud\.com;/); assert.match(conf, /sites\/ewah\.royalmancloud\.com\/public_html/);
+  assert.match(conf, /server_name h-habc234\.royalmancloud\.com;\n  access_log off;\n  return 301 https:\/\/ewah\.royalmancloud\.com\$request_uri;/, "the old address redirects: one copy for Google");
+  // WordPress sends visitors to its own address, so there the old name keeps serving the site (no redirect loop).
+  const wp = deployFake({ sites: [{ domain: "h-habc234.royalmancloud.com", aliases: [] }], over: { find: (inner) => (inner[1].endsWith("wp-config.php") ? "x" : "") } });
+  assert.equal(runJob(wp, { action: "rename_site", user: ACCT, from: "h-habc234.royalmancloud.com", to: "ewah.royalmancloud.com" }).ok, true);
+  const wpConf = wp.files.get(`/etc/nginx/hosting.d/${ACCT}.conf`);
+  assert.match(wpConf, /server_name ewah\.royalmancloud\.com h-habc234\.royalmancloud\.com;/); assert.doesNotMatch(wpConf, /return 301/);
   assert.equal(runJob(deployFake({ over: { find: () => "x" } }), { action: "rename_site", user: ACCT, from: DOM, to: "ewah.royalmancloud.com" }).ok, false, "never over an existing folder");
   assert.equal(runJob(deployFake(), { action: "rename_site", user: ACCT, from: DOM, to: "../etc" }).ok, false);
   const app = deployFake({ sites: [{ domain: DOM, proxy: 21001 }], over: { find: () => "" } });

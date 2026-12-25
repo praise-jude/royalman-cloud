@@ -20,7 +20,15 @@ export default async function seoAdminRoutes(app, { ctx }) {
   ctx.automation?.addCheck?.(createSeoWorker(ctx));
   ctx.automation?.addCheck?.(createReportFollowupsWorker(ctx));
   // The team's tutorials (src/content/tutorials.js) go onto the blog at start-up (tests call syncTutorials themselves).
-  if (ctx.cfg.env !== "test") syncTutorials(ctx.db).then((n) => n && ctx.log?.info?.({ n }, "tutorials published")).catch((e) => ctx.log?.warn?.({ err: e.message }, "tutorials"));
+  // New or changed ones are sent to IndexNow (Bing, and through it ChatGPT search) straight away.
+  if (ctx.cfg.env !== "test") {
+    const changed = [];
+    syncTutorials(ctx.db, undefined, changed).then(async (n) => {
+      if (!n) return;
+      ctx.log?.info?.({ n }, "tutorials published");
+      await indexNow(ctx, [...changed.map((s) => `/blog/${s}`), "/blog"]);
+    }).catch((e) => ctx.log?.warn?.({ err: e.message }, "tutorials"));
+  }
   ctx.automation?.addCheck?.(createSeoFreshPinger(ctx));
   ctx.automation?.addCheck?.(createSeoClientWorker(ctx));
   ctx.automation?.addCheck?.(createAiVisibilityWorker(ctx));
