@@ -79,3 +79,31 @@ test("website report: nothing reachable at all → failed with the reason", asyn
   assert.equal(rep.status, "failed");
   assert.match(rep.error, /couldn't find/);
 });
+
+test("website report: one connection gets 4 checks an hour and is told when to try again; the owner's account always gets a fresh check", async () => {
+  pctx.websiteChecks = { seo: async () => ({ score: 100, seo: { issues: [] }, ai: { score: 100, issues: [] }, ndpa: { score: 100, issues: [] }, access: { score: 100, issues: [] }, issues: [] }), security: async () => ({ score: 100, issues: [] }), speed: async () => ({ score: 100, issues: [] }) };
+  pctx.websiteReportLimit = 2;
+  try {
+    await admin.ctx.db.query("DELETE FROM website_checks");
+    const first = await pub("POST", "/api/public/website-check", { url: "limit-one.ng" });
+    assert.equal(first.statusCode, 202, first.body);
+    assert.equal((await pub("POST", "/api/public/website-check", { url: "limit-one.ng" })).json().id, first.json().id, "same website within 30 minutes: the same report");
+    assert.equal((await pub("POST", "/api/public/website-check", { url: "limit-two.ng" })).statusCode, 202);
+    const no = await pub("POST", "/api/public/website-check", { url: "limit-three.ng" });
+    assert.equal(no.statusCode, 429);
+    assert.ok(Date.parse(no.json().retryAt) > Date.now(), "says when to try again");
+
+    const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "report-owner@example.com", password: "correct-horse-battery", name: "Owner", acceptTerms: true } });
+    const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+    const signedIn = (url) => portal.inject({ method: "POST", url: "/api/public/website-check", payload: { url }, headers: { cookie } });
+    assert.equal((await signedIn("limit-three.ng")).statusCode, 429, "an ordinary account keeps the limit");
+    await admin.ctx.db.query("UPDATE customers SET owner_free = true WHERE email = 'report-owner@example.com'");
+    const mine = await signedIn("limit-one.ng");
+    assert.equal(mine.statusCode, 202, mine.body);
+    assert.notEqual(mine.json().id, first.json().id, "the owner gets a fresh check, not the 30-minute copy");
+    await pctx.websiteCheckJob;
+    const got = (await pub("GET", `/api/public/website-check/${mine.json().id}`)).json();
+    assert.equal(got.status, "done");
+    assert.ok(got.createdAt, "the report says when it was made");
+  } finally { delete pctx.websiteReportLimit; }
+});

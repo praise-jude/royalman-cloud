@@ -10,7 +10,7 @@ import { type ServicePackage } from "@/lib/services";
 type Level = "critical" | "important" | "minor";
 type Issue = { code: string; level: Level; locked?: boolean; title?: string | null; description?: string | null; advice?: string | null };
 type Area = { key: string; label: string; score: number | null; error?: string; counts: Record<Level, number>; issues: Issue[]; locked: boolean; fix: ServicePackage | null };
-type Report = { id: string; domain: string; status: "running" | "done" | "failed"; score: number | null; error: string | null; lead: boolean;
+type Report = { id: string; domain: string; status: "running" | "done" | "failed"; score: number | null; error: string | null; lead: boolean; createdAt?: string;
   result: { score: number; counts: Record<Level, number>; areas: Area[]; priorities: string[] } | null };
 
 const LEVEL: Record<Level, [string, string]> = { critical: ["Critical", "bad"], important: ["Important", "warn"], minor: ["Minor", "gold"] };
@@ -57,7 +57,10 @@ function ReportPage() {
   const start = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(""); setBusy(true);
     try { const r = await api<{ id: string }>("POST", "/api/public/website-check", { url }); router.push(`/website-report?id=${r.id}`, { scroll: false }); }
-    catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+    catch (x: any) {
+      const at = x?.body?.retryAt ? when(x.body.retryAt, false) : "";
+      setErr(`${x.message}${at ? ` You can check again after ${at}.` : ""}${rep?.status === "done" ? ` The report below is the earlier one, checked ${when(rep.createdAt)}.` : ""}`);
+    } finally { setBusy(false); }
   };
   const sendLead = async (e: React.FormEvent) => {
     e.preventDefault(); setLeadErr("");
@@ -96,6 +99,7 @@ function ReportPage() {
           <div className="stack" style={{ gap: 8, flex: "1 1 260px", minWidth: 0 }}>
             <span className="small muted">Website score for</span>
             <h2 style={{ margin: 0, fontSize: 26, overflowWrap: "anywhere" }}>{rep.domain}</h2>
+            {rep.createdAt && <span className="small muted">Checked {when(rep.createdAt)}</span>}
             <b style={{ color: colour(res.score) }}>{verdict(res.score)}</b>
             <div className="row" style={{ gap: 8 }}>{(["critical", "important", "minor"] as const).map((l) => <span key={l} className={`tag ${LEVEL[l][1]}`}>{res.counts[l]} {LEVEL[l][0]}</span>)}</div>
           </div>
@@ -195,6 +199,13 @@ function ReportPage() {
     </div>
   );
 }
+
+// "25 Dec, 11:09" (or just "11:09" for today when day is false), in the visitor's own time.
+const when = (iso?: string, day = true) => {
+  if (!iso) return "earlier";
+  const d = new Date(iso), t = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return day ? `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${t}` : t;
+};
 
 export default function Page() {
   return <Suspense fallback={<div className="wrap section muted">Loading…</div>}><ReportPage /></Suspense>;

@@ -55,16 +55,32 @@ export default async function websiteReportRoutes(app, { ctx }) {
   const { db } = ctx;
   const test = ctx.cfg.env === "test";
 
+  const ownerSignedIn = async (req) => {
+    const token = req.cookies?.[ctx.cfg.portalCookieName];
+    if (!token || token.startsWith("mfa:")) return false;
+    const { rows: [c] } = await db.query(`SELECT c.owner_free FROM customer_sessions s JOIN customers c ON c.id = s.customer_id
+      WHERE s.token_hash = $1 AND s.expires_at > now() AND c.status <> 'closed'`, [sha256(token)]);
+    return Boolean(c?.owner_free);
+  };
+
   app.post("/api/public/website-check", { config: { public: true } }, async (req, reply) => {
     const { url } = z.object({ url: z.string().min(3).max(300) }).parse(req.body ?? {});
     const domain = normaliseDomain(url);
     if (!domain) return reply.code(400).send({ error: "Enter a website address, like mybusiness.com.ng" });
     const ip = sha256(`website-report:${req.ip}`);
-    const { rows: [fresh] } = await db.query("SELECT id FROM website_checks WHERE domain = $1 AND status IN ('running', 'done') AND created_at > now() - interval '30 minutes' ORDER BY created_at DESC LIMIT 1", [domain]);
-    if (fresh) return { id: fresh.id };
+    // The owner's account (customers.owner_free), when signed in, always gets a fresh check and no hourly limit.
+    const owner = await ownerSignedIn(req);
+    if (!owner) {
+      const { rows: [fresh] } = await db.query("SELECT id FROM website_checks WHERE domain = $1 AND status IN ('running', 'done') AND created_at > now() - interval '30 minutes' ORDER BY created_at DESC LIMIT 1", [domain]);
+      if (fresh) return { id: fresh.id };
+    }
     const { rows: [n] } = await db.query(`SELECT count(*) FILTER (WHERE ip_hash = $1 AND created_at > now() - interval '1 hour')::int AS mine,
+      min(created_at) FILTER (WHERE ip_hash = $1 AND created_at > now() - interval '1 hour') AS oldest,
       count(*) FILTER (WHERE status = 'running' AND created_at > now() - interval '5 minutes')::int AS running FROM website_checks`, [ip]);
-    if (n.mine >= (test ? 1000 : 4)) return reply.code(429).send({ error: "You've checked a lot of websites in the last hour. Please try again a little later." });
+    if (!owner && n.mine >= (ctx.websiteReportLimit ?? (test ? 1000 : 4))) {
+      const retryAt = new Date(new Date(n.oldest).getTime() + 3_600_000).toISOString();
+      return reply.code(429).send({ error: "You've checked 4 websites in the last hour, the most for one connection.", retryAt });
+    }
     if (n.running >= (test ? 1000 : 3)) return reply.code(503).send({ error: "Our checker is busy right now. Please try again in a minute." });
     const { rows: [row] } = await db.query("INSERT INTO website_checks (domain, ip_hash) VALUES ($1, $2) RETURNING id", [domain, ip]);
     const job = (async () => {
