@@ -15,6 +15,9 @@ export default function Services() {
     <>
       <div className="row between"><h1 style={{ fontSize: 30 }}>Services</h1><Link href="/services" className="btn sm">Browse services</Link></div>
       {(reqErr || error) && <div className="banner warn">{reqErr || error}</div>}
+      {reqs?.some((r) => ["website-audit", "competitor-report", "website-care", "offsite-backup"].includes(r.package_id)) && (
+        <div className="banner">Your audits, competitor reports, Website Care checks and backups are in <Link href="/account/website-reports">Website reports &amp; backups</Link>.</div>
+      )}
       <div className="card flush tscroll">
         <table className="t">
           <thead><tr><th>Service</th><th>Status</th><th>Message from our team</th><th>Ordered</th></tr></thead>

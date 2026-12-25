@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, getMe } from "@/lib/api";
 
-export type ServiceDetails = { business: string; whatsapp: string; notes?: string };
+export type ServiceDetails = { business: string; whatsapp: string; notes?: string; cac?: string; address?: string; csr?: string; competitors?: string[] };
 export type CartItem = { kind: "domain_register" | "domain_transfer" | "domain_renew" | "hosting" | "service" | "site_pro" | "dev_plan" | "wallet_topup" | "vps" | "number" | "result_pins"; productId?: string; amount?: number; domain?: string; years?: number; planId?: string; cycle?: "monthly" | "annual"; authCode?: string;
   packageId?: string; renewOf?: string; details?: ServiceDetails; label: string;
   schoolId?: string; quantity?: number; areaCode?: string; os?: string; location?: string; sshKey?: string; months?: number;

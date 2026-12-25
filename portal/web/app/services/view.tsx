@@ -55,7 +55,7 @@ export default function ServicesView({ initial }: { initial: { packages: Service
       )}
       <div className="grid g3">
         {packages.map((p, i) => (
-          <div key={p.id} className={`card stack ${i === 0 && packages.length > 2 ? "hl" : ""}`} style={{ gap: 12 }}>
+          <div key={p.id} id={p.id} className={`card stack ${i === 0 && packages.length > 2 ? "hl" : ""}`} style={{ gap: 12, scrollMarginTop: 90 }}>
             <div className="row between" style={{ alignItems: "flex-start" }}><h3>{p.name}</h3>{i === 0 && packages.length > 2 && <span className="tag gold">Best value</span>}</div>
             <p className="soft small" style={{ margin: 0 }}>{p.tagline}</p>
             <div><span className="price" style={{ fontSize: 28 }}>{ngn(p.price)}</span><span className="muted small"> {p.billing === "yearly" ? "/ year" : p.billing === "monthly" ? "/ month" : "one-off"}</span></div>

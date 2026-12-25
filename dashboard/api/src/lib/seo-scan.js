@@ -8,6 +8,7 @@ import { isPrivateIp } from "./uptime.js";
 import { measure } from "./page-weight.js";
 import { runAiReadiness } from "./ai-readiness.js";
 import { runNdpaCheck } from "./ndpa.js";
+import { checkAccessibility } from "./accessibility.js";
 
 // Anyone can start this scan, so every request (redirects and links included) must go to a public address: a website
 // that redirects to 127.0.0.1 or a private network never gets our server to fetch it.
@@ -98,8 +99,10 @@ export async function runSeoScan(domain, { net } = {}) {
     // NDPA (data protection): scored on its own too.
     runNdpaCheck(domain, r.html ?? "", net ?? publicNet()).catch(() => null),
   ]) : [null, null];
+  // Accessibility: from the same home page HTML, scored on its own too.
+  const access = live && r.html ? checkAccessibility(r.html) : null;
   return {
-    ai, ndpa,
+    ai, ndpa, access,
     score: scoreOf(issues), status: r.status, issues, counts: { critical: count("critical"), important: count("important"), minor: count("minor") }, areas,
     facts: { responseMs: r.responseMs, weight: r.facts?.weight ?? null, sslDaysLeft: r.facts?.ssl?.daysLeft ?? null, links: r.facts?.links?.checked ?? null },
   };
@@ -108,6 +111,7 @@ export async function runSeoScan(domain, { net } = {}) {
 // What a visitor who hasn't paid sees: the score and how many problems of each kind, never what they are or how to fix them.
 export const lockResult = (r) => r && { ...r, facts: {}, issues: r.issues.map((i, n) => ({ code: `locked-${n}`, level: i.level, area: i.area, locked: true })),
   ai: r.ai ? { score: r.ai.score, bots: r.ai.bots, issues: r.ai.issues.map((i, n) => ({ code: `ai-locked-${n}`, level: levelOf(i.severity), area: i.area, locked: true })) } : r.ai,
-  ndpa: r.ndpa ? { score: r.ndpa.score, facts: { trackers: r.ndpa.facts?.trackers ?? [] }, issues: r.ndpa.issues.map((i, n) => ({ code: `ndpa-locked-${n}`, level: i.level, area: i.area, locked: true })) } : r.ndpa ?? null };
+  ndpa: r.ndpa ? { score: r.ndpa.score, facts: { trackers: r.ndpa.facts?.trackers ?? [] }, issues: r.ndpa.issues.map((i, n) => ({ code: `ndpa-locked-${n}`, level: i.level, area: i.area, locked: true })) } : r.ndpa ?? null,
+  access: r.access ? { score: r.access.score, issues: r.access.issues.map((i, n) => ({ code: `access-locked-${n}`, level: i.level, area: i.area, locked: true })) } : r.access ?? null };
 
 export { normaliseDomain };

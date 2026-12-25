@@ -39,7 +39,7 @@ export default async function wordpressAdminRoutes(app, { ctx }) {
   app.post("/api/wordpress/:id/job", PERM, async (req, reply) => {
     const s = await site(req);
     if (!s) return reply.code(404).send({ error: "Website not found" });
-    const b = z.object({ kind: z.enum(["scan", "seo", "quarantine", "restore", "repair"]), path: z.string().max(400).optional(), file: z.string().max(40).optional() }).parse(req.body);
+    const b = z.object({ kind: z.enum(["scan", "seo", "quarantine", "restore", "repair", "backup"]), path: z.string().max(400).optional(), file: z.string().max(40).optional() }).parse(req.body);
     let args = {};
     if (b.kind === "quarantine" || b.kind === "repair") {
       const types = b.kind === "repair" ? ["changed"] : ["upload", "extra"];

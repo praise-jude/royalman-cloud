@@ -14,15 +14,17 @@ export const AREAS = [
   { key: "ndpa", label: "Data protection (NDPA)", fix: "ndpa-kit" },
   { key: "security", label: "Security", fix: "webguard-fix" },
   { key: "speed", label: "Speed", fix: "speed-booster-fix" },
+  { key: "access", label: "Accessibility (blind & disabled visitors)", fix: "accessibility-fix" },
 ];
 const LEVELS = ["critical", "important", "minor"];
 const levelOf = (i) => (LEVELS.includes(i.level) ? i.level : i.severity === "critical" || i.severity === "high" ? "critical" : i.severity === "low" ? "minor" : "important");
 const counts = (issues) => Object.fromEntries(LEVELS.map((l) => [l, issues.filter((i) => levelOf(i) === l).length]));
 const clean = (i) => ({ code: i.code, level: levelOf(i), title: i.title ?? null, description: i.description ?? null, advice: i.advice ?? null });
 
-// Runs the three checks at once; an area whose check fails is left out of the overall score (and says why).
+// Runs the three checks at once (the SEO scan also gives AI answers, data protection and accessibility); an area whose check fails is left out of the overall score (and says why).
 export async function runWebsiteReport(ctx, domain) {
-  const run = ctx.websiteChecks ?? {
+  // Tests: ctx.websiteChecksFor(domain) or ctx.websiteChecks stand in for the real checks.
+  const run = ctx.websiteChecksFor?.(domain) ?? ctx.websiteChecks ?? {
     seo: () => runSeoScan(domain, { net: ctx.seoScanNet }),
     security: () => runDoctor("security", domain, ctx),
     speed: () => runDoctor("speed", domain, ctx),
@@ -32,10 +34,11 @@ export async function runWebsiteReport(ctx, domain) {
     seo: seo.status === "fulfilled" ? { score: seo.value.score, issues: seo.value.issues } : null,
     ai: seo.status === "fulfilled" && seo.value.ai ? { score: seo.value.ai.score, issues: seo.value.ai.issues } : null,
     ndpa: seo.status === "fulfilled" && seo.value.ndpa ? { score: seo.value.ndpa.score, issues: seo.value.ndpa.issues } : null,
+    access: seo.status === "fulfilled" && seo.value.access?.score != null ? { score: seo.value.access.score, issues: seo.value.access.issues } : null,
     security: security.status === "fulfilled" ? { score: security.value.score, issues: security.value.issues } : null,
     speed: speed.status === "fulfilled" ? { score: speed.value.score, issues: speed.value.issues } : null,
   };
-  const why = { seo: seo.reason, ai: seo.reason, ndpa: seo.reason, security: security.reason, speed: speed.reason };
+  const why = { seo: seo.reason, ai: seo.reason, ndpa: seo.reason, access: seo.reason, security: security.reason, speed: speed.reason };
   const areas = AREAS.map((a) => got[a.key]
     ? { key: a.key, label: a.label, score: got[a.key].score, counts: counts(got[a.key].issues), issues: got[a.key].issues.map(clean) }
     : { key: a.key, label: a.label, score: null, error: String(why[a.key]?.message ?? "not checked").slice(0, 200), counts: { critical: 0, important: 0, minor: 0 }, issues: [] });

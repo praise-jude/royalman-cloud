@@ -17,7 +17,7 @@ const LEVEL: Record<Level, [string, string]> = { critical: ["Critical", "bad"], 
 const colour = (n: number) => (n >= 80 ? "var(--ok)" : n >= 50 ? "var(--warn)" : "var(--bad)");
 const verdict = (n: number) => (n >= 90 ? "Excellent: keep it up" : n >= 80 ? "Good, with a few things to fix" : n >= 50 ? "Needs work: you're losing customers" : "Poor: customers and Google struggle with this website");
 const naira = (k: number) => `₦${(Number(k) / 100).toLocaleString("en-NG")}`;
-const STEPS = ["Finding the website", "Reading it the way Google does", "Checking links, pictures and phones", "Asking whether AI assistants can read it", "Checking data protection (NDPA)", "Checking security settings and the padlock", "Timing how fast it loads", "Working out your score"];
+const STEPS = ["Finding the website", "Reading it the way Google does", "Checking links, pictures and phones", "Asking whether AI assistants can read it", "Checking data protection (NDPA)", "Checking security settings and the padlock", "Timing how fast it loads", "Checking it works for blind and disabled visitors", "Working out your score"];
 
 function Ring({ score, size = 140 }: { score: number; size?: number }) {
   const r = 52, c = 2 * Math.PI * r;
@@ -74,7 +74,7 @@ function ReportPage() {
       <div className="stack" style={{ gap: 12, maxWidth: 780 }}>
         <span className="tag gold" style={{ alignSelf: "flex-start" }}>Free · no sign-up · read-only</span>
         <h1 style={{ fontSize: "clamp(32px, 6vw, 52px)", lineHeight: 1.05, margin: 0 }}>Your whole website, <span style={{ color: "var(--gold)" }}>checked in one go</span></h1>
-        <p className="soft" style={{ fontSize: 18, margin: 0 }}>Google (SEO), AI answers, security, speed and data protection: one score out of 100, what is wrong in each area, and what to fix first. We only look at your website; nothing on it is changed.</p>
+        <p className="soft" style={{ fontSize: 18, margin: 0 }}>Google (SEO), AI answers, security, speed, data protection and accessibility: one score out of 100, what is wrong in each area, and what to fix first. We only look at your website; nothing on it is changed.</p>
         <form onSubmit={start} className="row" style={{ gap: 10, marginTop: 6 }}>
           <input className="input" required inputMode="url" autoComplete="url" placeholder="yourbusiness.com.ng" value={url} onChange={(e) => setUrl(e.target.value)} style={{ flex: "1 1 260px", height: 50, fontSize: 16 }} aria-label="Your website address" />
           <button className="btn primary" disabled={busy} style={{ height: 50, padding: "0 22px", fontSize: 16 }}>{busy ? "Starting…" : "Check my website free →"}</button>
@@ -165,6 +165,13 @@ function ReportPage() {
               <Link className="small" href="/cart">Go to cart and pay →</Link>
             </div>
             <div className="card stack" style={{ gap: 8 }}>
+              <b>Go deeper</b>
+              <span className="soft small">This report checks your home page. The <b>in-depth audit</b> checks up to 30 pages one by one, and the <b>competitor report</b> puts your website side by side with up to 3 competitors. ₦5,000 each, ready in your account within the hour.</span>
+              <Link className="btn" href="/services#website-audit">In-depth audit</Link>
+              <Link className="btn" href="/services#competitor-report">Competitor report</Link>
+              <span className="soft small"><b>Website Care</b> runs this check every week, backs up your website and fixes what comes up. <Link href="/services#website-care">See Website Care</Link></span>
+            </div>
+            <div className="card stack" style={{ gap: 8 }}>
               <b>Keep it healthy, automatically</b>
               <span className="soft small">The AI Website Doctor watches your website around the clock and repairs common problems before customers notice.</span>
               <Link className="btn" href="/website-doctor">See the Website Doctor</Link>
@@ -179,7 +186,8 @@ function ReportPage() {
             ["AI answers (GEO & AEO)", "Whether ChatGPT, Perplexity, Gemini and Claude can read your website and recommend your business."],
             ["Security", "The padlock (SSL), security settings, exposed files and what your server reveals about itself."],
             ["Speed", "How fast your pages load on a phone, how heavy they are, and what slows them down."],
-            ["Data protection (NDPA)", "Privacy policy, cookie consent and trackers, the way the NDPC's rules describe."]].map(([t, d]) => (
+            ["Data protection (NDPA)", "Privacy policy, cookie consent and trackers, the way the NDPC's rules describe."],
+            ["Accessibility", "Picture descriptions, form labels, zoom and headings: whether blind and disabled visitors can use it."]].map(([t, d]) => (
             <div key={t} className="card stack" style={{ gap: 6 }}><b>{t}</b><span className="soft small">{d}</span></div>
           ))}
         </div>

@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: Royalman Care
- * Description: Lets Royalman Cloud look after this website: better Google wording, a virus check and clean-up, and AI Visibility (llms.txt, business details and questions for AI assistants).
- * Version: 1.1.0
+ * Description: Lets Royalman Cloud look after this website: better Google wording, a virus check and clean-up, AI Visibility (llms.txt, business details and questions for AI assistants) and off-site backups.
+ * Version: 1.2.0
  * Author: Royalman Cloud
  * Author URI: https://royalmancloud.com
  * License: GPLv2 or later
@@ -13,11 +13,11 @@
 // The plugin only ever calls out to Royalman Cloud and does a fixed list of jobs: set the home page's Google title and
 // description, look for infected files, move them aside (never delete) and put back original WordPress files, and
 // (AI Visibility) serve an llms.txt, print business details for AI (schema), show approved questions and answers, and
-// let AI search tools read the site.
+// let AI search tools read the site; and (off-site backups) make a copy of the website for Royalman Cloud to fetch.
 
 if (!defined('ABSPATH')) exit;
 
-define('ROYALMAN_CARE_VERSION', '1.1.0');
+define('ROYALMAN_CARE_VERSION', '1.2.0');
 if (!defined('ROYALMAN_CARE_API')) define('ROYALMAN_CARE_API', 'https://royalmancloud.com/api/public/wp/sync');
 
 /* ---------- talking to Royalman Cloud ---------- */
@@ -45,6 +45,7 @@ function royalman_care_sync($again = true) {
                 'quarantine' => array_slice($quarantine, -100),
                 'referrers' => (object) array_slice($refs, 0, 30, true),
                 'ai' => royalman_care_ai_state(),
+                'backup' => get_option('royalman_care_backup', null),
             ),
             'results' => array_values($results),
         )),
@@ -91,6 +92,10 @@ function royalman_care_run($c) {
             return royalman_care_repair(isset($args['path']) ? (string) $args['path'] : '');
         case 'ai':
             return royalman_care_ai_set($args);
+        case 'backup':
+            return royalman_care_backup();
+        case 'backup_done':
+            return royalman_care_backup_forget(isset($args['id']) && preg_match('/^[a-z0-9]{24}$/', (string) $args['id']) ? (string) $args['id'] : 'none');
         default:
             return 'This version of the plugin does not know that job. Update the plugin.';
     }
@@ -358,6 +363,119 @@ function royalman_care_repair($path) {
     if (@file_put_contents(ABSPATH . $path, $original) === false) return 'The website would not let the plugin write the file.';
     royalman_care_forget($path);
     return true;
+}
+
+/* ---------- off-site backups ---------- */
+
+// A copy of the website (database + files, but not wp-config.php with its passwords) is made here, kept in a folder
+// the web server won't serve, and fetched by Royalman Cloud with the connection code. Only the newest copy is kept,
+// and it is deleted once Royalman Cloud has it.
+function royalman_care_backup_dir() {
+    $dir = WP_CONTENT_DIR . '/royalman-backups';
+    if (!is_dir($dir) && !wp_mkdir_p($dir)) return null;
+    if (!is_file($dir . '/.htaccess')) @file_put_contents($dir . '/.htaccess', "Require all denied\nDeny from all\n");
+    if (!is_file($dir . '/index.php')) @file_put_contents($dir . '/index.php', "<?php\n// Silence is golden.\n");
+    return $dir;
+}
+
+// Deletes the copy with this id ('' = every copy).
+function royalman_care_backup_forget($id) {
+    $dir = royalman_care_backup_dir();
+    if (!$dir) return true;
+    foreach ((array) glob($dir . '/*') as $f) {
+        if (!preg_match('/\.(zip|sql)$/', $f)) continue;
+        if ($id === '' || strpos(basename($f), $id . '.') === 0) @unlink($f);
+    }
+    $b = get_option('royalman_care_backup');
+    if ($id === '' || (!empty($b['id']) && $b['id'] === $id)) delete_option('royalman_care_backup');
+    return true;
+}
+
+function royalman_care_dump($path) {
+    global $wpdb;
+    $h = @fopen($path, 'w');
+    if (!$h) return 'Could not write the database copy.';
+    fwrite($h, "-- Royalman Care copy of " . home_url() . " made " . gmdate('c') . "\n-- Table prefix: " . $wpdb->prefix . "\nSET NAMES utf8mb4;\nSET foreign_key_checks = 0;\n\n");
+    $tables = $wpdb->get_col($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($wpdb->prefix) . '%'));
+    foreach ((array) $tables as $t) {
+        $t = str_replace('`', '', $t);
+        $create = $wpdb->get_row("SHOW CREATE TABLE `$t`", ARRAY_N);
+        if (!$create) continue;
+        fwrite($h, "DROP TABLE IF EXISTS `$t`;\n" . $create[1] . ";\n\n");
+        $offset = 0;
+        do {
+            $rows = $wpdb->get_results("SELECT * FROM `$t` LIMIT $offset, 500", ARRAY_A);
+            foreach ((array) $rows as $row) {
+                $vals = array();
+                foreach ($row as $v) $vals[] = $v === null ? 'NULL' : "'" . $wpdb->remove_placeholder_escape($wpdb->_real_escape($v)) . "'";
+                fwrite($h, "INSERT INTO `$t` VALUES (" . implode(',', $vals) . ");\n");
+            }
+            $offset += 500;
+        } while (is_array($rows) && count($rows) === 500);
+        fwrite($h, "\n");
+    }
+    fclose($h);
+    return true;
+}
+
+function royalman_care_backup() {
+    if (!class_exists('ZipArchive')) return 'This server has no PHP zip, so a copy cannot be made. Ask your host to switch on the PHP zip extension.';
+    if (function_exists('set_time_limit')) @set_time_limit(0);
+    @ignore_user_abort(true);
+    $dir = royalman_care_backup_dir();
+    if (!$dir) return 'Could not create the backup folder.';
+    royalman_care_backup_forget('');
+    $id = strtolower(wp_generate_password(24, false));
+    $sql = "$dir/$id.sql";
+    $file = "$dir/$id.zip";
+    $r = royalman_care_dump($sql);
+    if ($r !== true) { @unlink($sql); return $r; }
+    $zip = new ZipArchive();
+    if ($zip->open($file, ZipArchive::CREATE) !== true) { @unlink($sql); return 'Could not create the backup file.'; }
+    $zip->addFile($sql, 'database.sql');
+    $zip->addFromString('READ-ME.txt', "Copy of " . home_url() . " made by Royalman Care on " . gmdate('c') . ".\n\nfiles/ holds the website's files; database.sql holds the database.\nwp-config.php is left out because it holds passwords: keep your own copy, or make a new one with the same table prefix (written at the top of database.sql).\nRoyalman Cloud restores this copy for you on request.\n");
+    $root = wp_normalize_path(ABSPATH);
+    $skip = array(wp_normalize_path($dir), wp_normalize_path(WP_CONTENT_DIR . '/royalman-quarantine'), wp_normalize_path(WP_CONTENT_DIR . '/cache'),
+        wp_normalize_path(WP_CONTENT_DIR . '/upgrade'), wp_normalize_path(WP_CONTENT_DIR . '/updraft'), wp_normalize_path(WP_CONTENT_DIR . '/ai1wm-backups'), wp_normalize_path(WP_CONTENT_DIR . '/backups-dup-lite'));
+    $total = filesize($sql);
+    $limit = 3 * 1024 * 1024 * 1024;
+    foreach (royalman_care_files(ABSPATH) as $f) {
+        $p = wp_normalize_path($f->getPathname());
+        $rel = substr($p, strlen($root));
+        if ($rel === 'wp-config.php' || strpos($rel, '.git/') !== false || strpos($rel, 'node_modules/') !== false || preg_match('/\.(wpress|log)$/i', $rel)) continue;
+        $skipped = false;
+        foreach ($skip as $s) if (strpos($p, $s . '/') === 0) { $skipped = true; break; }
+        if ($skipped || !$f->isReadable()) continue;
+        $total += $f->getSize();
+        if ($total > $limit) { $zip->close(); @unlink($file); @unlink($sql); return 'The website is bigger than 3 GB, too big for automatic copies. Royalman Cloud will set up the backup by hand.'; }
+        $zip->addFile($p, 'files/' . $rel);
+    }
+    if (!$zip->close()) { @unlink($file); @unlink($sql); return 'Could not finish the backup file (the disk may be full).'; }
+    @unlink($sql);
+    update_option('royalman_care_backup', array('id' => $id, 'size' => filesize($file), 'sha256' => hash_file('sha256', $file), 'at' => gmdate('c')), false);
+    return true;
+}
+
+// Royalman Cloud fetches the copy here, with the connection code.
+add_action('rest_api_init', function () {
+    register_rest_route('royalman-care/v1', '/backup', array('methods' => 'GET', 'permission_callback' => '__return_true', 'callback' => 'royalman_care_backup_send'));
+});
+
+function royalman_care_backup_send($req) {
+    $key = (string) get_option('royalman_care_key');
+    $given = (string) $req->get_header('x_royalman_key');
+    $b = get_option('royalman_care_backup');
+    $id = (string) $req->get_param('id');
+    if ($key === '' || !hash_equals($key, $given) || empty($b['id']) || !preg_match('/^[a-z0-9]{24}$/', $id) || !hash_equals($b['id'], $id)) return new WP_Error('royalman_care', 'Not allowed', array('status' => 403));
+    $file = royalman_care_backup_dir() . '/' . $b['id'] . '.zip';
+    if (!is_file($file)) return new WP_Error('royalman_care', 'Not found', array('status' => 404));
+    if (function_exists('set_time_limit')) @set_time_limit(0);
+    while (ob_get_level()) ob_end_clean();
+    header('Content-Type: application/zip');
+    header('Content-Length: ' . filesize($file));
+    header('Cache-Control: no-store');
+    readfile($file);
+    exit;
 }
 
 /* ---------- every five minutes ---------- */

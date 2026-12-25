@@ -6,6 +6,7 @@ import { sha256 } from "../lib/crypto.js";
 import { zip } from "../lib/zip.js";
 import { autoRepair } from "../lib/wp-auto.js";
 import { wordpressDone } from "../lib/ai-visibility.js";
+import { fetchBackup } from "../lib/website-services.js";
 
 const short = (n) => z.string().transform((s) => s.slice(0, n));
 const Report = z.object({
@@ -17,6 +18,8 @@ const Report = z.object({
   referrers: z.record(z.string().max(100), z.number()).catch({}),
   // Plugin 1.1+: its AI Visibility settings.
   ai: z.object({ llms: z.boolean(), schema: z.boolean(), faq: z.number().int().min(0).max(50), allowBots: z.boolean(), robotsFile: z.boolean() }).nullish().catch(null),
+  // Plugin 1.2+: the latest copy of the website, waiting to be fetched (off-site backups).
+  backup: z.object({ id: short(40), size: z.number(), sha256: short(64), at: short(40) }).nullish().catch(null),
 });
 
 export default async function wordpressRoutes(app, { ctx }) {
@@ -38,6 +41,11 @@ export default async function wordpressRoutes(app, { ctx }) {
       if (c?.kind === "ai" && c.args?.fixId) await wordpressDone(db, c.args.fixId, r.ok, r.detail);
     }
     await autoRepair(ctx, site, b.report, b.results);
+    // A finished copy: fetched in the background, with the code the plugin just sent (only its fingerprint is stored).
+    if (b.report.backup) {
+      const job = fetchBackup(ctx, site, key, b.report).catch((e) => ctx.log?.warn?.({ err: e.message }, "offsite backup"));
+      if (ctx.cfg.env === "test") ctx.backupFetchJob = job;
+    }
     // Jobs not yet sent, or sent a while ago with no answer.
     const { rows: commands } = await db.query(`UPDATE wp_commands SET sent_at = now() WHERE site_id = $1 AND done_at IS NULL AND created_at > now() - interval '7 days'
       AND (sent_at IS NULL OR sent_at < now() - interval '15 minutes') RETURNING id, kind, args, created_at`, [site.id]);

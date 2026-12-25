@@ -56,6 +56,8 @@ export function loadConfig(overrides = {}) {
     // Web hosting (docs/HOSTING.md): job folder shared with scripts/linux/hostctl.mjs, and nginx's local port.
     hostingJobsDir: env.HOSTING_JOBS_DIR ?? "/var/lib/royalman/host-jobs",
     hostingBackupsDir: env.HOSTING_BACKUPS_DIR ?? "/srv/hosting-backups",
+    // Copies of WordPress websites hosted elsewhere (lib/website-services.js), fetched by the Royalman Care plugin.
+    offsiteBackupsDir: env.OFFSITE_BACKUPS_DIR || path.join(dataDir, "offsite-backups"),
     hostingPort: int(env.HOSTING_PORT, 8200),
     appPortRange: [int(env.APP_PORT_MIN, 4100), int(env.APP_PORT_MAX, 4999)],
     gitBin: env.GIT_BIN || "git",

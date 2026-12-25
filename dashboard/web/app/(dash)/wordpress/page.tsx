@@ -10,7 +10,7 @@ type Report = { wordpress: string; php: string; hiddenFromGoogle: boolean; seo?:
 type Job = { id: string; kind: string; args: { path?: string }; ok: boolean | null; detail: string | null; done_at: string | null; created_at: string };
 type Site = { id: string; auto: boolean; domain: string; report: Report | null; lastSeenAt: string | null; fixes: { title: string; description: string } | null; jobs: Job[] };
 
-const JOB: Record<string, string> = { scan: "Virus check", seo: "Google wording", quarantine: "Move file to quarantine", restore: "Put file back", repair: "Repair WordPress file" };
+const JOB: Record<string, string> = { scan: "Virus check", seo: "Google wording", quarantine: "Move file to quarantine", restore: "Put file back", repair: "Repair WordPress file", backup: "Backup copy", backup_done: "Backup fetched, copy removed from the website" };
 
 export default function WordPress() {
   const { data, error, reload } = useApi<{ plugin: string; sites: Site[] }>("/api/wordpress", { interval: 15000 });
@@ -77,6 +77,7 @@ export default function WordPress() {
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <button className="btn sm primary" disabled={busy === `v${s.id}`} onClick={() => job(s, { kind: "scan" }, `v${s.id}`)}>Check for viruses</button>
                   <button className="btn sm primary" disabled={busy === `g${s.id}`} onClick={() => job(s, { kind: "seo" }, `g${s.id}`)}>{busy === `g${s.id}` ? "Writing…" : "Fix Google wording"}</button>
+                  <button className="btn sm" disabled={busy === `b${s.id}`} onClick={() => job(s, { kind: "backup" }, `b${s.id}`)} title="Needs Royalman Care 1.2 or newer. The copy appears in the client's Account → Website reports & backups.">Back up now</button>
                 </div>
                 {pending && <span className="small" style={{ color: C.warn }}>Waiting for the website to do the job. It happens when someone visits it; to hurry it, press “Connect / check now” in the plugin.</span>}
                 {r.hiddenFromGoogle && <span className="small" style={{ color: C.bad }}>This website is hidden from Google. “Fix Google wording” turns that off.</span>}

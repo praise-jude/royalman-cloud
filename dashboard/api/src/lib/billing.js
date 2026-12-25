@@ -52,6 +52,11 @@ export function serviceDetails(d = {}) {
   // customer generated on their own server (otherwise we generate the key for them).
   if (d.cac) out.cac = s(d.cac, 40);
   if (d.address) out.address = s(d.address, 300);
+  // Competitor report: up to 3 competitors' websites.
+  if (Array.isArray(d.competitors)) {
+    out.competitors = [...new Set(d.competitors.map((c) => s(c, 200).toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/?#].*$/, "")).filter(Boolean))].slice(0, 3);
+    if (out.competitors.some((c) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(c))) throw bad("enter each competitor's website like theirbusiness.com");
+  }
   if (d.csr) {
     out.csr = String(d.csr).trim().slice(0, 6000);
     if (!/^-----BEGIN (NEW )?CERTIFICATE REQUEST-----[\s\S]+-----END (NEW )?CERTIFICATE REQUEST-----$/.test(out.csr)) throw bad("the CSR should start with -----BEGIN CERTIFICATE REQUEST----- (or leave it empty and we'll create it)");
@@ -165,6 +170,7 @@ export function createBilling(ctx) {
         const details = renewOf ? {} : serviceDetails(it.details);
         // Business-validated certificates: the certificate authority checks the company, so we need its CAC details.
         if (!renewOf && (pkg.id === "ssl-ov" || pkg.id === "ssl-ev") && (!details.cac || !details.address)) throw bad("OV and EV certificates need your CAC registration number and registered address");
+        if (!renewOf && pkg.id === "competitor-report" && !details.competitors?.length) throw bad("enter at least one competitor's website");
         lines.push({ kind: "service", description: `${renewOf ? "Renew " : ""}${pkg.name}${pkg.billing === "yearly" ? " · 1 year" : pkg.billing === "monthly" ? " · 1 month" : ""}${d ? ` · ${d.domain}` : ""}`,
           ref: { packageId: pkg.id, domain: d?.domain ?? null, details, ...(renewOf ? { renewOf: renewOf.id } : {}) }, amount: Number(pkg.price), wholesale: null, tax: 0 });
       } else if (it.kind === "site_pro") {

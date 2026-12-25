@@ -14,9 +14,10 @@ export function ServiceOrderForm({ pkg, onDone, defaultDomain, onCancel }: { pkg
   const toast = useToast();
   const ssl = pkg.category === "ssl";
   const business = pkg.id === "ssl-ov" || pkg.id === "ssl-ev";
+  const rivals = pkg.id === "competitor-report";
   const [owned, setOwned] = useState<string[]>([]);
   const inCart = items.filter((i) => i.kind === "domain_register" || i.kind === "domain_transfer").map((i) => i.domain!);
-  const [f, setF] = useState({ domain: defaultDomain ?? inCart[0] ?? "", business: "", whatsapp: "", notes: "", cac: "", address: "", csr: "" });
+  const [f, setF] = useState({ domain: defaultDomain ?? inCart[0] ?? "", business: "", whatsapp: "", notes: "", cac: "", address: "", csr: "", competitors: "" });
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { api<any[]>("GET", "/api/account/domains").then((d) => setOwned(d.map((x) => x.name))).catch(() => {}); }, []);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
@@ -30,7 +31,9 @@ export function ServiceOrderForm({ pkg, onDone, defaultDomain, onCancel }: { pkg
     if (!/^\+?[\d\s()-]{7,20}$/.test(f.whatsapp.trim())) { setErr("Enter a WhatsApp or phone number we can reach you on."); return; }
     if (business && (f.cac.trim().length < 3 || f.address.trim().length < 8)) { setErr("Enter the CAC registration number and the registered address — the certificate authority checks them."); return; }
     if (f.csr.trim() && !/^-----BEGIN (NEW )?CERTIFICATE REQUEST-----/.test(f.csr.trim())) { setErr("The CSR should start with -----BEGIN CERTIFICATE REQUEST----- (or leave it empty)."); return; }
-    const details = { business: f.business.trim(), whatsapp: f.whatsapp.trim(), notes: f.notes.trim() || undefined,
+    const competitors = f.competitors.split(/[\s,]+/).map((c) => c.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/?#].*$/, "")).filter(Boolean);
+    if (rivals && (!competitors.length || competitors.length > 3 || competitors.some((c) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(c)))) { setErr("Enter 1 to 3 competitors' websites, like theirbusiness.com, one per line."); return; }
+    const details = { business: f.business.trim(), ...(rivals ? { competitors } : {}), whatsapp: f.whatsapp.trim(), notes: f.notes.trim() || undefined,
       ...(ssl && f.cac.trim() ? { cac: f.cac.trim() } : {}), ...(ssl && f.address.trim() ? { address: f.address.trim() } : {}), ...(ssl && f.csr.trim() ? { csr: f.csr.trim() } : {}) };
     cart.add({ kind: "service", packageId: pkg.id, domain: domain || undefined, details, label: `${pkg.name}${domain ? ` · ${domain}` : ""}` });
     toast("Added to cart");
@@ -51,6 +54,11 @@ export function ServiceOrderForm({ pkg, onDone, defaultDomain, onCancel }: { pkg
         <label className="field">CAC registration number<input className="input" value={f.cac} onChange={set("cac")} maxLength={40} placeholder="RC 1234567 or BN 1234567" /></label>
         <label className="field">Registered business address<textarea className="input" style={{ minHeight: 70 }} value={f.address} onChange={set("address")} maxLength={300} /></label>
       </>}
+      {rivals && (
+        <label className="field">Competitors&apos; websites <span className="hint">1 to 3, one per line</span>
+          <textarea className="input" style={{ minHeight: 80 }} value={f.competitors} onChange={set("competitors")} placeholder={"theirbusiness.com\nanotherone.com.ng"} />
+        </label>
+      )}
       <label className="field">WhatsApp number<input className="input" type="tel" value={f.whatsapp} onChange={set("whatsapp")} placeholder="+234 803 000 0000" /></label>
       {ssl && (
         <label className="field">CSR <span className="hint">optional — paste it if you generated one on your server; otherwise we create the key and CSR for you</span>

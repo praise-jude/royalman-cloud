@@ -7,6 +7,7 @@ import { DEFAULT_SITES, PAGES, addKeywords, checkAllSites, createSeoAI, createSe
 import { ENGINES, crawlSummary, syncSearchData, weeklyReport } from "../lib/seo-data.js";
 import { writeFixes } from "../lib/seo-fixes.js";
 import { normaliseDomain } from "../lib/seo-scan.js";
+import { createWebsiteServicesWorker } from "../lib/website-services.js";
 import { FIX_NAMES, applyFix, checkSite, createAiVisibilityWorker, enginesOf, syncAiSites } from "../lib/ai-visibility.js";
 import { checkClient, clientReport, createSeoClientWorker, normaliseUrl, sendClientReport, syncClients, writeClientArticle } from "../lib/seo-clients.js";
 
@@ -18,6 +19,7 @@ export default async function seoAdminRoutes(app, { ctx }) {
   ctx.automation?.addCheck?.(createSeoFreshPinger(ctx));
   ctx.automation?.addCheck?.(createSeoClientWorker(ctx));
   ctx.automation?.addCheck?.(createAiVisibilityWorker(ctx));
+  ctx.automation?.addCheck?.(createWebsiteServicesWorker(ctx)); // audits, competitor reports, Website Care, off-site backups
   const OWNER = { config: { perm: "ai.manage" } };
 
   // AI Visibility (GEO & AEO): which engines have keys, and every website on a plan.
