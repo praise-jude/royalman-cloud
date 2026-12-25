@@ -44,14 +44,36 @@ export function vitalsIssues(v) {
   return out;
 }
 
-export async function pageSpeed(domain, { key = "", fetchImpl = fetch, timeoutMs = 90_000 } = {}) {
-  const u = new URL("https://www.googleapis.com/pagespeedonline/v5/runPagespeed");
-  u.searchParams.set("url", `https://${domain}/`);
-  u.searchParams.set("strategy", "mobile");
-  u.searchParams.set("category", "performance");
-  if (key) u.searchParams.set("key", key);
-  const r = await fetchImpl(u, { signal: AbortSignal.timeout(timeoutMs) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(`Google PageSpeed: ${j?.error?.message?.slice(0, 120) || r.status}`);
-  return parsePageSpeed(j);
+// The site's own address after its redirects (wealthorabet.com -> www.wealthorabet.com), so Google tests the page people
+// and Google actually land on, not the extra redirect hop. Only a www/non-www move on the same site is followed.
+export async function finalAddress(domain, fetchImpl) {
+  try {
+    const r = await fetchImpl(`https://${domain}/`, { method: "GET", signal: AbortSignal.timeout(15_000), headers: { "user-agent": "Royalman speed check" } });
+    r.body?.cancel?.().catch?.(() => {});
+    const u = new URL(r.url || `https://${domain}/`), bare = (h) => h.replace(/^www\./, "");
+    if (u.protocol === "https:" && bare(u.hostname) === bare(domain)) return `https://${u.hostname}/`;
+  } catch { /* fall back to the typed address */ }
+  return `https://${domain}/`;
+}
+
+// Google's phone test varies by up to about a second from one run to the next (a simulated slow phone on shared
+// servers). One unlucky run must not mark a fast website slow, so two run at once and the better one counts.
+export async function pageSpeed(domain, { key = "", fetchImpl = fetch, timeoutMs = 90_000, url = `https://${domain}/`, runs = 2 } = {}) {
+  const once = async () => {
+    const u = new URL("https://www.googleapis.com/pagespeedonline/v5/runPagespeed");
+    u.searchParams.set("url", url);
+    u.searchParams.set("strategy", "mobile");
+    u.searchParams.set("category", "performance");
+    if (key) u.searchParams.set("key", key);
+    const r = await fetchImpl(u, { signal: AbortSignal.timeout(timeoutMs) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`Google PageSpeed: ${j?.error?.message?.slice(0, 120) || r.status}`);
+    return parsePageSpeed(j);
+  };
+  const all = await Promise.allSettled(Array.from({ length: Math.max(1, runs) }, once));
+  const ok = all.filter((x) => x.status === "fulfilled" && x.value).map((x) => x.value);
+  if (!ok.length) { const bad = all.find((x) => x.status === "rejected"); if (bad) throw bad.reason; return null; }
+  const rank = (v) => (v.lab ? v.lab.score * 1e6 - (v.lab.lcp ?? 0) : -1e9);
+  const best = ok.reduce((a, b) => (rank(b) > rank(a) ? b : a));
+  return { ...best, field: best.field ?? ok.find((v) => v.field)?.field ?? null, url };
 }

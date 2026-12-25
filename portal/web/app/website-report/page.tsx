@@ -10,7 +10,7 @@ import { type ServicePackage } from "@/lib/services";
 type Level = "critical" | "important" | "minor";
 type Issue = { code: string; level: Level; locked?: boolean; title?: string | null; description?: string | null; advice?: string | null };
 type Area = { key: string; label: string; score: number | null; error?: string; counts: Record<Level, number>; issues: Issue[]; locked: boolean; fix: ServicePackage | null; parts?: Record<string, number | null>; vitals?: Vitals };
-type Vitals = { field: { lcp: number | null; inp: number | null; cls: number | null; passed: boolean | null } | null; lab: { score: number | null; lcp: number | null; cls: number | null; tbt: number | null } | null };
+type Vitals = { field: { lcp: number | null; inp: number | null; cls: number | null; passed: boolean | null } | null; lab: { score: number | null; lcp: number | null; cls: number | null; tbt: number | null } | null; url?: string };
 type Report = { id: string; domain: string; status: "running" | "done" | "failed"; score: number | null; error: string | null; lead: boolean; createdAt?: string;
   result: { score: number; counts: Record<Level, number>; areas: Area[]; priorities: string[] } | null; history?: { at: string; score: number }[] };
 const PART: Record<string, string> = { google: "Google", mobile: "Mobile", health: "Website health", aeo: "AEO (answers)", geo: "GEO (AI recommendations)" };
@@ -257,7 +257,7 @@ function VitalsLine({ v }: { v: Vitals }) {
   return (
     <span className="xs soft">
       {f ? <>Real visitors: {[f.lcp != null && `LCP ${sec(f.lcp)}`, f.inp != null && `INP ${Math.round(f.inp)} ms`, f.cls != null && `CLS ${f.cls.toFixed(2)}`].filter(Boolean).join(" · ")}{f.passed != null && <b style={{ color: f.passed ? "var(--ok)" : "var(--bad)" }}> {f.passed ? "passes" : "doesn't pass yet"}</b>}</> : "Real visitors: not enough visits for Google to measure yet"}
-      {v.lab?.score != null && <><br />Google PageSpeed (phone test): {v.lab.score}/100{v.lab.lcp != null ? ` · LCP ${sec(v.lab.lcp)}` : ""}</>}
+      {v.lab?.score != null && <><br />Google PageSpeed (phone test{v.url ? ` of ${v.url.replace(/^https:\/\/|\/$/g, "")}` : ""}, best of 2 runs): {v.lab.score}/100{v.lab.lcp != null ? ` · LCP ${sec(v.lab.lcp)}` : ""}</>}
     </span>
   );
 }

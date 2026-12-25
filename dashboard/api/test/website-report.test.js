@@ -145,3 +145,28 @@ test("website report: sub-scores (Google, mobile, health, AEO, GEO), earlier che
   assert.match((await pub("GET", `/api/public/website-check/${id}/pdf?key=${key}`)).rawPayload.toString("latin1"), /No mobile viewport/, "the owner's key opens them");
   assert.equal((await pub("GET", "/api/public/website-check/00000000-0000-0000-0000-000000000000/pdf")).statusCode, 404);
 });
+
+test("PageSpeed: tests the address the site redirects to, and the better of two runs counts", async () => {
+  const { pageSpeed, finalAddress } = await import("../src/lib/pagespeed.js");
+  // www/non-www redirect is followed; a redirect to another website is not.
+  assert.equal(await finalAddress("shop.ng", async () => ({ url: "https://www.shop.ng/" })), "https://www.shop.ng/");
+  assert.equal(await finalAddress("shop.ng", async () => ({ url: "https://evil.example/" })), "https://shop.ng/");
+  assert.equal(await finalAddress("shop.ng", async () => { throw new Error("down"); }), "https://shop.ng/");
+  const asked = [];
+  const scores = [0.78, 0.95];
+  const fetchImpl = async (u) => {
+    asked.push(new URL(u).searchParams.get("url"));
+    const score = scores.shift();
+    return { ok: true, json: async () => ({ lighthouseResult: { categories: { performance: { score } }, audits: { "largest-contentful-paint": { numericValue: score > 0.9 ? 2000 : 3200 } } } }) };
+  };
+  const v = await pageSpeed("shop.ng", { fetchImpl, url: "https://www.shop.ng/" });
+  assert.deepEqual(asked, ["https://www.shop.ng/", "https://www.shop.ng/"]);
+  assert.equal(v.lab.score, 95);
+  assert.equal(v.lab.lcp, 2000);
+  assert.equal(v.url, "https://www.shop.ng/");
+  // One run failing still gives the other; both failing is an error.
+  let n = 0;
+  const half = async () => (n++ ? { ok: true, json: async () => ({ lighthouseResult: { categories: { performance: { score: 0.9 } }, audits: {} } }) } : { ok: false, status: 500, json: async () => ({}) });
+  assert.equal((await pageSpeed("shop.ng", { fetchImpl: half })).lab.score, 90);
+  await assert.rejects(pageSpeed("shop.ng", { fetchImpl: async () => ({ ok: false, status: 429, json: async () => ({}) }) }), /429/);
+});

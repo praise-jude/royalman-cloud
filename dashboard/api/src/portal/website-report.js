@@ -3,11 +3,11 @@
 // service per area. Read-only: the website is only visited, never changed. Same pattern as the SEO scan: scores and
 // counts for everyone; the problems themselves open with the owner's key or once that area's fix has been ordered.
 import { reportPdf } from "../lib/report-pdf.js";
-import { pageSpeed, vitalsIssues } from "../lib/pagespeed.js";
+import { finalAddress, pageSpeed, vitalsIssues } from "../lib/pagespeed.js";
 import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
 import { runDoctor } from "../lib/doctors.js";
-import { normaliseDomain, runSeoScan } from "../lib/seo-scan.js";
+import { normaliseDomain, publicNet, runSeoScan } from "../lib/seo-scan.js";
 import { stopToken } from "../lib/report-followups.js";
 
 // The areas, in the order shown, each with the service that fixes it.
@@ -31,7 +31,7 @@ export async function runWebsiteReport(ctx, domain) {
     seo: () => runSeoScan(domain, { net: ctx.seoScanNet }),
     security: () => runDoctor("security", domain, ctx),
     speed: () => runDoctor("speed", domain, ctx),
-    vitals: () => pageSpeed(domain, { key: ctx.cfg.pageSpeed?.key }),
+    vitals: async () => pageSpeed(domain, { key: ctx.cfg.pageSpeed?.key, url: await finalAddress(domain, publicNet().fetch) }),
   };
   const [seo, security, speed, vitalsRun] = await Promise.allSettled([run.seo(), run.security(), run.speed(), run.vitals ? run.vitals() : Promise.resolve(null)]);
   // Core Web Vitals (Google PageSpeed): measured numbers join the Speed area; its score becomes the average of our
