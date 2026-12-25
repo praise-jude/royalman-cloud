@@ -2,13 +2,13 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { serverGet } from "@/lib/server-api";
-import { Markdown } from "@/components/md";
+import { Markdown, headings } from "@/components/md";
 
 export const revalidate = 300;
 const BASE = "https://royalmancloud.com";
 
 type Article = { slug: string; title: string; description: string; body: string; faq: { q: string; a: string }[]; page: string | null; keyword: string | null;
-  published_at: string; updated_at: string; related: { slug: string; title: string }[]; category?: string; service?: string | null };
+  published_at: string; updated_at: string; related: { slug: string; title: string }[]; category?: string; service?: string | null; series?: { slug: string; title: string }[] };
 const get = (slug: string) => serverGet<Article>(`/api/public/blog/${encodeURIComponent(slug)}`);
 const date = (s: string) => new Date(s).toLocaleDateString("en-NG", { day: "numeric", month: "long", year: "numeric" });
 const plain = (s: string) => s.replace(/\*\*|\*/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
@@ -28,6 +28,10 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
   if (!a) notFound();
   const url = `${BASE}/blog/${a.slug}`;
   const tutorial = a.category === "tutorial";
+  const series = a.series ?? [];
+  const at = series.findIndex((x) => x.slug === a.slug);
+  const prev = at > 0 ? series[at - 1] : null, next = at >= 0 && at < series.length - 1 ? series[at + 1] : null;
+  const toc = tutorial ? headings(a.body) : [];
   const org = { "@type": "Organization", name: "Royalman Cloud", url: BASE, logo: `${BASE}/icon.png` };
   const ld = [
     { "@context": "https://schema.org", "@type": "Article", headline: a.title, description: a.description, datePublished: a.published_at, dateModified: a.updated_at,
@@ -41,9 +45,13 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld).replace(/</g, "\\u003c") }} />
       <article className="prose">
         <nav className="small" style={{ marginBottom: 14 }}><Link href={tutorial ? "/blog#tutorials" : "/blog"}>← All {tutorial ? "tutorials" : "guides"}</Link></nav>
-        {tutorial && <span className="tag gold">Step-by-step tutorial{a.service ? ` · ${a.service}` : ""}</span>}
+        {tutorial && <span className="tag gold">Step-by-step tutorial{a.service ? ` · ${a.service}` : ""}{series.length > 1 && at >= 0 ? ` · ${at + 1} of ${series.length}` : ""}</span>}
         <h1 style={{ fontSize: 34, lineHeight: 1.2 }}>{a.title}</h1>
         <p className="xs muted" style={{ margin: "8px 0 22px" }}>Royalman Cloud · {tutorial ? `Updated ${date(a.updated_at)}` : date(a.published_at)}</p>
+        {toc.length > 2 && <nav aria-label="In this tutorial" className="card" style={{ margin: "0 0 22px" }}>
+          <b>In this tutorial</b>
+          <ol style={{ margin: "8px 0 0", paddingLeft: 20 }}>{toc.map((h) => <li key={h.id}><a href={`#${h.id}`}>{h.text}</a></li>)}</ol>
+        </nav>}
         <Markdown source={a.body} />
         {a.faq.length > 0 && <section style={{ marginTop: 30 }}>
           <h2>Questions people ask</h2>
@@ -54,6 +62,10 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
           <span className="soft small">Royalman Cloud: domains, hosting and online business services in Nigeria, paid in naira.</span>
           <Link className="btn primary" href={a.page} style={{ alignSelf: "flex-start" }}>See how we can help</Link>
         </div>}
+        {(prev || next) && <nav aria-label={`More ${a.service} tutorials`} className="row between" style={{ gap: 12, marginTop: 26, flexWrap: "wrap" }}>
+          {prev ? <Link className="card stack" href={`/blog/${prev.slug}`} style={{ gap: 4, flex: "1 1 240px", textDecoration: "none" }}><span className="xs muted">← Previous</span><b>{prev.title}</b></Link> : <span />}
+          {next && <Link className="card stack" href={`/blog/${next.slug}`} style={{ gap: 4, flex: "1 1 240px", textDecoration: "none", textAlign: "right" }}><span className="xs muted">Next →</span><b>{next.title}</b></Link>}
+        </nav>}
         {a.related.length > 0 && <section style={{ marginTop: 30 }}>
           <h2>{tutorial ? "More tutorials and guides" : "More guides"}</h2>
           <ul>{a.related.map((r) => <li key={r.slug}><Link href={`/blog/${r.slug}`}>{r.title}</Link></li>)}</ul>

@@ -24,8 +24,11 @@ export default async function seoRoutes(app, { ctx }) {
     if (!a) return reply.code(404).send({ error: "Article not found" });
     const { rows: related } = await db.query(`SELECT slug, title FROM seo_articles WHERE client_id IS NULL AND status = 'published' AND id <> $1
       ORDER BY (service IS NOT DISTINCT FROM $3 AND $3 IS NOT NULL) DESC, (category = $4) DESC, (page IS NOT DISTINCT FROM $2) DESC, published_at DESC LIMIT 4`, [a.id, a.page, a.service, a.category]);
+    // The other tutorials for the same service, in order: "Tutorial 2 of 3", previous and next.
+    const { rows: series } = a.category === "tutorial" && a.service ? await db.query(`SELECT slug, title FROM seo_articles
+      WHERE client_id IS NULL AND status = 'published' AND category = 'tutorial' AND service = $1 ORDER BY position`, [a.service]) : { rows: [] };
     const { id: _id, ...rest } = a;
-    return { ...rest, related };
+    return { ...rest, related, series };
   });
 
   // A search engine or AI assistant read a page (sent by the storefront's proxy on this server). Requests from the

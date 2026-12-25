@@ -105,6 +105,184 @@ Press **Unlock domain**, then **Email me the transfer code**. We send the code t
     ],
   },
   {
+    service: "Websites & hosting",
+    slug: "how-to-make-a-free-business-website",
+    keyword: "free business website nigeria",
+    title: "How to make a free business website in 10 minutes (no code)",
+    description: "Build your business website yourself with the Royalman Cloud website builder: pick a design, add photos, prices and WhatsApp, publish. Free to start.",
+    page: "/website-builder",
+    body: `
+## Quick answer
+Open **My account → My website**, type your business name, pick a design and press **Create my website**. Add your photos, products and WhatsApp number in the editor, then press **Publish now**. Your website is live at a free address such as *yourname.royalmancloud.com*, and it works on every phone.
+
+## What you need
+- Your business name and a short description of what you do.
+- A few good photos (products, your shop, your team).
+- Your prices, WhatsApp number, address and opening hours.
+
+## Step 1: Create your website
+1. Sign in (or create an account) and open **My account → My website**.
+2. Under **Make your free website**, type your **Business name**.
+3. Choose your free address. You see "✓ yourname.royalmancloud.com is free" when the name can be used.
+4. **Pick a design**. You can change it later. Want to see them first? Press **See the designs**.
+5. Press **Create my website**.
+
+## Step 2: Fill it in
+Press **Edit website** and add:
+- your photos (up to 8 on the free plan),
+- your products or services with prices (up to 20 on the free plan),
+- your WhatsApp number, so visitors can message you in one tap,
+- your address for the map, and your contact details for the contact form.
+
+Your website shows **Draft: not public yet** until you publish it, so take your time.
+
+## Step 3: Publish
+When you are happy, press **Publish now**. Press **View live site** to see it as your customers will. Each time you change something later, open the editor and press **Publish** again: until you do, the page shows "You have changes that aren't live yet".
+
+## Free or Website Pro?
+- **Free:** all 3 designs, WhatsApp, map and contact form, 8 photos and 20 products or services, with a small "Made with Royalman Cloud" link.
+- **Website Pro (₦2,500 a month or ₦25,000 a year):** everything in Free, up to 4 extra pages, 24 photos, 60 items each with its own photo, no badge, and **your own domain** such as www.yourbusiness.com.ng.
+
+## Use your own domain (Website Pro)
+1. In **My website**, under **Your own domain**, type the www. version of your domain (for example *www.yourbusiness.com.ng*) and press **Connect domain**.
+2. At the company where you bought the domain (DNS settings), add the one record shown on the screen (Name / Host and Value / Points to).
+3. It usually works within 15 minutes, sometimes a few hours. We check by ourselves and email you when it is live.
+
+Domain bought from us? Press **Ask us** on that screen and we add the record for you. No domain yet? [Register one](/blog/how-to-register-a-ng-domain-name-in-nigeria).
+
+## How many visitors?
+**My website** shows your visitors for the last 7 and 30 days.
+
+## Rather have us build it?
+Our team can design it for you, with your own .com.ng domain and business email: a **one-page business website** is ₦35,000. See [done-for-you websites](/services).
+`,
+    faq: [
+      { q: "Is the website builder really free?", a: "Yes. The free plan includes all 3 designs, WhatsApp, a map and a contact form, 8 photos and 20 products or services, at a free address like yourname.royalmancloud.com." },
+      { q: "Can I use my own .com.ng domain?", a: "Yes, with Website Pro (₦2,500 a month or ₦25,000 a year). Connect it in My account → My website and add one DNS record; if you bought the domain from us, we add the record for you." },
+      { q: "Does my website work on phones?", a: "Yes. Every design is made for phones first and works on every screen size." },
+    ],
+  },
+  {
+    service: "Websites & hosting",
+    slug: "how-to-host-a-website-or-wordpress-on-royalman-cloud",
+    keyword: "web hosting nigeria wordpress",
+    title: "How to host your website or WordPress on Royalman Cloud",
+    description: "Choose a hosting plan, install WordPress in one click or upload your files, connect your domain with one DNS record. Free SSL and backups included.",
+    page: "/hosting",
+    body: `
+## Quick answer
+Choose a plan on [royalmancloud.com/hosting](/hosting) and pay. Your hosting is ready in about a minute in **My account → Hosting**, with a free temporary address. Press **Install WordPress** (or upload your own files by SFTP), then press **Add your domain** and add the one DNS record shown.
+
+## Choose a plan
+- **Starter: ₦2,500 a month or ₦25,000 a year.** 1 website, 10 GB, weekly backups.
+- **Business: ₦6,000 a month or ₦60,000 a year.** Up to 5 websites, 30 GB, daily backups.
+- **Professional: ₦12,000 a month or ₦120,000 a year.** Up to 15 websites, 80 GB, daily backups kept 14 days, uptime monitoring.
+
+Every plan has free HTTPS (SSL), each website in its own container, and a free global CDN. If your websites are down longer than we promise in a month, part of your hosting price goes back into your wallet by itself.
+
+## Step 1: Order your hosting
+1. Open [the hosting page](/hosting), choose a plan and monthly or yearly, and press **Add to cart**.
+2. Pay with Korapay or from your wallet.
+3. Open **My account → Hosting**. You see "We're setting up your hosting", usually for about a minute; we email you when it is ready.
+
+## Step 2a: Install WordPress in one click
+1. In **My account → Hosting**, press **Install WordPress**.
+2. Enter the **Website name** (for example *Ada's Kitchen*) and an **Admin username**.
+3. WordPress is installed in about a minute. **Copy the password shown straight away**: we don't show it again.
+4. Press **Open WordPress admin** to log in and start building.
+
+The WordPress login page is protected: repeated wrong attempts are slowed down by themselves.
+
+## Step 2b: Or upload your own website (SFTP)
+1. Under **Upload your website (SFTP)**, press **Set SFTP password** and copy it.
+2. Open FileZilla (or any SFTP app) and connect with the host, username and password shown, using the SFTP protocol.
+3. Put your files in **sites/your-domain/public_html**.
+
+Need a database for your website? Under **Databases (MySQL / MariaDB)**, enter a **Database name** and press **Create database**.
+
+Building with React, Next.js, Node.js or Python? Read [how to deploy your website from GitHub](/blog/how-to-deploy-your-website-from-github).
+
+## Step 3: Connect your domain
+1. Under **Your websites**, type your domain (the www. version, such as *www.yourbusiness.com.ng*) and press **Add your domain**.
+2. At the company where you bought the domain (DNS settings), add the one record shown: **Type CNAME**, **Name / Host** and **Points to**.
+3. The website shows **Waiting for your DNS record** until the record is found, then **Live**. Press **Check now** to check again. Free HTTPS is added by itself.
+
+Domain bought from us? Open **My account → Support** and we help you add the record. No domain yet? [Register one](/blog/how-to-register-a-ng-domain-name-in-nigeria).
+
+## Useful tools in your hosting panel
+- **Back up now**, and restore files, databases or both from any backup.
+- **Global CDN**: one switch serves your website from servers near your visitors. **Clear cache** after big changes.
+- **Mobile data**: **Test on 3G** to see how heavy your home page is, and **Shrink images** to make it lighter.
+- **Website errors**: see what your website is doing when a page shows an error.
+
+## Renewing
+The panel shows **Paid until** with the days left. Press **Renew** to pay for another month or year. If hosting isn't renewed, your websites are paused but your files and databases are kept safe; renewing brings everything back at once.
+`,
+    faq: [
+      { q: "How much is web hosting in Nigeria with Royalman Cloud?", a: "Starter is ₦2,500 a month or ₦25,000 a year for one website. Business is ₦6,000 a month for up to 5 websites, and Professional ₦12,000 a month for up to 15." },
+      { q: "Can I install WordPress?", a: "Yes. In My account → Hosting, press Install WordPress, enter a website name and admin username, and it is ready in about a minute." },
+      { q: "Is SSL free?", a: "Yes. Free HTTPS is included on your temporary address and on your own domain, on every plan." },
+      { q: "What happens if my hosting expires?", a: "Your websites are paused, but your files and databases are kept. Renew and everything comes back at once." },
+    ],
+  },
+  {
+    service: "Websites & hosting",
+    slug: "how-to-deploy-your-website-from-github",
+    keyword: "deploy from github nigeria hosting",
+    title: "How to deploy your website or app from GitHub",
+    description: "Connect a GitHub repository to your Royalman Cloud hosting: we build React, Vue, Next.js, Node.js and Python apps, and every push goes live by itself.",
+    page: "/hosting/github",
+    body: `
+## Quick answer
+In **My account → Hosting**, press **Deploy from GitHub** next to your website, enter your repository (for example *ada/my-shop*) and branch, and press **Connect and deploy**. We build it and put it live, usually in 1 to 5 minutes. After that, every push to that branch goes live within about 3 minutes.
+
+## What you need
+- A [Royalman Cloud hosting plan](/hosting) (see [how to host your website](/blog/how-to-host-a-website-or-wordpress-on-royalman-cloud)).
+- Your code on GitHub. Push your source code, not a built folder: we build it on our servers.
+
+## What we can run
+- **Served as files:** plain HTML and PHP, React, Vue, Vite, Astro, Angular and other built sites.
+- **Run as an app:** Next.js, Nuxt, SvelteKit, Express, NestJS, Flask, FastAPI and Django.
+
+## Step 1: Connect your repository
+1. Open **My account → Hosting**. Under **Your websites**, press **Deploy from GitHub** next to the website.
+2. Enter the repository as *name/project* or its link, for example *https://github.com/ada/my-shop*, and the branch (usually *main*).
+3. If the repository is private, tick **It's a private repository** and paste a GitHub token (Step 2).
+4. Press **Connect and deploy**. We work out what your project needs, build it and put it live.
+
+Most projects need nothing more. If yours is unusual, open **Build settings** and enter the install, build or start command, or the folder your build makes (for example *dist*). **Detect from my project** fills them in for you.
+
+## Step 2: Private repository? Make a read-only token
+1. On GitHub, open **Settings → Developer settings → Fine-grained tokens → Generate new token**.
+2. Under **Repository access**, choose **Only select repositories** and pick just this repository.
+3. Under **Repository permissions**, set **Contents: Read-only**. Nothing else is needed.
+4. Generate it, copy the token and paste it into the form.
+
+We keep the token encrypted and only use it to read your code. When it expires, paste a new one.
+
+## Step 3: Secret keys (environment variables)
+Passwords and API keys your build or app needs (such as *DATABASE_URL* or *VITE_API_URL*) go under the GitHub box: add a name and value. They are stored encrypted and never shown again. A change applies from the next deploy, so press **Deploy now** after saving.
+
+## Apps: Node.js and Python
+- Your app must listen on the port in the **PORT** environment variable. We set it; Next.js and Nuxt use it by themselves. In Express: *app.listen(process.env.PORT)*.
+- If a new version doesn't start, the one before keeps running and the deploy log shows the app's error.
+- Files your app writes are replaced on each deploy. Keep data in a [database](/developers).
+
+## Pushes, rollback and preview links
+- **Every push** to your branch goes live within about 3 minutes. **Make it instant (optional)**: copy the link shown and add it as a webhook in GitHub.
+- **Rollback:** the newest 3 versions are kept. Press **Roll back to this** on an earlier one to put it back in seconds.
+- **Preview links:** every other branch gets its own address, so you can try changes before they go live.
+- **Logs:** see each install and build, and your app's own output, under Logs.
+
+Full reference: [deploying from GitHub](/hosting/github).
+`,
+    faq: [
+      { q: "Can I host a Next.js or Node.js app?", a: "Yes. Next.js, Nuxt, SvelteKit, Express and NestJS run as apps, as do Flask, FastAPI and Django. Your app listens on the PORT we set." },
+      { q: "Do I need to upload a built folder?", a: "No. Push your source code; we install, build and put it live on our servers." },
+      { q: "How do I undo a bad deploy?", a: "The newest 3 versions are kept. Press \"Roll back to this\" on an earlier version and it is live again in seconds." },
+    ],
+  },
+  {
     service: "Website checks",
     slug: "how-to-check-your-website-with-the-free-website-report",
     keyword: "free website checker nigeria",

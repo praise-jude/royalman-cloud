@@ -19,6 +19,11 @@ function inline(text: string, key: string): ReactNode[] {
   return out;
 }
 
+// "Step 1: Search for your name" → "step-1-search-for-your-name": the id a contents list links to.
+export const anchor = (text: string) => text.toLowerCase().replace(/\*\*|\[|\]\([^)]*\)/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+// The ## headings of an article, for "In this tutorial".
+export const headings = (source: string) => source.split("\n").map((l) => l.trim().match(/^##\s+(.*)$/)?.[1]).filter((x): x is string => !!x).map((t) => ({ text: t.replace(/\*\*/g, ""), id: anchor(t) }));
+
 export function Markdown({ source }: { source: string }) {
   const blocks: ReactNode[] = [];
   const lines = source.replace(/\r/g, "").split("\n");
@@ -35,7 +40,7 @@ export function Markdown({ source }: { source: string }) {
     const line = raw.trim();
     if (!line || /^(-{3,}|\*{3,}|_{3,})$/.test(line)) { flush(); continue; }
     const h = line.match(/^(#{2,4})\s+(.*)$/);
-    if (h) { flush(); const k = `h${blocks.length}`; blocks.push(h[1].length === 2 ? <h2 key={k}>{inline(h[2], k)}</h2> : <h3 key={k}>{inline(h[2], k)}</h3>); continue; }
+    if (h) { flush(); const k = `h${blocks.length}`; blocks.push(h[1].length === 2 ? <h2 key={k} id={anchor(h[2])}>{inline(h[2], k)}</h2> : <h3 key={k}>{inline(h[2], k)}</h3>); continue; }
     const b = line.match(/^[-*•]\s+(.*)$/), n = line.match(/^\d+[.)]\s+(.*)$/);
     if (b || n) {
       const ordered = Boolean(n);

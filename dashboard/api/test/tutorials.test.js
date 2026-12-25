@@ -48,6 +48,8 @@ test("tutorials: published from the code, replace an AI article at the same addr
   assert.match(ng.title, /step by step/);
   assert.ok(Date.now() - new Date(ng.published_at).getTime() > 19 * 86400000, "keeps its first date (and its place on Google)");
   assert.ok(ng.related.length > 0);
+  const domainTuts = TUTORIALS.filter((t) => t.service === ng.service).map((t) => t.slug);
+  assert.deepEqual(ng.series.map((x) => x.slug), domainTuts, "the service's tutorials in order, for 1 of N and previous / next");
 
   // A price that left the price list: flagged for the team, the text is left alone.
   await db.query("UPDATE seo_articles SET body = body || ' Now only ₦9,999.' WHERE slug = 'how-to-use-your-royalman-cloud-wallet'");

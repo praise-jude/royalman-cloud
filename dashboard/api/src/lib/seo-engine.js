@@ -8,6 +8,7 @@
 //  4. A daily check of the public pages: answers, title, description, one main heading, not blocked from search.
 //  5. /llms.txt: a plain summary of what Royalman sells, its prices and guides, for AI assistants.
 // The worker runs by itself (createSeoWorker); the owner only switches it on and can read or edit anything it writes.
+import { sitePrices } from "./sites.js";
 import { randomBytes } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
@@ -130,6 +131,8 @@ export async function siteFacts(ctx) {
     : "Web hosting: opening soon (do not quote hosting prices).");
   const svc = await q("SELECT name, price, billing, delivery_days FROM service_packages WHERE active ORDER BY sort, name LIMIT 40");
   if (svc.length) lines.push(`Done-for-you services: ${svc.map((s) => `${s.name} ${p(s.price)}${s.billing === "yearly" ? " per year" : s.billing === "monthly" ? " per month" : " one-time"}${s.delivery_days ? ` (ready in about ${s.delivery_days} day${s.delivery_days > 1 ? "s" : ""})` : ""}`).join("; ")}.`);
+  const sp = sitePrices();
+  lines.push(`Website builder: free plan; Website Pro ${p(sp.monthly)} per month or ${p(sp.annual)} per year.`);
   const dev = await q("SELECT name, price_monthly, price_annual FROM dev_products WHERE on_sale AND price_monthly > 0 ORDER BY sort");
   if (dev.length) lines.push(`Monthly plans: ${dev.map((d) => `${d.name} ${p(d.price_monthly)} per month or ${p(d.price_annual)} per year`).join("; ")}.`);
   const market = await getSetting(db, "site_market", null);
