@@ -24,8 +24,8 @@ const showLeft = (left, daily) => { if (daily != null) $("left").textContent = `
 
 async function showAuth(note = "") {
   ({ key } = await chrome.storage.local.get("key"));
-  if (!key) { $("signin").hidden = false; $("chat").hidden = true; $("newChat").hidden = true; $("signinNote").textContent = note; return; }
-  $("signin").hidden = true; $("chat").hidden = false; $("newChat").hidden = false;
+  if (!key) { $("signin").hidden = false; $("chat").hidden = true; $("newChat").hidden = true; $("signOut").hidden = true; $("signinNote").textContent = note; return; }
+  $("signin").hidden = true; $("chat").hidden = false; $("newChat").hidden = false; $("signOut").hidden = false;
   try { const me = await api("GET", "/api/codefix/v1/me"); fileMax = me.files ?? 3; charsMax = me.chars ?? 12_000; showLeft(Math.max(0, me.daily - me.used), me.daily); }
   catch (e) { if (e.status === 401) { await chrome.storage.local.remove("key"); return showAuth("Please sign in again."); } }
   $("text").focus();
@@ -244,6 +244,7 @@ async function tryOnPage(f, b) {
     add("muted", "This change is only in your browser, to see how it looks. To keep it, copy the fixed code into your website's files (or ask CodeFix how).");
   } catch (e) { add("err", "Couldn't put it on the page: " + esc(e.message)); }
 }
+$("signOut").onclick = async () => { if (!confirm("Sign out of CodeFix in Chrome?")) return; await chrome.storage.local.remove("key"); newChat(); showAuth("Signed out. To remove this computer completely, delete its key in My account → CodeFix → VS Code."); };
 $("newChat").onclick = () => { newChat(); add("muted", "New chat. Paste your code or press 📎 to add files."); };
 
 // Voice: Chrome's speech recognition when it's allowed here, otherwise the computer's own dictation.

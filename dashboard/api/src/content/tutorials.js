@@ -1064,7 +1064,7 @@ Each account has a number of free drafts and rewrites a month, shown at the top 
     needs: "codefix",
     keyword: "fix code errors with ai",
     title: "How to fix code errors with AI: Royalman CodeFix",
-    description: "Paste your code and the error and get the fixed code with every change shown. Works on the web, in VS Code and on GitHub. For owners, developers and students.",
+    description: "Paste your code and the error, get the fixed code with every change shown. Any language; on the web, in VS Code, Chrome and GitHub.",
     page: "/codefix",
     body: `
 ## Quick answer
@@ -1092,23 +1092,56 @@ Under the answer, paste the new error or say what happened and press **Send**. C
 ## Teach me (for students and learners)
 The **Teach me** tab fixes the code the same way and adds a **Lesson**: why the code broke and the rule to remember, so you learn and don't repeat it.
 
+## Design (make a page look professional)
+On the **Design** tab, paste or upload your page (HTML, CSS, React, Vue, Flutter…) and say what you want, like *Make my landing page look professional on phones, with one clear Order now button*, or just describe a new page. CodeFix builds it in your own framework and colours, readable on phones and usable by everyone, and without the generic "AI website" look. Press **Design it**.
+
+## Memory
+As it works, CodeFix keeps short notes about your projects (your framework, coding style, what you're building) and uses them next time, on the website, in VS Code and in Chrome. Under an answer you may see *Remembered for next time*. See or delete the notes on the **Memory** tab. It never keeps passwords, keys, emails, phone numbers or code.
+
 ## My website
 On **My website**, choose your website (or type its address) and say what's wrong, like *Error establishing a database connection*. CodeFix checks the website first, or uses what the Website Doctor already found, and gives you the exact steps to fix it on your hosting or WordPress.
 
 ## In VS Code
 1. In VS Code open **Extensions** (Ctrl+Shift+X), search **Royalman CodeFix** and press **Install**.
-2. Click the **CodeFix** icon (it looks like </>) on the left side of VS Code and press **Sign in with Royalman Cloud**. Your browser opens: sign in, press **Connect VS Code**, then allow the browser to open VS Code.
+2. Click the **CodeFix** icon (the Royalman cloud and crown) on the left side of VS Code and press **Sign in with Royalman Cloud**. Your browser opens: sign in, press **Connect VS Code**, then allow the browser to open VS Code.
 3. Open the file with the problem. In the CodeFix chat, type what's wrong (or just press **Send** to fix the whole file). To fix only some lines, select them first.
 4. Read the answer and press **Apply fix**. Ctrl+Z undoes it. **Show changes** shows your code and the fix side by side; **Fix and teach me** adds the lesson.
 5. Still not working? Type what happened in the same chat. The **+** at the top starts a new chat.
 
+More in VS Code:
+- **No file open?** Just ask, like *what does this project do?* or *continue building the login page*. CodeFix sees your project's file names, opens the files it needs by itself, then answers or writes the next part.
+- **⚠ Fix all problems** appears when VS Code shows errors: one press sends every file with errors.
+- **Manual / Auto**: Auto puts each fix in your file straight away (Ctrl+Z undoes it).
+- Choose **Design / improve the look** to build or restyle pages.
+
 VS Code can only ask CodeFix for repairs. It can't open your account or pay for anything. To disconnect a computer, remove its key on **My account → CodeFix → VS Code**.
+
+## In Chrome
+1. Add **Royalman CodeFix** to Chrome, then click the puzzle piece and pin it.
+2. Click the CodeFix icon: a panel opens on the right. Press **Sign in with Royalman Cloud**, then **Connect Chrome** on the page that opens.
+3. Paste code or press 📎 to add files, like on the website. **Sign out** at the top disconnects Chrome.
+
+On any website:
+- **📄 Read this page**: CodeFix reads the open page (its code, pictures that don't load, errors) and fixes it. Press **▶ Try it on the page** to see the fix straight away; reload the page to undo. Chrome asks once to let CodeFix read websites; it only reads a page when you press 📄 or ask about it.
+- **Just ask**: with a website open, type a question like *why is the menu broken?* and CodeFix reads the page first.
+- **🌐 Check this website**: a full check of the website's speed, security and problems, with the steps to fix them.
+- **Right-click** code on any page (Stack Overflow, GitHub, a tutorial) and choose **Fix this code with CodeFix**.
+
+Fixes in Chrome are shown in your browser only. To keep one, copy the fixed code into your website's files, or ask CodeFix how to do it on your hosting.
 
 ## On GitHub (pull requests)
 1. On GitHub make a **fine-grained token**: Settings → Developer settings → Fine-grained tokens → Generate new token. Choose only the repositories CodeFix may work on, and set **Contents** and **Pull requests** to **Read and write**.
 2. On **My account → CodeFix → GitHub**, paste the token and press **Connect**. It is stored locked.
 3. Choose the repository and branch, press **Show files**, tick the broken files, paste the error and press **Fix these files**.
 4. Check the answer, then press **Open pull request**. The fix goes on a new branch as a pull request; your main branch isn't changed until you review and merge it.
+
+## Build a website and put it online (GitHub)
+1. Make the GitHub token as above, but under **Repository access** choose **All repositories**, and set **Administration**, **Contents**, **Pages** and **Pull requests** to **Read and write**. Connect it on the **GitHub** tab.
+2. Under **Build a new website and put it online**, type a repository name (like *mama-put-kitchen*) and describe the website: the business, where it is, the pages you want, your WhatsApp number and colours.
+3. Press **Build and publish**. In one to two minutes CodeFix designs the whole website, creates a new public repository on your GitHub with it, and switches on **GitHub Pages**. The answer shows the link, like *yourname.github.io/mama-put-kitchen*. The first time, it can take a minute or two to appear.
+4. If GitHub says no (usually a missing token permission), fix the token, connect it again, open the conversation and press **Publish to GitHub**. The design is kept, so it doesn't use another repair.
+
+Your other repositories aren't touched. For your own domain (like *mybusiness.com.ng*), host the repository with Royalman Hosting: every change you push goes live.
 
 ## Your passwords and keys stay private
 Before your code goes to the AI, CodeFix replaces passwords, API keys, tokens and private keys with placeholders, then puts them back in the fixed code. Even so, it's best not to paste live passwords.
@@ -1123,9 +1156,10 @@ Every account gets free repairs each day, and customers with active hosting get 
 `,
     faq: [
       { q: "Can CodeFix repair my code?", a: "Yes. Paste the code and the error. It finds the problem, gives you the corrected code with every change shown, and tells you how to test it." },
-      { q: "Which languages does it fix?", a: "PHP, JavaScript, TypeScript, Python, HTML and CSS, SQL, Java, C#, C and C++, Go, Dart and Flutter, Kotlin, Swift, Ruby, Bash and WordPress code." },
+      { q: "Which languages does it fix?", a: "Every programming language: PHP, JavaScript, TypeScript, Python, HTML and CSS, SQL, Java, C#, C and C++, Go, Rust, Dart and Flutter, Kotlin, Swift, Ruby and more, plus frameworks like React, Next.js, Laravel, Django and WordPress, and tools like Docker and GitHub Actions." },
+      { q: "Can CodeFix fix my whole website?", a: "It finds what is wrong on a page or the whole website and writes the fixes. You put them in your website files (or ask it how for your hosting). On websites hosted with Royalman, the Website Doctor also has one-click repairs for many problems." },
       { q: "Does it change my website or GitHub by itself?", a: "No. Every fix is a suggestion. On GitHub it opens a pull request on a new branch, and in VS Code you choose Apply or Reject." },
-      { q: "Is my code safe?", a: "Passwords, API keys and tokens are replaced with placeholders before the AI sees your code, and put back in the answer." },
+      { q: "Is my code safe?", a: "Passwords, API keys and tokens are replaced with placeholders before the AI sees your code, and put back in the answer. See the CodeFix privacy policy at royalmancloud.com/legal/codefix-privacy." },
       { q: "Is CodeFix good for students?", a: "Yes. Teach me fixes the code and explains why it broke and the rule to remember. CodeFix Student gives 40 repairs a day." },
     ],
   },

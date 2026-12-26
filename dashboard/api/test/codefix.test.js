@@ -174,6 +174,11 @@ test("CodeFix on GitHub: connect with a token, pick files, fix, open a pull requ
     const ok = (j, status = 200) => new Response(JSON.stringify(j), { status, headers: { "content-type": "application/json" } });
     if (o.headers.authorization !== "Bearer github_pat_TESTTOKEN1234567890abc") return ok({ message: "Bad credentials" }, 401);
     if (u.pathname === "/user") return ok({ login: "tundeade" });
+    if (u.pathname === "/user/repos" && o.method === "POST") return body.name === "taken" ? ok({ message: "name already exists" }, 422)
+      : ok({ full_name: `tundeade/${body.name}`, default_branch: "main", html_url: `https://github.com/tundeade/${body.name}`, owner: { login: "tundeade" } }, 201);
+    if (u.pathname === "/repos/tundeade/mama-put/contents/README.md" && o.method === "GET") return ok({ sha: "readme-sha" });
+    if (u.pathname.startsWith("/repos/tundeade/mama-put/contents/") && o.method === "PUT") { assert.equal(body.branch, "main"); if (u.pathname.endsWith("README.md")) assert.equal(body.sha, "readme-sha"); return ok({}, 201); }
+    if (u.pathname === "/repos/tundeade/mama-put/pages" && o.method === "POST") { assert.deepEqual(body.source, { branch: "main", path: "/" }); return ok({ html_url: "https://tundeade.github.io/mama-put/" }, 201); }
     if (u.pathname === "/user/repos") return ok([{ full_name: "tundeade/shop", private: true, default_branch: "main", pushed_at: "2026-12-20" }]);
     if (u.pathname === "/repos/tundeade/shop/git/trees/main") return ok({ tree: [{ type: "blob", path: "cart.php", size: 200 }, { type: "blob", path: "node_modules/x/index.js", size: 10 }, { type: "blob", path: "logo.png", size: 900 }] });
     if (u.pathname === "/repos/tundeade/shop/contents/cart.php" && o.method === "GET") return ok({ type: "file", encoding: "base64", content: Buffer.from(BUGGY).toString("base64"), sha: "sha-cart" });
@@ -196,6 +201,19 @@ test("CodeFix on GitHub: connect with a token, pick files, fix, open a pull requ
   assert.ok(!gh.some((x) => /PUT .*contents/.test(x) && false));
   assert.equal((await g.me("POST", `/api/account/codefix/chats/${fx.json().chatId}/pull-request`)).json().number, 7, "asking twice gives the same pull request");
   assert.equal(gh.filter((x) => x.startsWith("POST /repos/tundeade/shop/pulls")).length, 1);
+  // Build a new website: designed, put in a NEW repository and switched on with GitHub Pages; a taken name is refused.
+  const taken = await g.me("POST", "/api/account/codefix/github/build", { name: "taken", brief: "A website for Mama Put Kitchen in Karu" });
+  assert.equal(taken.statusCode, 400); assert.match(taken.json().error, /already have a repository called taken/); assert.ok(taken.json().chatId, "the design is kept");
+  const site = await g.me("POST", "/api/account/codefix/github/build", { name: "mama-put", brief: "A website for Mama Put Kitchen in Karu, with a menu and WhatsApp orders" });
+  assert.equal(site.statusCode, 200, site.body);
+  assert.equal(site.json().published.pages, "https://tundeade.github.io/mama-put/"); assert.equal(site.json().published.pagesOn, true);
+  assert.match(seen.at(-1).messages.at(-1).content, /GitHub Pages/); assert.equal(seen.at(-1).mode, "design");
+  assert.ok(gh.includes("PUT /repos/tundeade/mama-put/contents/index.html"), "the website's files go in the new repository");
+  assert.ok(!gh.some((x) => x.startsWith("PUT /repos/tundeade/shop/contents") && !x.endsWith("cart.php")), "no other repository is touched");
+  const sc = (await g.me("GET", `/api/account/codefix/chats/${site.json().chatId}`)).json();
+  assert.equal(sc.github.repo, "tundeade/mama-put"); assert.equal(sc.messages.at(-1).published.repo, "tundeade/mama-put");
+  assert.equal((await g.me("POST", `/api/account/codefix/chats/${site.json().chatId}/publish`)).json().published.repo, "tundeade/mama-put", "publishing twice gives the same website");
+  assert.equal(gh.filter((x) => x === "POST /user/repos").length, 2);
 });
 
 test("CodeFix for business owners: the website's problem explained from the Website Doctor scan", async () => {

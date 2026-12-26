@@ -8,8 +8,9 @@ type Row = { t: " " | "-" | "+" | "…"; s: string };
 type FixedFile = { path: string; code: string; isNew?: boolean; diff?: Row[] };
 type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string; remember?: string[] };
 type Msg = { role: "user"; at: string; question?: string; error?: string; files?: { path: string; code: string }[]; site?: { domain: string } }
-  | { role: "assistant"; at: string; answer: Answer; by?: string; pr?: { url: string; number: number } };
-type Chat = { id: string; title: string; mode: Mode; source: "web" | "vscode" | "github" | "chrome"; github: { repo: string; branch: string } | null; messages: Msg[] };
+  | { role: "assistant"; at: string; answer: Answer; by?: string; pr?: { url: string; number: number }; published?: Published };
+type Published = { repo: string; url: string; pages: string; pagesOn: boolean };
+type Chat = { id: string; title: string; mode: Mode; source: "web" | "vscode" | "github" | "chrome"; github: { repo: string; branch: string; build?: { name: string; brief: string } } | null; messages: Msg[] };
 type Mode = "fix" | "teach" | "site" | "design";
 type Product = { id: string; name: string; description: string; monthly: number; annual: number; limits: { daily: number; chars: number; files: number }; onSale: boolean };
 type Data = { onSale: boolean; ready: boolean; emailVerified: boolean; languages: string[];
@@ -275,10 +276,17 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
         <div key={i} className="card stack" style={{ gap: 8 }}>
           <span className="xs muted">CodeFix · {date(m.at)}</span>
           <AnswerView a={m.answer} />
+          {m.published && <PublishedView p={m.published} />}
           {m.pr && <span className="small">Pull request opened: <a href={m.pr.url} target="_blank" rel="noopener noreferrer">#{m.pr.number}</a> — review it on GitHub, then merge it if it works.</span>}
         </div>
       ))}
-      {chat.github && lastFixed && !lastFixed.pr && (
+      {chat.github?.build && lastFixed && !lastFixed.published && (
+        <div className="card row between" style={{ gap: 8, flexWrap: "wrap" }}>
+          <span className="small">Put this website on GitHub as <b>{chat.github.build.name}</b> and switch on GitHub Pages.</span>
+          <button className="btn primary" disabled={busy} onClick={async () => { setBusy(true); try { await api("POST", `/api/account/codefix/chats/${chat.id}/publish`); onUpdate(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`)); } catch (x: any) { toast(x.message); } finally { setBusy(false); } }}>{busy ? "Publishing…" : "Publish to GitHub"}</button>
+        </div>
+      )}
+      {chat.github && !chat.github.build && lastFixed && !lastFixed.pr && (
         <div className="card row between" style={{ gap: 8, flexWrap: "wrap" }}>
           <span className="small">Send this fix to <b>{chat.github.repo}</b> as a pull request. It goes on a new branch; your {chat.github.branch} branch isn&apos;t changed until you merge it.</span>
           <button className="btn primary" disabled={busy} onClick={pr}>{busy ? "Opening…" : "Open pull request"}</button>
@@ -302,6 +310,7 @@ function GithubTab({ data, reload, onDone }: { data: Data; reload: () => void; o
   const [picked, setPicked] = useState<string[]>([]);
   const [f, setF] = useState({ error: "", question: "", mode: "fix" as "fix" | "teach" | "design" });
   const [busy, setBusy] = useState("");
+  const [site, setSite] = useState({ name: "", brief: "" });
   useEffect(() => {
     if (!data.github) return;
     api<{ repos: { name: string; private: boolean; branch: string }[] }>("GET", "/api/account/codefix/github/repos").then((r) => setRepos(r.repos)).catch((x) => toast(x.message));
@@ -316,7 +325,7 @@ function GithubTab({ data, reload, onDone }: { data: Data; reload: () => void; o
       <ol className="small" style={{ margin: 0, paddingLeft: 18 }}>
         <li>On GitHub open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Settings → Developer settings → Fine-grained tokens → Generate new token</a>.</li>
         <li>Under <b>Repository access</b> choose only the repositories CodeFix may work on.</li>
-        <li>Under <b>Permissions → Repository</b> set <b>Contents</b> and <b>Pull requests</b> to <b>Read and write</b>.</li>
+        <li>Under <b>Permissions → Repository</b> set <b>Contents</b> and <b>Pull requests</b> to <b>Read and write</b>. To let CodeFix <b>build new websites</b> on your GitHub, choose <b>All repositories</b> above and also set <b>Administration</b> and <b>Pages</b> to <b>Read and write</b>.</li>
         <li>Generate the token and paste it below. We store it locked (encrypted); remove it here any time.</li>
       </ol>
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
@@ -326,6 +335,16 @@ function GithubTab({ data, reload, onDone }: { data: Data; reload: () => void; o
     </form>
   );
 
+  const build = () => run("build", async () => {
+    try {
+      const r = await api<{ chatId: string }>("POST", "/api/account/codefix/github/build", site);
+      onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`)); setSite({ name: "", brief: "" });
+    } catch (x: any) {
+      const id = (x as { body?: { chatId?: string } }).body?.chatId; // the design was made but GitHub said no: open it
+      if (id) onDone(await api<Chat>("GET", `/api/account/codefix/chats/${id}`));
+      throw x;
+    }
+  });
   const fix = () => run("fix", async () => {
     const r = await api<{ chatId: string }>("POST", "/api/account/codefix/github/fix", { repo, branch, paths: picked, ...f });
     onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
@@ -336,6 +355,15 @@ function GithubTab({ data, reload, onDone }: { data: Data; reload: () => void; o
         <span className="small">Connected as <b>{data.github.login}</b></span>
         <button className="btn sm ghost" onClick={() => run("off", async () => { if (!confirm("Disconnect GitHub? The saved token is deleted.")) return; await api("DELETE", "/api/account/codefix/github"); reload(); })}>Disconnect</button>
       </div>
+      <div className="stack" style={{ gap: 8, border: "1px solid var(--border)", borderRadius: 10, padding: 12 }}>
+        <b>Build a new website and put it online</b>
+        <span className="xs muted">CodeFix designs the whole website, creates a new public repository on your GitHub with it, and switches on GitHub Pages (free hosting at {data.github.login}.github.io/name). Uses one repair. Your other repositories aren&apos;t touched.</span>
+        <input value={site.name} onChange={(e) => setSite({ ...site, name: e.target.value.replace(/[^A-Za-z0-9_.-]/g, "-") })} placeholder="Repository name, e.g. mama-put-kitchen" aria-label="Repository name" style={{ maxWidth: 360 }} />
+        <textarea value={site.brief} onChange={(e) => setSite({ ...site, brief: e.target.value })} rows={4} aria-label="Describe the website"
+          placeholder="e.g. A website for Mama Put Kitchen, a restaurant in Karu, Nasarawa. Pages: home, menu with naira prices, about, contact. WhatsApp 0800 000 0000 for orders. Warm orange and green colours." />
+        <span><button className="btn primary" disabled={site.name.length < 1 || site.brief.trim().length < 10 || busy === "build" || !data.ready || !data.emailVerified} onClick={build}>{busy === "build" ? "Building and publishing… (1–2 minutes)" : "Build and publish"}</button></span>
+      </div>
+      <b className="small">Fix files in a repository</b>
       {repos === null ? <span className="muted small">Loading your repositories…</span> : !repos.length ? <span className="small">The token can&apos;t see any repository yet. On GitHub, give it access to the repositories you want fixed.</span> : (
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <select value={repo} aria-label="Repository" style={{ maxWidth: 320 }} onChange={(e) => { const r = repos.find((x) => x.name === e.target.value); setRepo(e.target.value); setBranch(r?.branch ?? ""); setFiles(null); setPicked([]); }}>
@@ -465,6 +493,19 @@ function MemoryTab({ data, reload }: { data: Data; reload: () => void }) {
         </div>
       ))}
       {data.memory.length > 1 && <span><button className="btn sm ghost" onClick={() => forget()}>Forget everything</button></span>}
+    </div>
+  );
+}
+
+function PublishedView({ p }: { p: Published }) {
+  return (
+    <div className="banner" style={{ margin: 0 }}>
+      <b>Your website is on GitHub</b>
+      <p className="small" style={{ margin: "4px 0 0" }}>Repository: <a href={p.url} target="_blank" rel="noopener noreferrer">{p.repo}</a></p>
+      {p.pagesOn
+        ? <p className="small" style={{ margin: "4px 0 0" }}>Live at <a href={p.pages} target="_blank" rel="noopener noreferrer">{p.pages}</a> — the first time it can take a minute or two to appear.</p>
+        : <p className="small" style={{ margin: "4px 0 0" }}>To put it online: on GitHub open the repository → <b>Settings → Pages</b>, choose <b>Deploy from a branch</b>, branch <b>main</b>, folder <b>/ (root)</b>, and Save. It then appears at {p.pages}</p>}
+      <p className="xs muted" style={{ margin: "4px 0 0" }}>Want your own domain (like mybusiness.com.ng)? Host it with Royalman: connect this repository in Hosting and every change you push goes live.</p>
     </div>
   );
 }

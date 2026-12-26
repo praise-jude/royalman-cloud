@@ -261,6 +261,49 @@ export default async function codefixRoutes(app, { ctx }) {
     return runFix(req.customer, { mode: b.data.mode, language: b.data.language, question: b.data.question, error: b.data.error, files: files.map((f) => ({ path: f.path, code: f.code })) }, "github", reply,
       { repo: b.data.repo, branch: b.data.branch, shas: Object.fromEntries(files.map((f) => [f.path, f.sha])) });
   });
+  // Build a whole website and put it online: CodeFix designs it (Design mode, one repair), then a NEW public repository
+  // gets the files and GitHub Pages is switched on. Plain HTML/CSS/JS, so it runs on Pages without a build step.
+  app.post("/api/account/codefix/github/build", { config: { customer: true } }, async (req, reply) => {
+    const b = z.object({ name: z.string().trim().regex(/^[A-Za-z0-9_.-]{1,100}$/, "use letters, numbers, - _ or . for the name"), brief: z.string().trim().min(10).max(3500) }).safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, b.error.issues[0]?.message?.startsWith("use") ? b.error.issues[0].message : "give the website a name and describe it (at least a sentence)");
+    let gh;
+    try { gh = await ghOf(req.customer.id); } catch (e) { return bad(reply, e.statusCode ?? 400, e.message); }
+    const question = `Build a complete new website: ${b.data.brief}
+It will be published on GitHub Pages, so: plain HTML, CSS and JavaScript only (no build step, no server code, nothing to install); index.html at the top and any other pages next to it (about.html, services.html, contact.html…); styles in css/style.css and script in js/main.js only if needed; every link relative; real content, no lorem ipsum; pictures as CSS or inline SVG (never link to image files that don't exist); contact through WhatsApp (https://wa.me/…), phone (tel:) and email (mailto:) links, since there is no form backend; and a README.md saying what the site is. Write every file in full.`;
+    const out = await runFix(req.customer, { mode: "design", language: "HTML/CSS", question, error: "", files: [], project: "" }, "github", reply, { repo: "", branch: "main", shas: {}, build: { name: b.data.name, brief: b.data.brief.slice(0, 300) } });
+    if (!out?.chatId) return out; // the error reply was already sent
+    if (!out.answer.files.length) return out; // CodeFix asked something instead of building: shown in the chat
+    try { return { ...out, published: await publishSite(req.customer.id, out.chatId, gh) }; }
+    catch (e) {
+      // The design is kept in the chat (copy, download, or "Publish to GitHub" again) even when GitHub said no.
+      return reply.code(e.statusCode === 401 ? 401 : 400).send({ error: `${e.message}. Your website's files are saved in the conversation`, chatId: out.chatId });
+    }
+  });
+  app.post("/api/account/codefix/chats/:id/publish", { config: { customer: true } }, async (req, reply) => {
+    const r = await limiter.take(`codefix-pr:${req.customer.id}`, cfg.env === "test" ? 1000 : 5);
+    if (!r.ok) return bad(reply, 429, "one moment — wait a minute");
+    try { return { published: await publishSite(req.customer.id, req.params.id, await ghOf(req.customer.id)) }; } catch (e) { return bad(reply, e.statusCode ?? 400, e.message); }
+  });
+  // The website a "build" conversation made → a new repository with GitHub Pages on.
+  async function publishSite(customerId, chatId, gh) {
+    const { rows: [c] } = await db.query("SELECT * FROM codefix_chats WHERE id = $1 AND customer_id = $2", [chatId, customerId]).catch(() => ({ rows: [] }));
+    const want = c?.github?.build;
+    if (!want) throw Object.assign(new Error("this conversation isn't a new website"), { statusCode: 404 });
+    const k = c.messages.map((m, i) => [m, i]).filter(([m]) => m.role === "assistant" && m.answer?.files?.length).at(-1)?.[1];
+    if (k === undefined) throw Object.assign(new Error("there are no website files yet"), { statusCode: 400 });
+    if (c.messages[k].published) return c.messages[k].published;
+    // A retry after the repository was made but the files didn't all go in uses that same repository.
+    const made = c.github.repo ? { repo: c.github.repo, branch: c.github.branch, url: `https://github.com/${c.github.repo}`, owner: c.github.repo.split("/")[0] }
+      : await gh.createRepo(want.name, `Website built with Royalman CodeFix: ${want.brief}`);
+    if (!c.github.repo) await db.query("UPDATE codefix_chats SET github = $2 WHERE id = $1", [c.id, JSON.stringify({ ...c.github, repo: made.repo, branch: made.branch })]);
+    await gh.putFiles(made.repo, made.branch, c.messages[k].answer.files.filter((f) => !/(^|\/)\.\.(\/|$)/.test(f.path)).map((f) => ({ path: f.path.replace(/^\/+/, ""), code: f.code })), "Built with Royalman CodeFix");
+    const pages = await gh.enablePages(made.repo, made.branch);
+    const published = { repo: made.repo, url: made.url, pages: pages ?? `https://${made.owner}.github.io/${want.name}/`, pagesOn: !!pages };
+    c.messages[k] = { ...c.messages[k], published };
+    await db.query("UPDATE codefix_chats SET messages = $2, github = $3, title = $4, updated_at = now() WHERE id = $1",
+      [c.id, JSON.stringify(c.messages), JSON.stringify({ ...c.github, repo: made.repo, branch: made.branch }), `New website: ${want.name}`]);
+    return published;
+  }
   // The fix from a GitHub conversation as a pull request (a new branch; their main branch is never touched).
   app.post("/api/account/codefix/chats/:id/pull-request", { config: { customer: true } }, async (req, reply) => {
     const { rows: [c] } = await db.query("SELECT * FROM codefix_chats WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
@@ -269,6 +312,7 @@ export default async function codefixRoutes(app, { ctx }) {
     if (k === undefined) return bad(reply, 400, "there's no fixed file to send yet");
     const a = c.messages[k];
     if (a.pr) return { url: a.pr.url, number: a.pr.number };
+    if (a.published) return bad(reply, 400, "this website is already on GitHub");
     const r = await limiter.take(`codefix-pr:${req.customer.id}`, cfg.env === "test" ? 1000 : 5);
     if (!r.ok) return bad(reply, 429, "one moment — wait a minute");
     try {
