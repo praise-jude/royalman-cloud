@@ -56,6 +56,21 @@ test("CodeFix AI: Claude, then free Gemini, then free Groq; a busy free AI says 
   const q = createCodeFixAI({ groq: "q" }, {}, { fetchImpl: async () => new Response("{}", { status: 429 }) });
   assert.equal(q.maxChars, 24_000);
   await assert.rejects(q.run("fix", [{ role: "user", content: "x" }]), (e) => e.statusCode === 429 && /busy/.test(e.message));
+  // Gemini's main model overloaded → Flash-Lite answers; every model busy → Groq; all busy → "very busy".
+  const seen = [];
+  const chain = createCodeFixAI({ gemini: "g", groq: "q" }, {}, { fetchImpl: async (url) => {
+    seen.push(String(url).includes("groq") ? "groq" : decodeURIComponent(/models\/([^:]+)/.exec(String(url))[1]));
+    if (String(url).includes("flash-lite-latest") || String(url).includes("gemini-flash-latest")) return new Response(JSON.stringify({ error: { message: "high demand" } }), { status: 503 });
+    if (String(url).includes("groq")) return new Response(JSON.stringify({ choices: [{ message: { content: "=== PROBLEM ===\nfrom groq" } }] }), { status: 200 });
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "=== PROBLEM ===\nfrom lite" }] } }] }), { status: 200 });
+  } });
+  assert.match(await chain.run("fix", [{ role: "user", content: "x" }]), /from lite/);
+  assert.deepEqual(seen, ["gemini-flash-latest", "gemini-3.5-flash-lite"]);
+  const all = createCodeFixAI({ gemini: "g", groq: "q" }, {}, { fetchImpl: async (url) => String(url).includes("groq")
+    ? new Response(JSON.stringify({ choices: [{ message: { content: "=== PROBLEM ===\nfrom groq" } }] }), { status: 200 }) : new Response("{}", { status: 503 }) });
+  assert.match(await all.run("fix", [{ role: "user", content: "x" }]), /from groq/);
+  const none = createCodeFixAI({ gemini: "g" }, {}, { fetchImpl: async () => new Response("{}", { status: 503 }) });
+  await assert.rejects(none.run("fix", [{ role: "user", content: "x" }]), (e) => e.statusCode === 429 && /busy/.test(e.message));
   assert.equal(createCodeFixAI({}).configured, false);
 });
 

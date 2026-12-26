@@ -1,3 +1,5 @@
 .vscode/**
 *.vsix
 node_modules/**
+BUILD.md
+.gitignore

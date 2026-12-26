@@ -14,8 +14,4 @@ The problem, the fix, how to test it and (with Teach me) the lesson appear in th
 - Passwords, API keys and tokens in your code are replaced with placeholders before the AI sees it.
 - Repairs count in the same daily allowance as the website.
 
-## Build the extension file
-
-    npx @vscode/vsce package
-
-This makes `royalman-codefix-0.1.0.vsix`. Install it with **Extensions → … → Install from VSIX**, or publish it to the Marketplace with `npx @vscode/vsce publish` (needs the `royalmancloud` publisher account).
+More help: https://royalmancloud.com/codefix

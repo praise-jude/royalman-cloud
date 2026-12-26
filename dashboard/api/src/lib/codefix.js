@@ -160,6 +160,8 @@ async function keysOf(ctx) {
   return ctx.codefixKeys;
 }
 
+// Used when the main Gemini model is overloaded or out of free quota (Flash-Lite has its own free allowance).
+const GEMINI_FALLBACKS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"];
 export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch } = {}) {
   const provider = keys.anthropic ? "anthropic" : keys.gemini ? "gemini" : keys.groq ? "groq" : null;
   const claude = keys.anthropic ? new Anthropic({ apiKey: keys.anthropic, maxRetries: 1, timeout: 180_000, fetch: fetchImpl }) : null;
@@ -173,14 +175,15 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch } = {}) {
     if (r.stop_reason === "refusal") return "=== PROBLEM ===\nSorry, CodeFix can't help with this request.";
     return r.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
   }
-  async function viaGemini(system, messages) {
-    const model = cfg.aiVisibility?.geminiModel || "gemini-flash-latest";
+  // A model that is overloaded (503), out of free quota (429) or gone (404) is skipped for the next one.
+  const passOn = (status) => Object.assign(new Error(`busy ${status}`), { passOn: true, busy: status === 429 || status >= 500 });
+  async function viaGemini(system, messages, model) {
     const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST", signal: AbortSignal.timeout(150_000), headers: { "x-goog-api-key": keys.gemini, "content-type": "application/json" },
       body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
         generationConfig: { maxOutputTokens: 32_000, temperature: 0.2 } }) });
     const j = await res.json().catch(() => ({}));
-    if (res.status === 429) throw busy();
+    if (res.status === 429 || res.status >= 500 || res.status === 404) throw passOn(res.status);
     if (!res.ok) throw new Error(`Gemini ${res.status}: ${j.error?.message ?? ""}`.slice(0, 200));
     const u = j.usageMetadata ?? {};
     trackAi("codefix", "google", model, { input_tokens: u.promptTokenCount ?? 0, output_tokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) });
@@ -192,7 +195,7 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch } = {}) {
       method: "POST", signal: AbortSignal.timeout(120_000), headers: { authorization: `Bearer ${keys.groq}`, "content-type": "application/json" },
       body: JSON.stringify({ model, max_completion_tokens: 8000, temperature: 0.2, messages: [{ role: "system", content: system }, ...messages], ...(model.startsWith("openai/gpt-oss") ? { reasoning_effort: "low" } : {}) }) });
     const j = await res.json().catch(() => ({}));
-    if (res.status === 429 || res.status === 413) throw busy();
+    if (res.status === 429 || res.status === 413 || res.status >= 500) throw passOn(res.status);
     if (!res.ok) throw new Error(`Groq ${res.status}`);
     trackAi("codefix", "groq", model, j.usage);
     return String(j.choices?.[0]?.message?.content ?? "");
@@ -203,9 +206,24 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch } = {}) {
       if (!provider) throw Object.assign(new Error("CodeFix is resting — try again later"), { statusCode: 503 });
       await assertAiAllowed("codefix");
       const system = SYSTEMS[mode] ?? SYSTEMS.fix;
-      const text = provider === "anthropic" ? await viaClaude(system, messages) : provider === "gemini" ? await viaGemini(system, messages) : await viaGroq(system, messages);
-      if (!text.trim()) throw new Error("empty answer");
-      return text;
+      const size = system.length + messages.reduce((n, m) => n + m.content.length, 0);
+      // Claude, then each free Gemini model, then free Groq (only if the code fits its smaller limit).
+      const steps = [];
+      if (keys.anthropic) steps.push(() => viaClaude(system, messages));
+      if (keys.gemini) for (const m of [...new Set([cfg.aiVisibility?.geminiModel || "gemini-flash-latest", ...GEMINI_FALLBACKS])]) steps.push(() => viaGemini(system, messages, m));
+      if (keys.groq && size <= PROVIDER_CHARS.groq + 8000) steps.push(() => viaGroq(system, messages));
+      let wasBusy = false;
+      for (const step of steps) {
+        try {
+          const text = await step();
+          if (text.trim()) return text;
+        } catch (e) {
+          if (!e.passOn && !(e.name === "TimeoutError" || e.name === "AbortError") && !(e.status === 429 || e.status >= 500)) throw e; // Claude overloaded counts too
+          wasBusy ||= e.busy !== false;
+        }
+      }
+      if (wasBusy) throw busy();
+      throw new Error("empty answer");
     },
   };
 }

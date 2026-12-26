@@ -112,7 +112,7 @@ export default async function codefixRoutes(app, { ctx }) {
     } catch (e) {
       await giveBack(useId);
       if (e.statusCode) return bad(reply, e.statusCode, e.message);
-      ctx.log?.warn?.({ err: e.message }, "codefix failed");
+      reply.log.warn({ err: e.message }, "codefix failed");
       return bad(reply, 502, "CodeFix couldn't finish this one — please try again");
     }
   }
