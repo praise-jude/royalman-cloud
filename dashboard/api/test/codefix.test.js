@@ -44,6 +44,7 @@ test("CodeFix engine: secrets hidden and put back, answer sections, line diff of
   assert.deepEqual(parseAnswer("=== NEED FILES ===\n- src/App.tsx\n2. `server/index.js`\n").need, ["src/App.tsx", "server/index.js"]);
   const echo = parseAnswer("=== PROBLEM ===\nx\n=== CONFIDENCE ===\nOne word (high, medium or low), then one sentence saying why.");
   assert.equal(echo.confidence, null); assert.equal(echo.why, "");
+  assert.equal(parseAnswer("=== CONFIDENCE ===\nhigh — One word (high, medium or low), then one sentence saying why").why, "", "the instruction repeated after the word");
   const d = lineDiff("a\nb\nc\nd\ne\nf\ng\nh\ni\nj", "a\nb\nc\nd\ne\nF\ng\nh\ni\nj");
   assert.deepEqual(d.filter((l) => l.t !== " ").map((l) => l.t + l.s), ["-f", "+F"]);
   assert.deepEqual(diffHunks(d, 1).map((l) => l.t), ["…", " ", "-", "+", " ", "…"]);

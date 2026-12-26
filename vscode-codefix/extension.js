@@ -257,7 +257,11 @@ class Chat {
     const out = [];
     for (const want of paths.slice(0, 6)) {
       const clean = want.replace(/^\.?\//, "").replace(/\\/g, "/");
-      const hits = await vscode.workspace.findFiles(`**/${clean}`, SKIP, 5).catch(() => []);
+      // In a workspace with several folders, names start with the folder's name ("vidora - mobile/server/…"): look inside that folder.
+      const root = (vscode.workspace.workspaceFolders ?? []).find((w) => clean.startsWith(w.name + "/"));
+      const glob = root ? new vscode.RelativePattern(root, clean.slice(root.name.length + 1)) : `**/${clean}`;
+      let hits = await vscode.workspace.findFiles(glob, SKIP, 5).catch(() => []);
+      if (!hits.length && root) hits = await vscode.workspace.findFiles(`**/${clean.slice(root.name.length + 1)}`, SKIP, 5).catch(() => []);
       const rel = (u) => vscode.workspace.asRelativePath(u, true);
       const hit = hits.find((u) => rel(u) === clean) ?? hits.find((u) => rel(u).endsWith("/" + clean) || rel(u) === clean) ?? (hits.length === 1 ? hits[0] : null);
       if (hit && !out.some((f) => f.uri.toString() === hit.toString())) out.push({ uri: hit, path: vscode.workspace.asRelativePath(hit, false) });
@@ -493,4 +497,4 @@ function activate(ctx) {
 
 function deactivate() {}
 
-module.exports = { activate, deactivate, _html: html };
+module.exports = { activate, deactivate, _html: html, _Chat: Chat };
