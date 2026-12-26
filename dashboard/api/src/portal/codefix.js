@@ -83,7 +83,8 @@ export default async function codefixRoutes(app, { ctx }) {
       const secrets = new Map();
       const hide = (t) => redact(t, secrets).text;
       const site = b.mode === "site" ? await siteContext(customer.id, b) : null;
-      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, site };
+      const memory = await memoryNotes(customer.id);
+      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, site, memory };
       // Earlier turns of this conversation (the last three), so "still not working" is understood.
       const history = [];
       for (const m of (chat?.messages ?? []).slice(-6)) {
@@ -93,6 +94,7 @@ export default async function codefixRoutes(app, { ctx }) {
       while (history.length && history[0].role !== "user") history.shift();
       const text = await ai.run(b.mode, [...history, { role: "user", content: requestText(now) }]);
       const answer = parseAnswer(restore(text, secrets));
+      answer.remember = await remember(customer.id, answer.remember, memory);
       // Asking for files isn't a repair: that use is given back (the editor sends the files and asks again).
       if (answer.need.length && !answer.files.length) await giveBack(useId);
       // Each corrected file next to what was sent: a before/after of only the changed lines.
@@ -118,6 +120,19 @@ export default async function codefixRoutes(app, { ctx }) {
       return bad(reply, 502, "CodeFix couldn't finish this one — please try again");
     }
   }
+  // ---------- memory: short notes CodeFix keeps about each customer's project ----------
+  const MEMORY_MAX = 40;
+  const memoryNotes = async (customerId) => (await db.query("SELECT note FROM codefix_memory WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 30", [customerId])).rows.map((r) => r.note);
+  async function remember(customerId, notes = [], known = []) {
+    const have = new Set(known.map((n) => n.toLowerCase()));
+    // Nothing that looks like a secret, an email or a phone number is kept.
+    const fresh = notes.filter((n) => !have.has(n.toLowerCase()) && redact(n).secrets.size === 0 && !/__SECRET_|@\S+\.|\+?\d[\d\s-]{8,}\d/.test(n));
+    for (const n of fresh) await db.query("INSERT INTO codefix_memory (customer_id, note) VALUES ($1,$2) ON CONFLICT DO NOTHING", [customerId, n]).catch(() => {});
+    if (fresh.length) await db.query("DELETE FROM codefix_memory WHERE customer_id = $1 AND id NOT IN (SELECT id FROM codefix_memory WHERE customer_id = $1 ORDER BY created_at DESC LIMIT $2)", [customerId, MEMORY_MAX]);
+    return fresh;
+  }
+  const memoryList = async (customerId) => (await db.query("SELECT id, note, created_at FROM codefix_memory WHERE customer_id = $1 ORDER BY created_at DESC", [customerId])).rows.map((r) => ({ id: r.id, note: r.note, at: r.created_at }));
+
   const answerText = (a = {}) => [a.problem && `=== PROBLEM ===\n${a.problem}`, a.fix && `=== FIX ===\n${a.fix}`, ...(a.files ?? []).map((f) => `=== FILE: ${f.path} ===\n${f.code}`),
     a.steps && `=== STEPS ===\n${a.steps}`, a.test && `=== TEST ===\n${a.test}`, a.confidence && `=== CONFIDENCE ===\n${a.confidence} ${a.why ?? ""}`, a.lesson && `=== LESSON ===\n${a.lesson}`].filter(Boolean).join("\n");
 
@@ -141,7 +156,7 @@ export default async function codefixRoutes(app, { ctx }) {
     const { rows: products } = await db.query("SELECT id, name, description, price_monthly, price_annual, limits, on_sale FROM dev_products WHERE id IN ('codefix_student','codefix_pro') ORDER BY sort");
     return { onSale: !!s.on_sale, ready: ai.configured, emailVerified: !!req.customer.email_verified_at, languages: LANGUAGES,
       plan: { current: plan.plan, name: plan.name, paidUntil: plan.paidUntil, daily: plan.daily, files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars) }, used: await usedToday(id),
-      chats: await chatList(id), sites, github: gh ? { login: gh.login } : null,
+      chats: await chatList(id), sites, github: gh ? { login: gh.login } : null, memory: await memoryList(id),
       tokens: tokens.map((t) => ({ id: t.id, name: t.name, last4: t.last4, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
       products: products.map((x) => ({ id: x.id, name: x.name, description: x.description, monthly: Number(x.price_monthly), annual: Number(x.price_annual), limits: x.limits, onSale: x.on_sale })) };
   });
@@ -158,6 +173,14 @@ export default async function codefixRoutes(app, { ctx }) {
   });
   app.delete("/api/account/codefix/chats/:id", { config: { customer: true } }, async (req) => {
     await db.query("DELETE FROM codefix_chats WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => {});
+    return { ok: true };
+  });
+  app.delete("/api/account/codefix/memory/:id", { config: { customer: true } }, async (req) => {
+    await db.query("DELETE FROM codefix_memory WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => {});
+    return { ok: true };
+  });
+  app.delete("/api/account/codefix/memory", { config: { customer: true } }, async (req) => {
+    await db.query("DELETE FROM codefix_memory WHERE customer_id = $1", [req.customer.id]);
     return { ok: true };
   });
   app.post("/api/account/codefix", { config: { customer: true } }, async (req, reply) => {
@@ -230,7 +253,7 @@ export default async function codefixRoutes(app, { ctx }) {
   });
   app.post("/api/account/codefix/github/fix", { config: { customer: true } }, async (req, reply) => {
     const b = z.object({ repo: z.string().regex(REPO_RE), branch: z.string().trim().min(1).max(200), paths: z.array(z.string().trim().min(1).max(300)).min(1).max(40),
-      mode: z.enum(["fix", "teach"]).default("fix"), question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""), language: z.enum(LANGUAGES).default("auto") }).safeParse(req.body ?? {});
+      mode: z.enum(["fix", "teach", "design"]).default("fix"), question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""), language: z.enum(LANGUAGES).default("auto") }).safeParse(req.body ?? {});
     if (!b.success) return bad(reply, 400, "choose the repository and the files");
     let files;
     try { const gh = await ghOf(req.customer.id); files = await Promise.all([...new Set(b.data.paths)].map((p) => gh.read(b.data.repo, b.data.branch, p))); }

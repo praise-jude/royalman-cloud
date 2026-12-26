@@ -14,6 +14,8 @@ Chat with AI that fixes your code, right inside VS Code.
 - A timer shows how long CodeFix has been working.
 - **Show changes** puts your code and the fix side by side.
 - **Fix and teach me** also explains why the code broke, for students and anyone learning.
+- **Design / improve the look** builds new pages and components or makes yours look professional, in your own framework and colours.
+- CodeFix knows every programming language and framework, and **remembers your project** (framework, style, what you're building) as it works. See or delete what it remembers at royalmancloud.com/account/codefix → Memory.
 - Select some lines first to fix only those. The editor's own error messages are sent along for you.
 - Still not working? Type what happened in the same chat. The **+** at the top starts a new chat.
 - You can also right-click in a file and choose **CodeFix: Fix this**.

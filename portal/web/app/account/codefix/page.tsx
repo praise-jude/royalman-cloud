@@ -6,17 +6,18 @@ import { useToast } from "@/components/site";
 
 type Row = { t: " " | "-" | "+" | "…"; s: string };
 type FixedFile = { path: string; code: string; isNew?: boolean; diff?: Row[] };
-type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string };
+type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string; remember?: string[] };
 type Msg = { role: "user"; at: string; question?: string; error?: string; files?: { path: string; code: string }[]; site?: { domain: string } }
   | { role: "assistant"; at: string; answer: Answer; by?: string; pr?: { url: string; number: number } };
 type Chat = { id: string; title: string; mode: Mode; source: "web" | "vscode" | "github" | "chrome"; github: { repo: string; branch: string } | null; messages: Msg[] };
-type Mode = "fix" | "teach" | "site";
+type Mode = "fix" | "teach" | "site" | "design";
 type Product = { id: string; name: string; description: string; monthly: number; annual: number; limits: { daily: number; chars: number; files: number }; onSale: boolean };
 type Data = { onSale: boolean; ready: boolean; emailVerified: boolean; languages: string[];
   plan: { current: "free" | "hosting" | "student" | "pro"; name: string; paidUntil: string | null; daily: number; files: number; chars: number }; used: number;
   chats: { id: string; title: string; mode: Mode; source: string; at: string }[]; sites: { id: string; domain: string }[];
-  github: { login: string } | null; tokens: { id: string; name: string; last4: string; createdAt: string; lastUsedAt: string | null }[]; products: Product[] };
-type Tab = "fix" | "teach" | "site" | "github" | "vscode" | "plans";
+  github: { login: string } | null; tokens: { id: string; name: string; last4: string; createdAt: string; lastUsedAt: string | null }[]; products: Product[];
+  memory: { id: string; note: string; at: string }[] };
+type Tab = "fix" | "teach" | "design" | "site" | "github" | "vscode" | "memory" | "plans";
 type Pasted = { path: string; code: string };
 
 const MAX_UPLOAD = 200_000;
@@ -27,7 +28,7 @@ const download = (name: string, code: string) => {
   a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 const SOURCE: Record<string, string> = { web: "Website", vscode: "VS Code", github: "GitHub", chrome: "Chrome" };
-const MODE: Record<Mode, string> = { fix: "Fix", teach: "Teach me", site: "My website" };
+const MODE: Record<Mode, string> = { fix: "Fix", teach: "Teach me", site: "My website", design: "Design" };
 
 // Account → CodeFix: paste or upload code (or pick files on GitHub), get the problem, the fixed code as a before/after,
 // how to test it, and with "Teach me" the lesson behind it. Fixes are suggestions; nothing is changed for the customer.
@@ -49,7 +50,7 @@ export default function CodeFix() {
     <>
       <div className="stack" style={{ gap: 6 }}>
         <h1 style={{ fontSize: 30 }}>CodeFix</h1>
-        <p className="soft small">Paste your code and the error. CodeFix finds the problem, gives you the corrected code with every change shown, and tells you how to test it. <b>Teach me</b> also explains why, so you learn as you fix. Works here, in VS Code, in Chrome and on GitHub. Passwords and keys in your code are hidden before the AI sees it.</p>
+        <p className="soft small">Paste your code and the error. CodeFix finds the problem, gives you the corrected code with every change shown, and tells you how to test it. <b>Teach me</b> also explains why, so you learn as you fix. <b>Design</b> builds or improves how a page looks. CodeFix knows every programming language and remembers your project as it works. Works here, in VS Code, in Chrome and on GitHub. Passwords and keys in your code are hidden before the AI sees it.</p>
         {!data.onSale ? <p className="muted small" style={{ margin: 0 }}>CodeFix opens soon.</p>
           : <p className="small" style={{ margin: 0 }}><b>{left}</b> of {data.plan.daily} repairs left today · {data.plan.name} · up to {data.plan.files} files and {data.plan.chars.toLocaleString("en")} characters at a time.</p>}
         {data.onSale && !data.emailVerified && <div className="banner warn small">Confirm your account email first (check your inbox), then come back.</div>}
@@ -58,15 +59,16 @@ export default function CodeFix() {
       {data.onSale && (
         <>
           <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-            {tabBtn("fix", "Fix my code")}{tabBtn("teach", "Teach me")}{tabBtn("site", "My website")}{tabBtn("github", data.github ? "GitHub ✓" : "GitHub")}{tabBtn("vscode", "VS Code")}{tabBtn("plans", "Plans")}
+            {tabBtn("fix", "Fix my code")}{tabBtn("teach", "Teach me")}{tabBtn("design", "Design")}{tabBtn("site", "My website")}{tabBtn("github", data.github ? "GitHub ✓" : "GitHub")}{tabBtn("vscode", "VS Code")}{tabBtn("memory", `Memory${data.memory.length ? ` (${data.memory.length})` : ""}`)}{tabBtn("plans", "Plans")}
           </div>
-          {(tab === "fix" || tab === "teach") && !chat && <AskForm mode={tab} data={data} onDone={(c) => { setChat(c); reload(); }} />}
+          {(tab === "fix" || tab === "teach" || tab === "design") && !chat && <AskForm mode={tab} data={data} onDone={(c) => { setChat(c); reload(); }} />}
           {tab === "site" && !chat && <SiteForm data={data} onDone={(c) => { setChat(c); reload(); }} />}
           {tab === "github" && !chat && <GithubTab data={data} reload={reload} onDone={(c) => { setChat(c); reload(); }} />}
           {tab === "vscode" && <VsCodeTab data={data} reload={reload} />}
           {tab === "plans" && <Plans data={data} />}
-          {chat && tab !== "vscode" && tab !== "plans" && <ChatView chat={chat} data={data} onNew={() => setChat(null)} onUpdate={(c) => { setChat(c); reload(); }} />}
-          {data.chats.length > 0 && tab !== "vscode" && tab !== "plans" && (
+          {tab === "memory" && <MemoryTab data={data} reload={reload} />}
+          {chat && tab !== "vscode" && tab !== "plans" && tab !== "memory" && <ChatView chat={chat} data={data} onNew={() => setChat(null)} onUpdate={(c) => { setChat(c); reload(); }} />}
+          {data.chats.length > 0 && tab !== "vscode" && tab !== "plans" && tab !== "memory" && (
             <div className="card stack" style={{ gap: 6 }}>
               <b>Your recent repairs</b>
               {data.chats.map((c) => (
@@ -120,7 +122,7 @@ function FilesInput({ files, setFiles, max }: { files: Pasted[]; setFiles: (f: P
   );
 }
 
-function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach"; data: Data; onDone: (c: Chat) => void; chatId?: string }) {
+function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach" | "design"; data: Data; onDone: (c: Chat) => void; chatId?: string }) {
   const toast = useToast();
   const [files, setFiles] = useState<Pasted[]>([{ path: "snippet", code: "" }]);
   const [errorText, setErrorText] = useState("");
@@ -138,19 +140,20 @@ function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach"; data: 
   };
   return (
     <form onSubmit={send} className="card stack" style={{ gap: 10 }}>
-      {!chatId && <b>{mode === "teach" ? "Fix it and teach me why" : "Fix my code"}</b>}
+      {!chatId && <b>{mode === "teach" ? "Fix it and teach me why" : mode === "design" ? "Design or improve a page" : "Fix my code"}</b>}
+      {!chatId && mode === "design" && <span className="xs muted">Paste or upload your page (HTML, CSS, React, Vue, Flutter…) and say what you want, or just describe a new page. CodeFix uses your own framework and colours.</span>}
       {chatId && <b>Still not working? Tell CodeFix what happened</b>}
-      <label className="stack" style={{ gap: 4 }}><span className="small">The error message (copy it exactly){chatId ? "" : ", if you have one"}</span>
+      {mode !== "design" && <label className="stack" style={{ gap: 4 }}><span className="small">The error message (copy it exactly){chatId ? "" : ", if you have one"}</span>
         <textarea value={errorText} onChange={(e) => setErrorText(e.target.value)} rows={3} spellCheck={false} placeholder="e.g. Fatal error: Uncaught Error: Call to undefined function mysql_connect() in /home/site/db.php:4"
-          style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: 13 }} /></label>
-      <label className="stack" style={{ gap: 4 }}><span className="small">What should happen, or what&apos;s wrong</span>
-        <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="e.g. The contact form sends nothing and the page goes blank" /></label>
+          style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: 13 }} /></label>}
+      <label className="stack" style={{ gap: 4 }}><span className="small">{mode === "design" ? "What you want" : <>What should happen, or what&apos;s wrong</>}</span>
+        <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder={mode === "design" ? "e.g. Make my landing page look professional on phones, with one clear Order now button" : "e.g. The contact form sends nothing and the page goes blank"} /></label>
       <FilesInput files={files} setFiles={setFiles} max={data.plan.files} />
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <select value={language} onChange={(e) => setLanguage(e.target.value)} aria-label="Language" style={{ maxWidth: 200 }}>
           {data.languages.map((l) => <option key={l} value={l}>{l === "auto" ? "Language: find it for me" : l}</option>)}
         </select>
-        <button className="btn primary" disabled={busy || !data.ready || !data.emailVerified}>{busy ? "CodeFix is working… (up to a minute)" : chatId ? "Send" : mode === "teach" ? "Fix and explain" : "Fix it"}</button>
+        <button className="btn primary" disabled={busy || !data.ready || !data.emailVerified}>{busy ? "CodeFix is working… (up to a minute)" : chatId ? "Send" : mode === "teach" ? "Fix and explain" : mode === "design" ? "Design it" : "Fix it"}</button>
       </div>
     </form>
   );
@@ -234,6 +237,7 @@ function AnswerView({ a }: { a: Answer }) {
       ))}
       {a.test && <div><b>How to test it</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.test}</p></div>}
       {a.lesson && <div className="banner" style={{ margin: 0 }}><b>Lesson</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.lesson}</p></div>}
+      {!!a.remember?.length && <span className="xs muted">🧠 Remembered for next time: {a.remember.join(" · ")}</span>}
       {conf && <span className="small"><span className={`tag ${conf[0]}`}>{conf[1]}</span>{a.why ? <span className="soft"> {a.why}</span> : null}</span>}
       <span className="xs muted">Check the fix before you use it, and keep a copy of your old file.</span>
     </div>
@@ -296,7 +300,7 @@ function GithubTab({ data, reload, onDone }: { data: Data; reload: () => void; o
   const [files, setFiles] = useState<{ path: string; size: number }[] | null>(null);
   const [filter, setFilter] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
-  const [f, setF] = useState({ error: "", question: "", mode: "fix" as "fix" | "teach" });
+  const [f, setF] = useState({ error: "", question: "", mode: "fix" as "fix" | "teach" | "design" });
   const [busy, setBusy] = useState("");
   useEffect(() => {
     if (!data.github) return;
@@ -361,8 +365,8 @@ function GithubTab({ data, reload, onDone }: { data: Data; reload: () => void; o
           <textarea value={f.error} onChange={(e) => setF({ ...f, error: e.target.value })} rows={3} placeholder="The error message (copy it exactly)" style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: 13 }} aria-label="Error message" />
           <input value={f.question} onChange={(e) => setF({ ...f, question: e.target.value })} placeholder="What should happen, or what's wrong" aria-label="What's wrong" />
           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-            <select value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value as "fix" | "teach" })} aria-label="Mode" style={{ maxWidth: 200 }}>
-              <option value="fix">Fix it</option><option value="teach">Fix it and teach me why</option>
+            <select value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value as "fix" | "teach" | "design" })} aria-label="Mode" style={{ maxWidth: 200 }}>
+              <option value="fix">Fix it</option><option value="teach">Fix it and teach me why</option><option value="design">Improve the design</option>
             </select>
             <button className="btn primary" disabled={!picked.length || busy === "fix" || !data.ready || !data.emailVerified} onClick={fix}>{busy === "fix" ? "CodeFix is working… (up to a minute)" : "Fix these files"}</button>
           </div>
@@ -440,6 +444,27 @@ function Plans({ data }: { data: Data }) {
         </>
       )}
       <span className="xs muted">Every account gets free repairs each day; customers with active hosting get more.</span>
+    </div>
+  );
+}
+
+function MemoryTab({ data, reload }: { data: Data; reload: () => void }) {
+  const toast = useToast();
+  const forget = async (id?: string) => {
+    if (!id && !confirm("Forget everything CodeFix remembers about your projects?")) return;
+    try { await api("DELETE", id ? `/api/account/codefix/memory/${id}` : "/api/account/codefix/memory"); reload(); } catch (x: any) { toast(x.message); }
+  };
+  return (
+    <div className="card stack" style={{ gap: 8 }}>
+      <b>What CodeFix remembers</b>
+      <span className="small soft">As it works, CodeFix keeps short notes about your projects (framework, language, your coding style, what you&apos;re building) and uses them next time, here, in VS Code and in Chrome. It never keeps passwords, keys, emails, phone numbers or your code.</span>
+      {!data.memory.length ? <span className="small muted">Nothing yet. Notes appear here after your next repairs.</span> : data.memory.map((m) => (
+        <div key={m.id} className="row between" style={{ gap: 8, borderTop: "1px solid var(--border)", paddingTop: 6 }}>
+          <span className="small">{m.note} <span className="xs muted">· {date(m.at)}</span></span>
+          <button className="btn sm ghost" onClick={() => forget(m.id)}>Forget</button>
+        </div>
+      ))}
+      {data.memory.length > 1 && <span><button className="btn sm ghost" onClick={() => forget()}>Forget everything</button></span>}
     </div>
   );
 }

@@ -16,6 +16,7 @@ before(async () => {
   pctx.ownsDb = false;
   pctx.codefixAI = { provider: "test", configured: true, maxChars: 50_000, run: async (mode, messages) => {
     seen.push({ mode, messages });
+    if (mode === "design") return "=== PROBLEM ===\nThe page has no clear main action.\n=== FIX ===\n- One button.\n=== FILE: index.html ===\n<main><a class=\"cta\">Order now</a></main>\n=== CONFIDENCE ===\nhigh clear\n=== REMEMBER ===\n- Uses Tailwind CSS 3 and plain HTML\n- Owner email is tunde@shop.ng\n- DB_PASSWORD=hunter2hunter";
     if (mode === "site") return "=== PROBLEM ===\nYour contact form page is missing.\n=== STEPS ===\n1. Bring the page back.\n=== CONFIDENCE ===\nmedium the scan shows a broken link";
     return `=== PROBLEM ===\nA semicolon is missing on line 5.\n=== FIX ===\n- Added the semicolon.\n=== FILE: cart.php ===\n${FIXED}=== TEST ===\nOpen the cart page.\n=== CONFIDENCE ===\nhigh: PHP stops at that line.${mode === "teach" ? "\n=== LESSON ===\nEvery PHP statement ends with ;" : ""}`;
   } };
@@ -145,6 +146,22 @@ test("CodeFix in VS Code: a CodeFix key can only ask for repairs; removed keys s
   assert.equal(evil.statusCode, 403, "other websites are still refused");
   await v.me("DELETE", `/api/account/codefix/tokens/${id}`);
   assert.equal((await call("GET", "/api/codefix/v1/me")).statusCode, 401, "a removed key stops at once");
+});
+
+test("CodeFix design mode and memory: notes kept (never secrets or contacts), used next time, deleted by the customer", async () => {
+  const m = await customer("memory@example.com");
+  const r = await m.me("POST", "/api/account/codefix", { mode: "design", question: "make my landing page look professional", files: [{ path: "index.html", code: "<main>hi</main>" }], language: "Tailwind CSS" });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual(r.json().answer.remember, ["Uses Tailwind CSS 3 and plain HTML"], "emails and passwords are never remembered");
+  assert.match(r.json().answer.files[0].code, /Order now/);
+  await m.me("POST", "/api/account/codefix", { mode: "design", question: "now the footer" });
+  assert.match(seen.at(-1).messages.at(-1).content, /WHAT YOU REMEMBER ABOUT THIS CUSTOMER:\n- Uses Tailwind CSS 3 and plain HTML/);
+  const ov = (await m.me("GET", "/api/account/codefix")).json();
+  assert.equal(ov.memory.length, 1, "the same note isn't saved twice"); assert.equal(ov.chats[0].mode, "design");
+  await m.me("DELETE", `/api/account/codefix/memory/${ov.memory[0].id}`);
+  assert.equal((await m.me("GET", "/api/account/codefix")).json().memory.length, 0);
+  const other = parseAnswer("=== PROBLEM ===\nx\n=== REMEMBER ===\nOptional, last: up to 3 short new facts\n- Laravel 10 app");
+  assert.deepEqual(other.remember, ["Laravel 10 app"]);
 });
 
 test("CodeFix on GitHub: connect with a token, pick files, fix, open a pull request on a new branch (main untouched)", async () => {

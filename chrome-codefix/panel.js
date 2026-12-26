@@ -100,6 +100,7 @@ function render(a) {
   }
   if (a.test) h += `<h4>How to test it</h4><p>${fmt(a.test)}</p>`;
   if (a.lesson) h += `<h4>Lesson</h4><p>${fmt(a.lesson)}</p>`;
+  if (a.remember?.length) h += `<div class="sure">🧠 Remembered for next time: ${esc(a.remember.join(" · "))}</div>`;
   if (a.confidence) h += `<div class="sure">${sure[a.confidence]}${a.why ? " · " + fmt(a.why) : ""}</div>`;
   h += `<div class="muted" style="margin-top:4px">⏱ ${clock(Math.max(1000, Date.now() - startedAt))}</div>`;
   add("ai", h);
@@ -129,7 +130,7 @@ function sendTyped() {
   if (!files.length && looksLikeCode(text)) { files.push({ path: "snippet", code: text }); question = ""; }
   const label = files.length ? files.map((f) => (f.path === "snippet" ? "pasted code" : f.path)).join(", ") : "";
   attached = []; chips(); $("text").value = "";
-  ask({ mode, files, question: question.slice(0, 4000) }, label + (mode === "teach" ? " · teach me" : ""), text || "Fix these files");
+  ask({ mode, files, question: question.slice(0, 4000) }, label + (mode === "teach" ? " · teach me" : mode === "design" ? " · design" : ""), text || "Fix these files");
 }
 $("send").onclick = sendTyped;
 $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendTyped(); } });

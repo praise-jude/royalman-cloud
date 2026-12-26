@@ -11,8 +11,17 @@ import { assertAiAllowed, trackAi } from "./ai-usage.js";
 import { getSetting } from "../routes/overview.js";
 import { activePlan } from "./dev-plans.js";
 
-export const MODES = ["fix", "teach", "site"];
-export const LANGUAGES = ["auto", "PHP", "JavaScript", "TypeScript", "Python", "HTML/CSS", "SQL", "Java", "C#", "C/C++", "Go", "Dart/Flutter", "Kotlin", "Swift", "Ruby", "Bash", "WordPress"];
+export const MODES = ["fix", "teach", "site", "design"];
+export const LANGUAGES = ["auto",
+  // languages
+  "PHP", "JavaScript", "TypeScript", "Python", "HTML/CSS", "SQL", "Java", "C#", "C", "C++", "Go", "Rust", "Dart/Flutter", "Kotlin", "Swift",
+  "Objective-C", "Ruby", "Bash", "PowerShell", "R", "MATLAB", "Julia", "Scala", "Perl", "Lua", "Haskell", "Elixir", "Erlang", "Clojure", "F#",
+  "OCaml", "Visual Basic/VBA", "Delphi/Pascal", "Fortran", "COBOL", "Assembly", "Solidity", "Zig", "Groovy", "Prolog", "Lisp/Scheme",
+  // frameworks and platforms
+  "React", "Next.js", "React Native", "Vue/Nuxt", "Angular", "Svelte", "Node.js/Express", "NestJS", "Laravel", "Django", "Flask/FastAPI",
+  "Spring Boot", "ASP.NET", "Ruby on Rails", "WordPress", "Shopify Liquid", "Tailwind CSS", "Bootstrap", "Android", "iOS/SwiftUI", "Unity (C#)",
+  // config, data and tools
+  "Docker", "Kubernetes/YAML", "Terraform", "GitHub Actions", "Nginx/Apache", "GraphQL", "JSON", "Excel/Google Sheets formulas", "Regex", "Arduino"];
 // Per plan: fixes a day, characters of code per request, files per request.
 export const FREE = { daily: 5, chars: 12_000, files: 3 };
 const UNLIMITED = { daily: 1000, chars: 200_000, files: 40 };
@@ -62,7 +71,21 @@ const COMMON = `Rules:
 - Don't help with malware, stealing passwords or data, cheating payment systems, or attacking other people's websites; say briefly that you can't help with that.
 - When a PROJECT FILE LIST is given, it is only the names of the files in their project. Use it to understand the project. When you need files that weren't sent to answer well, reply with ONLY a NEED FILES section listing up to 6 exact paths from that list, one per line, and nothing else: their editor sends those files back to you automatically.
 - When the question isn't about a bug (for example "explain this project" or "what does this file do"), answer it in PROBLEM and FIX in plain words and leave out the FILE sections.
+- You know every programming language, framework and tool. Find the language from the code when it isn't named, and write the fix the way that language and its framework are normally written today (its naming, error handling and safe practices), at the version their code uses.
+- WHAT YOU REMEMBER lists notes from your earlier work with this customer (their stack, style and what they're building): use them, but the code in front of you wins when they disagree.
 - Plain, friendly English. Many users are in Nigeria and some are beginners.`;
+const REMEMBER = `=== REMEMBER ===
+Optional, last: up to 3 short new facts worth remembering next time about their project or how they like to work (framework and version, language, coding style, what the app does), one per line. Never passwords, keys, personal details or code. Leave this section out when there is nothing new.`;
+// Design rules written for Royalman CodeFix: pages that look made by a careful designer, not by a template.
+const DESIGN = `Design rules:
+- Start from what the page is for and who uses it; the most important thing gets the most space and the strongest contrast. One clear main action per screen.
+- Keep to their stack: the CSS framework, component library, fonts and colours already in the code. Don't add new libraries or build steps.
+- A small, consistent system: spacing on a 4/8 px scale, 2 font families at most, 3–5 text sizes, one accent colour plus neutrals, the same corner radius and shadow everywhere.
+- Real content, not lorem ipsum: realistic Nigerian business names, naira prices (₦) and copy that says what the product does.
+- Avoid the look of generic AI pages: purple-blue gradients everywhere, glass cards on glass cards, emoji as icons, three identical feature cards, everything centred, huge empty hero sections, fake browser frames, vague slogans.
+- Accessible: semantic HTML, labels on every input, visible focus styles, alt text, text contrast at least 4.5:1, touch targets 44 px, works with a keyboard, respects prefers-reduced-motion.
+- Responsive and fast: mobile first (most visitors are on phones), fluid widths, no layout jumps, images sized, no heavy effects.
+- States: hover, focus, active, disabled, loading, empty and error states for anything interactive.`;
 const FORMAT = `Reply in exactly these sections, each starting with its marker line on its own:
 === PROBLEM ===
 What is wrong, in 1–4 short sentences a non-expert understands.
@@ -79,8 +102,9 @@ One word (high, medium or low), then one sentence saying why.
 path/one
 path/two)`;
 export const SYSTEMS = {
-  fix: `You are CodeFix by Royalman Cloud, an expert software engineer who repairs code. Find the real cause of the bug (not just the symptom), fix it with the smallest safe change, and keep the customer's style, names and comments.\n${COMMON}\n${FORMAT}`,
-  teach: `You are CodeFix Teacher by Royalman Cloud, a patient programming teacher helping a student repair their own code. Find the real cause, fix it with the smallest change, and teach.\n${COMMON}\n${FORMAT}\n=== LESSON ===\nAdd this last section: explain the mistake step by step as a lesson for a beginner (what the concept is, why the code failed, how to spot it next time), then one short practice exercise to try on their own. Up to 250 words.`,
+  fix: `You are CodeFix by Royalman Cloud, an expert software engineer who repairs code. Find the real cause of the bug (not just the symptom), fix it with the smallest safe change, and keep the customer's style, names and comments. When they ask you to build or change a feature, write it completely in their style.\n${COMMON}\n${FORMAT}\n${REMEMBER}`,
+  teach: `You are CodeFix Teacher by Royalman Cloud, a patient programming teacher helping a student repair their own code. Find the real cause, fix it with the smallest change, and teach.\n${COMMON}\n${FORMAT}\n=== LESSON ===\n${REMEMBER}\nAdd this last section: explain the mistake step by step as a lesson for a beginner (what the concept is, why the code failed, how to spot it next time), then one short practice exercise to try on their own. Up to 250 words.`,
+  design: `You are CodeFix Designer by Royalman Cloud, a senior product designer who also writes front-end code. You build new pages, screens and components, or improve how existing ones look and work, in their own code.\n${DESIGN}\n${COMMON}\nIn PROBLEM say what holds the design back (or what you built); in FIX list the design changes. A new file gets its own FILE section with a sensible path.\n${FORMAT}\n${REMEMBER}`,
   site: `You are CodeFix by Royalman Cloud, helping a business owner who is not technical with a problem on their website. You get their description and the Royalman Website Doctor's real scan of the website (open problems with evidence, platform, speed, SSL).
 Explain what is most likely wrong and what to do, in plain words. Base it on the scan; when the scan doesn't show the cause, say so and give the safest steps to find it. When a problem has a one-click repair, tell them to press "Repair automatically" on the Website Doctor page.
 ${COMMON}
@@ -90,13 +114,15 @@ What is most likely wrong, in 1–4 short sentences.
 === STEPS ===
 Numbered steps to fix it, for their platform when it is known (WordPress, Shopify, Wix, cPanel, Royalman hosting).
 === CONFIDENCE ===
-One word (high, medium or low), then one sentence saying why.`,
+One word (high, medium or low), then one sentence saying why.
+${REMEMBER}`,
 };
 
 /** The customer's request as one message. files: [{ path, code }]. */
-export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "" }) {
-  if (mode === "site") return `WEBSITE: ${site?.domain}\nWHAT THE OWNER SEES: ${question}\n\nWEBSITE DOCTOR SCAN:\n${JSON.stringify(site?.context ?? {}).slice(0, 12_000)}`;
-  const parts = [];
+export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "", memory = [] }) {
+  const remembered = memory.length ? `WHAT YOU REMEMBER ABOUT THIS CUSTOMER:\n${memory.map((n) => `- ${n}`).join("\n")}\n\n` : "";
+  if (mode === "site") return `${remembered}WEBSITE: ${site?.domain}\nWHAT THE OWNER SEES: ${question}\n\nWEBSITE DOCTOR SCAN:\n${JSON.stringify(site?.context ?? {}).slice(0, 12_000)}`;
+  const parts = remembered ? [remembered.trim()] : [];
   if (language && language !== "auto") parts.push(`LANGUAGE: ${language}`);
   if (question) parts.push(`WHAT SHOULD HAPPEN / THE QUESTION:\n${question}`);
   if (error) parts.push(`ERROR MESSAGE:\n${error}`);
@@ -107,14 +133,15 @@ export function requestText({ mode, language = "auto", question = "", error = ""
 
 /** The AI's answer → { problem, fix, files: [{ path, code }], test, confidence, why, lesson, steps }. */
 export function parseAnswer(text) {
-  const out = { problem: "", fix: "", files: [], test: "", confidence: null, why: "", lesson: "", steps: "", need: [] };
-  const re = /^===\s*(PROBLEM|FIX|TEST|CONFIDENCE|LESSON|STEPS|NEED FILES|FILE:\s*(.+?))\s*===\s*$/gm;
+  const out = { problem: "", fix: "", files: [], test: "", confidence: null, why: "", lesson: "", steps: "", need: [], remember: [] };
+  const re = /^===\s*(PROBLEM|FIX|TEST|CONFIDENCE|LESSON|STEPS|NEED FILES|REMEMBER|FILE:\s*(.+?))\s*===\s*$/gm;
   const marks = [...String(text).matchAll(re)];
   if (!marks.length) { out.problem = String(text).trim(); return out; }
   marks.forEach((m, i) => {
     const body = String(text).slice(m.index + m[0].length, marks[i + 1]?.index ?? undefined).replace(/^\r?\n/, "").replace(/\s+$/, "");
     if (m[2] !== undefined) out.files.push({ path: m[2].trim().slice(0, 200), code: body.replace(/^```[\w+-]*\r?\n/, "").replace(/\r?\n```$/, "") });
     else if (m[1] === "NEED FILES") out.need = body.split(/\r?\n/).map((l) => l.replace(/^[\s*•\-\d.)]+/, "").replace(/[`"']/g, "").trim()).filter((l) => l && l.length <= 300 && !/\s{2,}/.test(l)).slice(0, 6);
+    else if (m[1] === "REMEMBER") out.remember = body.split(/\r?\n/).map((l) => l.replace(/^[\s*•\-\d.)]+/, "").trim()).filter((l) => l.length >= 3 && l.length <= 200 && !/^optional\b|^up to 3\b/i.test(l)).slice(0, 3);
     else if (m[1] === "CONFIDENCE") {
       const c = /^\s*\**\s*(high|medium|low)\b\**[\s.:,—–-]*/i.exec(body);
       out.confidence = c ? c[1].toLowerCase() : null;

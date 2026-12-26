@@ -138,7 +138,7 @@ class Chat {
     if (m.type === "auto") { await this.ctx.globalState.update("codefix.auto", !!m.on); return; }
     if (m.type === "unattach") { this.attached.splice(Number(m.i), 1); return this.pushFiles(); }
     if (m.type === "toggleOpen") { this.useOpenFile = !this.useOpenFile; return this.pushContext(); }
-    if (m.type === "send") return this.send(String(m.text ?? ""), m.mode === "teach" ? "teach" : "fix");
+    if (m.type === "send") return this.send(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix");
     if (m.type === "apply") return this.apply(m.id);
     if (m.type === "diff") return this.diff(m.id);
     if (m.type === "copy") { const f = this.fixes.get(m.id); if (f) { await vscode.env.clipboard.writeText(f.code); vscode.window.showInformationMessage("Fixed code copied."); } }
@@ -382,7 +382,7 @@ function html(nonce, logo = "", csp = "") {
       <button id="plus" class="ghost" title="Add files from your project or computer">+</button>
       <select id="apply" title="Manual: you press Apply fix. Auto: fixes go into your files straight away (Ctrl+Z undoes)."><option value="manual">Manual</option><option value="auto">Auto</option></select>
       <button id="mic" class="ghost" title="Speak instead of typing">🎤</button>
-      <select id="mode" title="Teach me also explains why"><option value="fix">Fix</option><option value="teach">Fix and teach me</option></select>
+      <select id="mode" title="Teach me also explains why"><option value="fix">Fix</option><option value="teach">Fix and teach me</option><option value="design">Design / improve the look</option></select>
       <span class="muted" id="left"></span>
       <button id="send">Send</button>
     </div>
@@ -429,7 +429,7 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "problems") { $("probs").hidden = !m.n; $("probs").textContent = "⚠ Fix all problems (" + m.n + " error" + (m.n === 1 ? "" : "s") + " in VS Code)"; }
     if (m.type === "reading") add("muted", "📂 CodeFix is reading " + m.names.map(esc).join(", ") + "…");
     if (m.type === "reset") { log.innerHTML = ""; add("muted", "New chat. Open the file with the problem and tell CodeFix what's wrong."); }
-    if (m.type === "user") { $("hello")?.remove(); add("me", (m.label ? '<span class="tag">' + esc(m.label) + (m.mode === "teach" ? " · teach me" : "") + "</span>" : "") + fmt(m.text)); }
+    if (m.type === "user") { $("hello")?.remove(); add("me", (m.label ? '<span class="tag">' + esc(m.label) + (m.mode === "teach" ? " · teach me" : m.mode === "design" ? " · design" : "") + "</span>" : "") + fmt(m.text)); }
     if (m.type === "thinking") {
       busy = m.on; $("send").disabled = m.on;
       if (m.keep) return; // CodeFix is asking again with the files it needed: the timer keeps going
@@ -455,6 +455,7 @@ function html(nonce, logo = "", csp = "") {
         + '<button class="ghost" data-do="copy" data-id="' + f.id + '">Copy</button></div><details><summary class="muted">See the fixed code</summary><pre>' + esc(f.code) + "</pre></details></div>";
       if (a.test) h += "<h4>How to test it</h4><p>" + fmt(a.test) + "</p>";
       if (a.lesson) h += "<h4>Lesson</h4><p>" + fmt(a.lesson) + "</p>";
+      if (a.remember && a.remember.length) h += '<div class="sure">🧠 Remembered for next time: ' + esc(a.remember.join(" · ")) + "</div>";
       if (a.confidence) h += '<div class="sure">' + sure[a.confidence] + (a.why ? " · " + fmt(a.why) : "") + "</div>";
       if (startedAt) h += '<div class="muted" style="margin-top:4px">⏱ ' + clock(Math.max(1000, Date.now() - startedAt)) + "</div>";
       add("ai", h || "<p>CodeFix had nothing to change.</p>");
