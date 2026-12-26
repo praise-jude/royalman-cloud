@@ -2,7 +2,7 @@
   "name": "royalman-codefix",
   "displayName": "Royalman CodeFix",
   "description": "Fix code errors with AI: select the broken code, see the fix side by side, apply or reject it. Teach me explains why.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "royalmancloud",
   "license": "UNLICENSED",
   "homepage": "https://royalmancloud.com/codefix",
@@ -103,5 +103,10 @@
         }
       }
     }
+  },
+  "icon": "icon.png",
+  "galleryBanner": {
+    "color": "#0B1F4D",
+    "theme": "dark"
   }
 }

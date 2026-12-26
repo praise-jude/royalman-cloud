@@ -1096,7 +1096,7 @@ The **Teach me** tab fixes the code the same way and adds a **Lesson**: why the 
 On **My website**, choose your website (or type its address) and say what's wrong, like *Error establishing a database connection*. CodeFix checks the website first, or uses what the Website Doctor already found, and gives you the exact steps to fix it on your hosting or WordPress.
 
 ## In VS Code
-1. Install the **Royalman CodeFix** extension in VS Code.
+1. In VS Code open **Extensions** (Ctrl+Shift+X), search **Royalman CodeFix** and press **Install**.
 2. On **My account → CodeFix → VS Code**, press **Make a key** and copy it. It's shown only once.
 3. In VS Code press Ctrl+Shift+P (Cmd+Shift+P on a Mac), run **CodeFix: Set my key** and paste it.
 4. Select the broken code (or nothing, for the whole file) and run **CodeFix: Fix this** or **CodeFix: Fix and teach me**. The change opens side by side: press **Apply** to use it or **Reject** to leave your file as it was.

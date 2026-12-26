@@ -380,7 +380,7 @@ function VsCodeTab({ data, reload }: { data: Data; reload: () => void }) {
     <div className="card stack" style={{ gap: 10 }}>
       <b>CodeFix in VS Code</b>
       <ol className="small" style={{ margin: 0, paddingLeft: 18 }}>
-        <li>Install the <b>Royalman CodeFix</b> extension in VS Code.</li>
+        <li>Install the <a href="https://marketplace.visualstudio.com/items?itemName=royalmancloud.royalman-codefix" target="_blank" rel="noopener noreferrer"><b>Royalman CodeFix</b> extension</a>, or in VS Code open Extensions (Ctrl+Shift+X), search <b>Royalman CodeFix</b> and press Install.</li>
         <li>Make a CodeFix key below and copy it.</li>
         <li>In VS Code press Ctrl+Shift+P (Cmd+Shift+P on Mac), run <b>CodeFix: Set my key</b> and paste it.</li>
         <li>Select the broken code (or nothing, for the whole file) and run <b>CodeFix: Fix this</b> or <b>CodeFix: Fix and teach me</b>. You see the changes side by side and choose <b>Apply</b> or <b>Reject</b>.</li>

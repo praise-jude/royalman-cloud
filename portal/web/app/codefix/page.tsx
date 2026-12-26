@@ -22,7 +22,7 @@ export default function Page() {
       <h2>Where it works</h2>
       <ul>
         <li><b>On the website</b>: paste code or upload files from your phone or computer.</li>
-        <li><b>In VS Code</b>: select the broken code, run CodeFix, see the change side by side, then apply or reject it.</li>
+        <li><b>In VS Code</b>: select the broken code, run CodeFix, see the change side by side, then apply or reject it. <a href="https://marketplace.visualstudio.com/items?itemName=royalmancloud.royalman-codefix" target="_blank" rel="noopener noreferrer">Get the extension</a> (free; or search Royalman CodeFix in VS Code&apos;s Extensions).</li>
         <li><b>On GitHub</b>: pick the files in your repository and CodeFix opens a pull request with the fix on a new branch. Your main branch isn&apos;t touched until you merge it.</li>
       </ul>
       <h2>Safe by design</h2>
