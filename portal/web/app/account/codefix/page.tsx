@@ -100,7 +100,7 @@ function FilesInput({ files, setFiles, max }: { files: Pasted[]; setFiles: (f: P
     }
     const all = [...files.filter((x) => x.code.trim() || x.path !== "snippet"), ...add];
     if (all.length > max) toast(`Your plan takes ${max} files at a time — the first ${max} were kept`);
-    setFiles(all.slice(0, max).length ? all.slice(0, max) : [{ path: "snippet", code: "" }]);
+    setFiles(all.slice(0, max));
   };
   return (
     <div className="stack" style={{ gap: 8 }}>
@@ -115,8 +115,8 @@ function FilesInput({ files, setFiles, max }: { files: Pasted[]; setFiles: (f: P
         </div>
       ))}
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-        {files.length < max && <button type="button" className="btn sm ghost" onClick={() => setFiles([...files, { path: `file${files.length + 1}`, code: "" }])}>+ Another file</button>}
-        <label className="btn sm ghost" style={{ cursor: "pointer" }}>Upload files<input type="file" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ""; }} /></label>
+        <label className="btn sm ghost" style={{ cursor: "pointer" }}>📎 Add files<input type="file" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ""; }} /></label>
+        {files.length < max && <button type="button" className="btn sm ghost" onClick={() => setFiles([...files, { path: files.length ? `file${files.length + 1}` : "snippet", code: "" }])}>+ Paste code as a file</button>}
         <span className="xs muted">Up to {max} files.</span>
       </div>
     </div>
@@ -124,41 +124,47 @@ function FilesInput({ files, setFiles, max }: { files: Pasted[]; setFiles: (f: P
 }
 
 function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach" | "design"; data: Data; onDone: (c: Chat) => void; chatId?: string }) {
+  // One box, like a chat: say what you need in your own words (an error, an idea, a question) or paste code. CodeFix
+  // works out the language itself and, for something new, picks how to build it and says why.
   const toast = useToast();
-  const [files, setFiles] = useState<Pasted[]>([{ path: "snippet", code: "" }]);
-  const [errorText, setErrorText] = useState("");
-  const [question, setQuestion] = useState("");
-  const [language, setLanguage] = useState("auto");
+  const [files, setFiles] = useState<Pasted[]>([]);
+  const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const send = async (e: React.FormEvent) => {
-    e.preventDefault(); setBusy(true);
+  const send = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const t = text.trim();
+    const sendFiles = files.filter((f) => f.code.trim()).map((f) => ({ path: f.path.trim() || "snippet", code: f.code }));
+    if (!t && !sendFiles.length) return toast("Say what you need, or paste your code");
+    // Pasted code goes as a file (so it comes back fixed); a very long message goes as a file too.
+    let question = t;
+    if (!sendFiles.length && looksLikeCode(t)) { sendFiles.push({ path: "snippet", code: t }); question = ""; }
+    else if (t.length > 4000) { sendFiles.push({ path: "message.txt", code: t }); question = "My full request is in message.txt."; }
+    setBusy(true);
     try {
-      const sendFiles = files.filter((f) => f.code.trim()).map((f) => ({ path: f.path.trim() || "snippet", code: f.code }));
-      const r = await api<{ chatId: string }>("POST", "/api/account/codefix", { mode, chatId, language, question, error: errorText, files: sendFiles });
+      const r = await api<{ chatId: string }>("POST", "/api/account/codefix", { mode, chatId, question, files: sendFiles });
       onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
-      setFiles([{ path: "snippet", code: "" }]); setErrorText(""); setQuestion("");
+      setFiles([]); setText("");
     } catch (x: any) { toast(x.message); } finally { setBusy(false); }
   };
+  const examples = mode === "design" ? "e.g. Build a website for my restaurant in Karu with a menu and WhatsApp orders — or paste your page and say: make it look professional on phones"
+    : mode === "teach" ? "e.g. Paste your code and the error, and ask why it happens"
+    : "Say what you need in your own words: paste an error or your code, describe a bug, or an idea like “build a booking app for my salon”. CodeFix works out the language and the best way to build it.";
   return (
     <form onSubmit={send} className="card stack" style={{ gap: 10 }}>
-      {!chatId && <b>{mode === "teach" ? "Fix it and teach me why" : mode === "design" ? "Design or improve a page" : "Fix my code"}</b>}
-      {!chatId && mode === "design" && <span className="xs muted">Paste or upload your page (HTML, CSS, React, Vue, Flutter…) and say what you want, or just describe a new page. CodeFix uses your own framework and colours.</span>}
-      {chatId && <b>Still not working? Tell CodeFix what happened</b>}
-      {mode !== "design" && <label className="stack" style={{ gap: 4 }}><span className="small">The error message (copy it exactly){chatId ? "" : ", if you have one"}</span>
-        <textarea value={errorText} onChange={(e) => setErrorText(e.target.value)} rows={3} spellCheck={false} placeholder="e.g. Fatal error: Uncaught Error: Call to undefined function mysql_connect() in /home/site/db.php:4"
-          style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: 13 }} /></label>}
-      <label className="stack" style={{ gap: 4 }}><span className="small">{mode === "design" ? "What you want" : <>What should happen, or what&apos;s wrong</>}</span>
-        <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder={mode === "design" ? "e.g. Make my landing page look professional on phones, with one clear Order now button" : "e.g. The contact form sends nothing and the page goes blank"} /></label>
+      {!chatId && <b>{mode === "teach" ? "Fix it and teach me why" : mode === "design" ? "Design or build a page or website" : "What do you need?"}</b>}
+      {chatId && <b>Carry on: say what happened or what to do next</b>}
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={chatId ? 4 : 7} placeholder={examples} aria-label="What you need"
+        onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); }}
+        style={{ fontSize: 15, fontWeight: 600, border: "2px solid var(--accent, #2563eb)", borderRadius: 10, padding: "10px 12px" }} />
       <FilesInput files={files} setFiles={setFiles} max={data.plan.files} />
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <select value={language} onChange={(e) => setLanguage(e.target.value)} aria-label="Language" style={{ maxWidth: 200 }}>
-          {data.languages.map((l) => <option key={l} value={l}>{l === "auto" ? "Language: find it for me" : l}</option>)}
-        </select>
-        <button className="btn primary" disabled={busy || !data.ready || !data.emailVerified}>{busy ? "CodeFix is working… (up to a minute)" : chatId ? "Send" : mode === "teach" ? "Fix and explain" : mode === "design" ? "Design it" : "Fix it"}</button>
+        <button className="btn primary" disabled={busy || !data.ready || !data.emailVerified}>{busy ? "CodeFix is working… (up to a minute)" : chatId ? "Send" : mode === "teach" ? "Fix and explain" : mode === "design" ? "Design it" : "Send"}</button>
+        <span className="xs muted">Ctrl+Enter sends. Any programming language — found automatically.</span>
       </div>
     </form>
   );
 }
+const looksLikeCode = (t: string) => t.split("\n").length >= 3 && /[;{}<>()=$]/.test(t) && /(function|=>|<\?php|<\/?\w+|def |class |import |const |let |var |\$\w+|#include|SELECT |public )/i.test(t);
 
 function SiteForm({ data, onDone, chatId, domain }: { data: Data; onDone: (c: Chat) => void; chatId?: string; domain?: string }) {
   const toast = useToast();

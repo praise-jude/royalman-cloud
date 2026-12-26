@@ -1068,14 +1068,13 @@ Each account has a number of free drafts and rewrites a month, shown at the top 
     page: "/codefix",
     body: `
 ## Quick answer
-Open **My account → CodeFix**. Paste your code (or upload the files), paste the error message exactly as you see it, say what should happen and press **Fix it**. In under a minute you get the problem in plain words, the corrected code with every changed line shown, and how to test it. Copy or download the fixed file and try it. Nothing is changed for you.
+Open **My account → CodeFix** and type what you need in your own words, like you would to a person: paste the error or your code, describe the bug, or an idea like *build a booking app for my salon*. Add files with **📎 Add files** if you have them, and press **Send**. There's no language to choose: CodeFix works it out, and for something new it recommends how to build it and writes the code. In under a minute you get the problem in plain words, the corrected code with every changed line shown, and how to test it. Copy or download the fixed file and try it. Nothing is changed for you.
 
 ## Step 1: Fix my code
 1. Sign in and open **My account → CodeFix**. Confirm your email first if asked.
-2. On **Fix my code**, paste the error message. Copy it exactly, with the file name and line number if it shows one.
-3. Say what should happen or what's wrong, such as *The contact form sends nothing and the page goes blank*.
-4. Paste the code, or press **Upload files**. Give each file its real name (like *contact.php*), so the fix comes back for the right file. Send only the files the error is about.
-5. Leave **Language** on *find it for me*, or choose it, then press **Fix it**.
+2. On **Fix my code**, type what you need in the big box: what's wrong (*The contact form sends nothing and the page goes blank*), the error message copied exactly, or your code pasted straight in.
+3. To send whole files, press **📎 Add files** (or **+ Paste code as a file** and give it its real name, like *contact.php*), so the fix comes back for the right file. Send the files the error is about.
+4. Press **Send** (or Ctrl+Enter). CodeFix finds the language by itself.
 
 ## Step 2: Read the answer
 - **The problem**: what is wrong, in plain words.
