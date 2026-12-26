@@ -170,3 +170,17 @@ test("PageSpeed: tests the address the site redirects to, and the better of two 
   assert.equal((await pageSpeed("shop.ng", { fetchImpl: half })).lab.score, 90);
   await assert.rejects(pageSpeed("shop.ng", { fetchImpl: async () => ({ ok: false, status: 429, json: async () => ({}) }) }), /429/);
 });
+
+test("website report: Google's phone test starts only after our own checks finish (they load the same website)", async () => {
+  const { runWebsiteReport } = await import("../src/portal/website-report.js");
+  const order = [];
+  const slow = (name, value) => async () => { order.push(`${name} start`); await new Promise((r) => setTimeout(r, 20)); order.push(`${name} end`); return value; };
+  const ctx = { cfg: {}, websiteChecks: {
+    seo: slow("seo", { score: 100, issues: [] }), security: slow("security", { score: 100, issues: [] }), speed: slow("speed", { score: 100, issues: [] }),
+    vitals: async ({ timeoutMs }) => { order.push("google start"); assert.ok(timeoutMs >= 20_000 && timeoutMs <= 90_000); return { lab: { score: 96 }, field: null }; },
+  } };
+  const r = await runWebsiteReport(ctx, "shop.ng");
+  assert.equal(order.at(-1), "google start");
+  assert.ok(order.indexOf("google start") > Math.max(order.indexOf("seo end"), order.indexOf("security end"), order.indexOf("speed end")));
+  assert.equal(r.areas.find((a) => a.key === "speed").score, 98);
+});

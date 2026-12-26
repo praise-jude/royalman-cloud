@@ -31,9 +31,14 @@ export async function runWebsiteReport(ctx, domain) {
     seo: () => runSeoScan(domain, { net: ctx.seoScanNet }),
     security: () => runDoctor("security", domain, ctx),
     speed: () => runDoctor("speed", domain, ctx),
-    vitals: async () => pageSpeed(domain, { key: ctx.cfg.pageSpeed?.key, url: await finalAddress(domain, publicNet().fetch) }),
+    vitals: async ({ timeoutMs } = {}) => pageSpeed(domain, { key: ctx.cfg.pageSpeed?.key, url: await finalAddress(domain, publicNet().fetch), timeoutMs }),
   };
-  const [seo, security, speed, vitalsRun] = await Promise.allSettled([run.seo(), run.security(), run.speed(), run.vitals ? run.vitals() : Promise.resolve(null)]);
+  // Google's phone test runs after our own checks, not with them: the SEO crawl (up to 150 links) and the speed check
+  // load the same website, and on a small server that slowed its answer to Google (1.7 s instead of 0.1 s) and lowered
+  // the score the report gave. It gets the time left before the report's limit, at most 90 seconds.
+  const started = Date.now();
+  const [seo, security, speed] = await Promise.allSettled([run.seo(), run.security(), run.speed()]);
+  const [vitalsRun] = await Promise.allSettled([run.vitals ? run.vitals({ timeoutMs: Math.max(20_000, Math.min(90_000, 160_000 - (Date.now() - started))) }) : Promise.resolve(null)]);
   // Core Web Vitals (Google PageSpeed): measured numbers join the Speed area; its score becomes the average of our
   // speed check and Google's phone score. If Google couldn't test the page, the Speed area is our check alone.
   const vitals = vitalsRun.status === "fulfilled" ? vitalsRun.value : null;
