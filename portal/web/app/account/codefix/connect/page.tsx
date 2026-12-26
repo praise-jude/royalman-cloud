@@ -1,0 +1,50 @@
+"use client";
+import { useEffect, useState } from "react";
+import { api, useApi } from "@/lib/api";
+
+// "Sign in" from the VS Code extension lands here: the signed-in customer presses Connect, a CodeFix key is made
+// and handed straight back to VS Code (vscode://…), so nobody copies or pastes a key.
+const SCHEMES = ["vscode", "vscode-insiders", "cursor", "windsurf"];
+
+export default function Connect() {
+  const { data } = useApi<{ onSale: boolean; emailVerified: boolean }>("/api/account/codefix");
+  const [q, setQ] = useState<{ state: string; scheme: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState("");
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    const state = (p.get("state") ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 64);
+    const scheme = SCHEMES.includes(p.get("scheme") ?? "") ? p.get("scheme")! : "vscode";
+    setQ({ state, scheme });
+  }, []);
+  if (!q || !data) return <p className="muted">Loading…</p>;
+  if (!q.state) return <div className="banner warn">Open this page from VS Code: in the CodeFix panel press <b>Sign in</b>.</div>;
+  const back = (key: string) => `${q.scheme}://royalmancloud.royalman-codefix/auth?state=${q.state}&key=${encodeURIComponent(key)}`;
+  const connect = async () => {
+    setBusy(true); setErr("");
+    try {
+      const r = await api<{ token: string }>("POST", "/api/account/codefix/tokens", { name: q.scheme === "vscode" ? "VS Code" : q.scheme });
+      setDone(back(r.token));
+      window.location.href = back(r.token);
+    } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card stack" style={{ gap: 12, maxWidth: 560 }}>
+      <h1 style={{ fontSize: 26 }}>Connect VS Code to CodeFix</h1>
+      {!data.onSale ? <p className="muted">CodeFix opens soon.</p> : done ? (
+        <>
+          <p><b>Done.</b> Your browser should now ask to open Visual Studio Code: press <b>Open</b>. You can close this page after that.</p>
+          <p className="small soft">Nothing happened? <a href={done}>Open VS Code again</a>.</p>
+        </>
+      ) : (
+        <>
+          <p className="soft">VS Code will be able to send code from your computer to CodeFix for repair. It can&apos;t see your account, pay or change anything else. You can disconnect it any time under My account → CodeFix → VS Code.</p>
+          {!data.emailVerified && <div className="banner warn small">Confirm your account email first (check your inbox), then come back.</div>}
+          {err && <div className="banner warn small">{err}</div>}
+          <div><button className="btn primary" disabled={busy || !data.emailVerified} onClick={connect}>{busy ? "Connecting…" : "Connect VS Code"}</button></div>
+        </>
+      )}
+    </div>
+  );
+}

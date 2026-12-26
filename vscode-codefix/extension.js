@@ -1,22 +1,26 @@
-// Royalman CodeFix for VS Code. Select the broken code (or nothing, for the whole file), run "CodeFix: Fix this",
-// see the fix side by side and choose Apply or Reject. The key lives in VS Code's secret storage; it can only ask for repairs.
+// Royalman CodeFix for VS Code: a chat panel in the side bar. Open a file, type what's wrong (or nothing), and CodeFix
+// answers with the problem and the fixed code; "Apply" puts it in the file (Ctrl+Z undoes it). Sign in opens
+// royalmancloud.com, which hands a CodeFix key back to VS Code; the key lives in VS Code's secret storage.
 const vscode = require("vscode");
 const path = require("path");
 const https = require("https");
 const http = require("http");
+const crypto = require("crypto");
 
 const KEY = "codefix.key";
 const KEY_RE = /^cfx_[A-Za-z0-9]{40}$/;
-const proposals = new Map(); // codefix:/… uri → proposed text
-let review = null; // { doc, version, range, text, proposalUri }
-let out;
+const EXT_ID = "royalmancloud.royalman-codefix";
+const LANG = { php: "PHP", javascript: "JavaScript", javascriptreact: "JavaScript", typescript: "TypeScript", typescriptreact: "TypeScript", python: "Python", html: "HTML/CSS", css: "HTML/CSS", scss: "HTML/CSS",
+  sql: "SQL", java: "Java", csharp: "C#", c: "C/C++", cpp: "C/C++", go: "Go", dart: "Dart/Flutter", kotlin: "Kotlin", swift: "Swift", ruby: "Ruby", shellscript: "Bash" };
 
-function post(server, route, key, body) {
-  const url = new URL(route, server);
+const server = () => vscode.workspace.getConfiguration("codefix").get("server") || "https://royalmancloud.com";
+
+function call(method, route, key, body) {
+  const url = new URL(route, server());
   const lib = url.protocol === "http:" ? http : https;
-  const data = Buffer.from(JSON.stringify(body));
+  const data = body ? Buffer.from(JSON.stringify(body)) : null;
   return new Promise((resolve, reject) => {
-    const req = lib.request(url, { method: "POST", timeout: 180_000, headers: { "content-type": "application/json", "content-length": data.length, authorization: `Bearer ${key}`, "user-agent": "royalman-codefix-vscode/0.1" } }, (res) => {
+    const req = lib.request(url, { method, timeout: 200_000, headers: { ...(data ? { "content-type": "application/json", "content-length": data.length } : {}), authorization: `Bearer ${key}`, "user-agent": "royalman-codefix-vscode/0.2" } }, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => {
@@ -27,136 +31,317 @@ function post(server, route, key, body) {
       });
     });
     req.on("timeout", () => req.destroy(new Error("CodeFix took too long — try again with less code")));
-    req.on("error", (e) => reject(new Error(e.message.includes("ENOTFOUND") || e.message.includes("ECONNREFUSED") ? "can't reach CodeFix — check your internet" : e.message)));
-    req.end(data);
+    req.on("error", (e) => reject(e.status ? e : new Error(/ENOTFOUND|ECONNREFUSED|EAI_AGAIN|ETIMEDOUT/.test(e.message) ? "can't reach CodeFix — check your internet" : e.message)));
+    req.end(data ?? undefined);
   });
 }
 
-const LANG = { php: "PHP", javascript: "JavaScript", javascriptreact: "JavaScript", typescript: "TypeScript", typescriptreact: "TypeScript", python: "Python", html: "HTML/CSS", css: "HTML/CSS", scss: "HTML/CSS",
-  sql: "SQL", java: "Java", csharp: "C#", c: "C/C++", cpp: "C/C++", go: "Go", dart: "Dart/Flutter", kotlin: "Kotlin", swift: "Swift", ruby: "Ruby", shellscript: "Bash" };
+class Chat {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.view = null;
+    this.chatId = null;
+    this.busy = false;
+    this.fixes = new Map(); // id → { uri, start, end, original, code, path }
+    this.proposals = new Map(); // codefix:… uri → text for the "Show changes" view
+    this.editor = vscode.window.activeTextEditor ?? null;
+    this.signInState = null;
+  }
 
-async function getKey(ctx, ask = true) {
-  const k = await ctx.secrets.get(KEY);
-  if (k || !ask) return k;
-  const pick = await vscode.window.showInformationMessage("Add your CodeFix key first. Make one at royalmancloud.com → My account → CodeFix → VS Code.", "Paste my key", "Open my account");
-  if (pick === "Open my account") vscode.env.openExternal(vscode.Uri.parse("https://royalmancloud.com/account/codefix"));
-  if (pick === "Paste my key") return setKey(ctx);
-  return undefined;
-}
+  resolveWebviewView(view) {
+    this.view = view;
+    view.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(this.ctx.extensionUri, "media")] };
+    const logo = view.webview.asWebviewUri(vscode.Uri.joinPath(this.ctx.extensionUri, "media", "logo.png"));
+    view.webview.html = html(crypto.randomBytes(16).toString("hex"), String(logo), view.webview.cspSource);
+    view.webview.onDidReceiveMessage((m) => this.onMessage(m).catch((e) => this.post({ type: "error", text: e.message })));
+    view.onDidChangeVisibility(() => view.visible && this.pushContext());
+  }
 
-async function setKey(ctx) {
-  const k = await vscode.window.showInputBox({ prompt: "Paste your CodeFix key (starts with cfx_)", password: true, ignoreFocusOut: true,
-    validateInput: (v) => (KEY_RE.test(v.trim()) ? null : "A CodeFix key starts with cfx_ and has 44 characters") });
-  if (!k) return undefined;
-  await ctx.secrets.store(KEY, k.trim());
-  vscode.window.showInformationMessage("CodeFix key saved. Select broken code and run CodeFix: Fix this.");
-  return k.trim();
-}
+  post(m) { this.view?.webview.postMessage(m); }
 
-function show(answer, by, mode) {
-  out.clear();
-  const add = (title, text) => { if (text) { out.appendLine(`== ${title} ==`); out.appendLine(text); out.appendLine(""); } };
-  add("The problem", answer.problem);
-  add("The fix", answer.fix);
-  add("Steps", answer.steps);
-  add("How to test it", answer.test);
-  if (mode === "teach") add("Lesson", answer.lesson);
-  if (answer.confidence) add("How sure", `${{ high: "Sure of this fix", medium: "Fairly sure — test it", low: "Not sure — test carefully" }[answer.confidence]}${answer.why ? `. ${answer.why}` : ""}`);
-  if (answer.files.length > 1) add("Other files", `CodeFix also changed: ${answer.files.slice(1).map((f) => f.path).join(", ")}. Open the conversation at royalmancloud.com/account/codefix to copy them.`);
-  out.appendLine("Check the fix before you keep it." + (by ? ` (answered by ${by})` : ""));
-  out.show(true);
-}
+  async key() { return this.ctx.secrets.get(KEY); }
 
-async function fix(ctx, mode) {
-  const ed = vscode.window.activeTextEditor;
-  if (!ed) return vscode.window.showWarningMessage("Open the file with the broken code first.");
-  const key = await getKey(ctx);
-  if (!key) return;
-  const doc = ed.document;
-  const whole = ed.selection.isEmpty;
-  const range = whole ? new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)) : new vscode.Range(ed.selection.start, ed.selection.end);
-  const code = doc.getText(range);
-  if (!code.trim()) return vscode.window.showWarningMessage("There's no code to fix here.");
-  // The editor's own error for this code, if it has one, as a starting point.
-  const diag = vscode.languages.getDiagnostics(doc.uri).filter((d) => d.severity === vscode.DiagnosticSeverity.Error && range.intersection(d.range))
-    .map((d) => `line ${d.range.start.line + 1}: ${d.message}`).slice(0, 5).join("\n");
-  const error = await vscode.window.showInputBox({ prompt: "Paste the error message (or leave empty)", value: diag, ignoreFocusOut: true });
-  if (error === undefined) return;
-  const question = await vscode.window.showInputBox({ prompt: "What should happen, or what's wrong? (or leave empty)", ignoreFocusOut: true });
-  if (question === undefined) return;
-  const name = vscode.workspace.asRelativePath(doc.uri, false) || path.basename(doc.fileName) || "snippet";
-  const where = whole ? "" : `This is lines ${range.start.line + 1}–${range.end.line + 1} of ${name}; return only these lines, corrected. `;
-  const server = vscode.workspace.getConfiguration("codefix").get("server") || "https://royalmancloud.com";
-  const version = doc.version;
-  let r;
-  try {
-    r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: mode === "teach" ? "CodeFix is fixing and explaining…" : "CodeFix is fixing your code…" },
-      () => post(server, "/api/codefix/v1/fix", key, { mode, language: LANG[doc.languageId] ?? "auto", error: error.trim(), question: (where + question).trim(), files: [{ path: name, code }] }));
-  } catch (e) {
-    if (e.status === 401) {
-      const pick = await vscode.window.showErrorMessage(`CodeFix: ${e.message}`, "Paste a new key");
-      if (pick) await setKey(ctx);
-      return;
+  async pushAuth() {
+    const key = await this.key();
+    if (!key) return this.post({ type: "auth", signedIn: false });
+    try {
+      const me = await call("GET", "/api/codefix/v1/me", key);
+      this.post({ type: "auth", signedIn: true, name: me.name, left: Math.max(0, me.daily - me.used), daily: me.daily });
+    } catch (e) {
+      if (e.status === 401) { await this.ctx.secrets.delete(KEY); return this.post({ type: "auth", signedIn: false, note: "Please sign in again." }); }
+      this.post({ type: "auth", signedIn: true, note: e.message });
     }
-    return vscode.window.showErrorMessage(`CodeFix: ${e.message}`);
   }
-  const answer = r.answer;
-  show(answer, r.by, mode);
-  const fixed = answer.files[0];
-  if (!fixed) return vscode.window.showInformationMessage("CodeFix explained the problem (see the CodeFix panel) but didn't change code.");
-  if (doc.version !== version) return vscode.window.showWarningMessage("The file changed while CodeFix was working. Run it again on the new code.");
-  const text = doc.getText();
-  const proposed = text.slice(0, doc.offsetAt(range.start)) + fixed.code + text.slice(doc.offsetAt(range.end));
-  const proposalUri = vscode.Uri.from({ scheme: "codefix", path: `/${path.basename(doc.fileName)}`, query: String(Date.now()) });
-  proposals.set(proposalUri.toString(), proposed);
-  review = { doc, version, range, text: fixed.code, proposalUri };
-  await vscode.commands.executeCommand("setContext", "codefix.reviewing", true);
-  await vscode.commands.executeCommand("vscode.diff", doc.uri, proposalUri, `${path.basename(doc.fileName)}: your code ↔ CodeFix`);
-  const pick = await vscode.window.showInformationMessage(`CodeFix: ${r.used ?? "?"} of ${r.daily ?? "?"} repairs used today. Keep this fix?`, "Apply", "Reject");
-  if (pick === "Apply") await apply();
-  else if (pick === "Reject") await reject();
-}
 
-async function closeReview() {
-  if (!review) return;
-  const target = review.proposalUri.toString();
-  for (const g of vscode.window.tabGroups.all) for (const t of g.tabs) {
-    if (t.input instanceof vscode.TabInputTextDiff && t.input.modified.toString() === target) await vscode.window.tabGroups.close(t).catch(() => {});
+  pushContext() {
+    const ed = this.editor;
+    if (!ed || ed.document.isClosed) return this.post({ type: "context", label: "" });
+    const name = path.basename(ed.document.fileName) || "Untitled";
+    const sel = ed.selection;
+    this.post({ type: "context", label: sel.isEmpty ? name : `${name} · lines ${sel.start.line + 1}–${sel.end.line + 1}` });
   }
-  proposals.delete(target);
-  review = null;
-  await vscode.commands.executeCommand("setContext", "codefix.reviewing", false);
+
+  async onMessage(m) {
+    if (m.type === "ready") { this.pushContext(); return this.pushAuth(); }
+    if (m.type === "signIn") return this.signIn();
+    if (m.type === "pasteKey") return this.pasteKey();
+    if (m.type === "newChat") return this.newChat();
+    if (m.type === "send") return this.send(String(m.text ?? ""), m.mode === "teach" ? "teach" : "fix");
+    if (m.type === "apply") return this.apply(m.id);
+    if (m.type === "diff") return this.diff(m.id);
+    if (m.type === "copy") { const f = this.fixes.get(m.id); if (f) { await vscode.env.clipboard.writeText(f.code); vscode.window.showInformationMessage("Fixed code copied."); } }
+  }
+
+  newChat() { this.chatId = null; this.fixes.clear(); this.post({ type: "reset" }); this.pushContext(); }
+
+  async signIn() {
+    this.signInState = crypto.randomBytes(16).toString("hex");
+    const url = `${server()}/account/codefix/connect?state=${this.signInState}&scheme=${encodeURIComponent(vscode.env.uriScheme)}`;
+    await vscode.env.openExternal(vscode.Uri.parse(url));
+    this.post({ type: "auth", signedIn: false, waiting: true });
+  }
+
+  async handleUri(uri) {
+    if (uri.path !== "/auth") return;
+    const q = new URLSearchParams(uri.query);
+    const key = q.get("key") ?? "", state = q.get("state") ?? "";
+    if (!this.signInState || state !== this.signInState || !KEY_RE.test(key)) return vscode.window.showWarningMessage("CodeFix: that sign-in link isn't from this VS Code. Press Sign in in the CodeFix panel again.");
+    this.signInState = null;
+    await this.ctx.secrets.store(KEY, key);
+    vscode.window.showInformationMessage("CodeFix is connected. Open a file and tell CodeFix what's wrong.");
+    await vscode.commands.executeCommand("codefix.chat.focus");
+    await this.pushAuth();
+  }
+
+  async pasteKey() {
+    const k = await vscode.window.showInputBox({ prompt: "Paste your CodeFix key (starts with cfx_)", password: true, ignoreFocusOut: true,
+      validateInput: (v) => (KEY_RE.test(v.trim()) ? null : "A CodeFix key starts with cfx_ and has 44 characters") });
+    if (!k) return;
+    await this.ctx.secrets.store(KEY, k.trim());
+    await this.pushAuth();
+  }
+
+  async send(text, mode) {
+    if (this.busy) return;
+    const key = await this.key();
+    if (!key) return this.post({ type: "auth", signedIn: false });
+    const ed = this.editor && !this.editor.document.isClosed ? this.editor : null;
+    if (!ed && !text.trim()) return this.post({ type: "error", text: "Open the file with the problem, or type your question." });
+    let files = [], error = "", where = "", target = null;
+    if (ed) {
+      const doc = ed.document;
+      const whole = ed.selection.isEmpty;
+      const range = whole ? new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)) : new vscode.Range(ed.selection.start, ed.selection.end);
+      const code = doc.getText(range);
+      const name = vscode.workspace.asRelativePath(doc.uri, false) || path.basename(doc.fileName) || "snippet";
+      if (code.trim()) {
+        files = [{ path: name, code }];
+        target = { uri: doc.uri, start: doc.offsetAt(range.start), end: doc.offsetAt(range.end), original: code, path: name };
+        if (!whole) where = `This is lines ${range.start.line + 1}–${range.end.line + 1} of ${name}; return only these lines, corrected. `;
+        // The editor's own errors for this code come along, so "fix it" is enough.
+        error = vscode.languages.getDiagnostics(doc.uri).filter((d) => d.severity === vscode.DiagnosticSeverity.Error && range.intersection(d.range))
+          .map((d) => `line ${d.range.start.line + 1}: ${d.message}`).slice(0, 8).join("\n");
+      }
+    }
+    const label = target ? (where ? `${path.basename(target.path)} · selected lines` : path.basename(target.path)) : "";
+    this.post({ type: "user", text: text.trim() || (target ? "Fix this file" : ""), label, mode });
+    this.busy = true;
+    this.post({ type: "thinking", on: true });
+    try {
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error, question: (where + text).trim(), files });
+      this.chatId = r.chatId;
+      const fixes = (r.answer.files ?? []).map((f, i) => {
+        const id = `${r.chatId}-${Date.now()}-${i}`;
+        const canApply = !!target && i === 0;
+        this.fixes.set(id, { ...(canApply ? target : {}), code: f.code, path: f.path, canApply });
+        return { id, path: canApply ? path.basename(target.path) : f.path, code: f.code, canApply };
+      });
+      this.post({ type: "answer", answer: { ...r.answer, files: undefined }, fixes, left: r.daily != null ? Math.max(0, r.daily - r.used) : null, daily: r.daily });
+    } catch (e) {
+      if (e.status === 401) { await this.ctx.secrets.delete(KEY); this.post({ type: "auth", signedIn: false, note: "Please sign in again." }); }
+      else this.post({ type: "error", text: e.message });
+    } finally {
+      this.busy = false;
+      this.post({ type: "thinking", on: false });
+    }
+  }
+
+  // Where the original code is now: the same place if unchanged, else the one place it appears; null if it was edited.
+  async locate(f) {
+    const doc = await vscode.workspace.openTextDocument(f.uri);
+    const text = doc.getText();
+    if (text.slice(f.start, f.end) === f.original) return { doc, start: f.start, end: f.end };
+    const at = text.indexOf(f.original);
+    if (at >= 0 && text.indexOf(f.original, at + 1) < 0) return { doc, start: at, end: at + f.original.length };
+    return null;
+  }
+
+  async apply(id) {
+    const f = this.fixes.get(id);
+    if (!f?.canApply) return;
+    const at = await this.locate(f);
+    if (!at) return this.post({ type: "error", text: "The file changed since this fix was made, so it wasn't applied. Ask CodeFix again." });
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(at.doc.uri, new vscode.Range(at.doc.positionAt(at.start), at.doc.positionAt(at.end)), f.code);
+    if (!(await vscode.workspace.applyEdit(edit))) return this.post({ type: "error", text: "VS Code didn't accept the change." });
+    // Later "Apply"s of the same answer now start from the fixed text.
+    Object.assign(f, { start: at.start, end: at.start + f.code.length, original: f.code });
+    await vscode.window.showTextDocument(at.doc, { preview: false, viewColumn: vscode.ViewColumn.One });
+    this.post({ type: "applied", id });
+  }
+
+  async diff(id) {
+    const f = this.fixes.get(id);
+    if (!f) return;
+    if (!f.canApply) {
+      const doc = await vscode.workspace.openTextDocument({ content: f.code });
+      return vscode.window.showTextDocument(doc, { preview: true });
+    }
+    const at = await this.locate(f);
+    if (!at) return this.post({ type: "error", text: "The file changed since this fix was made. Ask CodeFix again." });
+    const text = at.doc.getText();
+    const proposalUri = vscode.Uri.from({ scheme: "codefix", path: `/${path.basename(at.doc.fileName) || "fixed"}`, query: id });
+    this.proposals.set(proposalUri.toString(), text.slice(0, at.start) + f.code + text.slice(at.end));
+    await vscode.commands.executeCommand("vscode.diff", at.doc.uri, proposalUri, `${path.basename(at.doc.fileName)}: yours ↔ CodeFix`, { viewColumn: vscode.ViewColumn.One });
+  }
 }
 
-async function apply() {
-  if (!review) return;
-  const { doc, version, range, text } = review;
-  if (doc.isClosed || doc.version !== version) { await closeReview(); return vscode.window.showWarningMessage("The file changed since the fix was made, so it wasn't applied. Run CodeFix again."); }
-  const edit = new vscode.WorkspaceEdit();
-  edit.replace(doc.uri, range, text);
-  const ok = await vscode.workspace.applyEdit(edit);
-  await closeReview();
-  if (ok) vscode.window.showInformationMessage("Fix applied. Press Ctrl+Z (Cmd+Z) to undo it. Save the file, then test it.");
-  await vscode.window.showTextDocument(doc);
-}
-
-async function reject() {
-  await closeReview();
-  vscode.window.showInformationMessage("Fix rejected. Your file wasn't changed.");
+function html(nonce, logo = "", csp = "") {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${csp}; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<style>
+  body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 0; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+  #brand { display: flex; align-items: center; gap: 6px; padding: 8px 12px 0; font-size: 12px; opacity: .9; }
+  #log { flex: 1; overflow-y: auto; padding: 10px 12px; }
+  .msg { margin: 0 0 12px; line-height: 1.5; }
+  .me { background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 8px; padding: 8px 10px; }
+  .me .tag { font-size: 11px; opacity: .7; display: block; margin-bottom: 2px; }
+  .ai h4 { margin: 10px 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; opacity: .75; }
+  .ai p { margin: 0; white-space: pre-wrap; }
+  pre { background: var(--vscode-textCodeBlock-background); padding: 8px; border-radius: 6px; overflow-x: auto; font-family: var(--vscode-editor-font-family); font-size: 12px; white-space: pre; margin: 6px 0; }
+  code { font-family: var(--vscode-editor-font-family); background: var(--vscode-textCodeBlock-background); padding: 0 3px; border-radius: 3px; }
+  .file { border: 1px solid var(--vscode-panel-border, #444); border-radius: 8px; padding: 8px; margin: 8px 0; }
+  .file b { display: block; margin-bottom: 6px; }
+  button { font: inherit; cursor: pointer; border: none; border-radius: 4px; padding: 5px 10px; background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+  button:hover { background: var(--vscode-button-hoverBackground); }
+  button.ghost { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .sure { font-size: 12px; opacity: .85; margin-top: 8px; }
+  .err { color: var(--vscode-errorForeground); }
+  .muted { opacity: .7; font-size: 12px; }
+  #box { border-top: 1px solid var(--vscode-panel-border, #444); padding: 8px 10px 10px; }
+  #ctx { font-size: 11px; opacity: .75; margin-bottom: 4px; min-height: 14px; }
+  textarea { width: 100%; box-sizing: border-box; resize: none; min-height: 56px; max-height: 200px; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, #555); border-radius: 6px; padding: 6px 8px; }
+  textarea:focus { outline: 1px solid var(--vscode-focusBorder); }
+  select { font: inherit; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border, #555); border-radius: 4px; padding: 3px; }
+  #signin { padding: 18px 14px; text-align: center; }
+  #signin h3 { margin: 6px 0; }
+  #signin p { opacity: .85; line-height: 1.5; }
+  a { color: var(--vscode-textLink-foreground); cursor: pointer; }
+  .dots::after { content: "…"; animation: d 1.2s steps(4) infinite; }
+  @keyframes d { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+</style></head><body>
+<div id="signin" hidden>
+  <img src="${logo}" alt="Royalman Cloud" width="72" height="72" style="display:block;margin:0 auto 4px">
+  <h3>Royalman CodeFix</h3>
+  <p>AI that fixes your code. Open a file, say what's wrong, and apply the fix in one click.</p>
+  <p><button id="signinBtn">Sign in with Royalman Cloud</button></p>
+  <p id="signinNote" class="muted"></p>
+  <p class="muted">No account yet? Signing in lets you create one, free. <br><a id="pasteKey">Paste a key instead</a></p>
+</div>
+<div id="chat" style="display:none;flex-direction:column;height:100%">
+  <div id="brand"><img src="${logo}" alt="" width="20" height="20"><b>Royalman CodeFix</b></div>
+  <div id="log">
+    <div class="msg muted" id="hello">Open the file with the problem, then type what's wrong — or just press <b>Send</b> to fix it. Select lines first to fix only those.</div>
+  </div>
+  <div id="box">
+    <div id="ctx"></div>
+    <textarea id="text" placeholder="What's wrong? e.g. the form sends nothing (Enter to send)"></textarea>
+    <div class="row" style="justify-content:space-between;margin-top:6px">
+      <select id="mode" title="Teach me also explains why"><option value="fix">Fix</option><option value="teach">Fix and teach me</option></select>
+      <span class="muted" id="left"></span>
+      <button id="send">Send</button>
+    </div>
+  </div>
+</div>
+<script nonce="${nonce}">
+  const vs = acquireVsCodeApi();
+  const $ = (id) => document.getElementById(id);
+  const log = $("log");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  // Light formatting: code blocks, \`code\` and **bold**.
+  const fmt = (s) => esc(s).replace(/\`\`\`[\\w+-]*\\n?([\\s\\S]*?)\`\`\`/g, (_m, c) => "<pre>" + c + "</pre>").replace(/\`([^\`\\n]+)\`/g, "<code>$1</code>").replace(/\\*\\*([^*\\n]+)\\*\\*/g, "<b>$1</b>");
+  const add = (cls, inner) => { const d = document.createElement("div"); d.className = "msg " + cls; d.innerHTML = inner; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; };
+  let thinking = null, busy = false;
+  const send = () => { if (busy) return; vs.postMessage({ type: "send", text: $("text").value, mode: $("mode").value }); $("text").value = ""; };
+  $("send").onclick = send;
+  $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+  $("signinBtn").onclick = () => vs.postMessage({ type: "signIn" });
+  $("pasteKey").onclick = () => vs.postMessage({ type: "pasteKey" });
+  log.addEventListener("click", (e) => { const b = e.target.closest("button[data-do]"); if (b) vs.postMessage({ type: b.dataset.do, id: b.dataset.id }); });
+  const sure = { high: "Sure of this fix", medium: "Fairly sure — test it", low: "Not sure — test carefully" };
+  window.addEventListener("message", ({ data: m }) => {
+    if (m.type === "auth") {
+      $("signin").hidden = m.signedIn; $("chat").hidden = !m.signedIn; $("chat").style.display = m.signedIn ? "flex" : "none";
+      $("signinNote").textContent = m.waiting ? "Finish in your browser: sign in, press Connect VS Code, then allow it to open VS Code." : (m.note || "");
+      if (m.signedIn && m.daily != null) $("left").textContent = m.left + " of " + m.daily + " left today";
+      if (m.signedIn) $("text").focus();
+    }
+    if (m.type === "context") $("ctx").textContent = m.label ? "📄 " + m.label : "No file open — type your question";
+    if (m.type === "reset") { log.innerHTML = ""; add("muted", "New chat. Open the file with the problem and tell CodeFix what's wrong."); }
+    if (m.type === "user") { $("hello")?.remove(); add("me", (m.label ? '<span class="tag">' + esc(m.label) + (m.mode === "teach" ? " · teach me" : "") + "</span>" : "") + fmt(m.text)); }
+    if (m.type === "thinking") {
+      busy = m.on; $("send").disabled = m.on;
+      if (m.on) thinking = add("muted", '<span class="dots">CodeFix is working (up to a minute)</span>');
+      else { thinking?.remove(); thinking = null; }
+    }
+    if (m.type === "error") add("err", esc(m.text));
+    if (m.type === "applied") { const b = document.querySelector('button[data-do="apply"][data-id="' + m.id + '"]'); if (b) { b.textContent = "Applied ✓  (Ctrl+Z undoes it)"; b.disabled = true; } }
+    if (m.type === "answer") {
+      const a = m.answer; let h = "";
+      if (a.problem) h += "<h4>The problem</h4><p>" + fmt(a.problem) + "</p>";
+      if (a.fix) h += "<h4>The fix</h4><p>" + fmt(a.fix) + "</p>";
+      if (a.steps) h += "<h4>Steps</h4><p>" + fmt(a.steps) + "</p>";
+      for (const f of m.fixes) h += '<div class="file"><b>📄 ' + esc(f.path) + "</b><div class=\\"row\\">"
+        + (f.canApply ? '<button data-do="apply" data-id="' + f.id + '">Apply fix</button><button class="ghost" data-do="diff" data-id="' + f.id + '">Show changes</button>'
+                      : '<button class="ghost" data-do="diff" data-id="' + f.id + '">Open</button>')
+        + '<button class="ghost" data-do="copy" data-id="' + f.id + '">Copy</button></div><details><summary class="muted">See the fixed code</summary><pre>' + esc(f.code) + "</pre></details></div>";
+      if (a.test) h += "<h4>How to test it</h4><p>" + fmt(a.test) + "</p>";
+      if (a.lesson) h += "<h4>Lesson</h4><p>" + fmt(a.lesson) + "</p>";
+      if (a.confidence) h += '<div class="sure">' + sure[a.confidence] + (a.why ? " · " + fmt(a.why) : "") + "</div>";
+      add("ai", h || "<p>CodeFix had nothing to change.</p>");
+      if (m.daily != null) $("left").textContent = m.left + " of " + m.daily + " left today";
+    }
+  });
+  vs.postMessage({ type: "ready" });
+</script></body></html>`;
 }
 
 function activate(ctx) {
-  out = vscode.window.createOutputChannel("CodeFix");
-  ctx.subscriptions.push(out,
-    vscode.workspace.registerTextDocumentContentProvider("codefix", { provideTextDocumentContent: (uri) => proposals.get(uri.toString()) ?? "" }),
-    vscode.commands.registerCommand("codefix.fix", () => fix(ctx, "fix")),
-    vscode.commands.registerCommand("codefix.teach", () => fix(ctx, "teach")),
-    vscode.commands.registerCommand("codefix.setKey", () => setKey(ctx)),
-    vscode.commands.registerCommand("codefix.removeKey", async () => { await ctx.secrets.delete(KEY); vscode.window.showInformationMessage("CodeFix key removed from VS Code."); }),
-    vscode.commands.registerCommand("codefix.apply", apply),
-    vscode.commands.registerCommand("codefix.reject", reject));
+  const chat = new Chat(ctx);
+  const focusAndSend = async (mode) => {
+    await vscode.commands.executeCommand("codefix.chat.focus");
+    if (!(await chat.key())) return chat.pushAuth();
+    return chat.send("", mode);
+  };
+  ctx.subscriptions.push(
+    vscode.window.registerWebviewViewProvider("codefix.chat", chat, { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.workspace.registerTextDocumentContentProvider("codefix", { provideTextDocumentContent: (uri) => chat.proposals.get(uri.toString()) ?? "" }),
+    vscode.window.registerUriHandler({ handleUri: (uri) => chat.handleUri(uri) }),
+    vscode.window.onDidChangeActiveTextEditor((ed) => { if (ed && ed.document.uri.scheme !== "codefix") { chat.editor = ed; chat.pushContext(); } }),
+    vscode.window.onDidChangeTextEditorSelection((e) => { if (e.textEditor === chat.editor) chat.pushContext(); }),
+    vscode.commands.registerCommand("codefix.open", () => vscode.commands.executeCommand("codefix.chat.focus")),
+    vscode.commands.registerCommand("codefix.fix", () => focusAndSend("fix")),
+    vscode.commands.registerCommand("codefix.teach", () => focusAndSend("teach")),
+    vscode.commands.registerCommand("codefix.signIn", () => chat.signIn()),
+    vscode.commands.registerCommand("codefix.setKey", () => chat.pasteKey()),
+    vscode.commands.registerCommand("codefix.newChat", () => chat.newChat()),
+    vscode.commands.registerCommand("codefix.removeKey", async () => { await ctx.secrets.delete(KEY); chat.newChat(); chat.pushAuth(); vscode.window.showInformationMessage("Signed out of CodeFix."); }));
+  // First run after installing: show the panel so people find it.
+  if (!ctx.globalState.get("codefix.shown")) { ctx.globalState.update("codefix.shown", true); vscode.commands.executeCommand("codefix.chat.focus"); }
 }
 
 function deactivate() {}
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, _html: html };

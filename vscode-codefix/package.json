@@ -1,8 +1,8 @@
 {
   "name": "royalman-codefix",
   "displayName": "Royalman CodeFix",
-  "description": "Fix code errors with AI: select the broken code, see the fix side by side, apply or reject it. Teach me explains why.",
-  "version": "0.1.2",
+  "description": "Chat with AI that fixes your code. Open a file, say what's wrong, see the fix and apply it in one click. Teach me explains why.",
+  "version": "0.2.0",
   "publisher": "royalmancloud",
   "license": "UNLICENSED",
   "homepage": "https://royalmancloud.com/codefix",
@@ -16,6 +16,7 @@
   ],
   "keywords": [
     "ai",
+    "chat",
     "fix",
     "debug",
     "error",
@@ -23,9 +24,35 @@
     "wordpress"
   ],
   "main": "./extension.js",
-  "activationEvents": [],
+  "activationEvents": [
+    "onUri",
+    "onStartupFinished"
+  ],
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codefix",
+          "title": "CodeFix",
+          "icon": "media/codefix.svg"
+        }
+      ]
+    },
+    "views": {
+      "codefix": [
+        {
+          "type": "webview",
+          "id": "codefix.chat",
+          "name": "Chat"
+        }
+      ]
+    },
     "commands": [
+      {
+        "command": "codefix.open",
+        "title": "Open CodeFix chat",
+        "category": "CodeFix"
+      },
       {
         "command": "codefix.fix",
         "title": "Fix this",
@@ -37,26 +64,25 @@
         "category": "CodeFix"
       },
       {
+        "command": "codefix.signIn",
+        "title": "Sign in",
+        "category": "CodeFix"
+      },
+      {
         "command": "codefix.setKey",
-        "title": "Set my key",
+        "title": "Paste a key instead of signing in",
         "category": "CodeFix"
       },
       {
         "command": "codefix.removeKey",
-        "title": "Remove my key",
+        "title": "Sign out",
         "category": "CodeFix"
       },
       {
-        "command": "codefix.apply",
-        "title": "Apply the fix",
+        "command": "codefix.newChat",
+        "title": "New chat",
         "category": "CodeFix",
-        "icon": "$(check)"
-      },
-      {
-        "command": "codefix.reject",
-        "title": "Reject the fix",
-        "category": "CodeFix",
-        "icon": "$(close)"
+        "icon": "$(add)"
       }
     ],
     "menus": {
@@ -70,26 +96,11 @@
           "group": "codefix@2"
         }
       ],
-      "editor/title": [
+      "view/title": [
         {
-          "command": "codefix.apply",
-          "when": "codefix.reviewing && resourceScheme == codefix",
-          "group": "navigation@1"
-        },
-        {
-          "command": "codefix.reject",
-          "when": "codefix.reviewing && resourceScheme == codefix",
-          "group": "navigation@2"
-        }
-      ],
-      "commandPalette": [
-        {
-          "command": "codefix.apply",
-          "when": "codefix.reviewing"
-        },
-        {
-          "command": "codefix.reject",
-          "when": "codefix.reviewing"
+          "command": "codefix.newChat",
+          "when": "view == codefix.chat",
+          "group": "navigation"
         }
       ]
     },

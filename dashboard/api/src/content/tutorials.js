@@ -1097,11 +1097,12 @@ On **My website**, choose your website (or type its address) and say what's wron
 
 ## In VS Code
 1. In VS Code open **Extensions** (Ctrl+Shift+X), search **Royalman CodeFix** and press **Install**.
-2. On **My account → CodeFix → VS Code**, press **Make a key** and copy it. It's shown only once.
-3. In VS Code press Ctrl+Shift+P (Cmd+Shift+P on a Mac), run **CodeFix: Set my key** and paste it.
-4. Select the broken code (or nothing, for the whole file) and run **CodeFix: Fix this** or **CodeFix: Fix and teach me**. The change opens side by side: press **Apply** to use it or **Reject** to leave your file as it was.
+2. Click the **CodeFix** icon (it looks like </>) on the left side of VS Code and press **Sign in with Royalman Cloud**. Your browser opens: sign in, press **Connect VS Code**, then allow the browser to open VS Code.
+3. Open the file with the problem. In the CodeFix chat, type what's wrong (or just press **Send** to fix the whole file). To fix only some lines, select them first.
+4. Read the answer and press **Apply fix**. Ctrl+Z undoes it. **Show changes** shows your code and the fix side by side; **Fix and teach me** adds the lesson.
+5. Still not working? Type what happened in the same chat. The **+** at the top starts a new chat.
 
-A CodeFix key can only ask for repairs. It can't open your account or pay for anything. Remove a key any time on the same page.
+VS Code can only ask CodeFix for repairs. It can't open your account or pay for anything. To disconnect a computer, remove its key on **My account → CodeFix → VS Code**.
 
 ## On GitHub (pull requests)
 1. On GitHub make a **fine-grained token**: Settings → Developer settings → Fine-grained tokens → Generate new token. Choose only the repositories CodeFix may work on, and set **Contents** and **Pull requests** to **Read and write**.

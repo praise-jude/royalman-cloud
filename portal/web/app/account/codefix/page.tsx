@@ -381,11 +381,10 @@ function VsCodeTab({ data, reload }: { data: Data; reload: () => void }) {
       <b>CodeFix in VS Code</b>
       <ol className="small" style={{ margin: 0, paddingLeft: 18 }}>
         <li>Install the <a href="https://marketplace.visualstudio.com/items?itemName=royalmancloud.royalman-codefix" target="_blank" rel="noopener noreferrer"><b>Royalman CodeFix</b> extension</a>, or in VS Code open Extensions (Ctrl+Shift+X), search <b>Royalman CodeFix</b> and press Install.</li>
-        <li>Make a CodeFix key below and copy it.</li>
-        <li>In VS Code press Ctrl+Shift+P (Cmd+Shift+P on Mac), run <b>CodeFix: Set my key</b> and paste it.</li>
-        <li>Select the broken code (or nothing, for the whole file) and run <b>CodeFix: Fix this</b> or <b>CodeFix: Fix and teach me</b>. You see the changes side by side and choose <b>Apply</b> or <b>Reject</b>.</li>
+        <li>Click the <b>CodeFix</b> icon (<code>&lt;/&gt;</code>) on the left side of VS Code and press <b>Sign in with Royalman Cloud</b>. Your browser opens: press <b>Connect VS Code</b>, then allow it to open VS Code.</li>
+        <li>Open the file with the problem, type what&apos;s wrong in the CodeFix chat (or just press <b>Send</b>) and press <b>Apply fix</b> on the answer. Ctrl+Z undoes it.</li>
       </ol>
-      <span className="xs muted">A CodeFix key can only ask for repairs: it can&apos;t open your account, pay or change anything. Repairs from VS Code count in the same daily allowance.</span>
+      <span className="xs muted">Each connected VS Code shows below as a key. A key can only ask for repairs: it can&apos;t open your account, pay or change anything. Remove one to disconnect that computer. Repairs from VS Code count in the same daily allowance. You can also make a key here and paste it in VS Code (CodeFix: Paste a key instead of signing in).</span>
       {shown && (
         <div className="banner stack" style={{ gap: 6, margin: 0 }}>
           <span className="small"><b>Your new key — copy it now.</b> For your safety it won&apos;t be shown again.</span>
