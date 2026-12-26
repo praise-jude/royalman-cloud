@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Info } from "@/components/info";
-export const metadata = { title: "Knowledge base" };
+export const metadata = { title: "Knowledge base", description: "Answers to common questions about Royalman Cloud domains, hosting, email, SSL, payments, websites and your account, in plain words." };
 const ARTICLES = [
   ["register", "How do I register a domain?", "Search on the home page, add the name to your cart, create an account, add your registrant details and pay with Korapay. Your domain shows “Registration pending” until the registrar confirms it — usually within minutes — then “Active”."],
   ["nameservers", "How do I point my domain to my website?", "Open My account → Domains → your domain → Nameservers. Enter the nameservers your host gives you (at least two). Changes can take up to 24 hours to spread across the internet."],

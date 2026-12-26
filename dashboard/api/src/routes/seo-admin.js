@@ -46,7 +46,9 @@ export default async function seoAdminRoutes(app, { ctx }) {
       FROM ai_sites s LEFT JOIN customers c ON c.id = s.customer_id ORDER BY s.created_at DESC LIMIT 300`);
     const { rows: pk } = await db.query("SELECT id, price, active FROM service_packages WHERE id IN ('ai-visibility', 'ai-visibility-business')");
     const on = await enginesOf(ctx);
-    return { engines: Object.fromEntries(["perplexity", "gemini"].map((e) => [e, e in on])), packages: pk.map((p) => ({ ...p, price: Number(p.price) })), sites: rows };
+    const saved = await getSetting(db, "ai_visibility_keys", {}) ?? {};
+    return { engines: { ...Object.fromEntries(["perplexity", "gemini", "chatgpt", "claude"].map((e) => [e, e in on])), serper: Boolean(ctx.rankChecker ?? ctx.rankCheckerCache) },
+      claudeOff: Boolean(saved.claudeOff), claudeOwnKey: Boolean(saved.claude), packages: pk.map((p) => ({ ...p, price: Number(p.price) })), sites: rows };
   });
   // One website's fixes, so the owner can apply them from here (same steps as the customer's Approve button).
   const aiSite = async (id) => z.string().uuid().safeParse(id).success ? (await db.query("SELECT * FROM ai_sites WHERE id = $1", [id])).rows[0] : null;
@@ -89,9 +91,12 @@ export default async function seoAdminRoutes(app, { ctx }) {
   });
   // The owner pastes an engine's API key: kept sealed, never shown again. An empty value removes it.
   app.put("/api/seo/ai-visibility/keys", OWNER, async (req) => {
-    const b = z.object({ engine: z.enum(["perplexity", "gemini"]), key: z.string().trim().max(300).regex(/^[A-Za-z0-9_\-.]*$/, "paste only the key") }).parse(req.body ?? {});
+    const b = z.object({ engine: z.enum(["perplexity", "gemini", "chatgpt", "claude", "serper"]), key: z.string().trim().max(300).regex(/^[A-Za-z0-9_\-.]*$/, "paste only the key").optional().default(""),
+      off: z.boolean().optional() }).parse(req.body ?? {});
     const saved = { ...(await getSetting(db, "ai_visibility_keys", {}) ?? {}) };
-    if (b.key) saved[b.engine] = await ctx.sealer.seal(b.key); else delete saved[b.engine];
+    if (b.key) saved[b.engine] = await ctx.sealer.seal(b.key); else if (b.off === undefined) delete saved[b.engine];
+    // Claude uses the server's Anthropic key unless switched off here.
+    if (b.engine === "claude" && b.off !== undefined) { if (b.off) saved.claudeOff = true; else delete saved.claudeOff; }
     await setSetting(db, "ai_visibility_keys", saved);
     ctx.aiEnginesAt = 0;
     await audit(db, req, "seo.ai_key", b.engine, { set: !!b.key });

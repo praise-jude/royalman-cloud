@@ -5,6 +5,7 @@ import dnsPromises from "node:dns/promises";
 import tls from "node:tls";
 import { isPrivateIp } from "../uptime.js";
 import { measure as pageWeight, resources } from "../page-weight.js";
+import { hackChecks, phoneRedirectIssue, platformOf, PHONE_UA } from "./hack.js";
 
 export const isPublicDomain = (d) => typeof d === "string" && d.length <= 253 && /^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d);
 export const normaliseDomain = (input) => {
@@ -45,13 +46,13 @@ async function publicOnly(net, domain) {
 }
 
 // Follows redirects by hand (to see loops and the chain). Returns the final response with timing.
-async function get(net, url, { max = 8, timeout = 20000 } = {}) {
+async function get(net, url, { max = 8, timeout = 20000, ua = "RoyalmanWebsiteDoctor/1.0 (+https://royalmancloud.com)", referer = null } = {}) {
   const chain = [];
   let current = url;
   const t0 = Date.now();
   for (let i = 0; i <= max; i++) {
     let r;
-    try { r = await net.fetch(current, { redirect: "manual", signal: AbortSignal.timeout(timeout), headers: { "user-agent": "RoyalmanWebsiteDoctor/1.0 (+https://royalmancloud.com)" } }); }
+    try { r = await net.fetch(current, { redirect: "manual", signal: AbortSignal.timeout(timeout), headers: { "user-agent": ua, ...(referer ? { referer } : {}) } }); }
     catch (e) { return { error: e.name === "TimeoutError" || /timeout|abort/i.test(e.message) ? "timeout" : e.cause?.code || e.message, chain, ms: Date.now() - t0 }; }
     chain.push({ url: current, status: r.status });
     const loc = r.headers.get("location");
@@ -160,6 +161,15 @@ export async function scan(domain, { full = true, allowPrivate = false, hosted =
     const mixed = [...html.matchAll(/<(?:img|script|link|iframe|source)\b[^>]*(?:src|href)=["'](http:\/\/[^"']+)["']/gi)].map((m) => m[1]).slice(0, 20);
     if (mixed.length) add({ code: "mixed_content", severity: "medium", title: "Insecure files on a secure page", description: `The page loads ${mixed.length} file${mixed.length > 1 ? "s" : ""} over plain http://, which browsers block or warn about.`, evidence: { urls: mixed }, advice: "Change those addresses to https://." });
   }
+
+  // Signs of a hack (spam, hidden code, defacement, new scripts) and a redirect only phone visitors from Google get.
+  facts.platform = platformOf(html, h);
+  const hack = hackChecks(html, pageUrl, { prev: extra.previous ?? null, known: extra.knownScripts ?? null });
+  hack.issues.forEach(add);
+  facts.fingerprint = hack.fingerprint;
+  const phone = await get(net, `https://${domain}/`, { max: 6, timeout: 15000, ua: PHONE_UA, referer: "https://www.google.com/" });
+  const away = phoneRedirectIssue(domain, phone, pageUrl);
+  if (away) add(away);
 
   // Speed on mobile data.
   try {

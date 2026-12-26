@@ -13,7 +13,7 @@ type Area = { key: string; label: string; score: number | null; error?: string; 
 type Vitals = { field: { lcp: number | null; inp: number | null; cls: number | null; passed: boolean | null } | null; lab: { score: number | null; lcp: number | null; cls: number | null; tbt: number | null } | null; url?: string };
 type Report = { id: string; domain: string; status: "running" | "done" | "failed"; score: number | null; error: string | null; lead: boolean; createdAt?: string;
   result: { score: number; counts: Record<Level, number>; areas: Area[]; priorities: string[] } | null; history?: { at: string; score: number }[] };
-const PART: Record<string, string> = { google: "Google", mobile: "Mobile", health: "Website health", aeo: "AEO (answers)", geo: "GEO (AI recommendations)" };
+const PART: Record<string, string> = { google: "Google", mobile: "Mobile", health: "Website health", images: "Images & sharing", local: "Local SEO", aeo: "AEO (answers)", geo: "GEO (AI recommendations)" };
 // How the score is worked out (the same words as in the PDF: METHOD in the API's website-report.js).
 const METHOD = [
   "Each area starts at 100 and loses points for every problem a real check found: more for critical problems, fewer for minor ones.",

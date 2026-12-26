@@ -12,6 +12,7 @@ import { ACTIONS, REPAIRS, UNDO } from "./repairs.js";
 import { createDoctorAI } from "./ai.js";
 import { ALWAYS_AUTO, doctorPlan, enforceDoctorLimits } from "./plans.js";
 import { DANGEROUS, safetyCheck } from "../client-reports.js";
+import { sendWeekly } from "./weekly.js";
 
 export const INTERVALS = [5, 15, 30, 60, 1440];
 const QUICK_CODES = new Set(["dns_missing", "dns_private", "site_down", "redirect_loop", "no_https", "home_4xx", "slow_response", "ssl_invalid", "ssl_expiring"]);
@@ -50,7 +51,11 @@ export function createDoctor({ db, cfg, log, queue = null, jobs = null, cdn = nu
           inspect: queue?.enabled ? async () => { const r = await queue.run({ action: "doctor_inspect", user: h.svc.account, domain: h.site.domain }); return { ...r, diskPct: h.site && r.diskMb != null ? Math.round((r.diskMb / (Number(h.site.storage_gb || 10) * 1024)) * 100) : 0 }; } : null };
       }
       const { rows: [dom] } = await db.query("SELECT expires_at FROM customer_domains WHERE customer_id = $1 AND name = $2", [site.customer_id, site.domain.replace(/^www\./, "")]).catch(() => ({ rows: [] }));
-      const r = await runner(site.domain, { full: kind === "full", allowPrivate: !!h || !!site.verified_at, hosted, extra: { domainExpiresAt: dom?.expires_at ?? null }, ...(net ? { net } : {}) });
+      // The last full scan's home page (to see what changed) and the outside scripts the owner accepted.
+      const { rows: [prevScan] } = kind === "full" ? await db.query("SELECT summary->'facts'->'fingerprint' AS fp FROM doctor_scans WHERE site_id = $1 AND kind = 'full' AND status = 'done' ORDER BY started_at DESC LIMIT 1", [site.id]) : { rows: [] };
+      const r = await runner(site.domain, { full: kind === "full", allowPrivate: !!h || !!site.verified_at, hosted, extra: { domainExpiresAt: dom?.expires_at ?? null, previous: prevScan?.fp ?? null, knownScripts: site.known_scripts ?? null }, ...(net ? { net } : {}) });
+      // The first full scan's outside scripts are the owner's; later ones are asked about ("These are mine").
+      if (kind === "full" && site.known_scripts == null && r.facts?.fingerprint) await db.query("UPDATE doctor_sites SET known_scripts = $2 WHERE id = $1", [site.id, JSON.stringify(r.facts.fingerprint.scripts)]);
       // Every full scan asks Google whether the website is on its dangerous list. No answer isn't "safe": a warning
       // already open stays open until Google says the website is clean.
       if (kind === "full") {
@@ -176,7 +181,7 @@ export function createDoctor({ db, cfg, log, queue = null, jobs = null, cdn = nu
       log?.warn({ err: e.message, repair: r.id }, "doctor repair failed");
     }
   }
-  let verifyWaitMs = 20_000, lastEnforce = 0;
+  let verifyWaitMs = 20_000, lastEnforce = 0, lastWeekly = 0;
 
   // "Roll back" on a finished repair: undo it from its restore point.
   async function rollback(repairId, by) {
@@ -217,11 +222,13 @@ export function createDoctor({ db, cfg, log, queue = null, jobs = null, cdn = nu
     const { rows: full } = await db.query("SELECT id FROM doctor_sites WHERE NOT paused AND (last_full_at IS NULL OR last_full_at < $1::timestamptz - interval '1 day') ORDER BY last_full_at NULLS FIRST LIMIT 2", [t]);
     for (const f of full) await scanSite(f.id, "full").catch((e) => log?.warn({ err: e.message, site: f.id }, "doctor full scan failed"));
     await runRepairs();
+    // The weekly health email (Mondays; at most every 10 minutes, a few customers each time).
+    if (now() - lastWeekly > 600_000) { lastWeekly = now(); await sendWeekly({ db, cfg, notify, log }, now()).catch((e) => log?.warn({ err: e.message }, "doctor weekly email failed")); }
     await db.query("INSERT INTO settings (key, value) VALUES ('doctor_worker', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ at: t, quick: quick.length, full: full.length })]);
   }
   let timer = null, busy = false;
   return {
-    settings, scanSite, request, approve, runRepairs, rollback, syncHosted, tick, ai, normaliseDomain,
+    settings, scanSite, request, approve, runRepairs, rollback, syncHosted, tick, ai, normaliseDomain, weekly: () => sendWeekly({ db, cfg, notify, log }, now()),
     set verifyWaitMs(v) { verifyWaitMs = v; },
     start(ms = 60_000) { timer = setInterval(() => { if (busy) return; busy = true; tick().catch((e) => log?.warn({ err: e.message }, "doctor worker failed")).finally(() => { busy = false; }); }, ms); timer.unref?.(); },
     stop() { clearInterval(timer); },

@@ -1,16 +1,18 @@
 // AI Visibility (GEO & AEO) — paid monthly plans (migration 097). For each website:
 //  1. Tracker: every week the questions the customer's buyers ask are put to AI assistants that search the web
-//     (Google Gemini; Perplexity too once its API key is set). We record whether the answer names the business,
+//     (Google Gemini, Perplexity, ChatGPT and Claude, each once its API key is set). We record whether the answer names the business,
 //     whether its website is one of the sources, and which other websites were quoted. The official APIs are used,
 //     never a person's login, so answers are close to what people see in the apps but not always identical.
 //  2. AI readiness (lib/ai-readiness.js) checked weekly.
-//  3. Fixes: llms.txt, business details (schema), questions and answers (FAQ, Business plan), letting AI tools in
+//  3. Fixes: llms.txt, business details (schema), questions and answers (FAQ, every plan), letting AI tools in
 //     (robots.txt). Applied by the Royalman Care WordPress plugin, by the Doctor on websites we host (llms.txt), or
 //     already built into Site Builder websites; otherwise ready to paste. llms.txt is applied by itself (a new file,
 //     nothing replaced); the rest wait for the owner's OK. Nothing about the business is invented: schema and llms.txt
 //     use only what the owner told us and what their website says; FAQ answers are AI drafts the owner checks.
+import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { AI_BOTS, runAiReadiness } from "./ai-readiness.js";
+import { assertAiAllowed, trackAi } from "./ai-usage.js";
 import { publicNet } from "./seo-scan.js";
 import { aiOf, clip } from "./seo-engine.js";
 import { notifier } from "./virtual-accounts.js";
@@ -18,7 +20,9 @@ import { getSetting } from "../routes/overview.js";
 
 export const AI_PACKAGES = { "ai-visibility": "starter", "ai-visibility-business": "business", "seo-monthly": "seo" };
 export const QUESTION_LIMIT = { starter: 10, seo: 10, business: 30 };
-export const ENGINES = { perplexity: "Perplexity", gemini: "Google Gemini" };
+export const ENGINES = { perplexity: "Perplexity", gemini: "Google Gemini", chatgpt: "ChatGPT", claude: "Claude" };
+// Google rankings: keywords tracked per website, by plan.
+export const KEYWORD_LIMIT = { starter: 5, seo: 20, business: 30 };
 const DAY = 86_400_000;
 const ago = (t) => (t ? Date.now() - new Date(t).getTime() : Infinity);
 const netOf = (ctx) => ctx.aiNet ?? ctx.seoScanNet ?? (ctx.aiNetCache ??= publicNet());
@@ -81,7 +85,53 @@ export function createEngines(cfg = {}, fetchImpl = globalThis.fetch) {
     const sources = (cand.groundingMetadata?.groundingChunks ?? []).map((g) => ({ url: String(g.web?.uri ?? ""), title: String(g.web?.title ?? "") })).filter((s) => s.url || s.title);
     return { text, sources };
   };
+  // ChatGPT: OpenAI's Responses API with its web search tool; sources are the pages it cites.
+  if (c.openaiKey) out.chatgpt = async (question) => {
+    const j = await postJson(fetchImpl, "https://api.openai.com/v1/responses", { authorization: `Bearer ${c.openaiKey}` },
+      { model: c.openaiModel || "gpt-5-mini", instructions: SYSTEM, input: question, tools: [{ type: "web_search" }] }, 90_000);
+    const parts = (j.output ?? []).filter((o) => o.type === "message").flatMap((o) => o.content ?? []).filter((p) => p.type === "output_text");
+    const sources = parts.flatMap((p) => p.annotations ?? []).filter((a) => a.type === "url_citation" && a.url).map((a) => ({ url: String(a.url), title: String(a.title ?? "") }));
+    const seen = new Set();
+    return { text: parts.map((p) => p.text ?? "").join("\n"), sources: sources.filter((s) => !seen.has(s.url) && seen.add(s.url)) };
+  };
+  // Claude with Anthropic's web search tool. Its cost is logged as "ai_visibility" (Admin → AI services, with a monthly cap).
+  if (c.claudeKey) {
+    const client = new Anthropic({ apiKey: c.claudeKey, maxRetries: 2, timeout: 120_000, fetch: fetchImpl });
+    const model = c.claudeModel || "claude-opus-5-5";
+    out.claude = async (question) => {
+      await assertAiAllowed("ai_visibility");
+      const messages = [{ role: "user", content: question }];
+      let r;
+      // A long search can stop with pause_turn: the same request is sent again with the paused turn, a few times at most.
+      for (let i = 0; i < 3; i++) {
+        r = await client.messages.create({ model, max_tokens: 4000, system: SYSTEM, output_config: { effort: "low" }, messages,
+          tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 3, user_location: { type: "approximate", country: "NG" } }] });
+        trackAi("ai_visibility", "anthropic", model, r.usage);
+        if (r.stop_reason !== "pause_turn") break;
+        messages.push({ role: "assistant", content: r.content });
+      }
+      if (r.stop_reason === "refusal") return { text: "", sources: [] };
+      const blocks = messages.slice(1).flatMap((m) => m.content).concat(r.content);
+      const text = r.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+      // Pages Claude quoted first (citations), then the other search results it read.
+      const cited = blocks.filter((b) => b.type === "text").flatMap((b) => b.citations ?? []).filter((x) => x.url).map((x) => ({ url: String(x.url), title: String(x.title ?? "") }));
+      const found = blocks.filter((b) => b.type === "web_search_tool_result" && Array.isArray(b.content)).flatMap((b) => b.content).filter((x) => x.url).map((x) => ({ url: String(x.url), title: String(x.title ?? "") }));
+      const seen = new Set();
+      return { text, sources: [...cited, ...(cited.length ? [] : found)].filter((s) => !seen.has(s.url) && seen.add(s.url)) };
+    };
+  }
   return out;
+}
+
+// Google rankings (Serper.dev, Google results for Nigeria): where the website first appears in the top 30 for a keyword.
+export function createRankChecker(key, fetchImpl = globalThis.fetch) {
+  if (!key) return null;
+  return async (keyword, own) => {
+    const j = await postJson(fetchImpl, "https://google.serper.dev/search", { "x-api-key": key }, { q: keyword, gl: "ng", hl: "en", num: 30 }, 30_000);
+    const organic = Array.isArray(j.organic) ? j.organic : [];
+    const at = organic.findIndex((o) => { const h = hostOf(String(o.link ?? "")); return h === own || h.endsWith(`.${own}`); });
+    return { position: at >= 0 ? Number(organic[at].position ?? at + 1) : null, url: at >= 0 ? String(organic[at].link) : null, top: organic.slice(0, 3).map((o) => hostOf(String(o.link ?? ""))) };
+  };
 }
 // Keys: the server's settings file first, otherwise the ones the owner pasted in Admin → SEO engine (kept sealed).
 // Read again at most once a minute, so a new key works without a restart.
@@ -91,8 +141,12 @@ export async function enginesOf(ctx) {
   const env = ctx.cfg.aiVisibility ?? {};
   const saved = await getSetting(ctx.db, "ai_visibility_keys", {}).catch(() => ({})) ?? {};
   const open = async (v) => { try { return v && ctx.sealer ? await ctx.sealer.open(v) : ""; } catch { return ""; } };
-  const c = { ...env, perplexityKey: env.perplexityKey || await open(saved.perplexity), geminiKey: env.geminiKey || await open(saved.gemini) };
+  const c = { ...env, perplexityKey: env.perplexityKey || await open(saved.perplexity), geminiKey: env.geminiKey || await open(saved.gemini),
+    openaiKey: env.openaiKey || await open(saved.chatgpt),
+    // Claude: its own key if pasted, otherwise the server's Anthropic key (the support assistant's); off when switched off.
+    claudeKey: saved.claudeOff ? "" : await open(saved.claude) || ctx.cfg.supportAi?.apiKey || "", claudeModel: env.claudeModel || ctx.cfg.supportAi?.model };
   ctx.aiEnginesCache = createEngines({ aiVisibility: c });
+  ctx.rankCheckerCache = createRankChecker(env.serperKey || await open(saved.serper));
   ctx.aiEnginesAt = Date.now();
   return ctx.aiEnginesCache;
 }
@@ -178,7 +232,47 @@ export async function summary(db, siteId) {
   const latest = weeks[0]?.week ?? null;
   const { rows: comp } = latest ? await db.query(`SELECT c AS site, count(*)::int AS n FROM ai_checks, jsonb_array_elements_text(competitors) c
     WHERE site_id = $1 AND week = $2 GROUP BY c ORDER BY n DESC, c LIMIT 10`, [siteId, latest]) : { rows: [] };
-  return { weeks: weeks.reverse().map((w) => ({ ...w, week: new Date(w.week).toISOString().slice(0, 10) })), competitors: comp };
+  // This week per AI assistant, and share of voice: of all the websites the assistants quoted this week, how often
+  // each one was quoted (this website included).
+  const { rows: byEngine } = latest ? await db.query(`SELECT engine, count(*) FILTER (WHERE error IS NULL)::int AS answers, count(*) FILTER (WHERE mentioned)::int AS mentioned, count(*) FILTER (WHERE cited)::int AS cited
+    FROM ai_checks WHERE site_id = $1 AND week = $2 GROUP BY engine ORDER BY engine`, [siteId, latest]) : { rows: [] };
+  const own = latest ? (await db.query("SELECT count(*) FILTER (WHERE cited)::int AS n FROM ai_checks WHERE site_id = $1 AND week = $2", [siteId, latest])).rows[0].n : 0;
+  const quoted = [{ site: "you", n: own, own: true }, ...comp.map((c) => ({ site: c.site, n: c.n, own: false }))].filter((x) => x.n > 0 || x.own);
+  const total = quoted.reduce((s, x) => s + x.n, 0);
+  const share = quoted.map((x) => ({ ...x, pct: total ? Math.round((100 * x.n) / total) : 0 })).sort((a, b) => b.n - a.n || (a.own ? -1 : 1));
+  return { weeks: weeks.reverse().map((w) => ({ ...w, week: new Date(w.week).toISOString().slice(0, 10) })), competitors: comp, engines: byEngine, share };
+}
+
+// ---------- Google rankings ----------
+export async function trackRanks(ctx, site) {
+  if (!ctx.aiEngines) await enginesOf(ctx); // reads the keys (the rank checker comes with them)
+  const check = ctx.rankChecker ?? ctx.rankCheckerCache;
+  if (!check) return 0;
+  const { db } = ctx;
+  const week = weekOf();
+  const { rows: kws } = await db.query(`SELECT k.* FROM rank_keywords k WHERE k.site_id = $1 AND NOT EXISTS (SELECT 1 FROM rank_positions r WHERE r.keyword_id = k.id AND r.week = $2)
+    ORDER BY k.created_at LIMIT $3`, [site.id, week, KEYWORD_LIMIT[site.plan] ?? 5]);
+  let n = 0;
+  for (const k of kws) {
+    let r;
+    try { r = await check(k.keyword, hostOf(site.url)); } catch (e) { r = { position: null, url: null, top: [], error: clip(e.message, 200) }; }
+    await db.query(`INSERT INTO rank_positions (keyword_id, week, position, url, top, error) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (keyword_id, week) DO NOTHING`,
+      [k.id, week, r.position, r.url, JSON.stringify(r.top ?? []), r.error ?? null]);
+    n++;
+  }
+  await db.query("UPDATE ai_sites SET ranked_at = now() WHERE id = $1", [site.id]);
+  return n;
+}
+export async function rankings(db, siteId) {
+  const { rows } = await db.query(`SELECT k.id, k.keyword, r.week, r.position, r.url, r.top, r.error FROM rank_keywords k
+    LEFT JOIN LATERAL (SELECT * FROM rank_positions WHERE keyword_id = k.id ORDER BY week DESC LIMIT 8) r ON true WHERE k.site_id = $1 ORDER BY k.created_at, r.week`, [siteId]);
+  const out = new Map();
+  for (const r of rows) {
+    if (!out.has(r.id)) out.set(r.id, { id: r.id, keyword: r.keyword, history: [] });
+    if (r.week) out.get(r.id).history.push({ week: new Date(r.week).toISOString().slice(0, 10), position: r.position, url: r.url, top: r.top ?? [], error: r.error });
+  }
+  return [...out.values()].map((k) => { const h = k.history, last = h.at(-1), prev = h.at(-2);
+    return { ...k, position: last?.position ?? null, change: last && prev && last.position != null && prev.position != null ? prev.position - last.position : null }; });
 }
 
 // ---------- fixes ----------
@@ -266,10 +360,14 @@ async function draftFixesNow(ctx, site, { html = "", readiness = site.readiness 
     const f = await add("llms", llmsFor(site, page));
     if (f) await applyFix(ctx, site, f).catch((e) => ctx.log?.warn?.({ err: e.message }, "ai llms apply"));
   }
-  if (codes.has("ai_schema_business") && !has("schema")) await add("schema", schemaFor(site, page));
+  // Business details: missing, or without the social links AI tools use to connect the business (when the owner gave them).
+  if ((codes.has("ai_schema_business") || (codes.has("ai_sameas_missing") && site.details?.socials?.length)) && !has("schema")) await add("schema", schemaFor(site, page));
+  // A firewall turning AI search tools away: the steps, for the owner or their host.
+  const refused = (readiness?.facts?.access ?? []).filter((a) => a.refused).map((a) => a.name);
+  if (codes.has("ai_firewall_blocks") && !has("firewall")) await add("firewall", firewallSteps(refused));
   const blocked = (readiness?.bots ?? []).filter((b) => b.kind === "search" && !b.allowed).map((b) => b.name);
   if (blocked.length && !has("robots")) await add("robots", robotsFor(blocked));
-  if (site.plan === "business" && codes.has("ai_faq_missing") && !has("faq")) {
+  if ((codes.has("ai_faq_missing") || codes.has("ai_faq_schema_invalid")) && !has("faq")) {
     const { rows: qs } = await db.query("SELECT question FROM ai_questions WHERE site_id = $1 ORDER BY created_at LIMIT 10", [site.id]);
     try {
       const out = FaqOut.parse(await aiOf(ctx).json(FAQ_SYSTEM, `BUSINESS: ${site.name}\nDETAILS: ${JSON.stringify(site.details ?? {})}\nQUESTIONS CUSTOMERS ASK AI:\n${qs.map((q) => `- ${q.question}`).join("\n")}\n\nPAGE TEXT:\n${page.text}`, 3000));
@@ -284,13 +382,23 @@ async function draftFixesNow(ctx, site, { html = "", readiness = site.readiness 
   }
   return made;
 }
-export const FIX_NAMES = { llms: "an llms.txt summary for AI assistants", schema: "business details for AI (schema)", faq: "questions and answers", robots: "letting AI search tools read your website" };
+export const FIX_NAMES = { llms: "an llms.txt summary for AI assistants", schema: "business details for AI (schema)", faq: "questions and answers", robots: "letting AI search tools read your website",
+  firewall: "letting AI search tools past your firewall" };
+export function firewallSteps(bots) {
+  return [`Your website's firewall turns away: ${bots.join(", ") || "AI search tools"}. robots.txt can't fix this; the firewall setting has to change.`, "",
+    "If your website uses Cloudflare:", "1. Open your domain in the Cloudflare dashboard → Security → Bots.", "2. Turn off \"Block AI bots\" (or set it to block only on ad pages), and in AI Crawl Control allow the search tools (OAI-SearchBot, ChatGPT-User, PerplexityBot, Claude-SearchBot).",
+    "3. Turn off Bot Fight Mode if it is on (it challenges these tools too), or add a WAF skip rule for verified bots.", "4. Under Security → WAF → Custom rules, check no rule blocks the user agents above.", "",
+    "If your website is on WordPress: open your security plugin (Wordfence, iThemes/Solid Security, All In One WP Security) and remove these bots from any blocked list or \"bad bots\" rule.", "",
+    "Otherwise: send this to your hosting company and ask them to allow these user agents.", "",
+    "We check again every week and tell you when the tools can read your website."].join("\n");
+}
 
 // Applies one fix where possible; otherwise marks it "manual" (ready to paste).
 export async function applyFix(ctx, site, fix) {
   const { db } = ctx;
   const t = await targetOf(ctx, site);
   const set = (status, via, note) => db.query("UPDATE ai_fixes SET status = $2, via = $3, note = $4, updated_at = now() WHERE id = $1 RETURNING *", [fix.id, status, via, note]).then((r) => r.rows[0]);
+  if (fix.kind === "firewall") return set("manual", t.via, "Only your Cloudflare account, security plugin or host can change this: follow the steps (we can do it for you if you give us access).");
   if (t.via === "builder") {
     if (fix.kind === "llms" || fix.kind === "schema" || fix.kind === "robots") return set("applied", "builder", "Built into your Royalman website: it updates by itself when you edit the website.");
     return set("manual", "builder", "Add these questions and answers to your About text or a page in Account → My website.");
@@ -364,13 +472,16 @@ export function createAiVisibilityWorker(ctx) {
       if (Date.now() - lastSync > 10 * 60_000) { lastSync = Date.now(); await syncAiSites(ctx); }
       // Without any engine key the tracker has nothing to do, so it doesn't make a website due.
       const tracking = Object.keys(await enginesOf(ctx)).length > 0;
+      const ranking = Boolean(ctx.rankChecker ?? ctx.rankCheckerCache);
       const { rows } = await ctx.db.query(`SELECT * FROM ai_sites WHERE status = 'active' AND customer_id IS NOT NULL AND (checked_at IS NULL OR checked_at < now() - interval '7 days'
-        OR ($1 AND (tracked_at IS NULL OR tracked_at < now() - interval '7 days')) OR (plan = 'business' AND (reported_at IS NULL OR reported_at < now() - interval '30 days')))
-        ORDER BY LEAST(COALESCE(checked_at, 'epoch'), CASE WHEN $1 THEN COALESCE(tracked_at, 'epoch') ELSE now() END) LIMIT 3`, [tracking]);
+        OR ($1 AND (tracked_at IS NULL OR tracked_at < now() - interval '7 days')) OR (plan = 'business' AND (reported_at IS NULL OR reported_at < now() - interval '30 days'))
+        OR ($2 AND (ranked_at IS NULL OR ranked_at < now() - interval '7 days') AND EXISTS (SELECT 1 FROM rank_keywords k WHERE k.site_id = ai_sites.id)))
+        ORDER BY LEAST(COALESCE(checked_at, 'epoch'), CASE WHEN $1 THEN COALESCE(tracked_at, 'epoch') ELSE now() END) LIMIT 3`, [tracking, ranking]);
       for (let site of rows) {
         try {
           if (ago(site.checked_at) > 7 * DAY) site = await checkSite(ctx, site);
           if (tracking && ago(site.tracked_at) > 7 * DAY) await trackSite(ctx, site);
+          if (ranking && ago(site.ranked_at) > 7 * DAY) await trackRanks(ctx, site);
           if (site.plan === "business" && ago(site.reported_at) > 30 * DAY && ago(site.created_at) > 25 * DAY) await monthlyReport(ctx, site);
           else if (site.plan === "business" && !site.reported_at) await ctx.db.query("UPDATE ai_sites SET reported_at = now() WHERE id = $1", [site.id]); // first report a month in
         } catch (e) { ctx.log?.warn?.({ err: e.message, site: site.url }, "ai visibility"); }

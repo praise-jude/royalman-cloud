@@ -6,14 +6,15 @@ import { useToast } from "@/components/site";
 
 type Site = { id: string; domain: string; name: string | null; group: string | null; hosted: boolean; provider: string; verified: boolean; verifyToken: string | null; interval: number;
   status: "unknown" | "online" | "offline" | "degraded"; health: number | null; responseMs: number | null; lastScan: string | null; lastCheck: string | null; openIssues: number; critical: number;
-  approvals: number; deploy: string | null; cdn: boolean | null; uptime: number | null; paused: boolean };
+  approvals: number; deploy: string | null; cdn: boolean | null; uptime: number | null; paused: boolean; weekly: boolean };
 type Plan = { current: "free" | "basic" | "pro"; name: string; paidUntil: string | null; limits: { sites: number; minInterval: number; autoRepairs: boolean; whatsapp: boolean; scansPerDay: number }; externalUsed: number; unlimited?: boolean;
   products: { id: string; name: string; description: string; monthly: number; annual: number; onSale: boolean; limits: any }[] };
 type Overview = { total: number; online: number; offline: number; critical: number; attention: number; issuesToday: number; autoRepaired: number; pendingApprovals: number; uptime: number | null; avgResponseMs: number | null };
 type Issue = { id: string; code: string; severity: "critical" | "high" | "medium" | "low"; title: string; description: string; cause: string | null; evidence: any; advice: string | null;
-  status: "open" | "resolved" | "ignored"; locked?: boolean; explanation: string | null; firstSeen: string; repair: { code: string; title: string; plan: string; risk: string } | null };
+  status: "open" | "resolved" | "ignored"; locked?: boolean; explanation: string | null; firstSeen: string; repair: { code: string; title: string; plan: string; risk: string } | null;
+  guides?: { key: string; for: string; steps: string[] }[] };
 type Repair = { id: string; code: string; title: string; status: string; stage: string | null; steps: { at: string; stage: string; text: string; ok: boolean }[]; plan: string; backup: boolean; verified: boolean | null; error: string | null; createdAt: string; issueId: string | null };
-type Detail = { locked: boolean; site: { id: string; domain: string; health: number | null; status: string; hosted: boolean; verified: boolean }; issues: Issue[]; repairs: Repair[]; scans: { id: string; kind: string; status: string; health: number | null; at: string }[] };
+type Detail = { locked: boolean; site: { id: string; domain: string; health: number | null; status: string; hosted: boolean; verified: boolean; weekly: boolean; platform: string | null; cloudflare: boolean }; issues: Issue[]; repairs: Repair[]; scans: { id: string; kind: string; status: string; health: number | null; at: string }[] };
 
 const SEV = { critical: ["Critical", "bad"], high: ["High", "bad"], medium: ["Medium", "gold"], low: ["Low", ""] } as const;
 const STATUS = { online: ["Online", "ok"], degraded: ["Needs attention", "gold"], offline: ["Offline", "bad"], unknown: ["Checking…", ""] } as const;
@@ -39,7 +40,7 @@ export default function Doctor() {
     <div className="stack" style={{ gap: 16 }}>
       <div className="card stack" style={{ gap: 6 }}>
         <h2 style={{ fontSize: 20, margin: 0 }}>AI Website Doctor</h2>
-        <span className="small soft">Checks your websites around the clock, explains any problem in plain words and fixes the ones it safely can — with a restore point first and a check after. Only problems a real check confirmed are shown.</span>
+        <span className="small soft">Checks your websites around the clock — including signs of a hack (hidden spam links, harmful code, a "hacked by" page, phone visitors sent to other websites, Google's danger list) — explains any problem in plain words, gives the steps for your platform and fixes the ones it safely can, with a restore point first and a check after. Ask it anything about your website, and get a health email every Monday. Only problems a real check confirmed are shown.</span>
       </div>
       <PlanCard p={data.plan} />
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
@@ -100,6 +101,9 @@ function SiteCard({ s, open, onToggle, reload, intervals }: { s: Site; open: boo
         <select className="input" style={{ width: "auto" }} value={s.interval} aria-label="How often" onChange={async (e) => { try { await api("PATCH", `/api/account/doctor/sites/${s.id}`, { interval: Number(e.target.value) }); reload(); } catch (x: any) { toast(x.message); } }}>
           {intervals.map((i) => <option key={i} value={i}>{INTERVAL[i]}</option>)}
         </select>
+        <label className="row xs" style={{ gap: 4, alignItems: "center" }} title="A summary of last week every Monday morning">
+          <input type="checkbox" checked={s.weekly} onChange={async (e) => { try { await api("PATCH", `/api/account/doctor/sites/${s.id}`, { weekly: e.target.checked }); reload(); } catch (x: any) { toast(x.message); } }} /> Weekly email
+        </label>
         {!s.hosted && <button className="btn sm ghost" onClick={async () => { if (confirm(`Stop watching ${s.domain}?`)) { await api("DELETE", `/api/account/doctor/sites/${s.id}`).catch((x) => toast(x.message)); reload(); } }}>Remove</button>}
       </div>
       {!s.hosted && !s.verified && s.verifyToken && (
@@ -142,6 +146,7 @@ function Report({ siteId, reloadList }: { siteId: string; reloadList: () => void
       <div className="card small" style={{ padding: 10, background: "var(--surface-2)" }}>
         <b>AI Doctor:</b> {open.length === 0 ? "No problems found in the last scan. Your website looks healthy." : `Your website has ${open.length} problem${open.length > 1 ? "s" : ""}${open.some((i) => i.severity === "critical") ? ", including something urgent" : ""}. I've identified the likely causes${open.some((i) => i.repair) ? " and prepared repairs you can run below" : ""}.`}
       </div>
+      <AskDoctor siteId={siteId} domain={data.site.domain} />
       {safe.length > 0 && <div><button className="btn primary" onClick={async () => { if (!confirm(`Run ${safe.length} safe repair${safe.length > 1 ? "s" : ""}? Each takes a restore point first and is undone by itself if its check fails.`)) return; try { const r = await api("POST", `/api/account/doctor/sites/${siteId}/fix-safe`); toast(`${r.started} repair${r.started === 1 ? "" : "s"} started`); reload(); } catch (x: any) { toast(x.message); } }}>Fix all safe issues ({safe.length})</button></div>}
       {data.issues.map((i) => <IssueRow key={i.id} i={i} reload={reload} hosted={data.site.hosted} />)}
       {data.repairs.length > 0 && (
@@ -188,14 +193,61 @@ function IssueRow({ i, reload, hosted }: { i: Issue; reload: () => void; hosted:
       {exp && <div className="xs" style={{ whiteSpace: "pre-wrap", background: "var(--surface-2)", padding: 8, borderRadius: 6 }}>{exp}</div>}
       {preview && i.repair && <div className="xs" style={{ background: "var(--surface-2)", padding: 8, borderRadius: 6 }}><b>The fix:</b> {i.repair.plan} <span className="muted">(risk: {i.repair.risk}; a restore point is kept and the change is undone by itself if the check after it fails)</span></div>}
       {!i.repair && i.advice && <span className="xs"><b>What to do:</b> {i.advice}</span>}
+      {!done && !!i.guides?.length && <Guides guides={i.guides} />}
       {!done && (
         <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
           <button className="btn sm ghost" disabled={busy} onClick={async () => { setBusy(true); try { setExp((await api("POST", `/api/account/doctor/issues/${i.id}/explain`)).explanation); } catch (x: any) { toast(x.message); } finally { setBusy(false); } }}>{exp ? "Explained" : busy ? "Thinking…" : "Explain problem"}</button>
           {i.repair && <button className="btn sm" onClick={() => setPreview(!preview)}>{preview ? "Hide fix" : "Preview fix"}</button>}
           {i.repair && hosted && <button className="btn sm primary" onClick={async () => { if (!confirm(`${i.repair!.title}?\n\n${i.repair!.plan}`)) return; try { await api("POST", `/api/account/doctor/issues/${i.id}/repair`); toast("Repair started"); reload(); } catch (x: any) { toast(x.message); } }}>Repair automatically</button>}
-          <button className="btn sm ghost" onClick={async () => { await api("POST", `/api/account/doctor/issues/${i.id}/ignore`).catch(() => {}); reload(); }}>Ignore</button>
+          <button className="btn sm ghost" onClick={async () => { await api("POST", `/api/account/doctor/issues/${i.id}/ignore`).catch(() => {}); if (i.code === "scripts_new") toast("Noted — the Doctor won't ask about these scripts again"); reload(); }}>{i.code === "scripts_new" ? "These are mine" : "Ignore"}</button>
         </div>
       )}
+    </div>
+  );
+}
+
+// Step-by-step fix, for the platform the website runs on (and Cloudflare when it is in front).
+function Guides({ guides }: { guides: NonNullable<Issue["guides"]> }) {
+  const [k, setK] = useState(0);
+  const g = guides[Math.min(k, guides.length - 1)];
+  return (
+    <details className="xs">
+      <summary style={{ cursor: "pointer" }}><b>How to fix it, step by step</b> <span className="muted">({guides.map((x) => x.for).join(" · ")})</span></summary>
+      <div className="stack" style={{ gap: 6, marginTop: 6 }}>
+        {guides.length > 1 && <div className="row" style={{ gap: 4, flexWrap: "wrap" }}>{guides.map((x, n) => <button key={x.key} className={`btn sm ${n === k ? "primary" : "ghost"}`} onClick={() => setK(n)}>{x.for}</button>)}</div>}
+        <ol style={{ margin: 0, paddingLeft: 18 }} className="stack">{g.steps.map((st, n) => <li key={n} style={{ whiteSpace: "pre-wrap", marginBottom: 4 }}>{st}</li>)}</ol>
+      </div>
+    </details>
+  );
+}
+
+// "Ask the Doctor": questions about this website, answered from its latest scan.
+function AskDoctor({ siteId, domain }: { siteId: string; domain: string }) {
+  const toast = useToast();
+  const [q, setQ] = useState("");
+  const [chat, setChat] = useState<{ q: string; a: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const ask = async (question: string) => {
+    if (question.trim().length < 2 || busy) return;
+    setBusy(true);
+    try { const r = await api("POST", `/api/account/doctor/sites/${siteId}/ask`, { question: question.trim(), history: chat.slice(-4) }); setChat([...chat, { q: question.trim(), a: r.answer }]); setQ(""); }
+    catch (x: any) { toast(x.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card stack" style={{ gap: 6, padding: 10 }}>
+      <b className="small">Ask the Doctor about {domain}</b>
+      {chat.map((c, n) => (
+        <div key={n} className="stack xs" style={{ gap: 4 }}>
+          <span style={{ alignSelf: "flex-end", background: "var(--surface-2)", padding: "6px 8px", borderRadius: 8, maxWidth: "85%" }}>{c.q}</span>
+          <span style={{ whiteSpace: "pre-wrap", padding: "6px 8px", borderLeft: "3px solid var(--ok)", maxWidth: "95%" }}>{c.a}</span>
+        </div>
+      ))}
+      {!chat.length && <div className="row" style={{ gap: 4, flexWrap: "wrap" }}>{["Is my website safe?", "Why is my website slow?", "What should I fix first?"].map((x) => <button key={x} className="btn sm ghost" disabled={busy} onClick={() => ask(x)}>{x}</button>)}</div>}
+      <form className="row" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); ask(q); }}>
+        <input className="input" style={{ flex: 1, minWidth: 0 }} value={q} maxLength={500} onChange={(e) => setQ(e.target.value)} placeholder="Ask a question about your website" aria-label="Your question" />
+        <button className="btn sm primary" disabled={busy || q.trim().length < 2}>{busy ? "Thinking…" : "Ask"}</button>
+      </form>
+      <span className="xs muted">Answers come from your website's latest scan.</span>
     </div>
   );
 }

@@ -11,13 +11,16 @@ type SiteRow = { id: string; url: string; host: string; name: string; plan: stri
 type List = { sites: SiteRow[]; packages: ServicePackage[]; engines: Engine[] };
 type Answer = { engine: string; week: string; mentioned: boolean; cited: boolean; rank: number | null; sources: { url: string; title: string }[]; competitors: string[]; excerpt: string | null; error: string | null };
 type Issue = { code: string; level: string; title: string; description: string; advice: string | null };
-type Fix = { id: string; kind: "llms" | "schema" | "faq" | "robots"; name: string; content: string; status: string; via: string | null; note: string | null };
+type Keyword = { id: string; keyword: string; position: number | null; change: number | null; history: { week: string; position: number | null; url: string | null; top: string[]; error: string | null }[] };
+type Fix = { id: string; kind: "llms" | "schema" | "faq" | "robots" | "firewall"; name: string; content: string; status: string; via: string | null; note: string | null };
 type Detail = {
   site: { id: string; url: string; host: string; name: string; aliases: string[]; details: Record<string, any>; plan: string; status: string; aiScore: number | null; firstAiScore: number | null; checkedAt: string | null; trackedAt: string | null };
   readiness: { score: number; issues: Issue[]; bots: { name: string; who: string; kind: string; allowed: boolean }[] } | null;
   questions: { id: string; question: string; tracked: boolean; answers: Answer[] }[];
-  limit: number; engines: Engine[]; summary: { weeks: { week: string; answers: number; mentioned: number; cited: number }[]; competitors: { site: string; n: number }[] };
+  limit: number; engines: Engine[]; summary: { weeks: { week: string; answers: number; mentioned: number; cited: number }[]; competitors: { site: string; n: number }[];
+    engines?: { engine: string; answers: number; mentioned: number; cited: number }[]; share?: { site: string; n: number; pct: number; own: boolean }[] };
   fixes: Fix[]; applyVia: { id: string; name: string; plugin: string | null };
+  keywords?: Keyword[]; keywordLimit?: number; ranking?: boolean; rankedAt?: string | null;
 };
 
 const PLAN: Record<string, string> = { starter: "Starter", business: "Business", seo: "Included with Monthly SEO" };
@@ -109,6 +112,33 @@ function SiteView({ id, reloadList }: { id: string; reloadList: () => void }) {
         </div>
       </div>
 
+      {!!d.summary.engines?.length && (
+        <div className="card stack" style={{ gap: 8 }}>
+          <h3 style={{ margin: 0 }}>This week, assistant by assistant</h3>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            {d.summary.engines.map((e) => (
+              <div key={e.engine} className="card stack" style={{ gap: 2, flex: "1 1 150px", padding: 10 }}>
+                <b className="small">{d.engines.find((x) => x.id === e.engine)?.name ?? e.engine}</b>
+                <span style={{ fontSize: 20, fontWeight: 800, color: colour(e.answers ? (e.mentioned / e.answers) * 100 : 0) }}>{e.answers ? Math.round((e.mentioned / e.answers) * 100) : 0}%</span>
+                <span className="xs muted">named in {e.mentioned} of {e.answers} · quoted {e.cited}</span>
+              </div>
+            ))}
+          </div>
+          {!!d.summary.share?.length && d.summary.share.some((x) => !x.own) && (
+            <div className="stack" style={{ gap: 4 }}>
+              <span className="small"><b>Share of voice</b> <span className="xs muted">— of all the websites AI quoted this week, how often each one was quoted</span></span>
+              {d.summary.share.slice(0, 8).map((x) => (
+                <div key={x.site} className="row small" style={{ gap: 8, alignItems: "center" }}>
+                  <span style={{ width: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: x.own ? 800 : 400 }}>{x.own ? `${s.host} (you)` : x.site}</span>
+                  <span style={{ flex: 1, height: 8, background: "var(--surface-2)", borderRadius: 4, overflow: "hidden" }}><span style={{ display: "block", height: "100%", width: `${x.pct}%`, background: x.own ? "var(--ok)" : "var(--muted)" }} /></span>
+                  <span className="xs" style={{ width: 40, textAlign: "right" }}>{x.pct}%</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {d.summary.weeks.length > 1 && (
         <div className="card stack" style={{ gap: 8 }}>
           <h3 style={{ margin: 0 }}>Week by week</h3>
@@ -145,6 +175,7 @@ function SiteView({ id, reloadList }: { id: string; reloadList: () => void }) {
         {!!d.summary.competitors.length && <span className="xs muted" style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>Websites AI quoted most this week: {d.summary.competitors.slice(0, 6).map((c) => `${c.site} (${c.n})`).join(", ")}</span>}
       </div>
 
+      <Rankings d={d} run={run} busy={busy} paused={paused} />
       <Fixes d={d} run={run} busy={busy} paused={paused} />
       {d.readiness && <Problems r={d.readiness} />}
       <Details d={d} run={run} />
@@ -182,6 +213,36 @@ function Fixes({ d, run, busy, paused }: { d: Detail; run: (k: string, fn: () =>
         );
       })}
       <span className="xs muted">Want us to do the copy-and-paste ones? Reply to any of our emails or open a ticket in Account → Support.</span>
+    </div>
+  );
+}
+
+// Google rankings: where the website shows on Google Nigeria for the words people type, week by week.
+function Rankings({ d, run, busy, paused }: { d: Detail; run: (k: string, fn: () => Promise<any>, ok?: string) => Promise<any>; busy: string; paused: boolean }) {
+  const [k, setK] = useState("");
+  const list = d.keywords ?? [], limit = d.keywordLimit ?? 5;
+  const add = (e: React.FormEvent) => { e.preventDefault(); void run("kw", () => api("POST", `/api/account/ai-visibility/${d.site.id}/keywords`, { keyword: k }), d.ranking ? "Keyword added — checked within the hour" : "Keyword added").then(() => setK("")); };
+  const pos = (p: number | null) => (p == null ? "not in top 30" : p <= 3 ? `#${p} 🥇` : `#${p}`);
+  return (
+    <div className="card stack" style={{ gap: 8 }}>
+      <div className="row between"><h3 style={{ margin: 0 }}>Google rankings</h3><span className="xs muted">{list.length} of {limit} keywords</span></div>
+      <span className="small soft">The words customers type into Google, like &quot;cake delivery Lekki&quot;. Every week we check where your website shows on Google in Nigeria (top 30).{!d.ranking ? " Ranking checks are being switched on; your keywords are kept until then." : ""}</span>
+      <form className="row" style={{ gap: 8 }} onSubmit={add}>
+        <input className="input" style={{ flex: "1 1 260px" }} required minLength={3} maxLength={100} value={k} onChange={(e) => setK(e.target.value)} placeholder="e.g. school uniforms Abuja" disabled={paused} />
+        <button className="btn primary" disabled={busy === "kw" || paused || list.length >= limit}>Add</button>
+      </form>
+      {!!list.length && (
+        <table className="t"><thead><tr><th>Keyword</th><th>Position</th><th>Change</th><th>Top results</th><th></th></tr></thead>
+          <tbody>{list.map((x) => { const last = x.history.at(-1); return (
+            <tr key={x.id}>
+              <td><b className="small">{x.keyword}</b>{last?.url && <div className="xs muted" style={{ overflowWrap: "anywhere" }}>{last.url.replace(/^https?:\/\//, "")}</div>}</td>
+              <td className="small">{!last ? <span className="muted">not checked yet</span> : last.error ? <span className="muted" title={last.error}>couldn&apos;t check</span> : pos(x.position)}</td>
+              <td className="small">{x.change == null ? "—" : x.change > 0 ? <span style={{ color: "var(--ok)" }}>▲ {x.change}</span> : x.change < 0 ? <span style={{ color: "var(--bad)" }}>▼ {-x.change}</span> : "="}</td>
+              <td className="xs muted">{last?.top?.slice(0, 3).join(", ") || "—"}</td>
+              <td><button className="btn sm ghost" onClick={() => run("kwdel", () => api("DELETE", `/api/account/ai-visibility/${d.site.id}/keywords/${x.id}`))} aria-label={`Remove ${x.keyword}`}>Remove</button></td>
+            </tr>); })}</tbody></table>
+      )}
+      {d.rankedAt && <span className="xs muted">Last checked {when(d.rankedAt)}. Positions are for a search from Nigeria without being signed in; yours may differ a little.</span>}
     </div>
   );
 }

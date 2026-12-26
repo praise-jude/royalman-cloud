@@ -5,6 +5,7 @@ import { z } from "zod";
 import { INTERVALS, newVerifyToken } from "../lib/doctor/index.js";
 import { REPAIRS } from "../lib/doctor/repairs.js";
 import { doctorPlan, enforceDoctorLimits } from "../lib/doctor/plans.js";
+import { guidesFor } from "../lib/doctor/guides.js";
 
 export default async function doctorRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
@@ -23,7 +24,7 @@ export default async function doctorRoutes(app, { ctx }) {
     const { rows: [i] } = await db.query("SELECT i.*, d.domain, d.customer_id FROM doctor_issues i JOIN doctor_sites d ON d.id = i.site_id WHERE i.id = $1 AND d.customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
     return i ?? bad(reply, 404, "issue not found");
   };
-  const issueView = (i) => ({ id: i.id, code: i.code, severity: i.severity, title: i.title, description: i.description, cause: i.cause, evidence: i.evidence, affected: i.affected,
+  const issueView = (i, where = {}) => ({ guides: guidesFor(i.code, where), id: i.id, code: i.code, severity: i.severity, title: i.title, description: i.description, cause: i.cause, evidence: i.evidence, affected: i.affected,
     advice: i.advice, status: i.status, explanation: i.ai_explanation, firstSeen: i.first_seen, lastSeen: i.last_seen,
     repair: i.repair && REPAIRS[i.repair] ? { code: i.repair, title: REPAIRS[i.repair].title, plan: REPAIRS[i.repair].plan, risk: REPAIRS[i.repair].risk } : null });
   const repairView = (r) => ({ id: r.id, code: r.code, title: REPAIRS[r.code]?.title ?? r.code, status: r.status, stage: r.stage, steps: r.steps, plan: r.plan, backup: r.backup ? true : false,
@@ -68,7 +69,7 @@ export default async function doctorRoutes(app, { ctx }) {
         uptime: total ? Math.round((ok / total) * 10000) / 100 : null, avgResponseMs: timed.length ? Math.round(timed.reduce((n, s) => n + s.response_ms, 0) / timed.length) : null },
       sites: sites.map((s) => ({ id: s.id, domain: s.domain, name: s.name, group: s.grp, hosted: !!s.hosting_site_id, provider: s.hosting_site_id ? "Royalman Cloud" : "External",
         verified: !!s.verified_at, verifyToken: s.hosting_site_id ? null : s.verify_token, interval: s.interval_min, paused: s.paused, status: s.status, health: s.health, responseMs: s.response_ms,
-        lastScan: s.last_full_at, lastCheck: s.last_quick_at, openIssues: s.open_issues, critical: s.critical, approvals: s.approvals, deploy: s.git_status, cdn: s.cdn,
+        lastScan: s.last_full_at, lastCheck: s.last_quick_at, weekly: s.weekly, openIssues: s.open_issues, critical: s.critical, approvals: s.approvals, deploy: s.git_status, cdn: s.cdn,
         uptime: s.checks_total ? Math.round((s.checks_ok / s.checks_total) * 10000) / 100 : null })),
       intervals: INTERVALS, aiProvider: doc().ai.provider,
       plan: await planView(id),
@@ -81,8 +82,10 @@ export default async function doctorRoutes(app, { ctx }) {
     const { rows: repairs } = await db.query("SELECT * FROM doctor_repairs WHERE site_id = $1 ORDER BY created_at DESC LIMIT 50", [s.id]);
     const { rows: scans } = await db.query("SELECT id, kind, status, health, error, started_at, finished_at, summary->'status' AS result FROM doctor_scans WHERE site_id = $1 ORDER BY started_at DESC LIMIT 20", [s.id]);
     const locked = (await doctorPlan(db, req.customer.id)).plan === "free";
-    return { site: { id: s.id, domain: s.domain, health: s.health, status: s.status, hosted: !!s.hosting_site_id, verified: !!s.verified_at }, locked,
-      issues: locked ? issues.filter((i) => i.status === "open").map((i, n) => ({ id: `locked-${n}`, severity: i.severity, status: i.status, locked: true })) : issues.map(issueView),
+    const { rows: [last] } = await db.query("SELECT summary->'facts'->'platform' AS platform FROM doctor_scans WHERE site_id = $1 AND kind = 'full' AND status = 'done' ORDER BY started_at DESC LIMIT 1", [s.id]);
+    const where = { cms: last?.platform?.cms ?? null, cloudflare: !!last?.platform?.cloudflare, hosted: !!s.hosting_site_id };
+    return { site: { id: s.id, domain: s.domain, health: s.health, status: s.status, hosted: !!s.hosting_site_id, verified: !!s.verified_at, weekly: s.weekly, platform: where.cms, cloudflare: where.cloudflare }, locked,
+      issues: locked ? issues.filter((i) => i.status === "open").map((i, n) => ({ id: `locked-${n}`, severity: i.severity, status: i.status, locked: true })) : issues.map((i) => issueView(i, where)),
       repairs: locked ? [] : repairs.map(repairView), scans: scans.map((x) => ({ id: x.id, kind: x.kind, status: x.status, health: x.health, result: x.result, error: x.error, at: x.started_at, finishedAt: x.finished_at })) };
   });
 
@@ -108,8 +111,9 @@ export default async function doctorRoutes(app, { ctx }) {
   });
   app.patch("/api/account/doctor/sites/:id", { config: { customer: true } }, async (req, reply) => {
     const s = await ownSite(req, reply); if (!s) return;
-    const b = z.object({ name: z.string().trim().max(80).optional(), group: z.string().trim().max(40).optional(), interval: z.number().int().refine((n) => INTERVALS.includes(n)).optional() }).parse(req.body);
+    const b = z.object({ name: z.string().trim().max(80).optional(), group: z.string().trim().max(40).optional(), interval: z.number().int().refine((n) => INTERVALS.includes(n)).optional(), weekly: z.boolean().optional() }).parse(req.body);
     const plan = await doctorPlan(db, req.customer.id);
+    if (b.weekly != null) await db.query("UPDATE doctor_sites SET weekly = $2 WHERE id = $1", [s.id, b.weekly]);
     if (b.interval != null && b.interval < plan.minInterval) return bad(reply, 402, `checks every ${b.interval} minutes are part of ${b.interval >= 30 ? "Website Doctor Basic" : "Website Doctor Pro"} — your plan checks every ${plan.minInterval} minutes or slower`);
     await db.query("UPDATE doctor_sites SET name = COALESCE($2, name), grp = COALESCE($3, grp), interval_min = COALESCE($4, interval_min) WHERE id = $1", [s.id, b.name ?? null, b.group ?? null, b.interval ?? null]);
     return { ok: true };
@@ -156,6 +160,27 @@ export default async function doctorRoutes(app, { ctx }) {
     if (e.by !== "doctor") await db.query("UPDATE doctor_issues SET ai_explanation = $2 WHERE id = $1", [i.id, e.text]);
     return { explanation: e.text, by: e.by };
   });
+  // "Ask the Doctor": a question about one website, answered from its latest scan (paid plans).
+  app.post("/api/account/doctor/sites/:id/ask", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "doctor-ask", 20))) return;
+    const s = await ownSite(req, reply); if (!s) return;
+    if (!(await paid(req, reply))) return;
+    const b = z.object({ question: z.string().trim().min(2).max(500), history: z.array(z.object({ q: z.string().max(500), a: z.string().max(2000) })).max(6).default([]) }).parse(req.body);
+    const { rows: [last] } = await db.query("SELECT summary, started_at FROM doctor_scans WHERE site_id = $1 AND kind = 'full' AND status = 'done' ORDER BY started_at DESC LIMIT 1", [s.id]);
+    const { rows: issues } = await db.query("SELECT code, severity, title, description, cause, advice, evidence, repair, first_seen FROM doctor_issues WHERE site_id = $1 AND status = 'open' ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END LIMIT 15", [s.id]);
+    const { rows: fixed } = await db.query("SELECT title, resolved_at FROM doctor_issues WHERE site_id = $1 AND status = 'resolved' AND resolved_at > now() - interval '30 days' ORDER BY resolved_at DESC LIMIT 10", [s.id]);
+    const { rows: repairs } = await db.query("SELECT code, status, created_at FROM doctor_repairs WHERE site_id = $1 ORDER BY created_at DESC LIMIT 5", [s.id]);
+    const f = last?.summary?.facts ?? {};
+    const where = { cms: f.platform?.cms ?? null, cloudflare: !!f.platform?.cloudflare, hosted: !!s.hosting_site_id };
+    const context = { website: s.domain, hostedWithRoyalman: !!s.hosting_site_id, status: s.status, health: s.health, lastFullScan: last?.started_at ?? null,
+      responseMs: s.response_ms, uptimePercent: s.checks_total ? Math.round((s.checks_ok / s.checks_total) * 10000) / 100 : null,
+      facts: { platform: f.platform ?? null, ssl: f.ssl ?? null, home: f.home ?? null, pageWeight: f.weight ?? null, linksChecked: f.links?.checked ?? null, title: f.fingerprint?.title ?? null, words: f.fingerprint?.words ?? null, outsideScripts: f.fingerprint?.scripts ?? null },
+      problems: issues.map((i) => ({ problem: i.title, severity: i.severity, found: i.description, cause: i.cause, advice: i.advice, evidence: i.evidence, since: i.first_seen,
+        oneClickRepair: i.repair && REPAIRS[i.repair] ? REPAIRS[i.repair].title : null, steps: guidesFor(i.code, where)[0]?.steps ?? null })),
+      fixedLast30Days: fixed.map((x) => x.title), recentRepairs: repairs.map((r) => ({ repair: REPAIRS[r.code]?.title ?? r.code, status: r.status, at: r.created_at })) };
+    const a = await doc().ai.ask(context, b.question, b.history);
+    return { answer: a.text, by: a.by };
+  });
   // "Approve repair" / "Repair automatically": the customer's click is the approval.
   app.post("/api/account/doctor/issues/:id/repair", { config: { customer: true } }, async (req, reply) => {
     if (!(await limit(req, reply, "doctor-repair", 10))) return;
@@ -169,6 +194,8 @@ export default async function doctorRoutes(app, { ctx }) {
   app.post("/api/account/doctor/issues/:id/ignore", { config: { customer: true } }, async (req, reply) => {
     const i = await ownIssue(req, reply); if (!i) return;
     await db.query("UPDATE doctor_issues SET status = 'ignored' WHERE id = $1", [i.id]);
+    // "These are mine": the new outside scripts are accepted, so later scans don't ask again.
+    if (i.code === "scripts_new" && Array.isArray(i.evidence?.hosts)) await db.query(`UPDATE doctor_sites SET known_scripts = (SELECT jsonb_agg(DISTINCT x) FROM jsonb_array_elements_text(COALESCE(known_scripts, '[]'::jsonb) || $2::jsonb) x) WHERE id = $1`, [i.site_id, JSON.stringify(i.evidence.hosts.slice(0, 30))]);
     return { ok: true };
   });
   // "Fix all safe issues": every open issue whose repair is low-risk.

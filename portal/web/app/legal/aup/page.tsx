@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Info } from "@/components/info";
-export const metadata = { title: "Acceptable use policy" };
+export const metadata = { title: "Acceptable use policy", description: "What you may and may not do with Royalman Cloud hosting, email and other services: spam, abuse, illegal content and how we handle reports." };
 export default function Page() {
   return (
     <Info title="Acceptable use policy" draft>

@@ -1,5 +1,5 @@
 import { Info } from "@/components/info";
-export const metadata = { title: "Refund and cancellation policy" };
+export const metadata = { title: "Refund and cancellation policy", description: "When Royalman Cloud refunds a payment, how to cancel a service, and what happens to domains, hosting and wallet balances when you do." };
 export default function Page() {
   return (
     <Info title="Refunds and cancellation" draft>

@@ -1,5 +1,5 @@
 import { Info } from "@/components/info";
-export const metadata = { title: "About us" };
+export const metadata = { title: "About us", description: "Royalman Cloud is a Nigerian company in Karu, Nasarawa State, giving businesses domains, hosting, email, SEO, AI tools and support in one place." };
 export default function Page() {
   return (
     <Info title="About Royalman Cloud" lead="Royalman Cloud is the domain and hosting service of Royalman Digital Concepts, a Nigerian technology company.">

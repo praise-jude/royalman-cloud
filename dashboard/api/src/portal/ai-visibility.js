@@ -1,7 +1,7 @@
 // Account → AI Visibility: the customer's websites on an AI Visibility plan (lib/ai-visibility.js) — the AI answers
 // score and its problems, the questions tracked each week and what the AI assistants answered, and the fixes.
 import { z } from "zod";
-import { ENGINES, FIX_NAMES, QUESTION_LIMIT, applyFix, checkSite, enginesOf, hostOf, summary, syncAiSites, targetOf } from "../lib/ai-visibility.js";
+import { ENGINES, FIX_NAMES, KEYWORD_LIMIT, QUESTION_LIMIT, applyFix, checkSite, enginesOf, hostOf, rankings, summary, syncAiSites, targetOf } from "../lib/ai-visibility.js";
 
 const VIA = { builder: "Your Royalman website", wordpress: "Royalman Care WordPress plugin", hosting: "Royalman hosting", manual: "Copy and paste" };
 
@@ -33,6 +33,7 @@ export default async function aiVisibilityRoutes(app, { ctx }) {
       readiness: s.readiness, questions: qs.map((q, i) => ({ ...q, tracked: i < limit, answers: checks.filter((c) => c.question_id === q.id).map(({ question_id: _q, ...c }) => ({ ...c, week: new Date(c.week).toISOString().slice(0, 10) })) })),
       limit, engines: await engines(), summary: await summary(db, s.id),
       fixes: fixes.map((f) => ({ ...f, name: FIX_NAMES[f.kind] })), applyVia: { id: t.via, name: VIA[t.via], plugin: t.wp?.report?.plugin ?? null },
+      keywords: await rankings(db, s.id), keywordLimit: KEYWORD_LIMIT[s.plan] ?? 5, ranking: Boolean(ctx.rankChecker ?? ctx.rankCheckerCache), rankedAt: s.ranked_at,
     };
   });
 
@@ -68,6 +69,29 @@ export default async function aiVisibilityRoutes(app, { ctx }) {
     const s = await mine(req, req.params.id);
     if (!s || !z.string().uuid().safeParse(req.params.qid).success) return bad(reply, 404, "not found");
     await db.query("DELETE FROM ai_questions WHERE id = $1 AND site_id = $2", [req.params.qid, s.id]);
+    return { ok: true };
+  });
+
+  // Google rankings: the keywords to follow (checked weekly on Google Nigeria).
+  app.post("/api/account/ai-visibility/:id/keywords", { config: { customer: true } }, async (req, reply) => {
+    const s = await mine(req, req.params.id);
+    if (!s) return bad(reply, 404, "website not found");
+    const b = z.object({ keyword: z.string().trim().min(3).max(100) }).safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, "write the words people type into Google (3–100 letters)");
+    const limit = KEYWORD_LIMIT[s.plan] ?? 5;
+    const { rows: [n] } = await db.query("SELECT count(*)::int AS n FROM rank_keywords WHERE site_id = $1", [s.id]);
+    if (n.n >= limit) return bad(reply, 400, `your plan follows up to ${limit} keywords — remove one first`);
+    try {
+      const { rows: [k] } = await db.query("INSERT INTO rank_keywords (site_id, keyword) VALUES ($1, $2) RETURNING id, keyword", [s.id, b.data.keyword.replace(/\s+/g, " ")]);
+      // A new keyword is checked at the next round, not in a week.
+      await db.query("UPDATE ai_sites SET ranked_at = NULL WHERE id = $1", [s.id]);
+      return reply.code(201).send(k);
+    } catch (e) { if (e.code === "23505") return bad(reply, 409, "that keyword is already on the list"); throw e; }
+  });
+  app.delete("/api/account/ai-visibility/:id/keywords/:kid", { config: { customer: true } }, async (req, reply) => {
+    const s = await mine(req, req.params.id);
+    if (!s || !z.string().uuid().safeParse(req.params.kid).success) return bad(reply, 404, "not found");
+    await db.query("DELETE FROM rank_keywords WHERE id = $1 AND site_id = $2", [req.params.kid, s.id]);
     return { ok: true };
   });
 

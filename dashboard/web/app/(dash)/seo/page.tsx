@@ -477,7 +477,7 @@ function Reach({ data, reload }: { data: any; reload: () => void }) {
 
 // AI Visibility (GEO & AEO): which AI engines are connected, the two plans, and every website on a plan.
 function AiVisibility() {
-  const { data, reload } = useApi<{ engines: Record<string, boolean>; packages: { id: string; price: number; active: boolean }[]; sites: any[] }>("/api/seo/ai-visibility", { interval: 120000 });
+  const { data, reload } = useApi<{ engines: Record<string, boolean>; claudeOff: boolean; claudeOwnKey: boolean; packages: { id: string; price: number; active: boolean }[]; sites: any[] }>("/api/seo/ai-visibility", { interval: 120000 });
   const toast = useToast();
   const [keys, setKeys] = useState<Record<string, string>>({});
   // The website whose fixes are open below its row, and what is being done right now.
@@ -493,14 +493,17 @@ function AiVisibility() {
   const copy = async (text: string) => { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { toast("Couldn't copy — select the text instead", true); } };
   const shown = (f: any) => { if (f.kind !== "faq") return String(f.content ?? ""); try { return JSON.parse(f.content).map((x: any) => `${x.q}\n${x.a}`).join("\n\n"); } catch { return String(f.content ?? ""); } };
   if (!data) return null;
-  const where: Record<string, string> = { perplexity: "perplexity.ai → Settings → API", gemini: "aistudio.google.com → Get API key" };
+  const where: Record<string, string> = { perplexity: "perplexity.ai → Settings → API", gemini: "aistudio.google.com → Get API key", chatgpt: "platform.openai.com → API keys", claude: "optional: the server's Anthropic key is used", serper: "serper.dev → API key (Google rankings)" };
   const saveKey = async (engine: string, key: string) => {
     try { await api("PUT", "/api/seo/ai-visibility/keys", { engine, key }); setKeys({ ...keys, [engine]: "" }); toast(key ? "Key saved (sealed) — answer tracking starts within the hour" : "Key removed"); reload(); }
     catch (e: any) { toast(e.message, true); }
   };
   const naira = (k: number) => "₦" + (k / 100).toLocaleString("en-NG");
-  const name: Record<string, string> = { perplexity: "Perplexity", gemini: "Google Gemini" };
-  const off = Object.values(data.engines).every((x) => !x);
+  const name: Record<string, string> = { perplexity: "Perplexity", gemini: "Google Gemini", chatgpt: "ChatGPT", claude: "Claude", serper: "Google rankings" };
+  const off = Object.entries(data.engines).every(([e, x]) => e === "serper" || !x);
+  const claudeSwitch = async (offNow: boolean) => {
+    try { await api("PUT", "/api/seo/ai-visibility/keys", { engine: "claude", off: offNow }); toast(offNow ? "Claude switched off in the tracker" : "Claude switched on in the tracker"); reload(); } catch (e: any) { toast(e.message, true); }
+  };
   return (
     <Card title={`AI Visibility · GEO & AEO (${data.sites.filter((s) => s.status === "active").length} active)`} flush
       note="Websites on an AI Visibility plan (and Monthly SEO clients, who get Starter free). Checked weekly; AI answers tracked weekly once an engine is connected.">
@@ -514,9 +517,11 @@ function AiVisibility() {
             <span style={{ width: 130 }}>{name[e] ?? e} key</span>
             <input className="input" type="password" autoComplete="off" style={{ flex: "1 1 240px" }} placeholder={on ? "Connected — paste a new key to replace it" : `From ${where[e]}`} value={keys[e] ?? ""} onChange={(ev) => setKeys({ ...keys, [e]: ev.target.value.trim() })} />
             <button className="btn sm primary" disabled={!keys[e]}>Save</button>
-            {on && <button type="button" className="btn sm" onClick={() => { if (confirm(`Remove the ${name[e] ?? e} key?`)) void saveKey(e, ""); }}>Remove</button>}
+            {on && (e !== "claude" || data.claudeOwnKey) && <button type="button" className="btn sm" onClick={() => { if (confirm(`Remove the ${name[e] ?? e} key?`)) void saveKey(e, ""); }}>Remove</button>}
+            {e === "claude" && <button type="button" className="btn sm" onClick={() => claudeSwitch(!data.claudeOff)}>{data.claudeOff ? "Switch on" : "Switch off"}</button>}
           </form>
         ))}
+        <div className="note">Claude asks with web search on the server&apos;s Anthropic key; its cost shows under AI services as &quot;AI Visibility tracker&quot;, where you can set a monthly cap. Google rankings use Serper.dev (2,500 free searches, then about $1 per 1,000): one search per keyword per week.</div>
         <div className="note">Keys are stored sealed and never shown again. Each answer checked costs about ₦10–₦50 on that company&apos;s bill.{off ? " Switch the plans on in Client services when you're ready to sell them." : ""}</div>
       </div>
       {!data.sites.length ? <div className="empty">No websites yet.</div> : (

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Info } from "@/components/info";
 import { COMPANY, companyLine } from "@/lib/company";
-export const metadata = { title: "Terms of service" };
+export const metadata = { title: "Terms of service", description: "The terms for using Royalman Cloud services: accounts, payments, renewals, your content, our responsibilities and how disputes are handled." };
 export default function Page() {
   return (
     <Info title="Terms of service" lead="Last updated 9 November 2026.">

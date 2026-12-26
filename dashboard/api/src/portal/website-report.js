@@ -48,7 +48,8 @@ export async function runWebsiteReport(ctx, domain) {
   }
   const got = {
     seo: seo.status === "fulfilled" ? { score: seo.value.score, issues: seo.value.issues,
-      ...(seo.value.areas ? { parts: { google: seo.value.areas.Google, mobile: seo.value.areas.Mobile, health: seo.value.areas.Website } } : {}) } : null,
+      ...(seo.value.areas ? { parts: { google: seo.value.areas.Google, mobile: seo.value.areas.Mobile, health: seo.value.areas.Website,
+        ...(seo.value.areas.Images != null ? { images: seo.value.areas.Images } : {}), ...(seo.value.areas.Local != null ? { local: seo.value.areas.Local } : {}) } } : {}) } : null,
     ai: seo.status === "fulfilled" && seo.value.ai ? { score: seo.value.ai.score, issues: seo.value.ai.issues, parts: seo.value.ai.parts } : null,
     ndpa: seo.status === "fulfilled" && seo.value.ndpa ? { score: seo.value.ndpa.score, issues: seo.value.ndpa.issues } : null,
     access: seo.status === "fulfilled" && seo.value.access?.score != null ? { score: seo.value.access.score, issues: seo.value.access.issues } : null,
@@ -213,7 +214,7 @@ export const METHOD = [
   "AEO (answers): questions and answers, text that AI can read without JavaScript, and signs the page is current. GEO (AI recommendations): whether AI tools may read the website, business details in schema, contact details, an About page and llms.txt.",
   "A good score can't promise a place on Google or in AI answers; it means nothing we checked stands in the way.",
 ];
-const PART_NAMES = { google: "Google", mobile: "Mobile", health: "Website health", aeo: "AEO (answers)", geo: "GEO (AI recommendations)" };
+const PART_NAMES = { google: "Google", mobile: "Mobile", health: "Website health", images: "Images & sharing", local: "Local SEO", aeo: "AEO (answers)", geo: "GEO (AI recommendations)" };
 
 // The report as PDF blocks (lib/report-pdf.js).
 export function reportBlocks(v, portalUrl = "https://royalmancloud.com") {

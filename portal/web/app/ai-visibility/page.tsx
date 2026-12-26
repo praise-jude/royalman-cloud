@@ -15,15 +15,17 @@ export default function Page() {
       <p>Our <Link href="/seo-scan">free website scan</Link> now gives an <b>AI answers score</b>: whether AI tools are allowed to read your website, whether they can understand your business details, and whether your pages answer the questions customers ask.</p>
       <h2>We fix it for you</h2>
       <ul>
-        <li><b>Every week</b> we ask Google Gemini the questions your customers ask (“best braids salon in Ikeja?”) and show whether they named you, quoted your website, and who they recommended instead.</li>
+        <li><b>Every week</b> we ask AI assistants the questions your customers ask (“best braids salon in Ikeja?”) and show whether they named you, quoted your website, who they recommended instead, and your share of voice.</li>
+        <li><b>Google rankings:</b> where your website appears in Google Nigeria for the searches you choose, week by week, and who is above you.</li>
+        <li><b>AI robots let in:</b> we visit your website as ChatGPT&apos;s, Claude&apos;s and Perplexity&apos;s robots do. If a firewall turns them away, you get the exact steps to let them in.</li>
         <li><b>Automatic fixes:</b> an llms.txt summary for AI, your business details in the format AI reads (schema), and letting AI search tools read your website. Done by itself on Royalman websites and hosting and on WordPress with our plugin; anywhere else you get the code ready to paste, or we do it.</li>
-        <li><b>Questions and answers</b> written for your website (Business plan), added only after you check them.</li>
+        <li><b>Questions and answers</b> written for your website, added only after you check them.</li>
         <li>We never make up facts about your business: everything comes from your website and what you tell us.</li>
       </ul>
       <h2>Prices</h2>
       <ul>
-        <li><b>Starter: ₦10,000 a month.</b> 1 website, 10 customer questions checked weekly, AI answers score, automatic fixes.</li>
-        <li><b>Business: ₦25,000 a month.</b> 30 questions, questions-and-answers writing, monthly report by email.</li>
+        <li><b>Starter: ₦10,000 a month.</b> 1 website, 10 customer questions and 5 Google searches checked weekly, AI answers score, automatic fixes.</li>
+        <li><b>Business: ₦25,000 a month.</b> 30 questions, 30 Google searches tracked, monthly report by email.</li>
         <li>Starter is included free with <Link href="/services">Monthly SEO</Link>.</li>
       </ul>
       <p className="small">AI answers change from day to day and differ a little between people, so we show what the AI companies&apos; official connections answer each week. Nobody can promise a place in AI answers; we make sure nothing on your website stands in the way.</p>

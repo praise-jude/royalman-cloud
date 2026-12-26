@@ -392,8 +392,8 @@ Certificates last a year. Renew from **My account → Services** before it ends,
 Go to [royalmancloud.com/website-report](/website-report), type your website address and press **Check my website free**. In one to two minutes you get one score out of 100, a score for each of six areas and what to fix first. It is free, needs no sign-up and only looks at your website: nothing on it is changed.
 
 ## What it checks
-- **Google, links & mobile (SEO):** title, description, headings, structured data, sitemap, broken links, phones.
-- **AI answers (GEO & AEO):** whether ChatGPT, Gemini and other assistants can read your website and recommend you.
+- **Google, links & mobile (SEO):** title, description, headings, structured data, sitemap and phones, plus up to 30 of your pages one by one (broken links, pages hidden from Google, duplicate titles, thin pages), your pictures and how your links look when shared on WhatsApp or Facebook, and, for a shop or office, your local details (address, phone, map and WhatsApp).
+- **AI answers (GEO & AEO):** whether ChatGPT, Gemini, Claude and Perplexity can read your website (we knock on the door as each of their robots, so a firewall that turns them away shows up), and whether your pages are ready to be quoted (questions and answers, author, social links).
 - **Data protection (NDPA):** privacy policy, cookie consent and trackers, as the NDPC describes.
 - **Security:** the padlock (SSL), security settings and files that should not be public.
 - **Speed:** how fast your home page starts to arrive and loads on a phone.
@@ -450,8 +450,9 @@ Open **My account → Website Doctor**. Websites hosted with Royalman Cloud are 
 - Broken links and missing images.
 - Private files that anyone can download (for example backups or settings files).
 - Slow pages, server errors and missing Google settings such as a sitemap.
+- **Signs of a hack:** hidden spam links (gambling, pills, loans), spam words in your Google title, hidden code that runs itself, crypto-mining scripts, a "hacked by" page, a home page that suddenly lost its content, new outside scripts nobody added, phone visitors from Google being sent to another website, and Google's own list of dangerous websites.
 
-Only problems a real check confirmed are shown. Each one says what it means for your visitors, the likely cause and what to do.
+Only problems a real check confirmed are shown. Each one says what it means for your visitors, the likely cause and what to do. A betting or pharmacy business is not flagged for its own words: only the strong signs of a hack are.
 
 ## Plans
 - **Free with hosting:** every website hosted with us, checked every hour with a full scan daily, AI explanations and one-click repairs. It is restarted automatically if it stops.
@@ -473,6 +474,17 @@ On websites hosted with us, many problems have **Repair automatically**: restart
 
 On websites hosted elsewhere, you get the checks, explanations and alerts; follow **What to do**, or ask us to fix it.
 
+## Fix it yourself, step by step
+Under each problem, open **How to fix it, step by step**. The Doctor recognises what your website runs on (WordPress, Shopify, Wix, Cloudflare in front, or hosting with us) and gives the steps for that, for example where to click in WordPress or Cloudflare.
+
+If the Doctor finds **New outside scripts** that you or your developer added (a chat widget or an advert, say), press **These are mine** and it won't ask again.
+
+## Ask the Doctor
+Open a website's report and type a question in **Ask the Doctor**, for example *"Is my website safe?"*, *"Why is my website slow?"* or *"What should I fix first?"*. The answer comes from your website's latest scan, in plain words. If the scan doesn't show it, the Doctor says so instead of guessing. Ask the Doctor comes with the Basic and Pro plans.
+
+## Weekly health email
+Every Monday morning you get one email about last week, for each website: the health score and how it moved, uptime, problems found and fixed, and what is still open. To stop it for a website, untick **Weekly email** on its card.
+
 ## Prove you own a website hosted elsewhere
 To unlock checks for private files, add the DNS TXT record (or the file) the page shows you, then press the check button. Your website shows **Verified ✓**.
 `,
@@ -480,6 +492,7 @@ To unlock checks for private files, add the DNS TXT record (or the file) the pag
       { q: "Is the Website Doctor free?", a: "Yes for every website hosted with Royalman Cloud. Websites hosted elsewhere need Basic (₦3,000 a month) or Pro (₦7,500 a month)." },
       { q: "Will the Doctor change my website without asking?", a: "Only safe repairs on websites hosted with us run by themselves, always with a restore point first. Bigger changes wait for your approval, and every repair can be rolled back." },
       { q: "How is it different from the free Website Report?", a: "The Website Report is a one-time check of your home page. The Doctor watches your website all the time, alerts you when it breaks and can repair it." },
+      { q: "Can the Website Doctor tell if my website was hacked?", a: "It looks for the common signs every day: hidden spam links, spam in your Google title, hidden or mining code, a \"hacked by\" page, phone visitors sent elsewhere and Google's danger list, and gives the clean-up steps for your platform." },
     ],
   },
   {
@@ -620,12 +633,17 @@ Run the [free Website Report](/website-report) on your website. The **AI answers
 
 Customers on Monthly SEO get Starter included. Order in **My account → AI Visibility** and type your website address. Your website appears there within 10 minutes and the first check starts by itself.
 
+You see the result for each AI assistant we check with (Google Gemini, and ChatGPT, Claude and Perplexity where they are connected), and your **share of voice**: how often you are named compared with the businesses recommended instead.
+
 ## Step 3: Add your customers' questions
 Write them the way a customer would ask, including your area, for example:
 - "Best place for braids in Ikeja?"
 - "Where can I buy solar panels in Abuja?"
 
 Press **Add** after each. Every week you see, for each question, whether you were **Named in** the answer, whether your **Website** was **quoted**, and who was recommended instead.
+
+## Step 3b: Track your Google positions
+Under **Google rankings**, add the searches you want to be found for, for example *"braids Ikeja"* (5 on Starter, 20 with Monthly SEO, 30 on Business). Every week we look up where your website appears in Google Nigeria's top 30 and show the position, the change since last week and who is above you.
 
 ## Step 4: Check your business details
 Under **Your business details**, press **Edit details** and fill in what you do, your area, opening hours and social media links. These are the only facts we use in the fixes: we never make up anything about your business.
@@ -635,7 +653,8 @@ Under **Fixes**, you see what we prepared:
 - an **llms.txt** summary of your business for AI tools,
 - your business details in the format AI reads (schema),
 - letting AI search tools read your website,
-- on Business, questions and answers for your website, written from your details.
+- if a firewall (often Cloudflare's bot protection) turns AI robots away, the exact steps to let them in,
+- questions and answers for your website, written from your details.
 
 On Royalman websites and hosting, and on WordPress with our plugin, approved fixes go on by themselves. Anywhere else, press **Copy** and paste the code, or ask us to do it. Check every written answer is true before you approve it.
 

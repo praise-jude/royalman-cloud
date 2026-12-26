@@ -19,6 +19,10 @@ export default function WebsiteDoctor() {
     ["Finds real problems", "Expiring SSL, broken links, missing images, exposed private files, slow pages, missing Google settings, server errors."],
     ["Explains in plain words", "Every problem comes with what it means for your visitors and what to do — written by AI from the actual evidence."],
     ["Repairs in one click", "On websites hosted with us: restart, security headers, block private files, sitemaps and more — with a restore point and a check after."],
+    ["Spots a hack early", "Hidden spam links, spam in your Google title, hidden or crypto-mining code, a \"hacked by\" page, phone visitors sent to other websites, and Google's danger list."],
+    ["Steps for your platform", "Fix guides written for what your website runs on: WordPress, Shopify, Wix, Cloudflare or hosting with us."],
+    ["Ask the Doctor", "Ask \"Is my website safe?\" or \"Why is it slow?\" and get a plain answer from your website's latest scan (Basic and Pro)."],
+    ["Weekly health email", "Every Monday: health score, uptime, problems found and fixed, and what's still open, for each website."],
   ];
   return (
     <div className="wrap section stack" style={{ gap: 24 }}>

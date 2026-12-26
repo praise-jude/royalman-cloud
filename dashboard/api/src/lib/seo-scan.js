@@ -9,6 +9,7 @@ import { measure } from "./page-weight.js";
 import { runAiReadiness } from "./ai-readiness.js";
 import { runNdpaCheck } from "./ndpa.js";
 import { checkAccessibility } from "./accessibility.js";
+import { crawlSite } from "./site-crawl.js";
 
 // Anyone can start this scan, so every request (redirects and links included) must go to a public address: a website
 // that redirects to 127.0.0.1 or a private network never gets our server to fetch it.
@@ -43,6 +44,8 @@ export function areaOf(code) {
   if (/^(slow_response|heavy_page)/.test(code)) return "Speed";
   if (/^(no_https|ssl_|headers_missing|mixed_content|sensitive_exposed)/.test(code)) return "Security";
   if (/^mobile_/.test(code)) return "Mobile";
+  if (/^local_/.test(code)) return "Local";
+  if (/^(img_|share_)/.test(code)) return "Images";
   return "Google";
 }
 
@@ -83,15 +86,19 @@ export function googleChecks(html) {
   return out;
 }
 
-export async function runSeoScan(domain, { net } = {}) {
+export async function runSeoScan(domain, { net, crawl = true } = {}) {
   const r = await scan(domain, { full: true, allowPrivate: false, keepHtml: true, net: net ?? publicNet() });
-  const issues = [...r.issues, ...googleChecks(r.html ?? "")].map((i) => ({ code: i.code, severity: i.severity, level: levelOf(i.severity), area: areaOf(i.code),
+  // Every page (up to 30), local SEO and images: only when the home page loaded.
+  const site = crawl && r.html && r.pageUrl ? await crawlSite(domain, { net: net ?? publicNet(), homeUrl: r.pageUrl, homeHtml: r.html }).catch(() => null) : null;
+  const issues = [...r.issues, ...googleChecks(r.html ?? ""), ...(site?.issues ?? [])].map((i) => ({ code: i.code, severity: i.severity, level: levelOf(i.severity), area: areaOf(i.code),
     title: i.title, description: i.description, advice: i.advice ?? null }));
   const order = { critical: 0, high: 1, medium: 2, low: 3 };
   issues.sort((a, b) => order[a.severity] - order[b.severity]);
   const count = (l) => issues.filter((i) => i.level === l).length;
   const areas = {};
-  for (const a of ["Google", "Speed", "Security", "Mobile", "Website"]) areas[a] = scoreOf(issues.filter((i) => i.area === a));
+  for (const a of ["Google", "Speed", "Security", "Mobile", "Website", "Images"]) areas[a] = scoreOf(issues.filter((i) => i.area === a));
+  // Local SEO only for a business with a physical address.
+  areas.Local = site?.facts.local?.local ? scoreOf(issues.filter((i) => i.area === "Local")) : null;
   // GEO/AEO: scored on its own, so the Google score (and clients' score alerts) don't change.
   const live = !(r.status === "offline" || r.status === "unknown");
   const [ai, ndpa] = live ? await Promise.all([
@@ -104,7 +111,7 @@ export async function runSeoScan(domain, { net } = {}) {
   return {
     ai, ndpa, access,
     score: scoreOf(issues), status: r.status, issues, counts: { critical: count("critical"), important: count("important"), minor: count("minor") }, areas,
-    facts: { responseMs: r.responseMs, weight: r.facts?.weight ?? null, sslDaysLeft: r.facts?.ssl?.daysLeft ?? null, links: r.facts?.links?.checked ?? null },
+    facts: { responseMs: r.responseMs, weight: r.facts?.weight ?? null, sslDaysLeft: r.facts?.ssl?.daysLeft ?? null, links: r.facts?.links?.checked ?? null, pages: site?.facts.pages ?? null, sitemapPages: site?.facts.sitemap ?? null, local: site?.facts.local ?? null },
   };
 }
 
