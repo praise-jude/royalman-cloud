@@ -131,6 +131,8 @@ class Chat {
   async onMessage(m) {
     if (m.type === "ready") { this.post({ type: "auto", on: !!this.ctx.globalState.get("codefix.auto") }); this.pushContext(); return this.pushAuth(); }
     if (m.type === "signIn") return this.signIn();
+    // A source CodeFix cited: opened in the browser (web pages only).
+    if (m.type === "openUrl") { if (/^https?:\/\//i.test(String(m.url ?? ""))) await vscode.env.openExternal(vscode.Uri.parse(String(m.url))); return; }
     if (m.type === "pasteKey") return this.pasteKey();
     if (m.type === "newChat") return this.newChat();
     if (m.type === "attach") return this.attach();
@@ -219,13 +221,14 @@ class Chat {
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
-      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error, question: (where + text).trim(), files, project });
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error, question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project });
       this.chatId = r.chatId;
       // CodeFix asked to see more files: read them from the project and ask again by itself (twice at most).
       if (r.answer.need?.length && !r.answer.files?.length && (opts.round ?? 0) < 2) {
         const found = await this.findProjectFiles(r.answer.need);
         if (found.length) {
-          this.post({ type: "reading", names: found.map((f) => f.path) });
+          const missing = r.answer.need.filter((p) => !found.some((f) => f.path === p || f.path.endsWith("/" + p.replace(/^\.?\//, "")) || p.endsWith("/" + f.path)));
+          this.post({ type: "reading", names: found.map((f) => f.path), missing });
           const keep = sentAttached.filter((a) => !found.some((f) => f.path === a.path));
           again = { attached: [...keep, ...found], opts: { ...opts, round: (opts.round ?? 0) + 1, silent: true } };
         } else r.answer.problem = `CodeFix needs to see: ${r.answer.need.join(", ")}. Those files weren't found in the open folder — press + to add them.`;
@@ -362,6 +365,13 @@ function html(nonce, logo = "", csp = "") {
   #signin h3 { margin: 6px 0; }
   #signin p { opacity: .85; line-height: 1.5; }
   a { color: var(--vscode-textLink-foreground); cursor: pointer; }
+  .working { opacity: .85; font-size: 13px; }
+  .working .verb { color: #e8783c; font-weight: 600; }
+  .star { display: inline-block; color: #e8783c; animation: spin 2.4s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .step { position: relative; margin: 0 0 6px; padding-left: 16px; font-size: 12.5px; opacity: .75; }
+  .step::before { content: ""; position: absolute; left: 2px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: #2e9e5b; }
+  .step.bad::before { background: #e8783c; }
   .dots::after { content: "…"; animation: d 1.2s steps(4) infinite; }
   @keyframes d { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
 </style></head><body>
@@ -401,6 +411,10 @@ function html(nonce, logo = "", csp = "") {
   const fmt = (s) => esc(s).replace(/\`\`\`[\\w+-]*\\n?([\\s\\S]*?)\`\`\`/g, (_m, c) => "<pre>" + c + "</pre>").replace(/\`([^\`\\n]+)\`/g, "<code>$1</code>").replace(/\\*\\*([^*\\n]+)\\*\\*/g, "<b>$1</b>");
   const add = (cls, inner) => { const d = document.createElement("div"); d.className = "msg " + cls; d.innerHTML = inner; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; };
   let thinking = null, busy = false, timer = null, startedAt = 0;
+  // While CodeFix works: a word that changes every few seconds; each real step (a file read) gets its own line.
+  const VERBS = ["Thinking", "Reading", "Hatching", "Stewing", "Ideating", "Pondering", "Untangling", "Tinkering", "Brewing", "Puzzling", "Cooking", "Polishing", "Noodling", "Crafting"];
+  let verb = Math.floor(Math.random() * VERBS.length);
+  const step = (text, bad) => { const d = add("step" + (bad ? " bad" : ""), esc(text)); if (thinking) log.appendChild(thinking); return d; };
   const clock = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return t < 60 ? t + "s" : Math.floor(t / 60) + "m " + String(t % 60).padStart(2, "0") + "s"; };
   const send = () => { if (busy) return; vs.postMessage({ type: "send", text: $("text").value, mode: $("mode").value }); $("text").value = ""; };
   $("send").onclick = send;
@@ -418,7 +432,10 @@ function html(nonce, logo = "", csp = "") {
     $("ctx").innerHTML = h || '<span class="muted">No file open — press + to add files, or type your question</span>';
   };
   $("ctx").addEventListener("click", (e) => { const b = e.target.closest("button[data-x]"); if (!b) return; if (b.dataset.x === "open") vs.postMessage({ type: "toggleOpen" }); else vs.postMessage({ type: "unattach", i: b.dataset.x }); });
-  log.addEventListener("click", (e) => { const b = e.target.closest("button[data-do]"); if (b) vs.postMessage({ type: b.dataset.do, id: b.dataset.id }); });
+  log.addEventListener("click", (e) => {
+    const l = e.target.closest("a[data-url]"); if (l) { e.preventDefault(); return vs.postMessage({ type: "openUrl", url: l.dataset.url }); }
+    const b = e.target.closest("button[data-do]"); if (b) vs.postMessage({ type: b.dataset.do, id: b.dataset.id });
+  });
   const sure = { high: "Sure of this fix", medium: "Fairly sure — test it", low: "Not sure — test carefully" };
   window.addEventListener("message", ({ data: m }) => {
     if (m.type === "auth") {
@@ -431,7 +448,7 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "files") { extra = m.files; chips(); }
     if (m.type === "auto") $("apply").value = m.on ? "auto" : "manual";
     if (m.type === "problems") { $("probs").hidden = !m.n; $("probs").textContent = "⚠ Fix all problems (" + m.n + " error" + (m.n === 1 ? "" : "s") + " in VS Code)"; }
-    if (m.type === "reading") add("muted", "📂 CodeFix is reading " + m.names.map(esc).join(", ") + "…");
+    if (m.type === "reading") { for (const n of m.names) step("Read " + n); for (const n of (m.missing || [])) step("Couldn't find " + n + " in the open folder", true); }
     if (m.type === "reset") { log.innerHTML = ""; add("muted", "New chat. Open the file with the problem and tell CodeFix what's wrong."); }
     if (m.type === "user") { $("hello")?.remove(); add("me", (m.label ? '<span class="tag">' + esc(m.label) + (m.mode === "teach" ? " · teach me" : m.mode === "design" ? " · design" : "") + "</span>" : "") + fmt(m.text)); }
     if (m.type === "thinking") {
@@ -441,8 +458,13 @@ function html(nonce, logo = "", csp = "") {
       if (m.on && thinking) return;
       if (m.on) {
         const t0 = Date.now();
-        thinking = add("muted", '<span class="dots">CodeFix is working</span> <span id="secs">0s</span>');
-        timer = setInterval(() => { const e = $("secs"); if (e) e.textContent = clock(Date.now() - t0); }, 1000);
+        thinking = add("working", '<span class="star">✻</span> <b class="verb">' + VERBS[verb % VERBS.length] + '…</b> <span class="secs">0s</span>');
+        timer = setInterval(() => {
+          if (!thinking) return;
+          const t = Date.now() - t0;
+          thinking.querySelector(".secs").textContent = clock(t);
+          if (Math.round(t / 1000) % 3 === 0) thinking.querySelector(".verb").textContent = VERBS[++verb % VERBS.length] + "…";
+        }, 1000);
         startedAt = t0;
       } else { thinking?.remove(); thinking = null; }
     }
@@ -450,7 +472,10 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "applied") { const b = document.querySelector('button[data-do="apply"][data-id="' + m.id + '"]'); if (b) { b.textContent = (m.auto ? "Applied automatically ✓" : "Applied ✓") + "  (Ctrl+Z undoes it)"; b.disabled = true; } }
     if (m.type === "answer") {
       const a = m.answer; let h = "";
-      if (a.problem) h += "<h4>The problem</h4><p>" + fmt(a.problem) + "</p>";
+      for (const q of (a.searched || [])) step("Searched Google: " + q.q + (q.n ? "" : " (nothing found)"), !q.n);
+      if (startedAt) step("Thought for " + clock(Math.max(1000, Date.now() - startedAt)));
+      const talk = !a.fix && !(m.fixes && m.fixes.length) && !a.steps && !a.test; // conversation: just the words, like a friend would say them
+      if (a.problem) h += (talk ? "" : "<h4>The problem</h4>") + "<p>" + fmt(a.problem) + "</p>";
       if (a.fix) h += "<h4>The fix</h4><p>" + fmt(a.fix) + "</p>";
       if (a.steps) h += "<h4>Steps</h4><p>" + fmt(a.steps) + "</p>";
       for (const f of m.fixes) h += '<div class="file"><b>📄 ' + esc(f.path) + "</b><div class=\\"row\\">"
@@ -459,10 +484,11 @@ function html(nonce, logo = "", csp = "") {
         + '<button class="ghost" data-do="copy" data-id="' + f.id + '">Copy</button></div><details><summary class="muted">See the fixed code</summary><pre>' + esc(f.code) + "</pre></details></div>";
       if (a.test) h += "<h4>How to test it</h4><p>" + fmt(a.test) + "</p>";
       if (a.lesson) h += "<h4>Lesson</h4><p>" + fmt(a.lesson) + "</p>";
+      if (a.sources && a.sources.length) h += '<h4>Sources</h4><p class="sources">' + a.sources.map((x) => '<a href="#" data-url="' + esc(x.url) + '">' + esc(x.title) + '</a> <span class="muted">' + esc(x.url.split("/")[2] || "") + "</span>").join("<br>") + "</p>";
       if (a.remember && a.remember.length) h += '<div class="sure">🧠 Remembered for next time: ' + esc(a.remember.join(" · ")) + "</div>";
       if (a.confidence) h += '<div class="sure">' + sure[a.confidence] + (a.why ? " · " + fmt(a.why) : "") + "</div>";
-      if (startedAt) h += '<div class="muted" style="margin-top:4px">⏱ ' + clock(Math.max(1000, Date.now() - startedAt)) + "</div>";
-      add("ai", h || "<p>CodeFix had nothing to change.</p>");
+      if (!h && a.need && a.need.length) h = "<p>I'd like to see <b>" + a.need.map(esc).join(", ") + "</b>. Press + to add " + (a.need.length > 1 ? "them" : "it") + ", then ask again.</p>";
+      add("ai", h || "<p>Sorry, I lost my words on that one. Please ask again, maybe in other words.</p>");
       if (m.daily != null) $("left").textContent = m.left + " of " + m.daily + " left today";
     }
   });

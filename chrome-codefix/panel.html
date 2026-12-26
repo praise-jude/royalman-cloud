@@ -14,20 +14,32 @@
 
   <section id="chat" hidden>
     <div id="log">
-      <div class="msg muted" id="hello">Paste your code and the error, or press <b>📎</b> to add files, then <b>Send</b>.<br>On any page: select code, right-click → <b>Fix this code with CodeFix</b>.<br>Press <b>📄 Read this page</b> and CodeFix reads the open page (its code, broken images and errors), fixes it and lets you <b>▶ Try it on the page</b>. <b>🌐 Check this website</b> runs a full website check.</div>
+      <div class="msg muted" id="hello">Paste your code or say what's wrong, then <b>Send</b>. Or use a button for the website open in this tab:<br>
+        <b>📄 Read page</b> finds and fixes what's broken · <b>🎯 Point &amp; fix</b> click any part of the page and say what to change · <b>📱 Phone view</b> fixes how it looks on phones · <b>⚡ Speed</b> finds what makes it slow · <b>🗂 Whole site</b> checks several pages in one report · <b>🌐 Check site</b> speed, security and problems.<br>
+        On any page: select code, right-click → <b>Fix this code with CodeFix</b>. Write in English, Pidgin, Yoruba, Igbo or Hausa: CodeFix answers the same way.</div>
     </div>
     <div id="box">
-      <div class="row" style="margin:0 0 6px"><button id="read" class="ghost half" title="CodeFix reads the code, broken parts and errors of the page that is open">📄 Read this page</button><button id="site" class="ghost half" title="Website Doctor scan of this website: speed, SSL, problems">🌐 Check this website</button></div>
+      <div class="tools">
+        <button id="read" class="ghost tool" title="CodeFix reads the code, broken parts and errors of the page that is open">📄 Read page</button>
+        <button id="pick" class="ghost tool" title="Click any part of the page (a button, picture, menu) and say what to change">🎯 Point &amp; fix</button>
+        <button id="phone" class="ghost tool" title="Opens this page in a phone-size window and fixes what doesn't fit">📱 Phone view</button>
+        <button id="speed" class="ghost tool" title="Measures how this page loads and fixes what makes it slow">⚡ Speed</button>
+        <button id="whole" class="ghost tool" title="Reads several pages of this website and lists every problem in one report">🗂 Whole site</button>
+        <button id="site" class="ghost tool" title="Website Doctor scan of this website: speed, SSL, problems">🌐 Check site</button>
+      </div>
       <div id="chips"></div>
       <textarea id="text" placeholder="Paste code or the error, or say what's wrong (Enter to send, Shift+Enter for a new line)"></textarea>
       <div class="row">
         <label class="ghost btnlike" title="Add files from your computer">📎<input id="files" type="file" multiple hidden></label>
         <button id="mic" class="ghost" title="Speak instead of typing">🎤</button>
         <select id="mode" title="Teach me also explains why"><option value="fix">Fix</option><option value="teach">Fix and teach me</option><option value="design">Design / improve the look</option></select>
-        <span class="grow muted" id="left"></span>
+        <select id="reply" title="The language CodeFix answers in (Auto: the one you write in)"><option value="auto">🗣 Auto</option><option>English</option><option value="Nigerian Pidgin">Pidgin</option><option>Yoruba</option><option>Igbo</option><option>Hausa</option><option>French</option></select>
         <button id="send">Send</button>
       </div>
+      <div id="leftLine"><span id="left"></span></div>
     </div>
   </section>
+  <script src="zip.js"></script>
+  <script src="page-tools.js"></script>
   <script src="panel.js"></script>
 </body></html>

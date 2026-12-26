@@ -25,7 +25,7 @@ export default function Page() {
       <ul>
         <li><b>On the website</b>: paste code or upload files from your phone or computer.</li>
         <li><b>In VS Code</b>: a CodeFix chat in the side bar. Open the file, say what&apos;s wrong and apply the fix in one click. <a href="https://marketplace.visualstudio.com/items?itemName=royalmancloud.royalman-codefix" target="_blank" rel="noopener noreferrer">Get the extension</a> (free; or search Royalman CodeFix in VS Code&apos;s Extensions).</li>
-        <li><b>In Chrome</b>: a CodeFix panel beside any website. It reads the page you&apos;re on (its code, broken pictures and errors), fixes it, and lets you try the fix on the page straight away. Right-click code on any page to fix it.</li>
+        <li><b>In Chrome</b>: a CodeFix panel beside any website. It reads the page you&apos;re on (its code, broken pictures and errors), fixes it, and lets you try the fix on the page straight away. Point at any part of the page to change it, check how it looks on phones and how fast it loads, or check several pages at once and download every fix in one zip. Right-click code on any page to fix it.</li>
         <li><b>On GitHub</b>: pick the files in your repository and CodeFix opens a pull request with the fix on a new branch. Your main branch isn&apos;t touched until you merge it.</li>
       </ul>
       <h2>Safe by design</h2>

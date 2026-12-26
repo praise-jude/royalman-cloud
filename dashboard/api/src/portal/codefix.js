@@ -5,8 +5,9 @@
 import crypto from "node:crypto";
 import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
-import { LANGUAGES, MODES, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
+import { LANGUAGES, MODES, REPLY_LANGS, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
 import { createGithub } from "../lib/codefix-github.js";
+import { codefixSearch, resultsText, safeQuery, searchAllowance } from "../lib/codefix-search.js";
 import { guidesFor } from "../lib/doctor/guides.js";
 
 const DAY_START = "date_trunc('day', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'";
@@ -14,7 +15,7 @@ const TOKEN_RE = /^cfx_[A-Za-z0-9]{40}$/;
 const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const FILE = z.object({ path: z.string().trim().min(1).max(200).regex(/^[^\0]+$/), code: z.string().max(200_000) });
 const ASK = z.object({
-  mode: z.enum(MODES).default("fix"), chatId: z.string().uuid().optional(), language: z.enum(LANGUAGES).default("auto"),
+  mode: z.enum(MODES).default("fix"), chatId: z.string().uuid().optional(), language: z.enum(LANGUAGES).default("auto"), reply: z.enum(REPLY_LANGS).default("auto"),
   question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""),
   files: z.array(FILE).max(40).default([]), project: z.string().max(8000).default(""), siteId: z.string().uuid().optional(), domain: z.string().trim().max(253).optional(),
 });
@@ -84,7 +85,7 @@ export default async function codefixRoutes(app, { ctx }) {
       const hide = (t) => redact(t, secrets).text;
       const site = b.mode === "site" ? await siteContext(customer.id, b) : null;
       const memory = await memoryNotes(customer.id);
-      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, site, memory };
+      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, site, memory, reply: b.reply };
       // Earlier turns of this conversation (the last three), so "still not working" is understood.
       const history = [];
       for (const m of (chat?.messages ?? []).slice(-6)) {
@@ -92,9 +93,28 @@ export default async function codefixRoutes(app, { ctx }) {
         else history.push({ role: "assistant", content: hide(answerText(m.answer)) });
       }
       while (history.length && history[0].role !== "user") history.shift();
-      const text = await ai.run(b.mode, [...history, { role: "user", content: requestText(now) }]);
-      const answer = parseAnswer(restore(text, secrets));
+      let text = await ai.run(b.mode, [...history, { role: "user", content: requestText(now) }]);
+      let answer = parseAnswer(restore(text, secrets));
+      // CodeFix wants to look something up: Google (once per message, within the daily allowance), then it answers with the results.
+      // The search words come from the answer before secrets are put back, so a hidden password can never reach Google.
+      const searched = [];
+      const asked = answer.files.length ? [] : parseAnswer(text).search.map(safeQuery).filter(Boolean);
+      if (asked.length) {
+        const search = await codefixSearch(ctx);
+        const n = search ? searchAllowance(customer.id, asked.length) : 0;
+        for (const q of asked.slice(0, n)) { try { searched.push({ q, results: await search(q) }); } catch (e) { reply.log.warn({ err: e.message }, "codefix search failed"); } }
+        text = await ai.run(b.mode, [...history, { role: "user", content: `${requestText(now)}\n\n${resultsText(searched)}` }]);
+        answer = parseAnswer(restore(text, secrets));
+      }
+      answer.search = [];
+      answer.searched = searched.map((s) => ({ q: s.q, n: s.results.length }));
       answer.remember = await remember(customer.id, answer.remember, memory);
+      // Never a silent answer: asking for files still says what CodeFix is doing, and an empty reply says so.
+      if (!answer.problem && !answer.fix && !answer.steps && !answer.files.length) {
+        const names = answer.need.map((p) => p.split("/").pop());
+        answer.problem = names.length ? `Let me look at ${names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0]} first, so my answer fits your code.`
+          : "Sorry, I lost my words on that one. Please ask again, maybe in other words.";
+      }
       // Asking for files isn't a repair: that use is given back (the editor sends the files and asks again).
       if (answer.need.length && !answer.files.length) await giveBack(useId);
       // Each corrected file next to what was sent: a before/after of only the changed lines.
@@ -106,7 +126,7 @@ export default async function codefixRoutes(app, { ctx }) {
         const code = before != null && /\r?\n$/.test(before) && !/\n$/.test(f.code) ? f.code + (before.endsWith("\r\n") ? "\r\n" : "\n") : f.code; // keep their final newline
         return { path, code, isNew: before == null && !github?.shas?.[path], diff: diffHunks(lineDiff(before ?? "", code)) };
       });
-      const turnUser = { role: "user", at: new Date().toISOString(), question: b.question, error: b.error, language: b.language, files: b.files.map((f) => ({ path: f.path, code: f.code.slice(0, 200_000) })), ...(site ? { site: { domain: site.domain, context: site.context } } : {}) };
+      const turnUser = { role: "user", at: new Date().toISOString(), question: b.question, error: b.error, language: b.language, reply: b.reply, files: b.files.map((f) => ({ path: f.path, code: f.code.slice(0, 200_000) })), ...(site ? { site: { domain: site.domain, context: site.context } } : {}) };
       const turnAi = { role: "assistant", at: new Date().toISOString(), answer: { ...answer, files: answer.files.map(({ diff, ...f }) => f) }, by: ai.provider };
       const title = (site ? `${site.domain}: ${b.question}` : b.question || b.error.split("\n")[0] || b.files[0]?.path || "Code repair").slice(0, 80);
       if (chat) await db.query("UPDATE codefix_chats SET messages = messages || $2::jsonb, updated_at = now() WHERE id = $1", [chat.id, JSON.stringify([turnUser, turnAi])]);
@@ -218,7 +238,7 @@ export default async function codefixRoutes(app, { ctx }) {
   app.get("/api/codefix/v1/me", key, async (req) => {
     const plan = await codefixPlan(db, req.customer.id);
     const ai = await codefixAI(ctx);
-    return { name: req.customer.name, plan: plan.name, daily: plan.daily, used: await usedToday(req.customer.id), files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars), languages: LANGUAGES };
+    return { replyLangs: REPLY_LANGS, name: req.customer.name, plan: plan.name, daily: plan.daily, used: await usedToday(req.customer.id), files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars), languages: LANGUAGES };
   });
   app.post("/api/codefix/v1/fix", key, async (req, reply) => {
     const b = ASK.safeParse(req.body ?? {});

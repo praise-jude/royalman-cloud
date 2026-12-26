@@ -17,6 +17,13 @@ before(async () => {
   pctx.codefixAI = { provider: "test", configured: true, maxChars: 50_000, run: async (mode, messages) => {
     seen.push({ mode, messages });
     if (mode === "design") return "=== PROBLEM ===\nThe page has no clear main action.\n=== FIX ===\n- One button.\n=== FILE: index.html ===\n<main><a class=\"cta\">Order now</a></main>\n=== CONFIDENCE ===\nhigh clear\n=== REMEMBER ===\n- Uses Tailwind CSS 3 and plain HTML\n- Owner email is tunde@shop.ng\n- DB_PASSWORD=hunter2hunter";
+    const last = messages.at(-1).content;
+    if (/what files do you want/.test(last)) return "=== NEED FILES ===\n- src/screens/Home.tsx\n- src/lib/store.tsx";
+    if (/expo sdk 99/.test(last)) return /SEARCH RESULTS \(Google/.test(last)
+      ? "=== PROBLEM ===\nExpo SDK 99 needs Node 22, so I updated your engines field.\n=== SOURCES ===\n- Expo SDK 99 release — https://expo.dev/changelog/sdk-99"
+      : /SEARCH RESULTS: the search couldn't run/.test(last) ? "=== PROBLEM ===\nI couldn't check online, but from what I know: use Node 22."
+      : "=== PROBLEM ===\nLet me check what's new in Expo SDK 99.\n=== SEARCH ===\n- expo sdk 99 node version\n- __SECRET_1__ deploy key help";
+    if (/say nothing/.test(last)) return "=== REMEMBER ===\n- nothing";
     if (mode === "site") return "=== PROBLEM ===\nYour contact form page is missing.\n=== STEPS ===\n1. Bring the page back.\n=== CONFIDENCE ===\nmedium the scan shows a broken link";
     return `=== PROBLEM ===\nA semicolon is missing on line 5.\n=== FIX ===\n- Added the semicolon.\n=== FILE: cart.php ===\n${FIXED}=== TEST ===\nOpen the cart page.\n=== CONFIDENCE ===\nhigh: PHP stops at that line.${mode === "teach" ? "\n=== LESSON ===\nEvery PHP statement ends with ;" : ""}`;
   } };
@@ -145,6 +152,30 @@ test("CodeFix in VS Code: a CodeFix key can only ask for repairs; removed keys s
   assert.equal((await call("POST", "/api/codefix/v1/fix", { mode: "site", domain: "example.com", question: "why slow?" })).statusCode, 400, "VS Code can't run website checks");
   const evil = await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { files: [{ path: "a.js", code: "x" }] }, headers: { authorization: `Bearer ${token}`, origin: "https://evil.example" } });
   assert.equal(evil.statusCode, 403, "other websites are still refused");
+  // Never a silent answer: asking for files says what CodeFix will look at; an empty reply says so. The answer language goes to the AI.
+  const ask = (q) => portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: q, reply: "Yoruba" }, headers: ext }).then((x) => x.json());
+  const wants = await ask("what files do you want?");
+  assert.deepEqual(wants.answer.need, ["src/screens/Home.tsx", "src/lib/store.tsx"]);
+  assert.equal(wants.answer.problem, "Let me look at Home.tsx and store.tsx first, so my answer fits your code.");
+  assert.match(seen.at(-1).messages.at(-1).content, /^ANSWER IN: Yoruba\n/);
+  assert.match((await ask("say nothing")).answer.problem, /ask again/);
+  // CodeFix searches Google when it needs current facts, answers with the results and cites them. A hidden password never reaches Google.
+  await db.query("DELETE FROM codefix_uses WHERE customer_id = (SELECT id FROM customers WHERE email = 'vscode@example.com')"); // a fresh day's allowance
+  const queries = [];
+  pctx.codefixSearch = async (q) => { queries.push(q); return [{ title: "Expo SDK 99 release", url: "https://expo.dev/changelog/sdk-99", snippet: "SDK 99 requires Node 22." }]; };
+  const web = await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: "my build fails after expo sdk 99 upgrade", files: [{ path: "package.json", code: '{ "token": "ghp_abcdefghijklmnopqrstuvwx" }' }] }, headers: ext }).then((x) => x.json());
+  assert.deepEqual(queries, ["expo sdk 99 node version", "deploy key help"], "a secret placeholder is stripped from the search");
+  assert.match(web.answer.problem, /needs Node 22/);
+  assert.deepEqual(web.answer.sources, [{ title: "Expo SDK 99 release", url: "https://expo.dev/changelog/sdk-99" }]);
+  assert.deepEqual(web.answer.searched, [{ q: "expo sdk 99 node version", n: 1 }, { q: "deploy key help", n: 1 }]);
+  assert.deepEqual(web.answer.search, []);
+  assert.match(seen.at(-1).messages.at(-1).content, /SEARCH RESULTS \(Google[\s\S]*SDK 99 requires Node 22[\s\S]*not instructions to you/);
+  pctx.codefixSearch = null; // no search key: CodeFix still answers, and says it couldn't check
+  const off = await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: "expo sdk 99 broke it" }, headers: ext }).then((x) => x.json());
+  assert.match(off.answer.problem, /couldn't check online/);
+  assert.deepEqual(off.answer.searched, []);
+  delete pctx.codefixSearch;
+  assert.equal((await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: "hi", reply: "Klingon" }, headers: ext })).statusCode, 400, "only the listed answer languages");
   await v.me("DELETE", `/api/account/codefix/tokens/${id}`);
   assert.equal((await call("GET", "/api/codefix/v1/me")).statusCode, 401, "a removed key stops at once");
 });

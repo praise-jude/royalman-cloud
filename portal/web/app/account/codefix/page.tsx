@@ -6,7 +6,7 @@ import { useToast } from "@/components/site";
 
 type Row = { t: " " | "-" | "+" | "…"; s: string };
 type FixedFile = { path: string; code: string; isNew?: boolean; diff?: Row[] };
-type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string; remember?: string[] };
+type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string; remember?: string[]; searched?: { q: string; n: number }[]; sources?: { title: string; url: string }[] };
 type Msg = { role: "user"; at: string; question?: string; error?: string; files?: { path: string; code: string }[]; site?: { domain: string } }
   | { role: "assistant"; at: string; answer: Answer; by?: string; pr?: { url: string; number: number }; published?: Published };
 type Published = { repo: string; url: string; pages: string; pagesOn: boolean };
@@ -225,7 +225,8 @@ function AnswerView({ a }: { a: Answer }) {
   const conf = a.confidence === "high" ? ["ok", "Sure of this fix"] : a.confidence === "medium" ? ["", "Fairly sure — test it"] : a.confidence === "low" ? ["warn", "Not sure — test carefully"] : null;
   return (
     <div className="stack" style={{ gap: 10 }}>
-      {a.problem && <div><b>The problem</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.problem}</p></div>}
+      {!!a.searched?.length && <span className="xs muted">{a.searched.map((q) => `🔎 Searched Google: ${q.q}${q.n ? "" : " (nothing found)"}`).join(" · ")}</span>}
+      {a.problem && <div>{(a.fix || a.files.length || a.steps || a.test) ? <b>The problem</b> : null}<p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.problem}</p></div>}
       {a.fix && <div><b>The fix</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.fix}</p></div>}
       {a.steps && <div><b>Steps</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.steps}</p></div>}
       {a.files.map((f) => (
@@ -244,6 +245,7 @@ function AnswerView({ a }: { a: Answer }) {
       ))}
       {a.test && <div><b>How to test it</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.test}</p></div>}
       {a.lesson && <div className="banner" style={{ margin: 0 }}><b>Lesson</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.lesson}</p></div>}
+      {!!a.sources?.length && <div><b>Sources</b><ul className="small" style={{ margin: "4px 0 0", paddingLeft: 18 }}>{a.sources.filter((x) => /^https?:\/\//.test(x.url)).map((x) => <li key={x.url}><a href={x.url} target="_blank" rel="noopener noreferrer nofollow">{x.title}</a> <span className="xs muted">{new URL(x.url).hostname}</span></li>)}</ul></div>}
       {!!a.remember?.length && <span className="xs muted">🧠 Remembered for next time: {a.remember.join(" · ")}</span>}
       {conf && <span className="small"><span className={`tag ${conf[0]}`}>{conf[1]}</span>{a.why ? <span className="soft"> {a.why}</span> : null}</span>}
       <span className="xs muted">Check the fix before you use it, and keep a copy of your old file.</span>

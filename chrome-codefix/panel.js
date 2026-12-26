@@ -1,5 +1,6 @@
-// Royalman CodeFix side panel: a chat with CodeFix. Code can be pasted, added as files, or sent from any page with a right-click;
-// "Check this website" asks CodeFix (with the Website Doctor's scan) what's wrong with the site in the open tab.
+// Royalman CodeFix side panel: a chat with CodeFix. Code can be pasted, added as files, or sent from any page with a right-click.
+// Buttons work on the website open in the tab, only when pressed: read the page, point at one part, phone view, speed,
+// several pages of the site, or the Website Doctor check. Functions that run inside the page are in page-tools.js.
 const SERVER = "https://royalmancloud.com";
 const MAX_FILE = 200_000;
 const $ = (id) => document.getElementById(id);
@@ -8,8 +9,10 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const fmt = (s) => esc(s).replace(/```[\w+-]*\n?([\s\S]*?)```/g, (_m, c) => "<pre>" + c + "</pre>").replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
 const clock = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return t < 60 ? t + "s" : Math.floor(t / 60) + "m " + String(t % 60).padStart(2, "0") + "s"; };
 const sure = { high: "Sure of this fix", medium: "Fairly sure — test it", low: "Not sure — test carefully" };
+const TOOLS = ["read", "pick", "phone", "speed", "whole", "site"];
+const ADD_CSS = "When the change is only styling, answer with a new file named codefix.css holding just the CSS to add, so it can be tried on the page.";
 
-let askedToRead = false, key = null, chatId = null, chatMode = "fix", siteDomain = null, busy = false, attached = [], fixes = new Map(), fileMax = 3, charsMax = 12_000, page = null;
+let askedToRead = false, key = null, chatId = null, chatMode = "fix", siteDomain = null, busy = false, attached = [], fixes = new Map(), fileMax = 3, charsMax = 12_000, page = null, picked = null;
 
 async function api(method, route, body) {
   const res = await fetch(SERVER + route, { method, headers: { authorization: `Bearer ${key}`, "x-codefix-client": "chrome", ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined })
@@ -42,11 +45,19 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "session" && changes.job?.newValue) runJob(changes.job.newValue);
 });
 
-// ---------- files ----------
+// The language CodeFix answers in (kept on this computer).
+chrome.storage.local.get("reply").then(({ reply }) => { if (reply) $("reply").value = reply; });
+$("reply").onchange = () => chrome.storage.local.set({ reply: $("reply").value });
+
+// ---------- files and the picked part of the page ----------
 function chips() {
-  $("chips").innerHTML = attached.map((f, i) => `<span class="chip">📎 ${esc(f.name)}<button data-i="${i}" title="Remove">×</button></span>`).join("");
+  $("chips").innerHTML = (picked ? `<span class="chip" title="${esc(picked.selector)}">🎯 ${esc(picked.label)}<button data-unpick title="Forget this part">×</button></span>` : "")
+    + attached.map((f, i) => `<span class="chip">📎 ${esc(f.name)}<button data-i="${i}" title="Remove">×</button></span>`).join("");
 }
-$("chips").onclick = (e) => { const b = e.target.closest("button[data-i]"); if (b) { attached.splice(Number(b.dataset.i), 1); chips(); } };
+$("chips").onclick = (e) => {
+  if (e.target.closest("button[data-unpick]")) { picked = null; return chips(); }
+  const b = e.target.closest("button[data-i]"); if (b) { attached.splice(Number(b.dataset.i), 1); chips(); }
+};
 $("files").onchange = async (e) => {
   for (const f of [...e.target.files]) {
     if (f.size > MAX_FILE) { add("err", `${esc(f.name)} is too big (over 200 KB).`); continue; }
@@ -60,25 +71,35 @@ $("files").onchange = async (e) => {
 const looksLikeCode = (t) => t.split("\n").length >= 3 && /[;{}<>()=$]/.test(t) && /(function|=>|<\?php|<\/?\w+|def |class |import |const |let |var |\$\w+|#include|SELECT |public )/i.test(t);
 
 // ---------- asking ----------
+// While CodeFix works: a word that changes every few seconds and the time; each real step gets its own line (● Read index.html).
+const VERBS = ["Thinking", "Reading", "Hatching", "Stewing", "Ideating", "Pondering", "Untangling", "Tinkering", "Brewing", "Puzzling", "Cooking", "Polishing", "Noodling", "Crafting"];
 let timer = null, startedAt = 0, thinking = null;
-function working(on) {
-  busy = on; $("send").disabled = on; $("site").disabled = on; $("read").disabled = on;
+function working(on, what = "") {
+  busy = on; $("send").disabled = on; for (const t of TOOLS) $(t).disabled = on;
   clearInterval(timer); thinking?.remove(); thinking = null;
   if (on) {
     startedAt = Date.now();
-    thinking = add("muted", '<span class="dots">CodeFix is working</span> <span id="secs">0s</span>');
-    timer = setInterval(() => { const s = $("secs"); if (s) s.textContent = clock(Date.now() - startedAt); }, 1000);
+    let k = Math.floor(Math.random() * VERBS.length);
+    thinking = add("working", `<span class="star">✻</span> <b class="verb">${esc(what || VERBS[k])}…</b> <span class="secs">0s</span>`);
+    timer = setInterval(() => {
+      if (!thinking) return;
+      const t = Date.now() - startedAt;
+      thinking.querySelector(".secs").textContent = clock(t);
+      if (Math.round(t / 1000) % 3 === 0) thinking.querySelector(".verb").textContent = VERBS[++k % VERBS.length] + "…";
+    }, 1000);
   }
 }
+const step = (text, ok = true) => { const d = add("step" + (ok ? "" : " bad"), esc(text)); if (thinking) log.appendChild(thinking); return d; };
 
 async function ask(body, label, shown) {
-  if (busy) return;
   if (!key) return showAuth();
   add("me", (label ? `<span class="tag">${esc(label)}</span>` : "") + esc(shown));
   working(true);
   try {
-    const r = await api("POST", "/api/codefix/v1/fix", { ...body, chatId: chatId ?? undefined });
+    const r = await api("POST", "/api/codefix/v1/fix", { ...body, reply: $("reply").value, chatId: chatId ?? undefined });
     chatId = r.chatId;
+    for (const q of r.answer.searched ?? []) step(`Searched Google: ${q.q}${q.n ? "" : " (nothing found)"}`, !!q.n);
+    step(`Thought for ${clock(Math.max(1000, Date.now() - startedAt))}`);
     render(r.answer);
     showLeft(Math.max(0, r.daily - r.used), r.daily);
   } catch (e) {
@@ -87,39 +108,55 @@ async function ask(body, label, shown) {
   } finally { working(false); }
 }
 
+const fileName = (f) => (f.path === "snippet" ? "fixed-code.txt" : f.path);
 function render(a) {
   let h = "";
-  if (a.problem) h += `<h4>${chatMode === "site" ? "What's wrong" : "The problem"}</h4><p>${fmt(a.problem)}</p>`;
+  const talk = !a.fix && !a.files?.length && !a.steps && !a.test; // conversation: just the words, like a friend would say them
+  if (a.problem) h += (talk ? "" : `<h4>${chatMode === "site" ? "What's wrong" : "The problem"}</h4>`) + `<p>${fmt(a.problem)}</p>`;
   if (a.fix) h += `<h4>The fix</h4><p>${fmt(a.fix)}</p>`;
   if (a.steps) h += `<h4>Steps</h4><p>${fmt(a.steps)}</p>`;
   if (a.need?.length && !a.files?.length) h += `<p>CodeFix needs to see: <b>${a.need.map(esc).join(", ")}</b>. Press 📎 to add ${a.need.length > 1 ? "them" : "it"}, then Send.</p>`;
-  for (const [i, f] of (a.files ?? []).entries()) {
+  const files = a.files ?? [];
+  if (files.length > 1) { const id = `zip-${Date.now()}`; fixes.set(id, { zip: files, notes: a }); h += `<button class="zipall" data-do="zip" data-id="${id}">⬇ Download all ${files.length} fixed files (.zip)</button>`; }
+  for (const [i, f] of files.entries()) {
     const id = `${chatId}-${Date.now()}-${i}`; fixes.set(id, f);
-    const tryable = page && (/\.css$/i.test(f.path) || f.path === page.path);
+    const tryable = page && (/\.css$/i.test(f.path) || f.path === page.path || (page.selector && f.path === "picked-element.html"));
     h += `<div class="file"><b>📄 ${esc(f.path === "snippet" ? "Your code, fixed" : f.path)}</b><div class="row">${tryable ? `<button data-do="try" data-id="${id}">▶ Try it on the page</button>` : ""}<button ${tryable ? 'class="ghost" ' : ""}data-do="copy" data-id="${id}">Copy fixed code</button><button class="ghost" data-do="download" data-id="${id}">Download</button></div>`
       + `<details><summary class="muted">See the fixed code</summary><pre>${esc(f.code)}</pre></details></div>`;
   }
   if (a.test) h += `<h4>How to test it</h4><p>${fmt(a.test)}</p>`;
   if (a.lesson) h += `<h4>Lesson</h4><p>${fmt(a.lesson)}</p>`;
+  if (a.sources?.length) h += `<h4>Sources</h4><p>${a.sources.filter((x) => /^https?:\/\//.test(x.url)).map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a> <span class="muted">${esc(new URL(x.url).hostname)}</span>`).join("<br>")}</p>`;
   if (a.remember?.length) h += `<div class="sure">🧠 Remembered for next time: ${esc(a.remember.join(" · "))}</div>`;
   if (a.confidence) h += `<div class="sure">${sure[a.confidence]}${a.why ? " · " + fmt(a.why) : ""}</div>`;
-  h += `<div class="muted" style="margin-top:4px">⏱ ${clock(Math.max(1000, Date.now() - startedAt))}</div>`;
   add("ai", h);
 }
+function save(blob, name) {
+  const url = URL.createObjectURL(blob);
+  Object.assign(document.createElement("a"), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+// Every fixed file in one .zip, folders kept, with CODEFIX-NOTES.txt saying what was changed and how to test it.
+function zipAll({ zip, notes }) {
+  const text = [["THE PROBLEM", notes.problem], ["THE FIX", notes.fix], ["STEPS", notes.steps], ["HOW TO TEST IT", notes.test]].filter(([, t]) => t).map(([h, t]) => `${h}\n${t}`).join("\n\n");
+  const where = page?.url ? `Fixed by Royalman CodeFix for ${page.url}\n\n` : "Fixed by Royalman CodeFix\n\n";
+  let host = "code"; try { host = new URL(page?.url).hostname.replace(/^www\./, ""); } catch {}
+  save(makeZip([...zip.map((f) => ({ name: fileName(f), text: f.code })), { name: "CODEFIX-NOTES.txt", text: where + text + "\n" }]), `codefix-${host}-${new Date().toISOString().slice(0, 10)}.zip`);
+}
 log.addEventListener("click", async (e) => {
+  const img = e.target.closest("img.shot"); if (img) return chrome.tabs.create({ url: img.src }).catch(() => {});
   const b = e.target.closest("button[data-do]"); if (!b) return;
   const f = fixes.get(b.dataset.id); if (!f) return;
+  if (b.dataset.do === "zip") { zipAll(f); b.textContent = "✓ Saved to your Downloads"; return; }
   if (b.dataset.do === "try") return tryOnPage(f, b);
   if (b.dataset.do === "copy") { await navigator.clipboard.writeText(f.code); b.textContent = "Copied ✓"; }
-  if (b.dataset.do === "download") {
-    const url = URL.createObjectURL(new Blob([f.code], { type: "text/plain" }));
-    Object.assign(document.createElement("a"), { href: url, download: f.path === "snippet" ? "fixed-code.txt" : f.path.split("/").pop() }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  if (b.dataset.do === "download") save(new Blob([f.code], { type: "text/plain" }), fileName(f).split("/").pop());
 });
 
 async function sendTyped() {
+  if (busy) return;
   const text = $("text").value.trim();
+  if (picked) return askPicked(text);
   // A question with no code and no files is about the page that's open: read it first. Follow-ups in a page chat already have it.
   if (text && !attached.length && !looksLikeCode(text) && chatMode !== "site" && !page) {
     const url = (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.url; // unknown until pages may be read
@@ -152,7 +189,7 @@ async function checkSite(url) {
   catch {
     // Chrome may not share the tab's address; a website address typed in the box works too.
     const typed = q.match(/^(?:https?:\/\/)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)\S*$/i);
-    if (!typed) return add("err", "Open the website in this tab, or type its address in the box (like mybusiness.com.ng), then press 🌐 Check this website.");
+    if (!typed) return add("err", "Open the website in this tab, or type its address in the box (like mybusiness.com.ng), then press 🌐 Check site.");
     domain = typed[1].toLowerCase(); q = "";
   }
   newChat(); chatMode = "site"; siteDomain = domain;
@@ -160,99 +197,286 @@ async function checkSite(url) {
   $("text").value = "";
   ask({ mode: "site", domain, question: q }, `🌐 ${domain}`, q);
 }
-$("site").onclick = async () => { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); checkSite(tab?.url ?? ""); };
+$("site").onclick = async () => { if (busy) return; const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); checkSite(tab?.url ?? ""); };
 
-function newChat() { chatId = null; chatMode = "fix"; siteDomain = null; page = null; fixes.clear(); log.innerHTML = ""; }
+function newChat() { chatId = null; chatMode = "fix"; siteDomain = null; page = null; picked = null; fixes.clear(); log.innerHTML = ""; chips(); }
 
-// ---------- reading and changing the open page (only when the customer presses the button) ----------
+// ---------- reading and changing the open page (only when the customer presses a button) ----------
 const ALL_SITES = { origins: ["http://*/*", "https://*/*"] };
 async function pageAccess() {
   // Asked once: Chrome shows "Read and change your data on all websites"; CodeFix only uses it when a button is pressed.
   if (await chrome.permissions.contains(ALL_SITES)) return true;
   return chrome.permissions.request(ALL_SITES).catch(() => false);
 }
-// Runs inside the page (its own JavaScript world, so errors the page logged are visible). Starts catching errors the first time.
-function readThePage(maxChars) {
-  const w = window;
-  const firstLook = !w.__codefix;
-  if (firstLook) {
-    w.__codefix = [];
-    const keep = (t) => { if (w.__codefix.length < 30) w.__codefix.push(String(t).slice(0, 400)); };
-    w.addEventListener("error", (e) => keep(e.message ? `${e.message} (${e.filename || ""}:${e.lineno || ""})` : `could not load ${e.target?.src || e.target?.href || "a file"}`), true);
-    w.addEventListener("unhandledrejection", (e) => keep(`unhandled promise: ${e.reason?.message || e.reason}`));
-    const ce = console.error.bind(console);
-    console.error = (...a) => { keep(a.map((x) => (x && x.message) || String(x)).join(" ")); ce(...a); };
-  }
-  const clone = document.documentElement.cloneNode(true);
-  clone.querySelectorAll("script").forEach((s) => { if (s.textContent.length > 3000) s.textContent = s.textContent.slice(0, 3000) + "\n/* …the rest of this script was left out… */"; });
-  clone.querySelectorAll("svg").forEach((s) => { if (s.outerHTML.length > 1500) s.innerHTML = "<!-- icon -->"; });
-  let html = "<!DOCTYPE html>\n" + clone.outerHTML.replace(/data:[^"')\s]{200,}/g, "data:…");
-  if (html.length > maxChars) html = html.slice(0, maxChars) + "\n<!-- …the page was cut here (too long) -->";
-  const notes = [];
-  const broken = [...document.images].filter((i) => i.complete && i.naturalWidth === 0).map((i) => i.currentSrc || i.src).slice(0, 10);
-  if (broken.length) notes.push("Images that don't load: " + broken.join(", "));
-  const failed = performance.getEntriesByType("resource").filter((r) => r.responseStatus >= 400).map((r) => `${r.responseStatus} ${r.name}`).slice(0, 10);
-  if (failed.length) notes.push("Files that failed to load: " + failed.join(", "));
-  const noAlt = [...document.images].filter((i) => !i.hasAttribute("alt")).length;
-  if (noAlt) notes.push(`${noAlt} images have no alt text`);
-  if (!document.querySelector('meta[name="viewport"]')) notes.push("No viewport meta tag (the page may not fit phones)");
-  if (w.__codefix.length) notes.push("JavaScript errors on the page:\n" + w.__codefix.join("\n"));
-  notes.push(`Screen: ${innerWidth}×${innerHeight}`);
-  return { url: location.href, title: document.title, html, notes: notes.join("\n").slice(0, 2000), firstLook };
-}
-
 async function activeTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id || !/^https?:/.test(tab.url ?? "")) { add("err", "Open a website in this tab first (Chrome's own pages can't be read)."); return null; }
   return tab;
 }
+async function inPage(tabId, func, args = [], world = "MAIN") {
+  const [{ result }] = await chrome.scripting.executeScript({ target: { tabId }, world, func, args });
+  return result;
+}
+// Access + the open tab, or null (with the reason shown).
+async function openSite() {
+  if (busy) return null;
+  if (!(await pageAccess())) { add("err", "CodeFix needs your OK to read pages. Press the button again and choose Allow."); return null; }
+  return activeTab();
+}
+const pathOf = (url) => {
+  const u = new URL(url);
+  const name = (u.pathname.split("/").pop() || "index").replace(/\.(php|aspx?|jsp|cfm)$/i, "");
+  return /\.html?$/i.test(name) ? name : `${name}.html`;
+};
+const modeTag = (mode) => (mode === "design" ? " · design" : mode === "teach" ? " · teach me" : "");
+function startPage(tab, r, extra = {}) {
+  if (!page || page.tabId !== tab.id || page.url !== r.url || extra.fresh) newChat();
+  page = { tabId: tab.id, url: r.url, path: pathOf(r.url), ...extra };
+  chatMode = $("mode").value;
+}
+const takeTyped = () => { const t = $("text").value.trim(); $("text").value = ""; return t; };
+// Room left for the page's HTML within the plan's characters: the page notes (up to 2,000), the question and `extra`.
+const room = (extra = 0) => Math.max(2000, charsMax - 3500 - extra);
 
 $("read").onclick = () => readAndAsk();
 async function readAndAsk(quiet = false) {
-  if (busy) return;
+  if (busy) return false;
   if (!(await pageAccess())) { if (!quiet) add("err", "CodeFix needs your OK to read pages. Press 📄 again and choose Allow."); return false; }
   const tab = quiet ? (await chrome.tabs.query({ active: true, currentWindow: true }))[0] : await activeTab();
   if (!tab?.id || !/^https?:/.test(tab.url ?? "")) return false;
   let r;
-  try { [{ result: r }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", func: readThePage, args: [Math.max(4000, charsMax - 3000)] }); }
+  try { r = await inPage(tab.id, readThePage, [room()]); }
   catch (e) { if (!quiet) add("err", "Chrome didn't let CodeFix read this page: " + esc(e.message)); return false; }
-  const u = new URL(r.url);
-  const name = (u.pathname.split("/").pop() || "index") .replace(/\.(php|aspx?|jsp)$/i, "") ;
-  const path = /\.html?$/i.test(name) ? name : `${name}.html`;
-  const mode = $("mode").value;
-  if (!page || page.tabId !== tab.id || page.url !== r.url) newChat();
-  page = { tabId: tab.id, url: r.url, path }; chatMode = mode;
-  const typed = $("text").value.trim(); $("text").value = "";
+  const u = new URL(r.url), mode = $("mode").value;
+  startPage(tab, r);
+  const typed = takeTyped();
   const question = (typed || (mode === "design" ? "Make this page look more professional." : "Read this page and find what is broken or could be better, then fix it."))
-    + "\n(This is the live page open in the browser at " + r.url + ". When the change is only styling, answer with a new file named codefix.css holding just the CSS to add, so it can be tried on the page.)";
+    + `\n(This is the live page open in the browser at ${r.url}. ${ADD_CSS})`;
+  step(`Read ${u.host}${u.pathname} (${Math.round(r.html.length / 1024)} KB of code${r.notes.includes("don't load") ? ", broken pictures found" : ""}${r.notes.includes("JavaScript errors") ? ", JavaScript errors found" : ""})`);
   if (r.firstLook) add("muted", "CodeFix is now catching JavaScript errors on this page. If something breaks when you click, do it, then press 📄 again.");
-  ask({ mode, files: [{ path, code: r.html }], error: r.notes, question: question.slice(0, 4000) }, `📄 ${u.host}${u.pathname}${mode === "design" ? " · design" : mode === "teach" ? " · teach me" : ""}`, typed || `Read ${r.title || u.host}`);
+  ask({ mode, files: [{ path: page.path, code: r.html }], error: r.notes, question: question.slice(0, 4000) }, `📄 ${u.host}${u.pathname}${modeTag(mode)}`, typed || `Read ${r.title || u.host}`);
   return true;
 }
 
-// "Try it on the page": CSS is added to the page; a whole page replaces what's shown. Only in this browser tab; reload to undo.
+// 🎯 Point & fix: the customer clicks a part of the page, then says what to do with it (or just presses Send).
+$("pick").onclick = async () => {
+  const tab = await openSite(); if (!tab) return;
+  $("pick").disabled = true;
+  const note = add("muted", "🎯 Now click the part of the page you want fixed (a button, picture, menu, any section). Press Esc on the page to cancel.");
+  let r = null;
+  try { r = await inPage(tab.id, pickOnPage, [], "ISOLATED"); }
+  catch (e) { add("err", "Chrome didn't let CodeFix use this page: " + esc(e.message)); }
+  finally { $("pick").disabled = busy; note.remove(); }
+  if (!r) return add("muted", "Nothing picked.");
+  const label = r.text ? `${r.tag} "${r.text.slice(0, 28)}"` : r.selector.split(" > ").pop();
+  picked = { ...r, tabId: tab.id, label };
+  chips();
+  step(`Picked ${label} on the page (${r.size} px)`);
+  add("muted", `🎯 Picked <b>${esc(label)}</b> (${esc(r.size)} px). Say what to do with it (like <i>fix it</i>, <i>make it bigger and gold</i>, <i>it doesn't work on phones</i>) and press Send, or just press Send.`);
+  $("text").placeholder = "What should CodeFix do with this part? (or just press Send)";
+  $("text").focus();
+};
+function askPicked(typed) {
+  const p = picked, mode = $("mode").value;
+  picked = null; chips(); $("text").value = ""; $("text").placeholder = "Paste code or the error, or say what's wrong (Enter to send, Shift+Enter for a new line)";
+  startPage({ id: p.tabId }, { url: p.url }, { selector: p.selector });
+  const question = (typed || (mode === "design" ? "Make this part look better and more professional." : "Fix this part of the page: find what is wrong with it and fix it."))
+    + `\n(This is ONE part of the live page at ${p.url}, picked by the customer: picked-element.html is its HTML and its CSS selector is: ${p.selector}. Answer with a file named codefix.css holding the CSS to add, using that selector (or a more specific one), so it can be tried on the page. Only when the HTML itself must change, also give the whole fixed picked-element.html.)`;
+  const error = `Picked: <${p.tag}> ${p.size}px on a ${p.screen} screen\nSelector: ${p.selector}\nInside: ${p.parent || "(the page body)"}\nIts current styles: ${p.styles}`.slice(0, 7900);
+  const html = p.html.length > room(error.length) ? p.html.slice(0, room(error.length)) + "\n<!-- …cut here (too long) -->" : p.html;
+  ask({ mode, files: [{ path: "picked-element.html", code: html }], error, question: question.slice(0, 4000) }, `🎯 ${p.label}${modeTag(mode)}`, typed || `Fix ${p.label}`);
+}
+
+// 📱 Phone view: the page opens in a phone-size window; CodeFix measures what doesn't fit and writes the CSS to fix it.
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function loaded(tabId, ms = 20_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await wait(400)) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (!t) return false;
+    if (t.status === "complete") return true;
+  }
+  return true; // still loading after 20 s: measure what's there
+}
+$("phone").onclick = async () => {
+  const tab = await openSite(); if (!tab) return;
+  working(true, "Opening a phone screen");
+  let win, phoneTab, r, notes, shot = "";
+  try {
+    win = await chrome.windows.create({ url: tab.url, type: "popup", width: 400, height: 860, focused: true });
+    phoneTab = win.tabs?.[0]?.id;
+    if (!phoneTab) throw new Error("the phone window didn't open");
+    await loaded(phoneTab); await wait(1200);
+    step("Opened the page on a phone-size screen");
+    notes = await inPage(phoneTab, phoneCheck);
+    const found = (notes.match(/\n(?!Phone screen)/g) || []).length;
+    step(/No layout problems/.test(notes) ? "Measured it: everything fits the screen" : `Measured it: ${found} things don't fit a phone`, /No layout problems/.test(notes));
+    r = await inPage(phoneTab, readThePage, [room(notes.length + 1)]);
+    shot = await chrome.tabs.captureVisibleTab(win.id, { format: "jpeg", quality: 70 }).catch(() => "");
+  } catch (e) { working(false); return add("err", "Couldn't open the phone view: " + esc(e.message)); }
+  working(false);
+  const u = new URL(r.url), mode = $("mode").value;
+  const kept = [...log.querySelectorAll(".step")];
+  startPage(tab, r, { phoneTabId: phoneTab, fresh: true });
+  for (const k of kept) log.appendChild(k);
+  if (shot) add("muted", `📱 How it looks on a phone now (click to see it big):<img class="shot" src="${shot}" alt="The page on a phone-size screen">`);
+  add("muted", "The phone window stays open: ▶ Try it on the page shows the fix there too. Close it when you're done.");
+  const typed = takeTyped();
+  const question = (typed || "Make this page work well on phones: fix everything listed that doesn't fit, is too small to read or too small to tap.")
+    + `\n(The live page ${r.url} was opened on a phone-size screen and measured: the results are in the error section. Answer with a file named codefix.css holding the CSS to add, inside @media (max-width: 768px) where the computer view should stay as it is, so it can be tried on the page. Change the HTML only when CSS can't fix it, such as a missing viewport tag.)`;
+  ask({ mode, files: [{ path: page.path, code: r.html }], error: (notes + "\n" + r.notes).slice(0, 7900), question: question.slice(0, 4000) }, `📱 ${u.host}${u.pathname} · phone${modeTag(mode)}`, typed || "Fix this page for phones");
+};
+
+// ⚡ Speed: how the page loaded (sizes, timings, heavy pictures, blocking scripts) + the page, so the fixes are real code.
+$("speed").onclick = async () => {
+  const tab = await openSite(); if (!tab) return;
+  let r, speed;
+  try { speed = await inPage(tab.id, speedRead); r = await inPage(tab.id, readThePage, [room(speed.length + 8)]); }
+  catch (e) { return add("err", "Chrome didn't let CodeFix read this page: " + esc(e.message)); }
+  const u = new URL(r.url), mode = $("mode").value;
+  startPage(tab, r, { fresh: true });
+  step(`Measured how ${u.host}${u.pathname} loads` + ((speed.match(/fully loaded at (\d+) ms/) || [])[1] ? ` (fully loaded in ${(Number(speed.match(/fully loaded at (\d+) ms/)[1]) / 1000).toFixed(1)} s)` : ""));
+  const typed = takeTyped();
+  const question = (typed || "Make this page load faster.")
+    + `\n(Speed measurements of the live page ${r.url}, from this visitor's browser, are in the error section. In PROBLEM name the biggest causes with their sizes and times, biggest first. Fix what can be fixed in the page: defer or async on scripts, loading="lazy" and width/height on pictures below the first screen, preload the main picture, remove what isn't used. In STEPS-style lines in FIX, say exactly what to do for the rest: which pictures to resize or compress and to what size (WebP), and turning on caching and compression on the server.)`;
+  ask({ mode, files: [{ path: page.path, code: r.html }], error: ("SPEED:\n" + speed + "\n" + r.notes).slice(0, 7900), question: question.slice(0, 4000) }, `⚡ ${u.host}${u.pathname} · speed${modeTag(mode)}`, typed || "Why is this page slow? Fix it.");
+};
+
+// 🗂 Whole site: this page + other pages of the same website (as many as the plan sends files), broken links checked,
+// all in one request so the answer is one report.
+const SKIP = /\.(pdf|jpe?g|png|gif|webp|svg|ico|zip|rar|mp[34]|mov|avi|docx?|xlsx?|pptx?|apk|exe|css|js|xml|json|txt)(\?|$)|\/(wp-admin|wp-login|login|logout|signin|signup|register|cart|checkout|account|my-account|admin|feed)(\/|$|\?)|[?&](add-to-cart|replytocom|share)=/i;
+function sameSiteLinks(links, origin, skip) {
+  const seen = new Set(skip);
+  const out = [];
+  for (const l of links) {
+    let u; try { u = new URL(l); } catch { continue; }
+    if (u.origin !== origin) continue;
+    u.hash = "";
+    const s = u.href;
+    if (seen.has(s) || SKIP.test(u.pathname + u.search)) continue;
+    seen.add(s); out.push(s);
+  }
+  return out;
+}
+async function get(url, ms = 10_000, method = "GET") {
+  const c = new AbortController(); const t = setTimeout(() => c.abort(), ms);
+  try { return await fetch(url, { method, signal: c.signal, redirect: "follow", credentials: "omit" }); }
+  finally { clearTimeout(t); }
+}
+// HTML fetched from the server → the same trimming as readThePage, within `max` characters.
+function tidy(html) {
+  const d = new DOMParser().parseFromString(html, "text/html");
+  d.querySelectorAll("script").forEach((s) => { if (s.textContent.length > 2000) s.textContent = s.textContent.slice(0, 2000) + "\n/* …the rest of this script was left out… */"; });
+  d.querySelectorAll("svg").forEach((s) => { if (s.outerHTML.length > 1500) s.innerHTML = "<!-- icon -->"; });
+  d.querySelectorAll("style").forEach((s) => { if (s.textContent.length > 4000) s.textContent = s.textContent.slice(0, 4000) + "\n/* …the rest was left out… */"; });
+  const out = "<!DOCTYPE html>\n" + d.documentElement.outerHTML.replace(/data:[^"')\s]{200,}/g, "data:…");
+  const notes = [];
+  if (!d.title.trim()) notes.push("no <title>");
+  if (!d.querySelector('meta[name="description"]')) notes.push("no meta description");
+  const h1 = d.querySelectorAll("h1").length; if (h1 !== 1) notes.push(`${h1} <h1> headings`);
+  const noAlt = d.querySelectorAll("img:not([alt])").length; if (noAlt) notes.push(`${noAlt} images without alt text`);
+  if (!d.querySelector('meta[name="viewport"]')) notes.push("no viewport tag");
+  return { html: out, notes, links: [...d.querySelectorAll("a[href]")].map((a) => a.getAttribute("href")) };
+}
+async function eachLimit(items, n, f) { let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; await f(items[k], k); } })); }
+$("whole").onclick = async () => {
+  const tab = await openSite(); if (!tab) return;
+  let first;
+  try { first = await inPage(tab.id, readThePage, [room()]); } catch (e) { return add("err", "Chrome didn't let CodeFix read this page: " + esc(e.message)); }
+  const origin = new URL(first.url).origin, host = new URL(first.url).host;
+  const pagesMax = Math.max(2, Math.min(fileMax, 6));
+  newChat();
+  working(true, "Reading pages");
+  step(`Read ${new URL(first.url).pathname}`);
+  const pages = [{ url: first.url, ...tidy(first.html.replace(/\n<!-- …the page was cut here \(too long\) -->$/, "")), notes2: first.notes }];
+  const queue = sameSiteLinks(first.links, origin, [first.url.split("#")[0]]);
+  const failed = [];
+  for (let k = 0; k < queue.length && pages.length < pagesMax; k++) {
+    const url = queue[k];
+    try {
+      const res = await get(url);
+      if (!res.ok) { failed.push(`${res.status} ${url}`); continue; }
+      if (!/html/i.test(res.headers.get("content-type") ?? "html")) continue;
+      const finalUrl = res.url || url;
+      if (new URL(finalUrl).origin !== origin || pages.some((p) => p.url === finalUrl)) continue;
+      pages.push({ url: finalUrl, ...tidy(await res.text()) });
+      step(`Read ${new URL(finalUrl).pathname}`);
+    } catch { failed.push(`no answer ${url}`); }
+  }
+  // Broken links: every same-site link on the pages read (up to 40), 6 at a time.
+  const all = sameSiteLinks(pages.flatMap((p) => p.links.map((l) => { try { return new URL(l, p.url).href; } catch { return ""; } }).concat(p === pages[0] ? first.links : [])), origin, pages.map((p) => p.url)).slice(0, 40);
+  const broken = [...failed];
+  await eachLimit(all.filter((l) => !failed.some((f) => f.endsWith(" " + l))), 6, async (l) => {
+    try { let res = await get(l, 8000, "HEAD"); if (res.status === 405 || res.status === 501) res = await get(l, 8000); if (res.status >= 400) broken.push(`${res.status} ${l}`); }
+    catch { broken.push(`no answer ${l}`); }
+  });
+  step(broken.length ? `Checked ${all.length} links: ${broken.length} broken` : `Checked ${all.length} links: all work`, !broken.length);
+  working(false);
+  const used = new Set();
+  const files = pages.map((p) => {
+    let name = new URL(p.url).pathname.replace(/^\/+/, "").replace(/\.(php|aspx?|jsp|cfm)$/i, "") || "index";
+    if (name.endsWith("/")) name += "index";
+    if (!/\.html?$/i.test(name)) name += ".html";
+    for (let i = 2; used.has(name); i++) name = name.replace(/(-\d+)?\.html?$/i, `-${i}.html`);
+    used.add(name); p.path = name;
+    return { path: name, code: p.html };
+  });
+  const kept = [...log.querySelectorAll(".step")];
+  startPage(tab, first, { fresh: true });
+  for (const k of kept) log.appendChild(k);
+  page.path = files[0].path;
+  let report = [`Pages read (${pages.length}): ` + pages.map((p) => `${p.path} = ${p.url}`).join("; "),
+    broken.length ? `Broken links (${broken.length}):\n${broken.join("\n")}` : `All ${all.length} links checked between these pages work.`,
+    ...pages.map((p) => (p.notes.length ? `${p.path}: ${p.notes.join(", ")}` : "")).filter(Boolean),
+    first.notes ? `${files[0].path} in the browser:\n${first.notes}` : ""].filter(Boolean).join("\n").slice(0, Math.min(7900, Math.floor(charsMax / 4)));
+  // What's left of the plan's characters is shared between the pages; small pages give their spare room to big ones.
+  let left = charsMax - report.length - 1500;
+  [...files].sort((a, b) => a.code.length - b.code.length).forEach((f, k, list) => {
+    const share = Math.max(1000, Math.floor(left / (list.length - k)));
+    if (f.code.length > share) { f.code = f.code.slice(0, share) + "\n<!-- …the page was cut here (too long) -->"; pages.find((p) => p.path === f.path).cut = true; }
+    left -= f.code.length;
+  });
+  const cut = pages.filter((p) => p.cut).map((p) => p.path);
+  if (cut.length) report = `Only partly shown (too long for one request): ${cut.join(", ")}\n` + report;
+  const mode = $("mode").value, typed = takeTyped();
+  const question = (typed || "Check every page of this website, list every problem in one report, and fix them.")
+    + `\n(These are ${pages.length} pages of the live website ${host}, read from the browser: the HTML visitors get, not the server code. In PROBLEM give ONE report grouped by page, most serious first, including broken links and what is missing on every page (like a meta description). Return a fixed FILE section, with the same file name, for each page that needs changes. A page marked "cut here" is only partly shown: give its fixes as code in FIX instead of a whole file. Changes needed on every page (like a shared menu or footer) can go in one codefix.css.)`;
+  ask({ mode, files, error: report.slice(0, 7900), question: question.slice(0, 4000) }, `🗂 ${host} · ${pages.length} pages${modeTag(mode)}`, typed || `Check ${pages.length} pages of ${host}`);
+};
+
+// "Try it on the page": CSS is added to the page; a whole page replaces what's shown; a fixed picked part replaces that part.
+// Only in this browser (and the phone window when it's open); reload to undo.
 async function tryOnPage(f, b) {
   if (!page) return;
-  try {
-    if (/\.css$/i.test(f.path)) await chrome.scripting.insertCSS({ target: { tabId: page.tabId }, css: f.code });
-    else await chrome.scripting.executeScript({ target: { tabId: page.tabId }, world: "MAIN", args: [f.code], func: (html) => {
-      const d = new DOMParser().parseFromString(html, "text/html");
-      document.head.innerHTML = d.head.innerHTML; document.body.innerHTML = d.body.innerHTML;
-      for (const a of d.body.attributes) document.body.setAttribute(a.name, a.value);
-    } });
-    b.textContent = "✓ On the page — reload it to undo";
-    add("muted", "This change is only in your browser, to see how it looks. To keep it, copy the fixed code into your website's files (or ask CodeFix how).");
-  } catch (e) { add("err", "Couldn't put it on the page: " + esc(e.message)); }
+  const tabs = [page.tabId, page.phoneTabId].filter(Boolean);
+  let ok = 0, err = "";
+  for (const tabId of tabs) {
+    try {
+      if (/\.css$/i.test(f.path)) await chrome.scripting.insertCSS({ target: { tabId }, css: f.code });
+      else if (f.path === "picked-element.html" && page.selector) {
+        const found = await inPage(tabId, (sel, html) => { const el = document.querySelector(sel); if (!el) return false; el.outerHTML = html; return true; }, [page.selector, f.code]);
+        if (!found) throw new Error("that part of the page has changed — pick it again");
+      } else await inPage(tabId, (html) => {
+        const d = new DOMParser().parseFromString(html, "text/html");
+        document.head.innerHTML = d.head.innerHTML; document.body.innerHTML = d.body.innerHTML;
+        for (const a of d.body.attributes) document.body.setAttribute(a.name, a.value);
+      }, [f.code]);
+      ok++;
+    } catch (e) { if (tabId === page.tabId) err = e.message; }
+  }
+  if (!ok) return add("err", "Couldn't put it on the page: " + esc(err));
+  b.textContent = "✓ On the page — reload it to undo";
+  add("muted", "This change is only in your browser, to see how it looks. To keep it, copy the fixed code into your website's files (or ask CodeFix how).");
 }
 $("signOut").onclick = async () => { if (!confirm("Sign out of CodeFix in Chrome?")) return; await chrome.storage.local.remove("key"); newChat(); showAuth("Signed out. To remove this computer completely, delete its key in My account → CodeFix → VS Code."); };
-$("newChat").onclick = () => { newChat(); add("muted", "New chat. Paste your code or press 📎 to add files."); };
+$("newChat").onclick = () => { newChat(); add("muted", "New chat. Paste your code, press 📎 to add files, or use a button for the open page."); };
 
 // Voice: Chrome's speech recognition when it's allowed here, otherwise the computer's own dictation.
+const VOICE = { Yoruba: "yo-NG", Igbo: "ig-NG", Hausa: "ha-NG", French: "fr-FR" };
 $("mic").onclick = () => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   $("text").focus();
   if (!SR) return add("muted", "🎤 Press <b>Windows + H</b> (Mac: <b>Fn</b> twice) and talk.");
-  const r = new SR(); r.lang = "en-NG"; r.interimResults = false;
+  const r = new SR(); r.lang = VOICE[$("reply").value] ?? "en-NG"; r.interimResults = false;
   r.onresult = (e) => { $("text").value += ($("text").value ? " " : "") + e.results[0][0].transcript; };
   r.onerror = () => add("muted", "🎤 Chrome couldn't use the microphone here. Press <b>Windows + H</b> (Mac: <b>Fn</b> twice) and talk instead.");
   r.onstart = () => { $("mic").textContent = "⏺"; };
@@ -267,7 +491,7 @@ async function runJob(job) {
   lastJob = job.at;
   await chrome.storage.session.remove("job");
   if (!key) await showAuth();
-  if (!key) return;
+  if (!key || busy) return;
   if (job.kind === "site") return checkSite(job.url);
   newChat(); chatMode = job.mode;
   let host = ""; try { host = new URL(job.from).hostname; } catch {}

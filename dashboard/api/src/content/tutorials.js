@@ -1097,6 +1097,9 @@ On the **Design** tab, paste or upload your page (HTML, CSS, React, Vue, Flutter
 ## Memory
 As it works, CodeFix keeps short notes about your projects (your framework, coding style, what you're building) and uses them next time, on the website, in VS Code and in Chrome. Under an answer you may see *Remembered for next time*. See or delete the notes on the **Memory** tab. It never keeps passwords, keys, emails, phone numbers or code.
 
+## Searching Google
+When an answer depends on something new or changing (a new version of a framework, an error message it hasn't seen, a service's current settings), CodeFix searches Google first, like a developer would. You see *Searched Google: …* while it works, and the answer lists its **Sources** so you can read them yourself. Only short search words go to Google, never your code, passwords or personal details.
+
 ## My website
 On **My website**, choose your website (or type its address) and say what's wrong, like *Error establishing a database connection*. CodeFix checks the website first, or uses what the Website Doctor already found, and gives you the exact steps to fix it on your hosting or WordPress.
 
@@ -1120,13 +1123,21 @@ VS Code can only ask CodeFix for repairs. It can't open your account or pay for 
 2. Click the CodeFix icon: a panel opens on the right. Press **Sign in with Royalman Cloud**, then **Connect Chrome** on the page that opens.
 3. Paste code or press 📎 to add files, like on the website. **Sign out** at the top disconnects Chrome.
 
-On any website:
-- **📄 Read this page**: CodeFix reads the open page (its code, pictures that don't load, errors) and fixes it. Press **▶ Try it on the page** to see the fix straight away; reload the page to undo. Chrome asks once to let CodeFix read websites; it only reads a page when you press 📄 or ask about it.
+On any website, use the buttons above the box:
+- **📄 Read page**: CodeFix reads the open page (its code, pictures that don't load, errors) and fixes it. Press **▶ Try it on the page** to see the fix straight away; reload the page to undo.
+- **🎯 Point & fix**: click any part of the page (a button, a picture, the menu), then say what to change, like *make it bigger and gold*.
+- **📱 Phone view**: the page opens in a phone-size window. CodeFix finds what sticks out, text too small to read and buttons too small to tap, and writes the fix.
+- **⚡ Speed**: CodeFix measures how the page loads (big pictures, slow files, scripts that hold the page up) and fixes what it can.
+- **🗂 Whole site**: CodeFix reads several pages of the website, checks the links between them and gives one report with the fixes.
+- **🌐 Check site**: a full check of the website's speed, security and problems, with the steps to fix them.
 - **Just ask**: with a website open, type a question like *why is the menu broken?* and CodeFix reads the page first.
-- **🌐 Check this website**: a full check of the website's speed, security and problems, with the steps to fix them.
 - **Right-click** code on any page (Stack Overflow, GitHub, a tutorial) and choose **Fix this code with CodeFix**.
 
-Fixes in Chrome are shown in your browser only. To keep one, copy the fixed code into your website's files, or ask CodeFix how to do it on your hosting.
+Chrome asks once to let CodeFix read websites. It only reads a page when you press a button or ask about it. While it works you see each step (the pages it read, the links it checked) and how long it thought.
+
+When an answer changes more than one file, **⬇ Download all** saves them in one .zip with a note of what changed. Fixes in Chrome are shown in your browser only. To keep one, copy the fixed code into your website's files, or ask CodeFix how to do it on your hosting.
+
+Write in English, Pidgin, Yoruba, Igbo, Hausa or French and CodeFix answers the same way. You can also choose the language next to **Send**.
 
 ## On GitHub (pull requests)
 1. On GitHub make a **fine-grained token**: Settings → Developer settings → Fine-grained tokens → Generate new token. Choose only the repositories CodeFix may work on, and set **Contents** and **Pull requests** to **Read and write**.

@@ -38,3 +38,18 @@ textarea:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--a
 select { font: inherit; color: var(--fg); background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
 a { color: var(--accent); cursor: pointer; }
 .dots::after { content: "…"; }
+.tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin: 0 0 6px; }
+.tool { justify-content: center; padding: 5px 4px; font-size: 12.5px; white-space: nowrap; }
+.shot { display: block; max-width: 160px; max-height: 300px; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; cursor: zoom-in; }
+.zipall { margin: 4px 0 8px; }
+.working { color: var(--muted); font-size: 13px; }
+.working .verb { color: #e8783c; font-weight: 600; }
+.star { display: inline-block; color: #e8783c; animation: cfx-spin 2.4s linear infinite; }
+@keyframes cfx-spin { to { transform: rotate(360deg); } }
+.step { position: relative; margin: 0 0 6px; padding-left: 16px; font-size: 12.5px; color: var(--muted); }
+.step::before { content: ""; position: absolute; left: 2px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: #2e9e5b; }
+.step.bad::before { background: #e8783c; }
+#box .row { flex-wrap: nowrap; }
+#mode, #reply { min-width: 0; flex: 1 1 0; }
+#box .row #left { display: none; }
+#leftLine { font-size: 11px; color: var(--muted); text-align: right; margin-top: 4px; min-height: 1em; }

@@ -12,12 +12,18 @@ Royalman CodeFix is an AI coding assistant in Chrome's side panel, for developer
 
 • 📄 Read this page: CodeFix reads the page you're on (its code, pictures that don't load, JavaScript errors), explains what's wrong and fixes it.
 • ▶ Try it on the page: see the fix in your browser straight away (reload to undo), then copy the code into your website.
+• 🎯 Point & fix: click any part of a page (a button, a picture, the menu) and say what to change.
+• 📱 Phone view: opens the page on a phone-size screen, finds what doesn't fit and writes the fix.
+• ⚡ Speed: measures how the page loads (big pictures, slow files, blocking scripts) and fixes it.
+• 🗂 Whole site: reads several pages, checks the links and gives one report with the fixes; download every fixed file in one .zip.
+• Talks like a friend in English, Pidgin, Yoruba, Igbo, Hausa or French, and shows each step while it works.
 • Just ask: with a website open, ask "why is the menu broken?" and CodeFix looks at the page first.
 • Right-click code on any page (Stack Overflow, GitHub, tutorials) → Fix this code with CodeFix, or Fix and explain it.
 • Paste code or add files; the fixed code comes back with Copy and Download.
 • 🌐 Check this website: speed, security and problems, with the steps to fix them.
 • Design mode builds or restyles pages in your own framework.
 • Every programming language and framework: PHP, JavaScript, TypeScript, Python, Java, C#, Go, Rust, Flutter, React, Laravel, WordPress and more.
+• Searches Google when it needs current facts (new versions, unfamiliar errors) and shows its sources.
 • Remembers your project's framework and style (you can see and delete the notes).
 • Passwords and API keys in your code are hidden before the AI sees them.
 
@@ -36,8 +42,8 @@ https://royalmancloud.com/codefix
 - contextMenus: "Fix this code with CodeFix" on selected code, and "Check this website".
 - storage: keeps the user's CodeFix sign-in key on their computer.
 - activeTab: reads the address of the tab the user is on when they use CodeFix.
-- scripting: when the user presses "Read this page" or asks about the open page, reads that page's HTML and errors; "Try it on the page" shows a fix in that tab.
-- Host permission (optional, asked when first used): reading the page the user asks about on any website; royalmancloud.com for sign-in and the CodeFix service.
+- scripting: when the user presses a CodeFix button (Read page, Point & fix, Phone view, Speed, Whole site) or asks about the open page, reads that page's HTML, errors, load times or the part they click; "Try it on the page" shows a fix in that tab.
+- Host permission (optional, asked when first used): reading the page the user asks about on any website (and, for Whole site, a few other pages of that same website and its links); royalmancloud.com for sign-in and the CodeFix service.
 - Remote code: No, all code is in the package.
 
 **Data collected (tick):** Website content (the page the user asks about; code they send). Authentication information (the CodeFix key).
