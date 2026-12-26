@@ -178,7 +178,7 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     // School fees (lib/school-fees.js): like payment links, our percentage stays above Korapay's. A cap of 0 = none.
     school_fees: z.object({ on_sale: z.boolean(), fee_pct: z.number().min(2).max(10), fee_min_kobo: z.number().int().min(0).max(1_000_000), fee_cap_kobo: z.number().int().min(0).max(10_000_000) }),
     shop_assistant: z.object({ on_sale: z.boolean(), daily_cap: z.number().int().min(10).max(2000) }),
-    content_writer: z.object({ on_sale: z.boolean(), monthly: z.number().int().min(1).max(500) }), // drafts per account per month
+    content_writer: z.object({ on_sale: z.boolean(), monthly: z.number().int().min(1).max(500), rewrites: z.number().int().min(0).max(2000).optional() }), // drafts (and month plans) and rewrites per account per month
     referrals: z.object({ on: z.boolean(), reward_kobo: z.number().int().min(0).max(5_000_000), min_order_kobo: z.number().int().min(100_000).max(100_000_000) }),
     // Website marketplace (lib/marketplace.js): our fee comes off the seller's side and must cover Korapay's (≈1.5%).
     site_market: z.object({ on_sale: z.boolean(), fee_pct: z.number().min(2).max(20), fee_min_kobo: z.number().int().min(0).max(10_000_000), min_price_kobo: z.number().int().min(100_000).max(100_000_000),

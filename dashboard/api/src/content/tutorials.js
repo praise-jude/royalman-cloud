@@ -980,36 +980,51 @@ Never pay for reviews, write your own, or offer gifts only for 5 stars. Google r
     needs: "content_writer",
     keyword: "ai content writer nigeria",
     title: "How to write blog posts, product descriptions and social posts with AI",
-    description: "The AI content writer drafts blog posts, product descriptions, social and WhatsApp posts in your tone and language. You check, approve and publish them yourself.",
+    description: "Draft blog posts, listings, social posts, ads, WhatsApp and SMS in your voice and language, with rewrites, an SEO pack and a month plan.",
     page: "/blog",
     body: `
 ## Quick answer
-Open **My account → AI content writer**, choose what to write, the language, tone and length, say what it is about and add any facts to use. Press **Write my draft**. You get a draft in under a minute: check it, fill in anything in [brackets], press **Approve**, then **Copy** and publish it yourself. Nothing is ever posted for you.
+Open **My account → AI content writer**. Fill in your **Business profile** once, then choose what to write, say what it is about and press **Write my draft**. You get a draft in under a minute: change it with the rewrite buttons or by hand, fill in anything in [brackets], press **Approve**, then **Copy** or **Download Word / PDF** and publish it yourself. Nothing is ever posted for you.
 
 ## What it can write
-- Blog posts
-- Product or service descriptions
-- Social media posts and WhatsApp broadcast messages
-- About us pages and website pages
+- Blog posts, website pages, About us pages and FAQ sections
+- Product or service descriptions, and product listings for Jumia, Jiji or Konga
+- Social media posts, and Instagram or Facebook captions with hashtags
+- Facebook and Instagram ads, and Google search ads (headlines and descriptions in Google's lengths)
+- Google Business Profile posts
+- WhatsApp broadcast messages and SMS messages (fits in 160 characters)
 - Emails and newsletters
+- Job adverts and press releases
+- TikTok, Reels and YouTube video scripts
 
 In English, Nigerian Pidgin, Yoruba, Hausa, Igbo or French.
 
-## Step 1: Write the brief
+## Step 1: Fill in your business profile (once)
+Open the **Business profile** tab and add your business name, industry, main customers, location, how customers reach you, your usual tone and language, a few lines about the business, facts that are always true (prices, opening hours, delivery areas) and any words never to use. Press **Save profile**. Every draft and month plan uses it, so you don't type the same things again. Anything you type in a brief wins over the profile.
+
+## Step 2: Write the brief
 1. Sign in and open **My account → AI content writer**. Confirm your email first if asked.
-2. Choose **What to write**, the **Language**, **Tone** (friendly, professional, persuasive, simple and clear, fun or formal) and **Length**.
+2. Choose **What to write**, the **Language**, **Tone** and **Length**.
 3. Under **What is it about?**, write one clear line, such as *Our new same-day cake delivery in Lekki*.
-4. Add your **Business name**, **Industry** and **Audience** (for example *busy mums in Lagos*), and up to 8 **Keywords** people search for.
-5. Under **Facts to use**, put prices, opening hours, offers and anything true you want in it.
+4. For short pieces (social posts, captions, ads, WhatsApp, SMS, Google Business posts, product descriptions), tick **Give me 3 versions to choose from**. It counts as one draft.
+5. Open **More details** to add keywords people search for (the first is the main one) and facts for this piece.
 
-## Step 2: Check the draft
-The writer only uses facts you gave it. Where a number, price or name would help, it leaves a gap in [brackets], like [price] or [number of years], so nothing false goes out under your name. Fill those in, change anything that doesn't sound like you, and press **Save changes**.
+## Step 3: Choose, change and check
+- **Versions**: press **Version 1**, **2** or **3** to see each one, keep the one you like and press **Save changes**.
+- **Change it with AI**: **Improve**, **Shorter**, **Longer**, **Change tone**, **Translate**, or type how to change it (for example *mention free delivery on orders above [amount]*). **Undo last change** brings the text back.
+- **SEO pack** (blog posts, web pages, About us, FAQ sections and press releases): a Google title, a description, a web address and FAQs to copy, and a quick check of the keyword, length and how easy it is to read.
+- **Picture idea**: what photo or design to use with it, and the alt text for your website.
 
-## Step 3: Approve and publish
-Press **Approve** when you're happy, then **Copy** and paste it into your blog, website, Facebook, Instagram or WhatsApp. Your drafts stay under **Your drafts** to open again later.
+The writer only uses facts you gave it. Where a number, price or name would help, it leaves a gap in [brackets], like [price] or [number of years], so nothing false goes out under your name. Fill those in before you publish.
 
-## How many drafts?
-Each account has a number of free drafts a month, shown at the top of the page. A draft that fails doesn't count.
+## Step 4: Approve and publish
+Press **Approve** when you're happy, then **Copy**, **Download Word** or **Download PDF**, and publish it on your blog, website, Facebook, Instagram, WhatsApp or anywhere else. Your drafts stay under **Your drafts** to open again later.
+
+## Plan a month of content
+Open the **Month plan** tab, write your goal (for example *More cake orders for Valentine's Day*), pick the month, how many posts and the kinds of content, and press **Make my plan**. You get a calendar of ideas that fit your business and Nigerian dates. Press **Write this** on any idea to turn it into a draft. A plan counts as one draft.
+
+## How many drafts and rewrites?
+Each account has a number of free drafts and rewrites a month, shown at the top of the page. One that fails doesn't count. Deleting a draft doesn't give it back.
 
 ## Tips
 - One topic per draft works best.
@@ -1017,8 +1032,10 @@ Each account has a number of free drafts a month, shown at the top of the page. 
 - Read it out loud before you post it.
 `,
     faq: [
-      { q: "Does the AI content writer post for me?", a: "No. It only writes drafts. You check, approve and copy them, and publish them yourself." },
-      { q: "Will it make up facts about my business?", a: "No. It uses only the facts you give it and leaves gaps in [brackets] for anything else, such as prices or numbers, for you to fill in." },
+      { q: "Does the AI content writer post for me?", a: "No. It only writes drafts. You check, approve and copy or download them, and publish them yourself." },
+      { q: "Will it make up facts about my business?", a: "No. It uses only the facts you give it (in the brief and your business profile) and leaves gaps in [brackets] for anything else, such as prices or numbers, for you to fill in." },
+      { q: "Can I change a draft without starting again?", a: "Yes. Use Improve, Shorter, Longer, Change tone, Translate, or type how to change it. Undo brings back the text before the last change." },
+      { q: "Can it plan my posts for the month?", a: "Yes. The Month plan tab turns one goal into a calendar of post ideas, and each idea becomes a draft with one click." },
       { q: "Can it write in Pidgin or Yoruba?", a: "Yes: English, Nigerian Pidgin, Yoruba, Hausa, Igbo and French." },
     ],
   },

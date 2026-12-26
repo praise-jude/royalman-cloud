@@ -233,10 +233,10 @@ function PaymentLinksAdmin() {
       {edit && <ProductSettings k="shop_assistant" on={!!S.on_sale} reload={reload} values={{ daily_cap: S.daily_cap }} fields={[["daily_cap", "Replies per shop per day", "int"]]} />}
       {data.writer && <>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", padding: "10px 0", borderTop: "1px solid rgba(255,255,255,.06)" }}>
-          <span><b>AI content writer</b> <span className="small" style={{ color: C.dim }}>· free drafts for customers, never published for them · up to {data.writer.monthly} drafts per account per month · cost shows under AI services</span></span>
+          <span><b>AI content writer</b> <span className="small" style={{ color: C.dim }}>· free drafts for customers, never published for them · up to {data.writer.monthly} drafts and {data.writer.rewrites ?? 30} rewrites per account per month · cost shows under AI services</span></span>
           <span style={{ color: data.writer.on_sale ? C.ok : C.dim, fontWeight: 800 }}>{data.writer.on_sale ? "● ON" : "○ OFF"}</span>
         </div>
-        {edit && <ProductSettings k="content_writer" on={!!data.writer.on_sale} reload={reload} values={{ monthly: data.writer.monthly }} fields={[["monthly", "Drafts per account per month", "int"]]} />}
+        {edit && <ProductSettings k="content_writer" on={!!data.writer.on_sale} reload={reload} values={{ monthly: data.writer.monthly, rewrites: data.writer.rewrites ?? 30 }} fields={[["monthly", "Drafts and month plans per account per month", "int"], ["rewrites", "Rewrites per account per month", "int"]]} />}
       </>}
       <div style={{ borderTop: "1px solid rgba(255,255,255,.06)", paddingTop: 10 }}>
         <b>Withdrawals {pending.length ? <span style={{ color: C.warn }}>· {pending.length} waiting for you</span> : ""}</b>
