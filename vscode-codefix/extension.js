@@ -13,6 +13,11 @@ const EXT_ID = "royalmancloud.royalman-codefix";
 const LANG = { php: "PHP", javascript: "JavaScript", javascriptreact: "JavaScript", typescript: "TypeScript", typescriptreact: "TypeScript", python: "Python", html: "HTML/CSS", css: "HTML/CSS", scss: "HTML/CSS",
   sql: "SQL", java: "Java", csharp: "C#", c: "C/C++", cpp: "C/C++", go: "Go", dart: "Dart/Flutter", kotlin: "Kotlin", swift: "Swift", ruby: "Ruby", shellscript: "Bash" };
 
+// Folders that are never project code (packages, builds, phone app builds) and files that aren't text.
+const SKIP = "{**/node_modules/**,**/.git/**,**/dist/**,**/build/**,**/.next/**,**/out/**,**/vendor/**,**/.expo/**,**/android/**,**/ios/**,**/coverage/**,**/.venv/**,**/venv/**,**/__pycache__/**,**/*.lock,**/package-lock.json,**/*.min.js,**/*.map}";
+const TEXT = /\.(php|js|jsx|mjs|cjs|ts|tsx|vue|svelte|py|html?|css|scss|sass|less|json|ya?ml|toml|xml|sql|java|kt|kts|swift|dart|go|rs|rb|cs|c|h|cpp|hpp|sh|bash|ps1|md|txt|env\.example|ini|conf|gradle|properties|twig|blade\.php|ejs|hbs|graphql|prisma)$/i;
+const MAX_FILE = 200_000;
+
 const server = () => vscode.workspace.getConfiguration("codefix").get("server") || "https://royalmancloud.com";
 
 function call(method, route, key, body) {
@@ -46,6 +51,46 @@ class Chat {
     this.proposals = new Map(); // codefix:… uri → text for the "Show changes" view
     this.editor = vscode.window.activeTextEditor ?? null;
     this.signInState = null;
+    this.attached = []; // [{ uri, path }] files added with +
+    this.useOpenFile = true;
+    this.projectList = null;
+  }
+
+  // The project's file names (not their contents), so CodeFix understands the project and can ask for the right files.
+  async project() {
+    if (this.projectList !== null) return this.projectList;
+    if (!vscode.workspace.workspaceFolders?.length) return (this.projectList = "");
+    const uris = await vscode.workspace.findFiles("**/*", SKIP, 1500);
+    const names = uris.map((u) => vscode.workspace.asRelativePath(u, true)).filter((n) => TEXT.test(n)).sort();
+    let out = "";
+    for (const n of names) { if (out.length + n.length + 1 > 7500) { out += "…and more"; break; } out += n + "\n"; }
+    return (this.projectList = out.trim());
+  }
+
+  pushFiles() {
+    this.post({ type: "files", files: this.attached.map((a, i) => ({ i, name: a.path })) });
+  }
+
+  // + button: pick files from this project (searchable, tick several) or browse the computer.
+  async attach() {
+    const how = await vscode.window.showQuickPick([
+      { label: "$(files) Pick files from this project", id: "project", description: "search and tick several" },
+      { label: "$(folder-opened) Browse my computer…", id: "browse" },
+    ], { placeHolder: "Add files for CodeFix to read" });
+    if (!how) return;
+    let picked = [];
+    if (how.id === "browse") {
+      const uris = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: "Add to CodeFix", defaultUri: vscode.workspace.workspaceFolders?.[0]?.uri });
+      picked = (uris ?? []).map((u) => ({ uri: u, path: vscode.workspace.asRelativePath(u, false) || path.basename(u.fsPath) }));
+    } else {
+      const uris = (await vscode.workspace.findFiles("**/*", SKIP, 3000)).filter((u) => TEXT.test(u.path));
+      if (!uris.length) return vscode.window.showInformationMessage("No project folder is open. Use File → Open Folder, or Browse my computer.");
+      const items = uris.map((u) => ({ label: path.basename(u.path), description: vscode.workspace.asRelativePath(u, true), uri: u })).sort((a, b) => a.description.localeCompare(b.description));
+      const sel = await vscode.window.showQuickPick(items, { canPickMany: true, matchOnDescription: true, placeHolder: "Type to search, tick the files, then press Enter" });
+      picked = (sel ?? []).map((x) => ({ uri: x.uri, path: x.description }));
+    }
+    for (const p of picked) if (!this.attached.some((a) => a.uri.toString() === p.uri.toString())) this.attached.push(p);
+    this.pushFiles();
   }
 
   resolveWebviewView(view) {
@@ -78,21 +123,25 @@ class Chat {
     if (!ed || ed.document.isClosed) return this.post({ type: "context", label: "" });
     const name = path.basename(ed.document.fileName) || "Untitled";
     const sel = ed.selection;
-    this.post({ type: "context", label: sel.isEmpty ? name : `${name} · lines ${sel.start.line + 1}–${sel.end.line + 1}` });
+    this.post({ type: "context", label: sel.isEmpty ? name : `${name} · lines ${sel.start.line + 1}–${sel.end.line + 1}`, on: this.useOpenFile });
   }
 
   async onMessage(m) {
-    if (m.type === "ready") { this.pushContext(); return this.pushAuth(); }
+    if (m.type === "ready") { this.post({ type: "auto", on: !!this.ctx.globalState.get("codefix.auto") }); this.pushContext(); return this.pushAuth(); }
     if (m.type === "signIn") return this.signIn();
     if (m.type === "pasteKey") return this.pasteKey();
     if (m.type === "newChat") return this.newChat();
+    if (m.type === "attach") return this.attach();
+    if (m.type === "auto") { await this.ctx.globalState.update("codefix.auto", !!m.on); return; }
+    if (m.type === "unattach") { this.attached.splice(Number(m.i), 1); return this.pushFiles(); }
+    if (m.type === "toggleOpen") { this.useOpenFile = !this.useOpenFile; return this.pushContext(); }
     if (m.type === "send") return this.send(String(m.text ?? ""), m.mode === "teach" ? "teach" : "fix");
     if (m.type === "apply") return this.apply(m.id);
     if (m.type === "diff") return this.diff(m.id);
     if (m.type === "copy") { const f = this.fixes.get(m.id); if (f) { await vscode.env.clipboard.writeText(f.code); vscode.window.showInformationMessage("Fixed code copied."); } }
   }
 
-  newChat() { this.chatId = null; this.fixes.clear(); this.post({ type: "reset" }); this.pushContext(); }
+  newChat() { this.chatId = null; this.fixes.clear(); this.attached = []; this.projectList = null; this.useOpenFile = true; this.post({ type: "reset" }); this.pushFiles(); this.pushContext(); }
 
   async signIn() {
     this.signInState = crypto.randomBytes(16).toString("hex");
@@ -125,9 +174,10 @@ class Chat {
     if (this.busy) return;
     const key = await this.key();
     if (!key) return this.post({ type: "auth", signedIn: false });
-    const ed = this.editor && !this.editor.document.isClosed ? this.editor : null;
-    if (!ed && !text.trim()) return this.post({ type: "error", text: "Open the file with the problem, or type your question." });
+    const ed = this.useOpenFile && this.editor && !this.editor.document.isClosed ? this.editor : null;
+    if (!ed && !this.attached.length && !text.trim()) return this.post({ type: "error", text: "Open the file with the problem, add files with +, or type your question." });
     let files = [], error = "", where = "", target = null;
+    const targets = new Map();
     if (ed) {
       const doc = ed.document;
       const whole = ed.selection.isEmpty;
@@ -143,20 +193,38 @@ class Chat {
           .map((d) => `line ${d.range.start.line + 1}: ${d.message}`).slice(0, 8).join("\n");
       }
     }
-    const label = target ? (where ? `${path.basename(target.path)} · selected lines` : path.basename(target.path)) : "";
-    this.post({ type: "user", text: text.trim() || (target ? "Fix this file" : ""), label, mode });
+    if (target) targets.set(target.path, target);
+    // Files added with +: read in full (an open, unsaved file is read as it is on screen).
+    for (const a of this.attached) {
+      if (targets.has(a.path)) continue;
+      try {
+        const doc = await vscode.workspace.openTextDocument(a.uri);
+        const code = doc.getText();
+        if (code.length > MAX_FILE) { this.post({ type: "error", text: `${a.path} is too big (over 200 KB) — it was left out.` }); continue; }
+        files.push({ path: a.path, code });
+        targets.set(a.path, { uri: a.uri, start: 0, end: code.length, original: code, path: a.path });
+      } catch { this.post({ type: "error", text: `Couldn't read ${a.path} (is it a text file?) — it was left out.` }); }
+    }
+    const project = await this.project().catch(() => "");
+    const names = [...targets.keys()].map((n) => path.basename(n));
+    const label = names.length ? (where && names.length === 1 ? `${names[0]} · selected lines` : names.slice(0, 4).join(", ") + (names.length > 4 ? ` +${names.length - 4}` : "")) : "";
+    this.post({ type: "user", text: text.trim() || (names.length ? (names.length > 1 ? "Fix these files" : "Fix this file") : ""), label, mode });
+    this.attached = []; this.pushFiles();
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
-      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error, question: (where + text).trim(), files });
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error, question: (where + text).trim(), files, project });
       this.chatId = r.chatId;
       const fixes = (r.answer.files ?? []).map((f, i) => {
         const id = `${r.chatId}-${Date.now()}-${i}`;
-        const canApply = !!target && i === 0;
-        this.fixes.set(id, { ...(canApply ? target : {}), code: f.code, path: f.path, canApply });
-        return { id, path: canApply ? path.basename(target.path) : f.path, code: f.code, canApply };
+        // Matched to the file it fixes; a lone answer for a lone file is that file.
+        const t = targets.get(f.path) ?? (targets.size === 1 && r.answer.files.length === 1 ? [...targets.values()][0] : null);
+        this.fixes.set(id, { ...(t ?? {}), code: f.code, path: f.path, canApply: !!t });
+        return { id, path: t ? t.path : f.path, code: f.code, canApply: !!t };
       });
       this.post({ type: "answer", answer: { ...r.answer, files: undefined }, fixes, left: r.daily != null ? Math.max(0, r.daily - r.used) : null, daily: r.daily });
+      // Auto: the fixes go straight into the files (Ctrl+Z undoes each one).
+      if (this.ctx.globalState.get("codefix.auto")) for (const f of fixes) if (f.canApply) await this.apply(f.id, true);
     } catch (e) {
       if (e.status === 401) { await this.ctx.secrets.delete(KEY); this.post({ type: "auth", signedIn: false, note: "Please sign in again." }); }
       else this.post({ type: "error", text: e.message });
@@ -176,7 +244,7 @@ class Chat {
     return null;
   }
 
-  async apply(id) {
+  async apply(id, auto = false) {
     const f = this.fixes.get(id);
     if (!f?.canApply) return;
     const at = await this.locate(f);
@@ -187,7 +255,7 @@ class Chat {
     // Later "Apply"s of the same answer now start from the fixed text.
     Object.assign(f, { start: at.start, end: at.start + f.code.length, original: f.code });
     await vscode.window.showTextDocument(at.doc, { preview: false, viewColumn: vscode.ViewColumn.One });
-    this.post({ type: "applied", id });
+    this.post({ type: "applied", id, auto });
   }
 
   async diff(id) {
@@ -231,9 +299,14 @@ function html(nonce, logo = "", csp = "") {
   .err { color: var(--vscode-errorForeground); }
   .muted { opacity: .7; font-size: 12px; }
   #box { border-top: 1px solid var(--vscode-panel-border, #444); padding: 8px 10px 10px; }
-  #ctx { font-size: 11px; opacity: .75; margin-bottom: 4px; min-height: 14px; }
-  textarea { width: 100%; box-sizing: border-box; resize: none; min-height: 56px; max-height: 200px; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, #555); border-radius: 6px; padding: 6px 8px; }
-  textarea:focus { outline: 1px solid var(--vscode-focusBorder); }
+  #ctx { font-size: 11px; margin-bottom: 4px; min-height: 14px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--vscode-panel-border, #555); border-radius: 10px; padding: 1px 4px 1px 8px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+  .chip.off { opacity: .45; text-decoration: line-through; background: transparent; color: inherit; }
+  .chip button { background: transparent; color: inherit; padding: 0 4px; font-size: 12px; }
+  #plus { font-size: 16px; line-height: 1; padding: 3px 10px; }
+  textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 72px; max-height: 260px; font-family: inherit; font-size: 14px; font-weight: 600; line-height: 1.45; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 2px solid var(--vscode-focusBorder, #3794ff); border-radius: 8px; padding: 8px 10px; }
+  textarea::placeholder { font-weight: 500; opacity: .75; }
+  textarea:focus { outline: none; box-shadow: 0 0 0 2px var(--vscode-focusBorder, #3794ff); }
   select { font: inherit; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border, #555); border-radius: 4px; padding: 3px; }
   #signin { padding: 18px 14px; text-align: center; }
   #signin h3 { margin: 6px 0; }
@@ -253,12 +326,15 @@ function html(nonce, logo = "", csp = "") {
 <div id="chat" style="display:none;flex-direction:column;height:100%">
   <div id="brand"><img src="${logo}" alt="" width="20" height="20"><b>Royalman CodeFix</b></div>
   <div id="log">
-    <div class="msg muted" id="hello">Open the file with the problem, then type what's wrong — or just press <b>Send</b> to fix it. Select lines first to fix only those.</div>
+    <div class="msg muted" id="hello">Open the file with the problem, then type what's wrong — or just press <b>Send</b> to fix it. Press <b>+</b> to add more files from your project. Select lines first to fix only those. You can also ask about your project, like "what does this app do?".</div>
   </div>
   <div id="box">
     <div id="ctx"></div>
     <textarea id="text" placeholder="What's wrong? e.g. the form sends nothing (Enter to send)"></textarea>
     <div class="row" style="justify-content:space-between;margin-top:6px">
+      <button id="plus" class="ghost" title="Add files from your project or computer">+</button>
+      <select id="apply" title="Manual: you press Apply fix. Auto: fixes go into your files straight away (Ctrl+Z undoes)."><option value="manual">Manual</option><option value="auto">Auto</option></select>
+      <button id="mic" class="ghost" title="Speak instead of typing">🎤</button>
       <select id="mode" title="Teach me also explains why"><option value="fix">Fix</option><option value="teach">Fix and teach me</option></select>
       <span class="muted" id="left"></span>
       <button id="send">Send</button>
@@ -273,12 +349,23 @@ function html(nonce, logo = "", csp = "") {
   // Light formatting: code blocks, \`code\` and **bold**.
   const fmt = (s) => esc(s).replace(/\`\`\`[\\w+-]*\\n?([\\s\\S]*?)\`\`\`/g, (_m, c) => "<pre>" + c + "</pre>").replace(/\`([^\`\\n]+)\`/g, "<code>$1</code>").replace(/\\*\\*([^*\\n]+)\\*\\*/g, "<b>$1</b>");
   const add = (cls, inner) => { const d = document.createElement("div"); d.className = "msg " + cls; d.innerHTML = inner; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; };
-  let thinking = null, busy = false;
+  let thinking = null, busy = false, timer = null, startedAt = 0;
+  const clock = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return t < 60 ? t + "s" : Math.floor(t / 60) + "m " + String(t % 60).padStart(2, "0") + "s"; };
   const send = () => { if (busy) return; vs.postMessage({ type: "send", text: $("text").value, mode: $("mode").value }); $("text").value = ""; };
   $("send").onclick = send;
   $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
   $("signinBtn").onclick = () => vs.postMessage({ type: "signIn" });
   $("pasteKey").onclick = () => vs.postMessage({ type: "pasteKey" });
+  $("plus").onclick = () => vs.postMessage({ type: "attach" });
+  $("apply").onchange = () => vs.postMessage({ type: "auto", on: $("apply").value === "auto" });
+  $("mic").onclick = () => { $("text").focus(); add("muted", "🎤 To speak: the cursor is in the box — press <b>Windows + H</b> (on a Mac press <b>Fn</b> twice) and talk. Press <b>Send</b> when you're done."); };
+  let openLabel = "", openOn = true, extra = [];
+  const chips = () => {
+    let h = openLabel ? '<span class="chip' + (openOn ? "" : " off") + '" title="The open file">📄 ' + esc(openLabel) + '<button data-x="open" title="' + (openOn ? "Leave out the open file" : "Include the open file") + '">' + (openOn ? "×" : "+") + "</button></span>" : "";
+    for (const f of extra) h += '<span class="chip">📎 ' + esc(f.name.split("/").pop()) + '<button data-x="' + f.i + '" title="Remove">×</button></span>';
+    $("ctx").innerHTML = h || '<span class="muted">No file open — press + to add files, or type your question</span>';
+  };
+  $("ctx").addEventListener("click", (e) => { const b = e.target.closest("button[data-x]"); if (!b) return; if (b.dataset.x === "open") vs.postMessage({ type: "toggleOpen" }); else vs.postMessage({ type: "unattach", i: b.dataset.x }); });
   log.addEventListener("click", (e) => { const b = e.target.closest("button[data-do]"); if (b) vs.postMessage({ type: b.dataset.do, id: b.dataset.id }); });
   const sure = { high: "Sure of this fix", medium: "Fairly sure — test it", low: "Not sure — test carefully" };
   window.addEventListener("message", ({ data: m }) => {
@@ -288,16 +375,23 @@ function html(nonce, logo = "", csp = "") {
       if (m.signedIn && m.daily != null) $("left").textContent = m.left + " of " + m.daily + " left today";
       if (m.signedIn) $("text").focus();
     }
-    if (m.type === "context") $("ctx").textContent = m.label ? "📄 " + m.label : "No file open — type your question";
+    if (m.type === "context") { openLabel = m.label; openOn = m.on !== false; chips(); }
+    if (m.type === "files") { extra = m.files; chips(); }
+    if (m.type === "auto") $("apply").value = m.on ? "auto" : "manual";
     if (m.type === "reset") { log.innerHTML = ""; add("muted", "New chat. Open the file with the problem and tell CodeFix what's wrong."); }
     if (m.type === "user") { $("hello")?.remove(); add("me", (m.label ? '<span class="tag">' + esc(m.label) + (m.mode === "teach" ? " · teach me" : "") + "</span>" : "") + fmt(m.text)); }
     if (m.type === "thinking") {
       busy = m.on; $("send").disabled = m.on;
-      if (m.on) thinking = add("muted", '<span class="dots">CodeFix is working (up to a minute)</span>');
-      else { thinking?.remove(); thinking = null; }
+      clearInterval(timer);
+      if (m.on) {
+        const t0 = Date.now();
+        thinking = add("muted", '<span class="dots">CodeFix is working</span> <span id="secs">0s</span>');
+        timer = setInterval(() => { const e = $("secs"); if (e) e.textContent = clock(Date.now() - t0); }, 1000);
+        startedAt = t0;
+      } else { thinking?.remove(); thinking = null; }
     }
     if (m.type === "error") add("err", esc(m.text));
-    if (m.type === "applied") { const b = document.querySelector('button[data-do="apply"][data-id="' + m.id + '"]'); if (b) { b.textContent = "Applied ✓  (Ctrl+Z undoes it)"; b.disabled = true; } }
+    if (m.type === "applied") { const b = document.querySelector('button[data-do="apply"][data-id="' + m.id + '"]'); if (b) { b.textContent = (m.auto ? "Applied automatically ✓" : "Applied ✓") + "  (Ctrl+Z undoes it)"; b.disabled = true; } }
     if (m.type === "answer") {
       const a = m.answer; let h = "";
       if (a.problem) h += "<h4>The problem</h4><p>" + fmt(a.problem) + "</p>";
@@ -310,6 +404,7 @@ function html(nonce, logo = "", csp = "") {
       if (a.test) h += "<h4>How to test it</h4><p>" + fmt(a.test) + "</p>";
       if (a.lesson) h += "<h4>Lesson</h4><p>" + fmt(a.lesson) + "</p>";
       if (a.confidence) h += '<div class="sure">' + sure[a.confidence] + (a.why ? " · " + fmt(a.why) : "") + "</div>";
+      if (startedAt) h += '<div class="muted" style="margin-top:4px">⏱ ' + clock(Math.max(1000, Date.now() - startedAt)) + "</div>";
       add("ai", h || "<p>CodeFix had nothing to change.</p>");
       if (m.daily != null) $("left").textContent = m.left + " of " + m.daily + " left today";
     }

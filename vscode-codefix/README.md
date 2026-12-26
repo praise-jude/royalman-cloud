@@ -6,6 +6,11 @@ Chat with AI that fixes your code, right inside VS Code.
 2. Press **Sign in with Royalman Cloud**. Your browser opens: sign in (or create a free account), press **Connect VS Code**, and allow it to open VS Code.
 3. Open the file with the problem, type what's wrong in the CodeFix chat (or just press **Send**), and press **Apply fix**. Ctrl+Z undoes it.
 
+- Press **+** to add more files: search and tick files from your project, or browse your computer. The **×** on the open file leaves it out.
+- Ask about your project too, like "what does this app do?" — CodeFix sees your project's file names and tells you which files to add.
+- **Manual / Auto**: Manual waits for you to press **Apply fix**; Auto puts the fix in your file straight away (Ctrl+Z undoes it).
+- **🎤 Voice**: press the microphone, then **Windows + H** (Mac: **Fn** twice) and talk instead of typing.
+- A timer shows how long CodeFix has been working.
 - **Show changes** puts your code and the fix side by side.
 - **Fix and teach me** also explains why the code broke, for students and anyone learning.
 - Select some lines first to fix only those. The editor's own error messages are sent along for you.

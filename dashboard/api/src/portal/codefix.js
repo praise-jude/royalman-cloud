@@ -16,7 +16,7 @@ const FILE = z.object({ path: z.string().trim().min(1).max(200).regex(/^[^\0]+$/
 const ASK = z.object({
   mode: z.enum(MODES).default("fix"), chatId: z.string().uuid().optional(), language: z.enum(LANGUAGES).default("auto"),
   question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""),
-  files: z.array(FILE).max(40).default([]), siteId: z.string().uuid().optional(), domain: z.string().trim().max(253).optional(),
+  files: z.array(FILE).max(40).default([]), project: z.string().max(8000).default(""), siteId: z.string().uuid().optional(), domain: z.string().trim().max(253).optional(),
 });
 
 export default async function codefixRoutes(app, { ctx }) {
@@ -66,10 +66,10 @@ export default async function codefixRoutes(app, { ctx }) {
     const ai = await codefixAI(ctx);
     if (!ai.configured) return bad(reply, 503, "CodeFix is resting — try again later");
     const plan = await codefixPlan(db, customer.id, s);
-    if (b.mode === "site" ? !b.question || (!b.siteId && !b.domain) : !b.files.length && !b.error && !b.question) return bad(reply, 400, b.mode === "site" ? "choose your website and say what's wrong" : "paste your code or the error message");
+    if (b.mode === "site" ? !b.question || (!b.siteId && !b.domain) : !b.files.length && !b.error && !b.question && !b.project) return bad(reply, 400, b.mode === "site" ? "choose your website and say what's wrong" : "paste your code or the error message");
     if (b.files.length > plan.files) return bad(reply, 402, `your plan fixes up to ${plan.files} files at a time${plan.plan === "pro" ? "" : " — CodeFix Pro takes 20"}`);
     const cap = Math.min(plan.chars, ai.maxChars || plan.chars);
-    const size = b.files.reduce((n, f) => n + f.code.length, 0) + b.error.length + b.question.length;
+    const size = b.files.reduce((n, f) => n + f.code.length, 0) + b.error.length + b.question.length; // the file list is extra (names only)
     if (size > cap) return bad(reply, 413, `that's ${size.toLocaleString("en")} characters of code — up to ${cap.toLocaleString("en")} at a time${plan.plan === "pro" ? "" : " on your plan"}. Send only the files the error is about`);
     let chat = null;
     if (b.chatId) {
@@ -83,7 +83,7 @@ export default async function codefixRoutes(app, { ctx }) {
       const secrets = new Map();
       const hide = (t) => redact(t, secrets).text;
       const site = b.mode === "site" ? await siteContext(customer.id, b) : null;
-      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), site };
+      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, site };
       // Earlier turns of this conversation (the last three), so "still not working" is understood.
       const history = [];
       for (const m of (chat?.messages ?? []).slice(-6)) {
