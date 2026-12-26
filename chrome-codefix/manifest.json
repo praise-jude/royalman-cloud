@@ -2,14 +2,15 @@
   "manifest_version": 3,
   "name": "Royalman CodeFix",
   "short_name": "CodeFix",
-  "version": "0.2.0",
-  "description": "AI that fixes your code: right-click code on any page, paste code or files, or check the website you're on.",
+  "version": "0.3.0",
+  "description": "AI that fixes your code: reads and fixes the page you're on, right-click code on any page, paste code or files, or check a website.",
   "homepage_url": "https://royalmancloud.com/codefix",
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
   "action": { "default_title": "Open CodeFix", "default_icon": { "16": "icons/16.png", "32": "icons/32.png" } },
   "side_panel": { "default_path": "panel.html" },
   "background": { "service_worker": "background.js" },
-  "permissions": ["sidePanel", "contextMenus", "storage", "activeTab"],
+  "permissions": ["sidePanel", "contextMenus", "storage", "activeTab", "scripting"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
   "host_permissions": ["https://royalmancloud.com/*"],
   "content_scripts": [
     { "matches": ["https://royalmancloud.com/account/codefix/connect*"], "js": ["connect.js"], "run_at": "document_start" }

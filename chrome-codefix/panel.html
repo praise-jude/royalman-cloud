@@ -14,10 +14,10 @@
 
   <section id="chat" hidden>
     <div id="log">
-      <div class="msg muted" id="hello">Paste your code and the error, or press <b>📎</b> to add files, then <b>Send</b>.<br>On any page: select code, right-click → <b>Fix this code with CodeFix</b>.<br>Press <b>🌐 Check this website</b> to find problems on the site you're on.</div>
+      <div class="msg muted" id="hello">Paste your code and the error, or press <b>📎</b> to add files, then <b>Send</b>.<br>On any page: select code, right-click → <b>Fix this code with CodeFix</b>.<br>Press <b>📄 Read this page</b> and CodeFix reads the open page (its code, broken images and errors), fixes it and lets you <b>▶ Try it on the page</b>. <b>🌐 Check this website</b> runs a full website check.</div>
     </div>
     <div id="box">
-      <button id="site" class="ghost wide">🌐 Check this website</button>
+      <div class="row" style="margin:0 0 6px"><button id="read" class="ghost half" title="CodeFix reads the code, broken parts and errors of the page that is open">📄 Read this page</button><button id="site" class="ghost half" title="Website Doctor scan of this website: speed, SSL, problems">🌐 Check this website</button></div>
       <div id="chips"></div>
       <textarea id="text" placeholder="Paste code or the error, or say what's wrong (Enter to send, Shift+Enter for a new line)"></textarea>
       <div class="row">

@@ -27,6 +27,7 @@ button.ghost, .btnlike.ghost { background: var(--soft); color: var(--fg); border
 button.sm { padding: 3px 8px; font-size: 12px; }
 button:disabled { opacity: .5; cursor: default; }
 .wide { width: 100%; justify-content: center; margin-bottom: 6px; }
+.half { flex: 1; justify-content: center; min-width: 140px; }
 .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
 #box { border-top: 1px solid var(--line); padding: 8px 10px 10px; }
 #chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
