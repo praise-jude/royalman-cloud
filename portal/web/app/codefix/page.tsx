@@ -4,7 +4,7 @@ import { CodeFixOpen } from "./open";
 
 export const metadata = {
   title: "CodeFix: AI code repair for PHP, JavaScript, Python and WordPress",
-  description: "Paste your code and the error. CodeFix finds the problem, shows the fixed code line by line and how to test it. Works on the web, in VS Code and on GitHub.",
+  description: "Paste your code and the error. CodeFix finds the problem, shows the fixed code line by line and how to test it. Works on the web, in VS Code, in Chrome and on GitHub.",
 };
 
 export default function Page() {

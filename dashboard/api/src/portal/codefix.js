@@ -93,6 +93,8 @@ export default async function codefixRoutes(app, { ctx }) {
       while (history.length && history[0].role !== "user") history.shift();
       const text = await ai.run(b.mode, [...history, { role: "user", content: requestText(now) }]);
       const answer = parseAnswer(restore(text, secrets));
+      // Asking for files isn't a repair: that use is given back (the editor sends the files and asks again).
+      if (answer.need.length && !answer.files.length) await giveBack(useId);
       // Each corrected file next to what was sent: a before/after of only the changed lines.
       const sent = new Map(b.files.map((f) => [f.path, f.code]));
       const lone = b.files.length === 1 ? b.files[0] : null;
@@ -198,8 +200,10 @@ export default async function codefixRoutes(app, { ctx }) {
   app.post("/api/codefix/v1/fix", key, async (req, reply) => {
     const b = ASK.safeParse(req.body ?? {});
     if (!b.success) return bad(reply, 400, "check what you sent: a file is too big or a field is too long");
-    if (b.data.mode === "site") return bad(reply, 400, "website checks are on royalmancloud.com/account/codefix");
-    return runFix(req.customer, b.data, "vscode", reply);
+    const chrome = /royalman-codefix-chrome/.test(req.headers["user-agent"] ?? "") || req.headers["x-codefix-client"] === "chrome";
+    // Website checks need a public address (the Chrome extension sends the website open in the tab).
+    if (b.data.mode === "site" && !chrome) return bad(reply, 400, "website checks are on royalmancloud.com/account/codefix");
+    return runFix(req.customer, b.data, chrome ? "chrome" : "vscode", reply);
   });
 
   // ---------- GitHub ----------

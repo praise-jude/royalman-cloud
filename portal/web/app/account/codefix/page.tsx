@@ -9,7 +9,7 @@ type FixedFile = { path: string; code: string; isNew?: boolean; diff?: Row[] };
 type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string };
 type Msg = { role: "user"; at: string; question?: string; error?: string; files?: { path: string; code: string }[]; site?: { domain: string } }
   | { role: "assistant"; at: string; answer: Answer; by?: string; pr?: { url: string; number: number } };
-type Chat = { id: string; title: string; mode: Mode; source: "web" | "vscode" | "github"; github: { repo: string; branch: string } | null; messages: Msg[] };
+type Chat = { id: string; title: string; mode: Mode; source: "web" | "vscode" | "github" | "chrome"; github: { repo: string; branch: string } | null; messages: Msg[] };
 type Mode = "fix" | "teach" | "site";
 type Product = { id: string; name: string; description: string; monthly: number; annual: number; limits: { daily: number; chars: number; files: number }; onSale: boolean };
 type Data = { onSale: boolean; ready: boolean; emailVerified: boolean; languages: string[];
@@ -26,7 +26,7 @@ const download = (name: string, code: string) => {
   const a = Object.assign(document.createElement("a"), { href: url, download: name.split("/").pop() || "fixed.txt" });
   a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
-const SOURCE: Record<string, string> = { web: "Website", vscode: "VS Code", github: "GitHub" };
+const SOURCE: Record<string, string> = { web: "Website", vscode: "VS Code", github: "GitHub", chrome: "Chrome" };
 const MODE: Record<Mode, string> = { fix: "Fix", teach: "Teach me", site: "My website" };
 
 // Account → CodeFix: paste or upload code (or pick files on GitHub), get the problem, the fixed code as a before/after,
@@ -49,7 +49,7 @@ export default function CodeFix() {
     <>
       <div className="stack" style={{ gap: 6 }}>
         <h1 style={{ fontSize: 30 }}>CodeFix</h1>
-        <p className="soft small">Paste your code and the error. CodeFix finds the problem, gives you the corrected code with every change shown, and tells you how to test it. <b>Teach me</b> also explains why, so you learn as you fix. Works here, in VS Code and on GitHub. Passwords and keys in your code are hidden before the AI sees it.</p>
+        <p className="soft small">Paste your code and the error. CodeFix finds the problem, gives you the corrected code with every change shown, and tells you how to test it. <b>Teach me</b> also explains why, so you learn as you fix. Works here, in VS Code, in Chrome and on GitHub. Passwords and keys in your code are hidden before the AI sees it.</p>
         {!data.onSale ? <p className="muted small" style={{ margin: 0 }}>CodeFix opens soon.</p>
           : <p className="small" style={{ margin: 0 }}><b>{left}</b> of {data.plan.daily} repairs left today · {data.plan.name} · up to {data.plan.files} files and {data.plan.chars.toLocaleString("en")} characters at a time.</p>}
         {data.onSale && !data.emailVerified && <div className="banner warn small">Confirm your account email first (check your inbox), then come back.</div>}
@@ -384,7 +384,7 @@ function VsCodeTab({ data, reload }: { data: Data; reload: () => void }) {
         <li>Click the <b>CodeFix</b> icon (<code>&lt;/&gt;</code>) on the left side of VS Code and press <b>Sign in with Royalman Cloud</b>. Your browser opens: press <b>Connect VS Code</b>, then allow it to open VS Code.</li>
         <li>Open the file with the problem, type what&apos;s wrong in the CodeFix chat (or just press <b>Send</b>) and press <b>Apply fix</b> on the answer. Ctrl+Z undoes it.</li>
       </ol>
-      <span className="xs muted">Each connected VS Code shows below as a key. A key can only ask for repairs: it can&apos;t open your account, pay or change anything. Remove one to disconnect that computer. Repairs from VS Code count in the same daily allowance. You can also make a key here and paste it in VS Code (CodeFix: Paste a key instead of signing in).</span>
+      <span className="xs muted">Each connected VS Code or Chrome shows below as a key. A key can only ask for repairs: it can&apos;t open your account, pay or change anything. Remove one to disconnect that computer. Repairs from VS Code count in the same daily allowance. You can also make a key here and paste it in VS Code (CodeFix: Paste a key instead of signing in).</span>
       {shown && (
         <div className="banner stack" style={{ gap: 6, margin: 0 }}>
           <span className="small"><b>Your new key — copy it now.</b> For your safety it won&apos;t be shown again.</span>

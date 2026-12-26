@@ -7,7 +7,8 @@ Chat with AI that fixes your code, right inside VS Code.
 3. Open the file with the problem, type what's wrong in the CodeFix chat (or just press **Send**), and press **Apply fix**. Ctrl+Z undoes it.
 
 - Press **+** to add more files: search and tick files from your project, or browse your computer. The **×** on the open file leaves it out.
-- Ask about your project too, like "what does this app do?" — CodeFix sees your project's file names and tells you which files to add.
+- Ask about your project too, like "what does this app do?" or "continue fixing the login" — CodeFix sees your project's file names, opens the files it needs by itself, and then answers.
+- **⚠ Fix all problems** appears when VS Code shows errors in your files: one press sends every file with errors to CodeFix.
 - **Manual / Auto**: Manual waits for you to press **Apply fix**; Auto puts the fix in your file straight away (Ctrl+Z undoes it).
 - **🎤 Voice**: press the microphone, then **Windows + H** (Mac: **Fn** twice) and talk instead of typing.
 - A timer shows how long CodeFix has been working.

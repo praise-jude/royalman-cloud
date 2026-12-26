@@ -39,6 +39,10 @@ test("CodeFix engine: secrets hidden and put back, answer sections, line diff of
   const a = parseAnswer("=== PROBLEM ===\nBroken.\n=== FILE: a.js ===\n```js\nlet x = 1;\n```\n=== CONFIDENCE ===\nHigh — sure.\n=== LESSON ===\nLearn.");
   assert.deepEqual([a.problem, a.files, a.confidence, a.why, a.lesson], ["Broken.", [{ path: "a.js", code: "let x = 1;" }], "high", "sure.", "Learn."]);
   assert.equal(parseAnswer("just text").problem, "just text");
+  // The AI can ask for files from the project; a repeated instruction isn't shown as the reason.
+  assert.deepEqual(parseAnswer("=== NEED FILES ===\n- src/App.tsx\n2. `server/index.js`\n").need, ["src/App.tsx", "server/index.js"]);
+  const echo = parseAnswer("=== PROBLEM ===\nx\n=== CONFIDENCE ===\nOne word (high, medium or low), then one sentence saying why.");
+  assert.equal(echo.confidence, null); assert.equal(echo.why, "");
   const d = lineDiff("a\nb\nc\nd\ne\nf\ng\nh\ni\nj", "a\nb\nc\nd\ne\nF\ng\nh\ni\nj");
   assert.deepEqual(d.filter((l) => l.t !== " ").map((l) => l.t + l.s), ["-f", "+F"]);
   assert.deepEqual(diffHunks(d, 1).map((l) => l.t), ["…", " ", "-", "+", " ", "…"]);
@@ -131,6 +135,14 @@ test("CodeFix in VS Code: a CodeFix key can only ask for repairs; removed keys s
   assert.equal((await v.me("GET", "/api/account/codefix")).json().chats[0].source, "vscode");
   assert.equal((await call("GET", "/api/account/developer")).statusCode, 401, "the key can't open anything else in the account");
   assert.equal((await call("GET", "/api/codefix/v1/me", null, "cfx_" + "a".repeat(40))).statusCode, 401);
+  // The Chrome extension posts from chrome-extension://… and its chats are marked Chrome; website checks are only for Chrome.
+  const ext = { authorization: `Bearer ${token}`, origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop", "x-codefix-client": "chrome" };
+  const cr = await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { files: [{ path: "snippet", code: BUGGY }] }, headers: ext });
+  assert.equal(cr.statusCode, 200, cr.body);
+  assert.equal((await v.me("GET", "/api/account/codefix")).json().chats[0].source, "chrome");
+  assert.equal((await call("POST", "/api/codefix/v1/fix", { mode: "site", domain: "example.com", question: "why slow?" })).statusCode, 400, "VS Code can't run website checks");
+  const evil = await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { files: [{ path: "a.js", code: "x" }] }, headers: { authorization: `Bearer ${token}`, origin: "https://evil.example" } });
+  assert.equal(evil.statusCode, 403, "other websites are still refused");
   await v.me("DELETE", `/api/account/codefix/tokens/${id}`);
   assert.equal((await call("GET", "/api/codefix/v1/me")).statusCode, 401, "a removed key stops at once");
 });

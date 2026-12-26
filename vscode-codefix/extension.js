@@ -111,7 +111,9 @@ class Chat {
     if (!key) return this.post({ type: "auth", signedIn: false });
     try {
       const me = await call("GET", "/api/codefix/v1/me", key);
+      this.maxFiles = me.files;
       this.post({ type: "auth", signedIn: true, name: me.name, left: Math.max(0, me.daily - me.used), daily: me.daily });
+      this.pushProblems();
     } catch (e) {
       if (e.status === 401) { await this.ctx.secrets.delete(KEY); return this.post({ type: "auth", signedIn: false, note: "Please sign in again." }); }
       this.post({ type: "auth", signedIn: true, note: e.message });
@@ -132,6 +134,7 @@ class Chat {
     if (m.type === "pasteKey") return this.pasteKey();
     if (m.type === "newChat") return this.newChat();
     if (m.type === "attach") return this.attach();
+    if (m.type === "problems") return this.fixProblems(m.mode === "teach" ? "teach" : "fix");
     if (m.type === "auto") { await this.ctx.globalState.update("codefix.auto", !!m.on); return; }
     if (m.type === "unattach") { this.attached.splice(Number(m.i), 1); return this.pushFiles(); }
     if (m.type === "toggleOpen") { this.useOpenFile = !this.useOpenFile; return this.pushContext(); }
@@ -170,13 +173,14 @@ class Chat {
     await this.pushAuth();
   }
 
-  async send(text, mode) {
+  // opts: round (files CodeFix asked for), silent (no new bubble), noOpen (leave out the open file), error (extra error text).
+  async send(text, mode, opts = {}) {
     if (this.busy) return;
     const key = await this.key();
     if (!key) return this.post({ type: "auth", signedIn: false });
-    const ed = this.useOpenFile && this.editor && !this.editor.document.isClosed ? this.editor : null;
+    const ed = !opts.noOpen && this.useOpenFile && this.editor && !this.editor.document.isClosed ? this.editor : null;
     if (!ed && !this.attached.length && !text.trim()) return this.post({ type: "error", text: "Open the file with the problem, add files with +, or type your question." });
-    let files = [], error = "", where = "", target = null;
+    let files = [], error = opts.error ?? "", where = "", target = null;
     const targets = new Map();
     if (ed) {
       const doc = ed.document;
@@ -189,8 +193,8 @@ class Chat {
         target = { uri: doc.uri, start: doc.offsetAt(range.start), end: doc.offsetAt(range.end), original: code, path: name };
         if (!whole) where = `This is lines ${range.start.line + 1}–${range.end.line + 1} of ${name}; return only these lines, corrected. `;
         // The editor's own errors for this code come along, so "fix it" is enough.
-        error = vscode.languages.getDiagnostics(doc.uri).filter((d) => d.severity === vscode.DiagnosticSeverity.Error && range.intersection(d.range))
-          .map((d) => `line ${d.range.start.line + 1}: ${d.message}`).slice(0, 8).join("\n");
+        error = [error, vscode.languages.getDiagnostics(doc.uri).filter((d) => d.severity === vscode.DiagnosticSeverity.Error && range.intersection(d.range))
+          .map((d) => `line ${d.range.start.line + 1}: ${d.message}`).slice(0, 8).join("\n")].filter(Boolean).join("\n");
       }
     }
     if (target) targets.set(target.path, target);
@@ -208,13 +212,25 @@ class Chat {
     const project = await this.project().catch(() => "");
     const names = [...targets.keys()].map((n) => path.basename(n));
     const label = names.length ? (where && names.length === 1 ? `${names[0]} · selected lines` : names.slice(0, 4).join(", ") + (names.length > 4 ? ` +${names.length - 4}` : "")) : "";
-    this.post({ type: "user", text: text.trim() || (names.length ? (names.length > 1 ? "Fix these files" : "Fix this file") : ""), label, mode });
+    if (!opts.silent) this.post({ type: "user", text: text.trim() || (names.length ? (names.length > 1 ? "Fix these files" : "Fix this file") : ""), label, mode });
+    const sentAttached = this.attached;
     this.attached = []; this.pushFiles();
+    let again = null;
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
       const r = await call("POST", "/api/codefix/v1/fix", key, { mode, chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error, question: (where + text).trim(), files, project });
       this.chatId = r.chatId;
+      // CodeFix asked to see more files: read them from the project and ask again by itself (twice at most).
+      if (r.answer.need?.length && !r.answer.files?.length && (opts.round ?? 0) < 2) {
+        const found = await this.findProjectFiles(r.answer.need);
+        if (found.length) {
+          this.post({ type: "reading", names: found.map((f) => f.path) });
+          const keep = sentAttached.filter((a) => !found.some((f) => f.path === a.path));
+          again = { attached: [...keep, ...found], opts: { ...opts, round: (opts.round ?? 0) + 1, silent: true } };
+        } else r.answer.problem = `CodeFix needs to see: ${r.answer.need.join(", ")}. Those files weren't found in the open folder — press + to add them.`;
+      }
+      if (!again) {
       const fixes = (r.answer.files ?? []).map((f, i) => {
         const id = `${r.chatId}-${Date.now()}-${i}`;
         // Matched to the file it fixes; a lone answer for a lone file is that file.
@@ -225,13 +241,43 @@ class Chat {
       this.post({ type: "answer", answer: { ...r.answer, files: undefined }, fixes, left: r.daily != null ? Math.max(0, r.daily - r.used) : null, daily: r.daily });
       // Auto: the fixes go straight into the files (Ctrl+Z undoes each one).
       if (this.ctx.globalState.get("codefix.auto")) for (const f of fixes) if (f.canApply) await this.apply(f.id, true);
+      }
     } catch (e) {
       if (e.status === 401) { await this.ctx.secrets.delete(KEY); this.post({ type: "auth", signedIn: false, note: "Please sign in again." }); }
       else this.post({ type: "error", text: e.message });
     } finally {
       this.busy = false;
-      this.post({ type: "thinking", on: false });
+      if (!again) this.post({ type: "thinking", on: false });
     }
+    if (again) { this.attached = again.attached; this.post({ type: "thinking", on: false, keep: true }); return this.send(text, mode, again.opts); }
+  }
+
+  // Paths CodeFix asked for → files in the open folder (exact path first, else the one file that ends with it).
+  async findProjectFiles(paths) {
+    const out = [];
+    for (const want of paths.slice(0, 6)) {
+      const clean = want.replace(/^\.?\//, "").replace(/\\/g, "/");
+      const hits = await vscode.workspace.findFiles(`**/${clean}`, SKIP, 5).catch(() => []);
+      const rel = (u) => vscode.workspace.asRelativePath(u, true);
+      const hit = hits.find((u) => rel(u) === clean) ?? hits.find((u) => rel(u).endsWith("/" + clean) || rel(u) === clean) ?? (hits.length === 1 ? hits[0] : null);
+      if (hit && !out.some((f) => f.uri.toString() === hit.toString())) out.push({ uri: hit, path: vscode.workspace.asRelativePath(hit, false) });
+    }
+    return out;
+  }
+
+  // ⚠ Fix problems: every file with errors in VS Code's Problems list, with the errors, in one go.
+  problemFiles() {
+    return vscode.languages.getDiagnostics()
+      .filter(([u, d]) => u.scheme === "file" && !/[\\/](node_modules|dist|build|\.next|vendor)[\\/]/.test(u.fsPath) && d.some((x) => x.severity === vscode.DiagnosticSeverity.Error))
+      .map(([u, d]) => ({ uri: u, path: vscode.workspace.asRelativePath(u, false), errors: d.filter((x) => x.severity === vscode.DiagnosticSeverity.Error) }));
+  }
+  pushProblems() { this.post({ type: "problems", n: this.problemFiles().reduce((n, f) => n + f.errors.length, 0) }); }
+  async fixProblems(mode) {
+    const list = this.problemFiles().slice(0, this.maxFiles ?? 3);
+    if (!list.length) return this.post({ type: "error", text: "VS Code shows no errors right now. 🎉" });
+    this.attached = list.map(({ uri, path: p }) => ({ uri, path: p }));
+    const error = list.map((f) => f.errors.slice(0, 10).map((d) => `${f.path} line ${d.range.start.line + 1}: ${d.message}`).join("\n")).join("\n");
+    return this.send("Fix all the errors VS Code shows in these files.", mode, { noOpen: true, error });
   }
 
   // Where the original code is now: the same place if unchanged, else the one place it appears; null if it was edited.
@@ -329,6 +375,7 @@ function html(nonce, logo = "", csp = "") {
     <div class="msg muted" id="hello">Open the file with the problem, then type what's wrong — or just press <b>Send</b> to fix it. Press <b>+</b> to add more files from your project. Select lines first to fix only those. You can also ask about your project, like "what does this app do?".</div>
   </div>
   <div id="box">
+    <button id="probs" class="ghost" hidden style="width:100%;margin-bottom:6px;text-align:left"></button>
     <div id="ctx"></div>
     <textarea id="text" placeholder="What's wrong? e.g. the form sends nothing (Enter to send)"></textarea>
     <div class="row" style="justify-content:space-between;margin-top:6px">
@@ -357,6 +404,7 @@ function html(nonce, logo = "", csp = "") {
   $("signinBtn").onclick = () => vs.postMessage({ type: "signIn" });
   $("pasteKey").onclick = () => vs.postMessage({ type: "pasteKey" });
   $("plus").onclick = () => vs.postMessage({ type: "attach" });
+  $("probs").onclick = () => { if (!busy) vs.postMessage({ type: "problems", mode: $("mode").value }); };
   $("apply").onchange = () => vs.postMessage({ type: "auto", on: $("apply").value === "auto" });
   $("mic").onclick = () => { $("text").focus(); add("muted", "🎤 To speak: the cursor is in the box — press <b>Windows + H</b> (on a Mac press <b>Fn</b> twice) and talk. Press <b>Send</b> when you're done."); };
   let openLabel = "", openOn = true, extra = [];
@@ -378,11 +426,15 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "context") { openLabel = m.label; openOn = m.on !== false; chips(); }
     if (m.type === "files") { extra = m.files; chips(); }
     if (m.type === "auto") $("apply").value = m.on ? "auto" : "manual";
+    if (m.type === "problems") { $("probs").hidden = !m.n; $("probs").textContent = "⚠ Fix all problems (" + m.n + " error" + (m.n === 1 ? "" : "s") + " in VS Code)"; }
+    if (m.type === "reading") add("muted", "📂 CodeFix is reading " + m.names.map(esc).join(", ") + "…");
     if (m.type === "reset") { log.innerHTML = ""; add("muted", "New chat. Open the file with the problem and tell CodeFix what's wrong."); }
     if (m.type === "user") { $("hello")?.remove(); add("me", (m.label ? '<span class="tag">' + esc(m.label) + (m.mode === "teach" ? " · teach me" : "") + "</span>" : "") + fmt(m.text)); }
     if (m.type === "thinking") {
       busy = m.on; $("send").disabled = m.on;
+      if (m.keep) return; // CodeFix is asking again with the files it needed: the timer keeps going
       clearInterval(timer);
+      if (m.on && thinking) return;
       if (m.on) {
         const t0 = Date.now();
         thinking = add("muted", '<span class="dots">CodeFix is working</span> <span id="secs">0s</span>');
@@ -425,6 +477,7 @@ function activate(ctx) {
     vscode.workspace.registerTextDocumentContentProvider("codefix", { provideTextDocumentContent: (uri) => chat.proposals.get(uri.toString()) ?? "" }),
     vscode.window.registerUriHandler({ handleUri: (uri) => chat.handleUri(uri) }),
     vscode.window.onDidChangeActiveTextEditor((ed) => { if (ed && ed.document.uri.scheme !== "codefix") { chat.editor = ed; chat.pushContext(); } }),
+    vscode.languages.onDidChangeDiagnostics(() => { clearTimeout(chat.diagTimer); chat.diagTimer = setTimeout(() => chat.pushProblems(), 800); }),
     vscode.window.onDidChangeTextEditorSelection((e) => { if (e.textEditor === chat.editor) chat.pushContext(); }),
     vscode.commands.registerCommand("codefix.open", () => vscode.commands.executeCommand("codefix.chat.focus")),
     vscode.commands.registerCommand("codefix.fix", () => focusAndSend("fix")),

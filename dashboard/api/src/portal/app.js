@@ -84,7 +84,9 @@ export async function buildPortalApp(cfg, deps = {}) {
     if (!req.routeOptions.url) return;
     if (MUTATING.has(req.method) && req.url !== "/api/billing/korapay/webhook") {
       const origin = req.headers.origin;
-      if (origin && !origins.has(origin)) return reply.code(403).send({ error: "origin not allowed" });
+      // The CodeFix Chrome extension posts from chrome-extension://… with a CodeFix key (a header a browser never adds by itself, so no cross-site risk).
+      const extension = origin?.startsWith("chrome-extension://") && req.url.startsWith("/api/codefix/v1/") && /^Bearer cfx_/.test(req.headers.authorization ?? "");
+      if (origin && !origins.has(origin) && !extension) return reply.code(403).send({ error: "origin not allowed" });
     }
     if (c.public) return;
     const token = req.cookies[cfg.portalCookieName];
