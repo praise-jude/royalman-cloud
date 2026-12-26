@@ -1,0 +1,18 @@
+{
+  "id": "/account/codefix?app=codefix",
+  "name": "Royalman CodeFix",
+  "short_name": "CodeFix",
+  "description": "AI that fixes your code and builds websites: paste code, say what's wrong, get the fixed code.",
+  "start_url": "/account/codefix?app=codefix",
+  "scope": "/account/codefix",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b1530",
+  "theme_color": "#0b1530",
+  "categories": ["developer", "productivity", "education"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -217,3 +217,10 @@ table.t th, table.t td { overflow-wrap: normal; word-break: normal; }
 .sb-chrome span{width:10px;height:10px;border-radius:50%;background:#c9ccd1}.sb-chrome em{font-style:normal;margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sb-only-narrow{display:none}
 @media (max-width:1180px){.sb-grid{grid-template-columns:minmax(0,1fr)}.sb-preview{position:static}.sb-hide-narrow{display:none}.sb-only-narrow{display:inline-flex}.sb-frame iframe{height:75vh}}
+
+/* CodeFix opened as its own phone app (from the home screen): only CodeFix, full width, clear of the phone's notch. */
+html.cfx-app .hdr, html.cfx-app .foot, html.cfx-app .side, html.cfx-app .wa-fab, html.cfx-app .chat-fab, html.cfx-app .season, html.cfx-app .sr-skip { display: none !important; }
+html.cfx-app .acct { grid-template-columns: 1fr; padding: max(12px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom)); }
+html.cfx-app .cfx-tabs { flex-wrap: nowrap !important; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+html.cfx-app .cfx-tabs .btn { flex: none; }
+html.cfx-app .cfx-intro { display: none; }

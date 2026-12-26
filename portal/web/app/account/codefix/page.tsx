@@ -51,7 +51,7 @@ export default function CodeFix() {
     <>
       <div className="stack" style={{ gap: 6 }}>
         <h1 style={{ fontSize: 30 }}>CodeFix</h1>
-        <p className="soft small">Paste your code and the error. CodeFix finds the problem, gives you the corrected code with every change shown, and tells you how to test it. <b>Teach me</b> also explains why, so you learn as you fix. <b>Design</b> builds or improves how a page looks. CodeFix knows every programming language and remembers your project as it works. Works here, in VS Code, in Chrome and on GitHub. Passwords and keys in your code are hidden before the AI sees it.</p>
+        <p className="soft small cfx-intro">Paste your code and the error. CodeFix finds the problem, gives you the corrected code with every change shown, and tells you how to test it. <b>Teach me</b> also explains why, so you learn as you fix. <b>Design</b> builds or improves how a page looks. CodeFix knows every programming language and remembers your project as it works. Works here, in VS Code, in Chrome and on GitHub. Passwords and keys in your code are hidden before the AI sees it.</p>
         {!data.onSale ? <p className="muted small" style={{ margin: 0 }}>CodeFix opens soon.</p>
           : <p className="small" style={{ margin: 0 }}><b>{left}</b> of {data.plan.daily} repairs left today · {data.plan.name} · up to {data.plan.files} files and {data.plan.chars.toLocaleString("en")} characters at a time.</p>}
         {data.onSale && !data.emailVerified && <div className="banner warn small">Confirm your account email first (check your inbox), then come back.</div>}
@@ -59,7 +59,7 @@ export default function CodeFix() {
       </div>
       {data.onSale && (
         <>
-          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+          <div className="row cfx-tabs" style={{ gap: 6, flexWrap: "wrap" }}>
             {tabBtn("fix", "Fix my code")}{tabBtn("teach", "Teach me")}{tabBtn("design", "Design")}{tabBtn("site", "My website")}{tabBtn("github", data.github ? "GitHub ✓" : "GitHub")}{tabBtn("vscode", "VS Code")}{tabBtn("memory", `Memory${data.memory.length ? ` (${data.memory.length})` : ""}`)}{tabBtn("plans", "Plans")}
           </div>
           {(tab === "fix" || tab === "teach" || tab === "design") && !chat && <AskForm mode={tab} data={data} onDone={(c) => { setChat(c); reload(); }} />}

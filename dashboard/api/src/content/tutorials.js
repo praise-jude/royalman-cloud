@@ -1139,6 +1139,11 @@ When an answer changes more than one file, **⬇ Download all** saves them in on
 
 Write in English, Pidgin, Yoruba, Igbo, Hausa or French and CodeFix answers the same way. You can also choose the language next to **Send**.
 
+## On your phone
+1. On your phone, open **royalmancloud.com/account/codefix** in Chrome and sign in.
+2. Press **Install the CodeFix app** (or Chrome's menu ⋮ → **Add to Home screen**). On an iPhone, tap **Share → Add to Home Screen**.
+3. CodeFix now has its own icon. It opens full screen, straight to the chat, without the rest of the website.
+
 ## On GitHub (pull requests)
 1. On GitHub make a **fine-grained token**: Settings → Developer settings → Fine-grained tokens → Generate new token. Choose only the repositories CodeFix may work on, and set **Contents** and **Pull requests** to **Read and write**.
 2. On **My account → CodeFix → GitHub**, paste the token and press **Connect**. It is stored locked.
