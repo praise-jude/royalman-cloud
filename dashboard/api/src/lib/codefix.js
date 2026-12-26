@@ -162,7 +162,7 @@ async function keysOf(ctx) {
 
 // Used when the main Gemini model is overloaded or out of free quota (Flash-Lite has its own free allowance).
 const GEMINI_FALLBACKS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"];
-export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch } = {}) {
+export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { headers: 20_000, firstWords: 60_000 } } = {}) {
   const provider = keys.anthropic ? "anthropic" : keys.gemini ? "gemini" : keys.groq ? "groq" : null;
   const claude = keys.anthropic ? new Anthropic({ apiKey: keys.anthropic, maxRetries: 1, timeout: 180_000, fetch: fetchImpl }) : null;
   const ai = cfg.supportAi ?? {};
@@ -177,17 +177,44 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch } = {}) {
   }
   // A model that is overloaded (503), out of free quota (429) or gone (404) is skipped for the next one.
   const passOn = (status) => Object.assign(new Error(`busy ${status}`), { passOn: true, busy: status === 429 || status >= 500 });
+  // Streamed, so a model that hangs is noticed early: no answer within 20 s, or no words within 60 s, and the next model is tried.
+  // Once words are coming, the answer may take up to 150 s in all.
   async function viaGemini(system, messages, model) {
-    const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: "POST", signal: AbortSignal.timeout(150_000), headers: { "x-goog-api-key": keys.gemini, "content-type": "application/json" },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
-        generationConfig: { maxOutputTokens: 32_000, temperature: 0.2 } }) });
-    const j = await res.json().catch(() => ({}));
-    if (res.status === 429 || res.status >= 500 || res.status === 404) throw passOn(res.status);
-    if (!res.ok) throw new Error(`Gemini ${res.status}: ${j.error?.message ?? ""}`.slice(0, 200));
-    const u = j.usageMetadata ?? {};
-    trackAi("codefix", "google", model, { input_tokens: u.promptTokenCount ?? 0, output_tokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) });
-    return (j.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? "").join("");
+    const stop = new AbortController();
+    const all = setTimeout(() => stop.abort(), 150_000);
+    let quiet = setTimeout(() => stop.abort(), waits.headers);
+    try {
+      const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+        method: "POST", signal: stop.signal, headers: { "x-goog-api-key": keys.gemini, "content-type": "application/json" },
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
+          generationConfig: { maxOutputTokens: 32_000, temperature: 0.2 } }) });
+      clearTimeout(quiet);
+      if (res.status === 429 || res.status >= 500 || res.status === 404) throw passOn(res.status);
+      if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(`Gemini ${res.status}: ${j.error?.message ?? ""}`.slice(0, 200)); }
+      const chunks = [];
+      if (/event-stream/.test(res.headers.get("content-type") ?? "") && res.body) {
+        quiet = setTimeout(() => stop.abort(), waits.firstWords);
+        const reader = res.body.getReader(), dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+            if (!line.startsWith("data:")) continue;
+            try { chunks.push(JSON.parse(line.slice(5))); clearTimeout(quiet); } catch { /* partial line */ }
+          }
+        }
+      } else chunks.push(await res.json().catch(() => ({})));
+      const u = chunks.findLast((c) => c.usageMetadata)?.usageMetadata ?? {};
+      trackAi("codefix", "google", model, { input_tokens: u.promptTokenCount ?? 0, output_tokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) });
+      return chunks.flatMap((c) => c.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? "").join("");
+    } catch (e) {
+      if (stop.signal.aborted) throw passOn(504);
+      throw e;
+    } finally { clearTimeout(all); clearTimeout(quiet); }
   }
   async function viaGroq(system, messages) {
     const model = ai.groqModel || "openai/gpt-oss-120b";

@@ -51,7 +51,7 @@ test("CodeFix AI: Claude, then free Gemini, then free Groq; a busy free AI says 
   const g = createCodeFixAI({ gemini: "g", groq: "q" }, {}, { fetchImpl });
   assert.equal(g.provider, "gemini"); assert.equal(g.maxChars, 120_000);
   assert.equal(await g.run("teach", [{ role: "user", content: "fix" }, { role: "assistant", content: "a" }, { role: "user", content: "again" }]), "=== PROBLEM ===\nok");
-  assert.match(calls[0].url, /generativelanguage.*generateContent/); assert.match(calls[0].body.systemInstruction.parts[0].text, /LESSON/);
+  assert.match(calls[0].url, /generativelanguage.*streamGenerateContent\?alt=sse/); assert.match(calls[0].body.systemInstruction.parts[0].text, /LESSON/);
   assert.deepEqual(calls[0].body.contents.map((c) => c.role), ["user", "model", "user"]);
   const q = createCodeFixAI({ groq: "q" }, {}, { fetchImpl: async () => new Response("{}", { status: 429 }) });
   assert.equal(q.maxChars, 24_000);
@@ -71,6 +71,12 @@ test("CodeFix AI: Claude, then free Gemini, then free Groq; a busy free AI says 
   assert.match(await all.run("fix", [{ role: "user", content: "x" }]), /from groq/);
   const none = createCodeFixAI({ gemini: "g" }, {}, { fetchImpl: async () => new Response("{}", { status: 503 }) });
   await assert.rejects(none.run("fix", [{ role: "user", content: "x" }]), (e) => e.statusCode === 429 && /busy/.test(e.message));
+  // A model that hangs is left after a short wait; a streamed answer is put together from its pieces.
+  const sse = (texts) => new Response(new ReadableStream({ start(c) { for (const t of texts) c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: t }] } }] })}\n\n`)); c.close(); } }), { headers: { "content-type": "text/event-stream" } });
+  const hang = createCodeFixAI({ gemini: "g" }, {}, { waits: { headers: 50, firstWords: 50 }, fetchImpl: async (url, o) => String(url).includes("gemini-flash-latest")
+    ? new Promise((_, no) => o.signal.addEventListener("abort", () => no(Object.assign(new Error("aborted"), { name: "AbortError" }))))
+    : sse(["=== PROBLEM ===\n", "from ", "stream"]) });
+  assert.match(await hang.run("fix", [{ role: "user", content: "x" }]), /=== PROBLEM ===\nfrom stream/);
   assert.equal(createCodeFixAI({}).configured, false);
 });
 
