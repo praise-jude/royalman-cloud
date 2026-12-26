@@ -46,7 +46,7 @@ async function publicOnly(net, domain) {
 }
 
 // Follows redirects by hand (to see loops and the chain). Returns the final response with timing.
-async function get(net, url, { max = 8, timeout = 20000, ua = "RoyalmanWebsiteDoctor/1.0 (+https://royalmancloud.com)", referer = null } = {}) {
+async function get(net, url, { max = 8, timeout = 20000, ua = "RoyalmanWebsiteDoctor/1.0 (+https://royalmancloud.com)", referer = null, body = true } = {}) {
   const chain = [];
   let current = url;
   const t0 = Date.now();
@@ -62,10 +62,21 @@ async function get(net, url, { max = 8, timeout = 20000, ua = "RoyalmanWebsiteDo
       current = next;
       continue;
     }
+    // body: false only asks whether the address works (broken-link checks): the page itself isn't downloaded.
+    if (!body) { await r.body?.cancel?.().catch(() => {}); return { status: r.status, headers: r.headers, text: "", url: current, chain, ms: Date.now() - t0 }; }
     const text = /text\/html|xml|text\/plain|json/i.test(r.headers.get("content-type") || "") ? (await r.text()).slice(0, 2_000_000) : "";
     return { status: r.status, headers: r.headers, text, url: current, chain, ms: Date.now() - t0 };
   }
   return { loop: true, chain, ms: Date.now() - t0 };
+}
+// Checks many addresses a few at a time, within a time budget; addresses not reached in time are left unchecked (never called broken).
+async function checkAll(urls, check, { limit = 8, budgetMs = 35_000 } = {}) {
+  const until = Date.now() + budgetMs, out = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, urls.length) }, async () => {
+    while (next < urls.length && Date.now() < until) { const u = urls[next++]; out.push({ u, r: await check(u) }); }
+  }));
+  return out;
 }
 const meta = (html, name) => new RegExp(`<meta[^>]+name=["']${name}["'][^>]*content=["']([^"']*)["']`, "i").exec(html)?.[1] ?? new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]*name=["']${name}["']`, "i").exec(html)?.[1] ?? null;
 
@@ -150,12 +161,16 @@ export async function scan(domain, { full = true, allowPrivate = false, hosted =
   // Broken links and missing files on the page.
   const links = [...new Set([...html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["']/gi)].map((m) => { try { const u = new URL(m[1].replace(/&amp;/gi, "&"), pageUrl); return u.host === new URL(pageUrl).host && /^https?:$/.test(u.protocol) ? (u.hash = "", u.href) : null; } catch { return null; } }).filter(Boolean))].slice(0, 40);
   const broken = [];
-  for (const u of links) { const r = await get(net, u, { max: 4, timeout: 10000 }); if (r.status >= 400 || r.error || r.loop) broken.push({ url: new URL(u).pathname, status: r.status ?? r.error ?? "loop" }); }
-  facts.links = { checked: links.length, internal: links.map((u) => new URL(u).pathname) };
+  // A few at a time, without downloading the pages, and at most about half a minute (big, slow websites took over 4 minutes one by one).
+  const linkRuns = await checkAll(links, (u) => get(net, u, { max: 4, timeout: 8000, body: false }));
+  // A slow server can miss one answer while it's busy: a link that timed out gets one more, longer try before it counts as broken.
+  for (const x of linkRuns.filter((x) => x.r.error === "timeout").slice(0, 5)) x.r = await get(net, x.u, { max: 4, timeout: 12000, body: false });
+  for (const { u, r } of linkRuns) if (r.status >= 400 || r.error || r.loop) broken.push({ url: new URL(u).pathname, status: r.status ?? r.error ?? "loop" });
+  facts.links = { checked: linkRuns.length, internal: links.map((u) => new URL(u).pathname) };
   if (broken.length) add({ code: "broken_links", severity: broken.length > 5 ? "high" : "medium", title: `${broken.length} broken link${broken.length > 1 ? "s" : ""} on the home page`, description: `Links that lead visitors to an error: ${broken.slice(0, 5).map((b) => `${b.url} (${b.status})`).join(", ")}${broken.length > 5 ? "…" : ""}.`, cause: "Pages were renamed or deleted, or the links have a typo.", evidence: { broken }, advice: "Fix the links or bring the pages back." });
   const assets = resources(html, pageUrl);
   const missingAssets = [];
-  for (const u of assets.slice(0, 60)) { const r = await get(net, u, { max: 3, timeout: 10000 }); if (r.status >= 400 || r.error) missingAssets.push({ url: new URL(u).pathname, status: r.status ?? r.error }); }
+  for (const { u, r } of await checkAll(assets.slice(0, 60), (x) => get(net, x, { max: 3, timeout: 8000, body: false }), { limit: 8, budgetMs: 25_000 })) if (r.status >= 400 || r.error) missingAssets.push({ url: new URL(u).pathname, status: r.status ?? r.error });
   if (missingAssets.length) add({ code: "missing_assets", severity: "medium", title: `${missingAssets.length} image${missingAssets.length > 1 ? "s or files" : " or file"} won't load`, description: `The page asks for files that aren't there: ${missingAssets.slice(0, 5).map((m) => m.url).join(", ")}${missingAssets.length > 5 ? "…" : ""}. Visitors see broken images or a page without its styling.`, cause: "The files were not uploaded, were renamed, or the path in the page is wrong (letters in the wrong case count on Linux servers).", evidence: { missing: missingAssets }, advice: "Upload the missing files or fix their paths in the page." });
   if (pageUrl.startsWith("https://")) {
     const mixed = [...html.matchAll(/<(?:img|script|link|iframe|source)\b[^>]*(?:src|href)=["'](http:\/\/[^"']+)["']/gi)].map((m) => m[1]).slice(0, 20);

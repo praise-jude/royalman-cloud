@@ -50,7 +50,7 @@ export function grade(bytes, requests) {
 }
 
 async function size(fetchImpl, url) {
-  const r = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(20000), headers: { "user-agent": "Royalman 3G check", "accept-encoding": "gzip, br" } });
+  const r = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(15000), headers: { "user-agent": "Royalman 3G check", "accept-encoding": "gzip, br" } });
   if (!r.ok) return { bytes: 0, status: r.status, type: r.headers.get("content-type") || "" };
   const len = Number(r.headers.get("content-length"));
   if (len > 0) { r.body?.cancel?.().catch?.(() => {}); return { bytes: len, status: r.status, type: r.headers.get("content-type") || "" }; }
@@ -71,10 +71,15 @@ export async function measure(domain, { fetchImpl = fetch } = {}) {
   const html = (await page.text()).slice(0, 5_000_000);
   const files = [{ url, bytes: wireSize(page, Buffer.from(html)), type: "text/html" }];
   let total = files[0].bytes;
-  for (const u of resources(html, page.url || url)) {
-    if (total > MAX_BYTES) break;
-    try { const s = await size(fetchImpl, u); files.push({ url: u, bytes: s.bytes, type: s.type }); total += s.bytes; } catch { /* skipped */ }
-  }
+  // Six files at a time, within 30 seconds (one by one, a big government page took over a minute).
+  const list = resources(html, page.url || url), until = Date.now() + 30_000;
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(6, list.length) }, async () => {
+    while (next < list.length && total <= MAX_BYTES && Date.now() < until) {
+      const u = list[next++];
+      try { const s = await size(fetchImpl, u); files.push({ url: u, bytes: s.bytes, type: s.type }); total += s.bytes; } catch { /* skipped */ }
+    }
+  }));
   const images = files.filter((f) => /^image\//.test(f.type) || /\.(png|jpe?g|webp|avif|gif)(\?|$)/i.test(f.url));
   const imageBytes = images.reduce((n, f) => n + f.bytes, 0);
   const tips = [];
