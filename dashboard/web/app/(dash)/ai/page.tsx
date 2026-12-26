@@ -87,7 +87,7 @@ export default function Ai() {
 // Royalman Cloud's own AI features (support chat, chatbots, Website Doctor, SEO engine, LeadFinder, content writer):
 // tokens and cost at list price, from the API's ai_usage log.
 const FEATURE: Record<string, string> = { support_chat: "Support chat (signed in)", website_chat: "Website chat (visitors)", chatbot: "Customers' chatbots", website_doctor: "AI Website Doctor",
-  seo_engine: "SEO engine (blog)", leadfinder: "LeadFinder drafts", content_writer: "AI content writer" };
+  seo_engine: "SEO engine (blog)", leadfinder: "LeadFinder drafts", content_writer: "AI content writer", codefix: "CodeFix (code repair)" };
 const usd = (n: number | null) => (n == null ? "unknown" : n < 0.01 && n > 0 ? "<$0.01" : `$${n.toFixed(2)}`);
 const tok = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 function AiUsage() {

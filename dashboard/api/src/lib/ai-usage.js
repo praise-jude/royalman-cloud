@@ -76,7 +76,7 @@ export async function aiUsageReport(d, days = 30, fx = 0) {
 // template, a hand-over to a person, "try again later"). Checked in both processes straight from the database.
 export const AI_FEATURES = {
   chatbot: "Chatbots (shop assistant)", support_chat: "Support chat (customers)", website_chat: "Website chat (visitors)",
-  content_writer: "AI content writer", website_doctor: "AI Website Doctor", leadfinder: "LeadFinder AI", seo_engine: "SEO engine", ai_visibility: "AI Visibility tracker (Claude, ChatGPT)",
+  content_writer: "AI content writer", codefix: "CodeFix (code repair)", website_doctor: "AI Website Doctor", leadfinder: "LeadFinder AI", seo_engine: "SEO engine", ai_visibility: "AI Visibility tracker (Claude, ChatGPT)",
 };
 export const monthOf = (now = Date.now()) => new Date(now + 3600_000).toISOString().slice(0, 7);
 export const pausedError = () => Object.assign(new Error("This AI feature is paused for now — please try again later."), { statusCode: 503, aiPaused: true });

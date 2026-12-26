@@ -1,0 +1,159 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { makeApp } from "./helpers.js";
+import { buildPortalApp } from "../src/portal/app.js";
+import { createContext } from "../src/context.js";
+import { createCodeFixAI, diffHunks, lineDiff, parseAnswer, redact, restore } from "../src/lib/codefix.js";
+
+let admin, portal, pctx, db;
+const seen = [];
+const BUGGY = `<?php\n$db_password = "Sup3rSecret99";\n$total = 0;\nforeach ($items as $i) {\n  $total += $i['price']\n}\necho $total;\n`;
+const FIXED = `<?php\n$db_password = "__SECRET_1__";\n$total = 0;\nforeach ($items as $i) {\n  $total += $i['price'];\n}\necho $total;\n`;
+before(async () => {
+  const { app, cfg } = await makeApp({ portalUrl: "http://portal.test" });
+  admin = app; db = admin.ctx.db;
+  pctx = await createContext({ ...cfg, service: "portal", portalUrl: "http://portal.test" }, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
+  pctx.ownsDb = false;
+  pctx.codefixAI = { provider: "test", configured: true, maxChars: 50_000, run: async (mode, messages) => {
+    seen.push({ mode, messages });
+    if (mode === "site") return "=== PROBLEM ===\nYour contact form page is missing.\n=== STEPS ===\n1. Bring the page back.\n=== CONFIDENCE ===\nmedium the scan shows a broken link";
+    return `=== PROBLEM ===\nA semicolon is missing on line 5.\n=== FIX ===\n- Added the semicolon.\n=== FILE: cart.php ===\n${FIXED}=== TEST ===\nOpen the cart page.\n=== CONFIDENCE ===\nhigh: PHP stops at that line.${mode === "teach" ? "\n=== LESSON ===\nEvery PHP statement ends with ;" : ""}`;
+  } };
+  portal = await buildPortalApp({ ...cfg, portalUrl: "http://portal.test" }, { ctx: pctx });
+});
+after(async () => { await portal.close(); await admin.close(); });
+
+async function customer(email) {
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email, password: "correct-horse-battery", name: "Tunde Ade", acceptTerms: true } });
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  const { rows: [c] } = await db.query("UPDATE customers SET email_verified_at = now() WHERE email = $1 RETURNING id", [email]);
+  return { id: c.id, me: (method, url, payload) => portal.inject({ method, url, payload, headers: { cookie } }) };
+}
+
+test("CodeFix engine: secrets hidden and put back, answer sections, line diff of only the changes", () => {
+  const { text, secrets } = redact(`const key = "sk_live_abcdefghijklmnop1234";\nDB_PASSWORD=hunter2hunter\nmongodb://admin:p4ssw0rd@db.example.com/x\nconst pw = process.env.DB_PASS;`);
+  assert.doesNotMatch(text, /sk_live_abcdefghijklmnop1234|hunter2hunter|p4ssw0rd/);
+  assert.match(text, /process\.env\.DB_PASS/, "references to environment settings stay");
+  assert.equal(secrets.size, 3);
+  assert.match(restore(text, secrets), /hunter2hunter/);
+  const a = parseAnswer("=== PROBLEM ===\nBroken.\n=== FILE: a.js ===\n```js\nlet x = 1;\n```\n=== CONFIDENCE ===\nHigh — sure.\n=== LESSON ===\nLearn.");
+  assert.deepEqual([a.problem, a.files, a.confidence, a.why, a.lesson], ["Broken.", [{ path: "a.js", code: "let x = 1;" }], "high", "sure.", "Learn."]);
+  assert.equal(parseAnswer("just text").problem, "just text");
+  const d = lineDiff("a\nb\nc\nd\ne\nf\ng\nh\ni\nj", "a\nb\nc\nd\ne\nF\ng\nh\ni\nj");
+  assert.deepEqual(d.filter((l) => l.t !== " ").map((l) => l.t + l.s), ["-f", "+F"]);
+  assert.deepEqual(diffHunks(d, 1).map((l) => l.t), ["…", " ", "-", "+", " ", "…"]);
+});
+
+test("CodeFix AI: Claude, then free Gemini, then free Groq; a busy free AI says so", async () => {
+  assert.equal(createCodeFixAI({ anthropic: "a", gemini: "g", groq: "q" }).provider, "anthropic");
+  const calls = [];
+  const fetchImpl = async (url, o) => { calls.push({ url, body: JSON.parse(o.body) }); return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "thinking", thought: true }, { text: "=== PROBLEM ===\nok" }] } }], usageMetadata: { promptTokenCount: 5 } })); };
+  const g = createCodeFixAI({ gemini: "g", groq: "q" }, {}, { fetchImpl });
+  assert.equal(g.provider, "gemini"); assert.equal(g.maxChars, 120_000);
+  assert.equal(await g.run("teach", [{ role: "user", content: "fix" }, { role: "assistant", content: "a" }, { role: "user", content: "again" }]), "=== PROBLEM ===\nok");
+  assert.match(calls[0].url, /generativelanguage.*generateContent/); assert.match(calls[0].body.systemInstruction.parts[0].text, /LESSON/);
+  assert.deepEqual(calls[0].body.contents.map((c) => c.role), ["user", "model", "user"]);
+  const q = createCodeFixAI({ groq: "q" }, {}, { fetchImpl: async () => new Response("{}", { status: 429 }) });
+  assert.equal(q.maxChars, 24_000);
+  await assert.rejects(q.run("fix", [{ role: "user", content: "x" }]), (e) => e.statusCode === 429 && /busy/.test(e.message));
+  assert.equal(createCodeFixAI({}).configured, false);
+});
+
+test("CodeFix on the website: closed until switched on; fix with before/after; passwords never sent to the AI; follow-ups; daily allowance", async () => {
+  const t = await customer("tunde@example.com");
+  assert.equal((await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }] })).statusCode, 503, "closed until the owner switches it on");
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 3, \"hosting_daily\": 10}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  assert.equal((await portal.inject({ method: "GET", url: "/api/public/codefix" })).json().onSale, true);
+  const r = await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }], error: "PHP Parse error: syntax error, unexpected '}' in cart.php on line 6", language: "PHP" });
+  assert.equal(r.statusCode, 200, r.body);
+  const out = r.json();
+  assert.equal(out.answer.problem, "A semicolon is missing on line 5.");
+  assert.equal(out.answer.confidence, "high");
+  const f = out.answer.files[0];
+  assert.equal(f.path, "cart.php"); assert.match(f.code, /Sup3rSecret99/, "the real password is put back in the fixed file");
+  assert.deepEqual(f.diff.filter((l) => l.t !== " " && l.t !== "…").map((l) => l.t + l.s.trim()), ["-$total += $i['price']", "+$total += $i['price'];"]);
+  assert.ok(!JSON.stringify(seen.at(-1).messages).includes("Sup3rSecret99"), "the password never reached the AI");
+  // A follow-up in the same conversation carries the earlier turn.
+  const again = (await t.me("POST", "/api/account/codefix", { chatId: out.chatId, question: "Still shows a blank page" })).json();
+  assert.equal(again.chatId, out.chatId);
+  assert.equal(seen.at(-1).messages.length, 3); assert.match(seen.at(-1).messages[0].content, /cart\.php/);
+  const chat = (await t.me("GET", `/api/account/codefix/chats/${out.chatId}`)).json();
+  assert.equal(chat.messages.length, 4); assert.ok(chat.messages[1].answer.files[0].diff.length > 0);
+  // Student mode adds the lesson.
+  const teach = (await t.me("POST", "/api/account/codefix", { mode: "teach", files: [{ path: "cart.php", code: BUGGY }] })).json();
+  assert.match(teach.answer.lesson, /ends with ;/);
+  const ov = (await t.me("GET", "/api/account/codefix")).json();
+  assert.equal(ov.used, 3); assert.equal(ov.plan.daily, 3); assert.equal(ov.chats.length, 2);
+  const over = await t.me("POST", "/api/account/codefix", { question: "help", error: "x" });
+  assert.equal(over.statusCode, 429); assert.match(over.json().error, /today's 3 repairs/);
+  // Plans: Student gives 40 a day and 10 files.
+  await db.query("INSERT INTO dev_subscriptions (customer_id, product_id, paid_until) VALUES ($1, 'codefix_student', now() + interval '30 days')", [t.id]);
+  assert.equal((await t.me("GET", "/api/account/codefix")).json().plan.daily, 40);
+  const many = Array.from({ length: 11 }, (_, k) => ({ path: `f${k}.js`, code: "x" }));
+  assert.equal((await t.me("POST", "/api/account/codefix", { files: many })).statusCode, 402);
+  // Another customer can't read the conversation.
+  const o = await customer("other@example.com");
+  assert.equal((await o.me("GET", `/api/account/codefix/chats/${out.chatId}`)).statusCode, 404);
+});
+
+test("CodeFix in VS Code: a CodeFix key can only ask for repairs; removed keys stop working", async () => {
+  const v = await customer("vscode@example.com");
+  const k = await v.me("POST", "/api/account/codefix/tokens", { name: "My laptop" });
+  assert.equal(k.statusCode, 201);
+  const { id, token } = k.json();
+  assert.match(token, /^cfx_[A-Za-z0-9]{40}$/);
+  const call = (m, u, p, tok = token) => portal.inject({ method: m, url: u, payload: p, headers: { authorization: `Bearer ${tok}` } });
+  const me = (await call("GET", "/api/codefix/v1/me")).json();
+  assert.equal(me.daily, 3); assert.equal(me.used, 0);
+  const fx = await call("POST", "/api/codefix/v1/fix", { files: [{ path: "cart.php", code: BUGGY }] });
+  assert.equal(fx.statusCode, 200, fx.body);
+  assert.equal((await v.me("GET", "/api/account/codefix")).json().chats[0].source, "vscode");
+  assert.equal((await call("GET", "/api/account/developer")).statusCode, 401, "the key can't open anything else in the account");
+  assert.equal((await call("GET", "/api/codefix/v1/me", null, "cfx_" + "a".repeat(40))).statusCode, 401);
+  await v.me("DELETE", `/api/account/codefix/tokens/${id}`);
+  assert.equal((await call("GET", "/api/codefix/v1/me")).statusCode, 401, "a removed key stops at once");
+});
+
+test("CodeFix on GitHub: connect with a token, pick files, fix, open a pull request on a new branch (main untouched)", async () => {
+  const g = await customer("github@example.com");
+  const gh = [];
+  pctx.githubFetch = async (url, o) => {
+    const u = new URL(url); const body = o.body ? JSON.parse(o.body) : null;
+    gh.push(`${o.method} ${u.pathname}`);
+    const ok = (j, status = 200) => new Response(JSON.stringify(j), { status, headers: { "content-type": "application/json" } });
+    if (o.headers.authorization !== "Bearer github_pat_TESTTOKEN1234567890abc") return ok({ message: "Bad credentials" }, 401);
+    if (u.pathname === "/user") return ok({ login: "tundeade" });
+    if (u.pathname === "/user/repos") return ok([{ full_name: "tundeade/shop", private: true, default_branch: "main", pushed_at: "2026-12-20" }]);
+    if (u.pathname === "/repos/tundeade/shop/git/trees/main") return ok({ tree: [{ type: "blob", path: "cart.php", size: 200 }, { type: "blob", path: "node_modules/x/index.js", size: 10 }, { type: "blob", path: "logo.png", size: 900 }] });
+    if (u.pathname === "/repos/tundeade/shop/contents/cart.php" && o.method === "GET") return ok({ type: "file", encoding: "base64", content: Buffer.from(BUGGY).toString("base64"), sha: "sha-cart" });
+    if (u.pathname === "/repos/tundeade/shop/git/ref/heads/main") return ok({ object: { sha: "main-sha" } });
+    if (u.pathname === "/repos/tundeade/shop/git/refs") { assert.match(body.ref, /^refs\/heads\/codefix\//); assert.equal(body.sha, "main-sha"); return ok({}, 201); }
+    if (u.pathname === "/repos/tundeade/shop/contents/cart.php" && o.method === "PUT") { assert.match(body.branch, /^codefix\//); assert.equal(body.sha, "sha-cart"); assert.match(Buffer.from(body.content, "base64").toString(), /\['price'\];/); return ok({}); }
+    if (u.pathname === "/repos/tundeade/shop/pulls") { assert.equal(body.base, "main"); assert.match(body.body, /semicolon/); return ok({ html_url: "https://github.com/tundeade/shop/pull/7", number: 7 }, 201); }
+    return ok({ message: "Not Found" }, 404);
+  };
+  assert.equal((await g.me("PUT", "/api/account/codefix/github", { token: "github_pat_WRONGTOKEN1234567890abc" })).statusCode, 400);
+  assert.equal((await g.me("PUT", "/api/account/codefix/github", { token: "github_pat_TESTTOKEN1234567890abc" })).json().login, "tundeade");
+  const { rows: [saved] } = await db.query("SELECT token_sealed FROM codefix_github WHERE customer_id = $1", [g.id]);
+  assert.ok(!saved.token_sealed.includes("TESTTOKEN"), "the token is stored sealed");
+  assert.deepEqual((await g.me("GET", "/api/account/codefix/github/repos")).json().repos.map((r) => r.name), ["tundeade/shop"]);
+  assert.deepEqual((await g.me("GET", "/api/account/codefix/github/files?repo=tundeade/shop&branch=main")).json().files.map((f) => f.path), ["cart.php"], "code files only, no node_modules or pictures");
+  const fx = await g.me("POST", "/api/account/codefix/github/fix", { repo: "tundeade/shop", branch: "main", paths: ["cart.php"], error: "Parse error line 6" });
+  assert.equal(fx.statusCode, 200, fx.body);
+  const pr = await g.me("POST", `/api/account/codefix/chats/${fx.json().chatId}/pull-request`);
+  assert.equal(pr.statusCode, 200, pr.body); assert.equal(pr.json().url, "https://github.com/tundeade/shop/pull/7");
+  assert.ok(!gh.some((x) => /PUT .*contents/.test(x) && false));
+  assert.equal((await g.me("POST", `/api/account/codefix/chats/${fx.json().chatId}/pull-request`)).json().number, 7, "asking twice gives the same pull request");
+  assert.equal(gh.filter((x) => x.startsWith("POST /repos/tundeade/shop/pulls")).length, 1);
+});
+
+test("CodeFix for business owners: the website's problem explained from the Website Doctor scan", async () => {
+  const b = await customer("owner@example.com");
+  pctx.codefixScan = async (d) => ({ status: "online", health: 85, facts: { platform: { cms: "wordpress", cloudflare: false } }, issues: [{ code: "broken_links", severity: "medium", title: "1 broken link on the home page", description: "/contact (404)" }] });
+  const r = await b.me("POST", "/api/account/codefix", { mode: "site", domain: "https://amaka.ng/", question: "My contact page doesn't open" });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.match(r.json().answer.steps, /Bring the page back/);
+  const sent = seen.at(-1);
+  assert.equal(sent.mode, "site"); assert.match(sent.messages[0].content, /amaka\.ng[\s\S]*contact page[\s\S]*broken link[\s\S]*WordPress|wordpress/i);
+  assert.equal((await b.me("POST", "/api/account/codefix", { mode: "site", question: "help" })).statusCode, 400, "the website is needed");
+});

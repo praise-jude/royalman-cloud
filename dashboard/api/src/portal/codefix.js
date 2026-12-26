@@ -1,0 +1,256 @@
+// Account → CodeFix (lib/codefix.js). One repair engine, three doors:
+//   the website (signed-in customer), the VS Code extension (a CodeFix key: Authorization: Bearer cfx_…, which can only
+//   ask for repairs) and GitHub (the customer's token reads the files they pick and opens a pull request with the fix).
+// Every query is scoped to the customer. Fixes are suggestions: nothing is changed on a website, computer or main branch.
+import crypto from "node:crypto";
+import { z } from "zod";
+import { sha256 } from "../lib/crypto.js";
+import { LANGUAGES, MODES, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
+import { createGithub } from "../lib/codefix-github.js";
+import { guidesFor } from "../lib/doctor/guides.js";
+
+const DAY_START = "date_trunc('day', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'";
+const TOKEN_RE = /^cfx_[A-Za-z0-9]{40}$/;
+const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+const FILE = z.object({ path: z.string().trim().min(1).max(200).regex(/^[^\0]+$/), code: z.string().max(200_000) });
+const ASK = z.object({
+  mode: z.enum(MODES).default("fix"), chatId: z.string().uuid().optional(), language: z.enum(LANGUAGES).default("auto"),
+  question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""),
+  files: z.array(FILE).max(40).default([]), siteId: z.string().uuid().optional(), domain: z.string().trim().max(253).optional(),
+});
+
+export default async function codefixRoutes(app, { ctx }) {
+  const { db, cfg, limiter, sealer } = ctx;
+  const bad = (reply, code, error) => reply.code(code).send({ error });
+  const usedToday = async (id) => (await db.query(`SELECT count(*)::int AS n FROM codefix_uses WHERE customer_id = $1 AND created_at >= ${DAY_START}`, [id])).rows[0].n;
+  // One use of today's allowance, inserted first so many clicks at once can't pass the limit; given back if the AI fails.
+  const take = async (id, limit) => (await db.query(`INSERT INTO codefix_uses (customer_id) SELECT $1
+    WHERE (SELECT count(*) FROM codefix_uses WHERE customer_id = $1 AND created_at >= ${DAY_START}) < $2 RETURNING id`, [id, Number(limit)])).rows[0]?.id ?? null;
+  const giveBack = (useId) => db.query("DELETE FROM codefix_uses WHERE id = $1", [useId]).catch(() => {});
+  const ghOf = async (customerId) => {
+    const { rows: [g] } = await db.query("SELECT * FROM codefix_github WHERE customer_id = $1", [customerId]);
+    if (!g) throw Object.assign(new Error("connect GitHub first"), { statusCode: 400 });
+    return createGithub(await sealer.open(g.token_sealed), ctx.githubFetch ?? fetch);
+  };
+  const chatList = async (id) => (await db.query("SELECT id, title, mode, source, updated_at FROM codefix_chats WHERE customer_id = $1 ORDER BY updated_at DESC LIMIT 40", [id])).rows
+    .map((c) => ({ id: c.id, title: c.title, mode: c.mode, source: c.source, at: c.updated_at }));
+
+  // What the Website Doctor knows about the website (their own list), or a fresh public scan of any other address.
+  async function siteContext(customerId, b) {
+    const { rows: [s] } = b.siteId ? await db.query("SELECT * FROM doctor_sites WHERE id = $1 AND customer_id = $2", [b.siteId, customerId])
+      : await db.query("SELECT * FROM doctor_sites WHERE customer_id = $1 AND domain = $2", [customerId, String(b.domain ?? "").toLowerCase().replace(/^https?:\/\//, "").split("/")[0]]);
+    if (s) {
+      const { rows: [last] } = await db.query("SELECT summary FROM doctor_scans WHERE site_id = $1 AND kind = 'full' AND status = 'done' ORDER BY started_at DESC LIMIT 1", [s.id]);
+      const f = last?.summary?.facts ?? {};
+      const where = { cms: f.platform?.cms ?? null, cloudflare: !!f.platform?.cloudflare, hosted: !!s.hosting_site_id };
+      const { rows: issues } = await db.query("SELECT code, severity, title, description, cause, advice, repair FROM doctor_issues WHERE site_id = $1 AND status = 'open' ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END LIMIT 12", [s.id]);
+      return { domain: s.domain, context: { hostedWithRoyalman: !!s.hosting_site_id, status: s.status, health: s.health, platform: f.platform ?? null, ssl: f.ssl ?? null, home: f.home ?? null,
+        serverErrors: f.server?.errorSamples ?? null, problems: issues.map((i) => ({ problem: i.title, severity: i.severity, found: i.description, cause: i.cause, advice: i.advice, oneClickRepair: !!i.repair, steps: guidesFor(i.code, where)[0]?.steps ?? null })) } };
+    }
+    const { normaliseDomain, scan } = await import("../lib/doctor/scan.js");
+    const domain = normaliseDomain(b.domain);
+    if (!domain) throw Object.assign(new Error("type your website address, like mybusiness.com.ng"), { statusCode: 400 });
+    const run = ctx.codefixScan ?? ((d) => scan(d, { full: true, allowPrivate: false }));
+    const r = await Promise.race([run(domain), new Promise((_, no) => setTimeout(() => no(Object.assign(new Error("your website took too long to answer our check — try again"), { statusCode: 504 })), 90_000))]);
+    return { domain, context: { status: r.status, health: r.health, platform: r.facts?.platform ?? null, ssl: r.facts?.ssl ?? null, home: r.facts?.home ?? null,
+      problems: r.issues.map((i) => ({ problem: i.title, severity: i.severity, found: i.description, cause: i.cause ?? null, advice: i.advice ?? null, steps: guidesFor(i.code, { cms: r.facts?.platform?.cms, cloudflare: r.facts?.platform?.cloudflare })[0]?.steps ?? null })) } };
+  }
+
+  // The repair itself, the same for the website, VS Code and GitHub.
+  async function runFix(customer, b, source, reply, github = null) {
+    const s = await codefixSettings(db);
+    if (!s.on_sale) return bad(reply, 503, "CodeFix isn't open yet");
+    if (!customer.email_verified_at) return bad(reply, 403, "confirm your account email first");
+    const r = await limiter.take(`codefix:${customer.id}`, cfg.env === "test" ? 1000 : 6);
+    if (!r.ok) return bad(reply, 429, "one moment — wait a minute before the next repair");
+    const ai = await codefixAI(ctx);
+    if (!ai.configured) return bad(reply, 503, "CodeFix is resting — try again later");
+    const plan = await codefixPlan(db, customer.id, s);
+    if (b.mode === "site" ? !b.question || (!b.siteId && !b.domain) : !b.files.length && !b.error && !b.question) return bad(reply, 400, b.mode === "site" ? "choose your website and say what's wrong" : "paste your code or the error message");
+    if (b.files.length > plan.files) return bad(reply, 402, `your plan fixes up to ${plan.files} files at a time${plan.plan === "pro" ? "" : " — CodeFix Pro takes 20"}`);
+    const cap = Math.min(plan.chars, ai.maxChars || plan.chars);
+    const size = b.files.reduce((n, f) => n + f.code.length, 0) + b.error.length + b.question.length;
+    if (size > cap) return bad(reply, 413, `that's ${size.toLocaleString("en")} characters of code — up to ${cap.toLocaleString("en")} at a time${plan.plan === "pro" ? "" : " on your plan"}. Send only the files the error is about`);
+    let chat = null;
+    if (b.chatId) {
+      chat = (await db.query("SELECT * FROM codefix_chats WHERE id = $1 AND customer_id = $2", [b.chatId, customer.id])).rows[0];
+      if (!chat) return bad(reply, 404, "conversation not found");
+      if (chat.messages.length >= 40) return bad(reply, 400, "this conversation is full — start a new one");
+    }
+    const useId = await take(customer.id, plan.daily);
+    if (!useId) return bad(reply, 429, `you've used today's ${plan.daily} repairs${plan.plan === "pro" ? "" : " — CodeFix Student gives 40 a day and Pro 150"}. More tomorrow`);
+    try {
+      const secrets = new Map();
+      const hide = (t) => redact(t, secrets).text;
+      const site = b.mode === "site" ? await siteContext(customer.id, b) : null;
+      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), site };
+      // Earlier turns of this conversation (the last three), so "still not working" is understood.
+      const history = [];
+      for (const m of (chat?.messages ?? []).slice(-6)) {
+        if (m.role === "user") history.push({ role: "user", content: requestText({ ...m, question: hide(m.question ?? ""), error: hide(m.error ?? ""), files: (m.files ?? []).map((f) => ({ path: f.path, code: hide(f.code) })), mode: chat.mode, site: m.site ?? null }) });
+        else history.push({ role: "assistant", content: hide(answerText(m.answer)) });
+      }
+      while (history.length && history[0].role !== "user") history.shift();
+      const text = await ai.run(b.mode, [...history, { role: "user", content: requestText(now) }]);
+      const answer = parseAnswer(restore(text, secrets));
+      // Each corrected file next to what was sent: a before/after of only the changed lines.
+      const sent = new Map(b.files.map((f) => [f.path, f.code]));
+      const lone = b.files.length === 1 ? b.files[0] : null;
+      answer.files = answer.files.slice(0, 40).map((f) => {
+        const before = sent.get(f.path) ?? (lone && (f.path === "snippet" || answer.files.length === 1) ? lone.code : null);
+        const path = sent.has(f.path) ? f.path : before != null && lone ? lone.path : f.path;
+        const code = before != null && /\r?\n$/.test(before) && !/\n$/.test(f.code) ? f.code + (before.endsWith("\r\n") ? "\r\n" : "\n") : f.code; // keep their final newline
+        return { path, code, isNew: before == null && !github?.shas?.[path], diff: diffHunks(lineDiff(before ?? "", code)) };
+      });
+      const turnUser = { role: "user", at: new Date().toISOString(), question: b.question, error: b.error, language: b.language, files: b.files.map((f) => ({ path: f.path, code: f.code.slice(0, 200_000) })), ...(site ? { site: { domain: site.domain, context: site.context } } : {}) };
+      const turnAi = { role: "assistant", at: new Date().toISOString(), answer: { ...answer, files: answer.files.map(({ diff, ...f }) => f) }, by: ai.provider };
+      const title = (site ? `${site.domain}: ${b.question}` : b.question || b.error.split("\n")[0] || b.files[0]?.path || "Code repair").slice(0, 80);
+      if (chat) await db.query("UPDATE codefix_chats SET messages = messages || $2::jsonb, updated_at = now() WHERE id = $1", [chat.id, JSON.stringify([turnUser, turnAi])]);
+      else chat = (await db.query("INSERT INTO codefix_chats (customer_id, mode, source, title, messages, github) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *",
+        [customer.id, b.mode, source, title, JSON.stringify([turnUser, turnAi]), github ? JSON.stringify(github) : null])).rows[0];
+      return { chatId: chat.id, answer, by: ai.provider, used: await usedToday(customer.id), daily: plan.daily };
+    } catch (e) {
+      await giveBack(useId);
+      if (e.statusCode) return bad(reply, e.statusCode, e.message);
+      ctx.log?.warn?.({ err: e.message }, "codefix failed");
+      return bad(reply, 502, "CodeFix couldn't finish this one — please try again");
+    }
+  }
+  const answerText = (a = {}) => [a.problem && `=== PROBLEM ===\n${a.problem}`, a.fix && `=== FIX ===\n${a.fix}`, ...(a.files ?? []).map((f) => `=== FILE: ${f.path} ===\n${f.code}`),
+    a.steps && `=== STEPS ===\n${a.steps}`, a.test && `=== TEST ===\n${a.test}`, a.confidence && `=== CONFIDENCE ===\n${a.confidence} ${a.why ?? ""}`, a.lesson && `=== LESSON ===\n${a.lesson}`].filter(Boolean).join("\n");
+
+  // ---------- public ----------
+  app.get("/api/public/codefix", { config: { public: true } }, async () => {
+    const s = await codefixSettings(db);
+    const { rows } = await db.query("SELECT id, name, description, price_monthly, price_annual, limits FROM dev_products WHERE id IN ('codefix_student','codefix_pro') AND on_sale ORDER BY sort");
+    return { onSale: !!s.on_sale, free: { daily: Number(s.free_daily), hostingDaily: Number(s.hosting_daily) },
+      plans: rows.map((x) => ({ id: x.id, name: x.name, description: x.description, monthly: Number(x.price_monthly), annual: Number(x.price_annual), limits: x.limits })) };
+  });
+
+  // ---------- the website ----------
+  app.get("/api/account/codefix", { config: { customer: true } }, async (req) => {
+    const id = req.customer.id;
+    const s = await codefixSettings(db);
+    const plan = await codefixPlan(db, id, s);
+    const ai = await codefixAI(ctx);
+    const { rows: sites } = await db.query("SELECT id, domain FROM doctor_sites WHERE customer_id = $1 ORDER BY domain", [id]);
+    const { rows: tokens } = await db.query("SELECT id, name, last4, created_at, last_used_at FROM codefix_tokens WHERE customer_id = $1 AND revoked_at IS NULL ORDER BY created_at", [id]);
+    const { rows: [gh] } = await db.query("SELECT login FROM codefix_github WHERE customer_id = $1", [id]);
+    const { rows: products } = await db.query("SELECT id, name, description, price_monthly, price_annual, limits, on_sale FROM dev_products WHERE id IN ('codefix_student','codefix_pro') ORDER BY sort");
+    return { onSale: !!s.on_sale, ready: ai.configured, emailVerified: !!req.customer.email_verified_at, languages: LANGUAGES,
+      plan: { current: plan.plan, name: plan.name, paidUntil: plan.paidUntil, daily: plan.daily, files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars) }, used: await usedToday(id),
+      chats: await chatList(id), sites, github: gh ? { login: gh.login } : null,
+      tokens: tokens.map((t) => ({ id: t.id, name: t.name, last4: t.last4, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
+      products: products.map((x) => ({ id: x.id, name: x.name, description: x.description, monthly: Number(x.price_monthly), annual: Number(x.price_annual), limits: x.limits, onSale: x.on_sale })) };
+  });
+  app.get("/api/account/codefix/chats/:id", { config: { customer: true } }, async (req, reply) => {
+    const { rows: [c] } = await db.query("SELECT * FROM codefix_chats WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
+    if (!c) return bad(reply, 404, "conversation not found");
+    // Diffs are worked out again for display (they aren't stored).
+    const messages = c.messages.map((m, k) => {
+      if (m.role !== "assistant") return m;
+      const sent = new Map((c.messages[k - 1]?.files ?? []).map((f) => [f.path, f.code]));
+      return { ...m, answer: { ...m.answer, files: (m.answer.files ?? []).map((f) => ({ ...f, diff: diffHunks(lineDiff(sent.get(f.path) ?? "", f.code)) })) } };
+    });
+    return { id: c.id, title: c.title, mode: c.mode, source: c.source, github: c.github, messages };
+  });
+  app.delete("/api/account/codefix/chats/:id", { config: { customer: true } }, async (req) => {
+    await db.query("DELETE FROM codefix_chats WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => {});
+    return { ok: true };
+  });
+  app.post("/api/account/codefix", { config: { customer: true } }, async (req, reply) => {
+    const b = ASK.safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, "check what you sent: a file is too big or a field is too long");
+    return runFix(req.customer, b.data, "web", reply);
+  });
+
+  // ---------- CodeFix keys (VS Code) ----------
+  app.post("/api/account/codefix/tokens", { config: { customer: true } }, async (req, reply) => {
+    const b = z.object({ name: z.string().trim().min(1).max(40).default("VS Code") }).safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, "give the key a short name");
+    const { rows: [{ n }] } = await db.query("SELECT count(*)::int AS n FROM codefix_tokens WHERE customer_id = $1 AND revoked_at IS NULL", [req.customer.id]);
+    if (n >= 10) return bad(reply, 400, "you have 10 keys — remove one first");
+    const token = `cfx_${crypto.randomBytes(30).toString("base64").replace(/[^A-Za-z0-9]/g, "").padEnd(40, "x").slice(0, 40)}`;
+    const { rows: [t] } = await db.query("INSERT INTO codefix_tokens (customer_id, name, token_hash, last4) VALUES ($1,$2,$3,$4) RETURNING id", [req.customer.id, b.data.name, sha256(token), token.slice(-4)]);
+    return reply.code(201).send({ id: t.id, token }); // shown once
+  });
+  app.delete("/api/account/codefix/tokens/:id", { config: { customer: true } }, async (req) => {
+    await db.query("UPDATE codefix_tokens SET revoked_at = now() WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => {});
+    return { ok: true };
+  });
+  // Key routes are "public" to the cookie check; this hook (scoped to this plugin) signs them in with the CodeFix key.
+  app.addHook("onRequest", async (req, reply) => {
+    if (!req.routeOptions.config?.codefixKey) return;
+    const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || "");
+    if (!m || !TOKEN_RE.test(m[1])) return bad(reply, 401, "add your CodeFix key (royalmancloud.com/account/codefix → VS Code)");
+    const { rows: [k] } = await db.query("SELECT t.id AS token_id, c.* FROM codefix_tokens t JOIN customers c ON c.id = t.customer_id WHERE t.token_hash = $1 AND t.revoked_at IS NULL", [sha256(m[1])]);
+    if (!k) return bad(reply, 401, "this CodeFix key isn't valid (removed or mistyped)");
+    if (k.status === "closed" || k.status === "suspended") return bad(reply, 403, "this account is not active — contact support");
+    req.customer = k;
+    db.query("UPDATE codefix_tokens SET last_used_at = now() WHERE id = $1", [k.token_id]).catch(() => {});
+  });
+  const key = { config: { public: true, codefixKey: true } };
+  app.get("/api/codefix/v1/me", key, async (req) => {
+    const plan = await codefixPlan(db, req.customer.id);
+    const ai = await codefixAI(ctx);
+    return { name: req.customer.name, plan: plan.name, daily: plan.daily, used: await usedToday(req.customer.id), files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars), languages: LANGUAGES };
+  });
+  app.post("/api/codefix/v1/fix", key, async (req, reply) => {
+    const b = ASK.safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, "check what you sent: a file is too big or a field is too long");
+    if (b.data.mode === "site") return bad(reply, 400, "website checks are on royalmancloud.com/account/codefix");
+    return runFix(req.customer, b.data, "vscode", reply);
+  });
+
+  // ---------- GitHub ----------
+  app.put("/api/account/codefix/github", { config: { customer: true } }, async (req, reply) => {
+    const b = z.object({ token: z.string().trim().min(20).max(300).regex(/^[A-Za-z0-9_]+$/, "paste only the token") }).safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, "paste the GitHub token (it starts with github_pat_ or ghp_)");
+    let login;
+    try { login = await createGithub(b.data.token, ctx.githubFetch ?? fetch).me(); } catch (e) { return bad(reply, 400, e.message); }
+    await db.query(`INSERT INTO codefix_github (customer_id, token_sealed, login) VALUES ($1,$2,$3)
+      ON CONFLICT (customer_id) DO UPDATE SET token_sealed = EXCLUDED.token_sealed, login = EXCLUDED.login, created_at = now()`, [req.customer.id, await sealer.seal(b.data.token), login]);
+    return { login };
+  });
+  app.delete("/api/account/codefix/github", { config: { customer: true } }, async (req) => {
+    await db.query("DELETE FROM codefix_github WHERE customer_id = $1", [req.customer.id]);
+    return { ok: true };
+  });
+  app.get("/api/account/codefix/github/repos", { config: { customer: true } }, async (req, reply) => {
+    try { return { repos: await (await ghOf(req.customer.id)).repos() }; } catch (e) { return bad(reply, e.statusCode ?? 400, e.message); }
+  });
+  app.get("/api/account/codefix/github/files", { config: { customer: true } }, async (req, reply) => {
+    const q = z.object({ repo: z.string().regex(REPO_RE), branch: z.string().trim().min(1).max(200) }).safeParse(req.query ?? {});
+    if (!q.success) return bad(reply, 400, "choose a repository");
+    try { return { files: await (await ghOf(req.customer.id)).files(q.data.repo, q.data.branch) }; } catch (e) { return bad(reply, e.statusCode ?? 400, e.message); }
+  });
+  app.post("/api/account/codefix/github/fix", { config: { customer: true } }, async (req, reply) => {
+    const b = z.object({ repo: z.string().regex(REPO_RE), branch: z.string().trim().min(1).max(200), paths: z.array(z.string().trim().min(1).max(300)).min(1).max(40),
+      mode: z.enum(["fix", "teach"]).default("fix"), question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""), language: z.enum(LANGUAGES).default("auto") }).safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, "choose the repository and the files");
+    let files;
+    try { const gh = await ghOf(req.customer.id); files = await Promise.all([...new Set(b.data.paths)].map((p) => gh.read(b.data.repo, b.data.branch, p))); }
+    catch (e) { return bad(reply, e.statusCode ?? 400, e.message); }
+    return runFix(req.customer, { mode: b.data.mode, language: b.data.language, question: b.data.question, error: b.data.error, files: files.map((f) => ({ path: f.path, code: f.code })) }, "github", reply,
+      { repo: b.data.repo, branch: b.data.branch, shas: Object.fromEntries(files.map((f) => [f.path, f.sha])) });
+  });
+  // The fix from a GitHub conversation as a pull request (a new branch; their main branch is never touched).
+  app.post("/api/account/codefix/chats/:id/pull-request", { config: { customer: true } }, async (req, reply) => {
+    const { rows: [c] } = await db.query("SELECT * FROM codefix_chats WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]).catch(() => ({ rows: [] }));
+    if (!c?.github) return bad(reply, 404, "this conversation isn't about a GitHub repository");
+    const k = c.messages.map((m, i) => [m, i]).filter(([m]) => m.role === "assistant" && m.answer?.files?.length).at(-1)?.[1];
+    if (k === undefined) return bad(reply, 400, "there's no fixed file to send yet");
+    const a = c.messages[k];
+    if (a.pr) return { url: a.pr.url, number: a.pr.number };
+    const r = await limiter.take(`codefix-pr:${req.customer.id}`, cfg.env === "test" ? 1000 : 5);
+    if (!r.ok) return bad(reply, 429, "one moment — wait a minute");
+    try {
+      const pr = await (await ghOf(req.customer.id)).pullRequest(c.github.repo, c.github.branch, a.answer.files, {
+        title: `CodeFix: ${c.title}`.slice(0, 120), shas: c.github.shas ?? {},
+        body: `${a.answer.problem ?? ""}\n\n**What changed**\n${a.answer.fix ?? ""}\n\n**How to test**\n${a.answer.test ?? ""}\n\n_Made by Royalman CodeFix. Please review before merging._`.slice(0, 60_000) });
+      c.messages[k] = { ...a, pr };
+      await db.query("UPDATE codefix_chats SET messages = $2, updated_at = now() WHERE id = $1", [c.id, JSON.stringify(c.messages)]);
+      return { url: pr.url, number: pr.number };
+    } catch (e) { return bad(reply, e.statusCode ?? 400, e.message); }
+  });
+}

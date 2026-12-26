@@ -1,0 +1,37 @@
+import Link from "next/link";
+import { Info } from "@/components/info";
+import { CodeFixOpen } from "./open";
+
+export const metadata = {
+  title: "CodeFix: AI code repair for PHP, JavaScript, Python and WordPress",
+  description: "Paste your code and the error. CodeFix finds the problem, shows the fixed code line by line and how to test it. Works on the web, in VS Code and on GitHub.",
+};
+
+export default function Page() {
+  return (
+    <Info title="Royalman CodeFix" badge="New" lead="Paste your code and the error message. CodeFix finds the problem, gives you the corrected code with every change shown, and tells you how to test it. For business owners, developers and students.">
+      <CodeFixOpen />
+      <h2>What it does</h2>
+      <ul>
+        <li><b>Fixes code</b>: PHP, JavaScript, TypeScript, Python, HTML and CSS, SQL, Java, C#, Go, Dart and Flutter, Kotlin, Swift, WordPress and more.</li>
+        <li><b>Shows every change</b>: a before and after of only the lines that changed, so you see exactly what was wrong. Copy or download the fixed file.</li>
+        <li><b>Teach me</b>: for students and anyone learning, it also explains why the code broke and the rule to remember next time.</li>
+        <li><b>My website</b>: say what&apos;s wrong with your website (a blank page, a database error, a broken form). CodeFix checks the website, then gives you the exact steps for your hosting or WordPress.</li>
+        <li><b>Follow-ups</b>: still not working? Tell it what happened and it carries on from where it stopped.</li>
+      </ul>
+      <h2>Where it works</h2>
+      <ul>
+        <li><b>On the website</b>: paste code or upload files from your phone or computer.</li>
+        <li><b>In VS Code</b>: select the broken code, run CodeFix, see the change side by side, then apply or reject it.</li>
+        <li><b>On GitHub</b>: pick the files in your repository and CodeFix opens a pull request with the fix on a new branch. Your main branch isn&apos;t touched until you merge it.</li>
+      </ul>
+      <h2>Safe by design</h2>
+      <ul>
+        <li>Passwords, API keys and tokens in your code are replaced with placeholders before the AI sees them, and put back in the answer.</li>
+        <li>Every fix is a suggestion. Nothing is changed on your website, computer or GitHub until you choose to apply it.</li>
+        <li>CodeFix says how sure it is of each fix, and how to test it before you use it.</li>
+      </ul>
+      <p>Step by step: <Link href="/blog/how-to-fix-code-errors-with-ai-codefix">how to fix code errors with CodeFix</Link>.</p>
+    </Info>
+  );
+}

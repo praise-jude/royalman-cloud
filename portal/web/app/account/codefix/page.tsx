@@ -1,0 +1,446 @@
+"use client";
+import { useEffect, useMemo, useState } from "react";
+import { api, date, ngn, useApi } from "@/lib/api";
+import { cart } from "@/lib/cart";
+import { useToast } from "@/components/site";
+
+type Row = { t: " " | "-" | "+" | "…"; s: string };
+type FixedFile = { path: string; code: string; isNew?: boolean; diff?: Row[] };
+type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string };
+type Msg = { role: "user"; at: string; question?: string; error?: string; files?: { path: string; code: string }[]; site?: { domain: string } }
+  | { role: "assistant"; at: string; answer: Answer; by?: string; pr?: { url: string; number: number } };
+type Chat = { id: string; title: string; mode: Mode; source: "web" | "vscode" | "github"; github: { repo: string; branch: string } | null; messages: Msg[] };
+type Mode = "fix" | "teach" | "site";
+type Product = { id: string; name: string; description: string; monthly: number; annual: number; limits: { daily: number; chars: number; files: number }; onSale: boolean };
+type Data = { onSale: boolean; ready: boolean; emailVerified: boolean; languages: string[];
+  plan: { current: "free" | "hosting" | "student" | "pro"; name: string; paidUntil: string | null; daily: number; files: number; chars: number }; used: number;
+  chats: { id: string; title: string; mode: Mode; source: string; at: string }[]; sites: { id: string; domain: string }[];
+  github: { login: string } | null; tokens: { id: string; name: string; last4: string; createdAt: string; lastUsedAt: string | null }[]; products: Product[] };
+type Tab = "fix" | "teach" | "site" | "github" | "vscode" | "plans";
+type Pasted = { path: string; code: string };
+
+const MAX_UPLOAD = 200_000;
+const copyText = (t: string) => navigator.clipboard?.writeText(t).catch(() => {});
+const download = (name: string, code: string) => {
+  const url = URL.createObjectURL(new Blob([code], { type: "text/plain" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name.split("/").pop() || "fixed.txt" });
+  a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+const SOURCE: Record<string, string> = { web: "Website", vscode: "VS Code", github: "GitHub" };
+const MODE: Record<Mode, string> = { fix: "Fix", teach: "Teach me", site: "My website" };
+
+// Account → CodeFix: paste or upload code (or pick files on GitHub), get the problem, the fixed code as a before/after,
+// how to test it, and with "Teach me" the lesson behind it. Fixes are suggestions; nothing is changed for the customer.
+export default function CodeFix() {
+  const { data, error, reload } = useApi<Data>("/api/account/codefix");
+  const [tab, setTab] = useState<Tab>("fix");
+  const [chat, setChat] = useState<Chat | null>(null);
+  if (error && !data) return <div className="banner warn">{error}</div>;
+  if (!data) return <p className="muted">Loading…</p>;
+  const left = Math.max(0, data.plan.daily - data.used);
+  const openChat = async (id: string) => {
+    const c = await api<Chat>("GET", `/api/account/codefix/chats/${id}`);
+    setChat(c); setTab(c.source === "github" ? "github" : c.mode);
+    setTimeout(() => document.getElementById("cf-chat")?.scrollIntoView({ behavior: "smooth" }), 50);
+  };
+  const tabBtn = (id: Tab, label: string) => <button type="button" className={`btn sm ${tab === id ? "primary" : "ghost"}`} onClick={() => { setTab(id); if (id !== tab) setChat(null); }}>{label}</button>;
+
+  return (
+    <>
+      <div className="stack" style={{ gap: 6 }}>
+        <h1 style={{ fontSize: 30 }}>CodeFix</h1>
+        <p className="soft small">Paste your code and the error. CodeFix finds the problem, gives you the corrected code with every change shown, and tells you how to test it. <b>Teach me</b> also explains why, so you learn as you fix. Works here, in VS Code and on GitHub. Passwords and keys in your code are hidden before the AI sees it.</p>
+        {!data.onSale ? <p className="muted small" style={{ margin: 0 }}>CodeFix opens soon.</p>
+          : <p className="small" style={{ margin: 0 }}><b>{left}</b> of {data.plan.daily} repairs left today · {data.plan.name} · up to {data.plan.files} files and {data.plan.chars.toLocaleString("en")} characters at a time.</p>}
+        {data.onSale && !data.emailVerified && <div className="banner warn small">Confirm your account email first (check your inbox), then come back.</div>}
+        {data.onSale && !data.ready && <div className="banner warn small">CodeFix is resting right now. Please try again later.</div>}
+      </div>
+      {data.onSale && (
+        <>
+          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            {tabBtn("fix", "Fix my code")}{tabBtn("teach", "Teach me")}{tabBtn("site", "My website")}{tabBtn("github", data.github ? "GitHub ✓" : "GitHub")}{tabBtn("vscode", "VS Code")}{tabBtn("plans", "Plans")}
+          </div>
+          {(tab === "fix" || tab === "teach") && !chat && <AskForm mode={tab} data={data} onDone={(c) => { setChat(c); reload(); }} />}
+          {tab === "site" && !chat && <SiteForm data={data} onDone={(c) => { setChat(c); reload(); }} />}
+          {tab === "github" && !chat && <GithubTab data={data} reload={reload} onDone={(c) => { setChat(c); reload(); }} />}
+          {tab === "vscode" && <VsCodeTab data={data} reload={reload} />}
+          {tab === "plans" && <Plans data={data} />}
+          {chat && tab !== "vscode" && tab !== "plans" && <ChatView chat={chat} data={data} onNew={() => setChat(null)} onUpdate={(c) => { setChat(c); reload(); }} />}
+          {data.chats.length > 0 && tab !== "vscode" && tab !== "plans" && (
+            <div className="card stack" style={{ gap: 6 }}>
+              <b>Your recent repairs</b>
+              {data.chats.map((c) => (
+                <div key={c.id} className="row between" style={{ gap: 8 }}>
+                  <a href="#" onClick={(e) => { e.preventDefault(); openChat(c.id).catch(() => {}); }} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.title}</a>
+                  <span className="xs muted" style={{ whiteSpace: "nowrap" }}>{MODE[c.mode]} · {SOURCE[c.source] ?? c.source} · {date(c.at)}
+                    <button className="btn sm ghost" style={{ marginLeft: 6 }} onClick={async () => { if (!confirm("Delete this conversation?")) return; await api("DELETE", `/api/account/codefix/chats/${c.id}`); if (chat?.id === c.id) setChat(null); reload(); }}>Delete</button>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+// Paste boxes plus file upload. Each file keeps its name so the fix comes back for the same file.
+function FilesInput({ files, setFiles, max }: { files: Pasted[]; setFiles: (f: Pasted[]) => void; max: number }) {
+  const toast = useToast();
+  const upload = async (list: FileList | null) => {
+    if (!list) return;
+    const add: Pasted[] = [];
+    for (const f of Array.from(list)) {
+      if (f.size > MAX_UPLOAD) { toast(`${f.name} is too big (over 200 KB)`); continue; }
+      add.push({ path: f.name, code: await f.text() });
+    }
+    const all = [...files.filter((x) => x.code.trim() || x.path !== "snippet"), ...add];
+    if (all.length > max) toast(`Your plan takes ${max} files at a time — the first ${max} were kept`);
+    setFiles(all.slice(0, max).length ? all.slice(0, max) : [{ path: "snippet", code: "" }]);
+  };
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      {files.map((f, i) => (
+        <div key={i} className="stack" style={{ gap: 4 }}>
+          <div className="row" style={{ gap: 6 }}>
+            <input value={f.path} onChange={(e) => setFiles(files.map((x, k) => (k === i ? { ...x, path: e.target.value } : x)))} placeholder="File name, like index.php" style={{ maxWidth: 280 }} aria-label="File name" />
+            {files.length > 1 && <button type="button" className="btn sm ghost" onClick={() => setFiles(files.filter((_, k) => k !== i))}>Remove</button>}
+          </div>
+          <textarea value={f.code} onChange={(e) => setFiles(files.map((x, k) => (k === i ? { ...x, code: e.target.value } : x)))} rows={10} spellCheck={false}
+            placeholder="Paste your code here" style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: 13 }} aria-label={`Code of ${f.path}`} />
+        </div>
+      ))}
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        {files.length < max && <button type="button" className="btn sm ghost" onClick={() => setFiles([...files, { path: `file${files.length + 1}`, code: "" }])}>+ Another file</button>}
+        <label className="btn sm ghost" style={{ cursor: "pointer" }}>Upload files<input type="file" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ""; }} /></label>
+        <span className="xs muted">Up to {max} files.</span>
+      </div>
+    </div>
+  );
+}
+
+function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach"; data: Data; onDone: (c: Chat) => void; chatId?: string }) {
+  const toast = useToast();
+  const [files, setFiles] = useState<Pasted[]>([{ path: "snippet", code: "" }]);
+  const [errorText, setErrorText] = useState("");
+  const [question, setQuestion] = useState("");
+  const [language, setLanguage] = useState("auto");
+  const [busy, setBusy] = useState(false);
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true);
+    try {
+      const sendFiles = files.filter((f) => f.code.trim()).map((f) => ({ path: f.path.trim() || "snippet", code: f.code }));
+      const r = await api<{ chatId: string }>("POST", "/api/account/codefix", { mode, chatId, language, question, error: errorText, files: sendFiles });
+      onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
+      setFiles([{ path: "snippet", code: "" }]); setErrorText(""); setQuestion("");
+    } catch (x: any) { toast(x.message); } finally { setBusy(false); }
+  };
+  return (
+    <form onSubmit={send} className="card stack" style={{ gap: 10 }}>
+      {!chatId && <b>{mode === "teach" ? "Fix it and teach me why" : "Fix my code"}</b>}
+      {chatId && <b>Still not working? Tell CodeFix what happened</b>}
+      <label className="stack" style={{ gap: 4 }}><span className="small">The error message (copy it exactly){chatId ? "" : ", if you have one"}</span>
+        <textarea value={errorText} onChange={(e) => setErrorText(e.target.value)} rows={3} spellCheck={false} placeholder="e.g. Fatal error: Uncaught Error: Call to undefined function mysql_connect() in /home/site/db.php:4"
+          style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: 13 }} /></label>
+      <label className="stack" style={{ gap: 4 }}><span className="small">What should happen, or what&apos;s wrong</span>
+        <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="e.g. The contact form sends nothing and the page goes blank" /></label>
+      <FilesInput files={files} setFiles={setFiles} max={data.plan.files} />
+      <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <select value={language} onChange={(e) => setLanguage(e.target.value)} aria-label="Language" style={{ maxWidth: 200 }}>
+          {data.languages.map((l) => <option key={l} value={l}>{l === "auto" ? "Language: find it for me" : l}</option>)}
+        </select>
+        <button className="btn primary" disabled={busy || !data.ready || !data.emailVerified}>{busy ? "CodeFix is working… (up to a minute)" : chatId ? "Send" : mode === "teach" ? "Fix and explain" : "Fix it"}</button>
+      </div>
+    </form>
+  );
+}
+
+function SiteForm({ data, onDone, chatId, domain }: { data: Data; onDone: (c: Chat) => void; chatId?: string; domain?: string }) {
+  const toast = useToast();
+  const [siteId, setSiteId] = useState(data.sites[0]?.id ?? "");
+  const [other, setOther] = useState(domain ?? "");
+  const [question, setQuestion] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true);
+    try {
+      const where = chatId ? { domain } : siteId ? { siteId } : { domain: other };
+      const r = await api<{ chatId: string }>("POST", "/api/account/codefix", { mode: "site", chatId, question, ...where });
+      onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
+      setQuestion("");
+    } catch (x: any) { toast(x.message); } finally { setBusy(false); }
+  };
+  return (
+    <form onSubmit={send} className="card stack" style={{ gap: 10 }}>
+      {!chatId && (
+        <>
+          <b>Something wrong with my website</b>
+          <span className="small soft">CodeFix checks your website first (or uses what the Website Doctor already knows), then tells you what&apos;s wrong and the exact steps to fix it on your hosting or WordPress.</span>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            {data.sites.length > 0 && (
+              <select value={siteId} onChange={(e) => setSiteId(e.target.value)} aria-label="Website" style={{ maxWidth: 280 }}>
+                {data.sites.map((s) => <option key={s.id} value={s.id}>{s.domain}</option>)}
+                <option value="">Another website…</option>
+              </select>
+            )}
+            {!siteId && <input value={other} onChange={(e) => setOther(e.target.value)} placeholder="mybusiness.com.ng" style={{ maxWidth: 280 }} aria-label="Website address" />}
+          </div>
+        </>
+      )}
+      <label className="stack" style={{ gap: 4 }}><span className="small">{chatId ? "Ask more about it" : "What's wrong?"}</span>
+        <textarea value={question} onChange={(e) => setQuestion(e.target.value)} rows={3} placeholder="e.g. My site shows 'Error establishing a database connection' since yesterday" /></label>
+      <div><button className="btn primary" disabled={busy || !question.trim() || !data.ready || !data.emailVerified}>{busy ? "Checking your website… (up to 2 minutes)" : chatId ? "Send" : "Check and tell me how to fix it"}</button></div>
+    </form>
+  );
+}
+
+function Diff({ rows }: { rows: Row[] }) {
+  const bg = { "+": "rgba(34,160,90,.14)", "-": "rgba(210,60,60,.14)", " ": "transparent", "…": "rgba(127,127,127,.10)" } as const;
+  return (
+    <pre style={{ margin: 0, maxHeight: 520, overflow: "auto", fontSize: 12.5, lineHeight: 1.5, border: "1px solid var(--border)", borderRadius: 8, padding: 0 }}>
+      {rows.map((r, i) => (
+        <div key={i} style={{ background: bg[r.t], padding: "0 10px", whiteSpace: "pre", fontStyle: r.t === "…" ? "italic" : undefined, opacity: r.t === "…" ? 0.7 : 1 }}>
+          <span aria-hidden style={{ display: "inline-block", width: 16, userSelect: "none", fontWeight: 700 }}>{r.t === "…" ? "" : r.t}</span>
+          {r.t === "-" && <span className="sr-only">removed: </span>}{r.t === "+" && <span className="sr-only">added: </span>}{r.s || " "}
+        </div>
+      ))}
+    </pre>
+  );
+}
+
+function AnswerView({ a }: { a: Answer }) {
+  const toast = useToast();
+  const [full, setFull] = useState<Record<string, boolean>>({});
+  const conf = a.confidence === "high" ? ["ok", "Sure of this fix"] : a.confidence === "medium" ? ["", "Fairly sure — test it"] : a.confidence === "low" ? ["warn", "Not sure — test carefully"] : null;
+  return (
+    <div className="stack" style={{ gap: 10 }}>
+      {a.problem && <div><b>The problem</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.problem}</p></div>}
+      {a.fix && <div><b>The fix</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.fix}</p></div>}
+      {a.steps && <div><b>Steps</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.steps}</p></div>}
+      {a.files.map((f) => (
+        <div key={f.path} className="stack" style={{ gap: 6 }}>
+          <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+            <span className="small"><b>{f.path}</b>{f.isNew ? <span className="tag" style={{ marginLeft: 6 }}>new file</span> : null}</span>
+            <span className="row" style={{ gap: 6 }}>
+              {f.diff && !f.isNew && <button className="btn sm ghost" onClick={() => setFull({ ...full, [f.path]: !full[f.path] })}>{full[f.path] ? "Show changes" : "Show whole file"}</button>}
+              <button className="btn sm ghost" onClick={() => { copyText(f.code); toast("Copied"); }}>Copy</button>
+              <button className="btn sm ghost" onClick={() => download(f.path, f.code)}>Download</button>
+            </span>
+          </div>
+          {f.diff && !f.isNew && !full[f.path] ? <Diff rows={f.diff} />
+            : <pre style={{ margin: 0, maxHeight: 520, overflow: "auto", fontSize: 12.5, border: "1px solid var(--border)", borderRadius: 8, padding: 10 }}>{f.code}</pre>}
+        </div>
+      ))}
+      {a.test && <div><b>How to test it</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.test}</p></div>}
+      {a.lesson && <div className="banner" style={{ margin: 0 }}><b>Lesson</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.lesson}</p></div>}
+      {conf && <span className="small"><span className={`tag ${conf[0]}`}>{conf[1]}</span>{a.why ? <span className="soft"> {a.why}</span> : null}</span>}
+      <span className="xs muted">Check the fix before you use it, and keep a copy of your old file.</span>
+    </div>
+  );
+}
+
+function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onNew: () => void; onUpdate: (c: Chat) => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const lastFixed = [...chat.messages].reverse().find((m) => m.role === "assistant" && m.answer.files.length) as Extract<Msg, { role: "assistant" }> | undefined;
+  const pr = async () => {
+    setBusy(true);
+    try { const r = await api<{ url: string }>("POST", `/api/account/codefix/chats/${chat.id}/pull-request`); onUpdate(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`)); window.open(r.url, "_blank", "noopener"); }
+    catch (x: any) { toast(x.message); } finally { setBusy(false); }
+  };
+  const siteDomain = chat.messages.find((m) => m.role === "user" && m.site)?.role === "user" ? (chat.messages.find((m) => m.role === "user" && m.site) as any).site.domain : undefined;
+  return (
+    <div id="cf-chat" className="stack" style={{ gap: 12 }}>
+      <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <b>{chat.title}</b>
+        <span className="row" style={{ gap: 6 }}>
+          <span className="xs muted">{MODE[chat.mode]} · {SOURCE[chat.source]}{chat.github ? ` · ${chat.github.repo} (${chat.github.branch})` : ""}</span>
+          <button className="btn sm ghost" onClick={onNew}>New repair</button>
+        </span>
+      </div>
+      {chat.messages.map((m, i) => m.role === "user" ? (
+        <div key={i} className="card stack" style={{ gap: 4, background: "var(--surface-2)" }}>
+          <span className="xs muted">You · {date(m.at)}</span>
+          {m.site && <span className="small">Website: <b>{m.site.domain}</b></span>}
+          {m.question && <span className="small" style={{ whiteSpace: "pre-wrap" }}>{m.question}</span>}
+          {m.error && <pre style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap" }}>{m.error}</pre>}
+          {!!m.files?.length && <span className="xs muted">Files: {m.files.map((f) => f.path).join(", ")}</span>}
+        </div>
+      ) : (
+        <div key={i} className="card stack" style={{ gap: 8 }}>
+          <span className="xs muted">CodeFix · {date(m.at)}</span>
+          <AnswerView a={m.answer} />
+          {m.pr && <span className="small">Pull request opened: <a href={m.pr.url} target="_blank" rel="noopener noreferrer">#{m.pr.number}</a> — review it on GitHub, then merge it if it works.</span>}
+        </div>
+      ))}
+      {chat.github && lastFixed && !lastFixed.pr && (
+        <div className="card row between" style={{ gap: 8, flexWrap: "wrap" }}>
+          <span className="small">Send this fix to <b>{chat.github.repo}</b> as a pull request. It goes on a new branch; your {chat.github.branch} branch isn&apos;t changed until you merge it.</span>
+          <button className="btn primary" disabled={busy} onClick={pr}>{busy ? "Opening…" : "Open pull request"}</button>
+        </div>
+      )}
+      {chat.messages.length < 40 && (chat.mode === "site"
+        ? <SiteForm data={data} chatId={chat.id} domain={siteDomain} onDone={onUpdate} />
+        : chat.source !== "github" ? <AskForm mode={chat.mode} data={data} chatId={chat.id} onDone={onUpdate} /> : null)}
+    </div>
+  );
+}
+
+function GithubTab({ data, reload, onDone }: { data: Data; reload: () => void; onDone: (c: Chat) => void }) {
+  const toast = useToast();
+  const [token, setToken] = useState("");
+  const [repos, setRepos] = useState<{ name: string; private: boolean; branch: string }[] | null>(null);
+  const [repo, setRepo] = useState("");
+  const [branch, setBranch] = useState("");
+  const [files, setFiles] = useState<{ path: string; size: number }[] | null>(null);
+  const [filter, setFilter] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
+  const [f, setF] = useState({ error: "", question: "", mode: "fix" as "fix" | "teach" });
+  const [busy, setBusy] = useState("");
+  useEffect(() => {
+    if (!data.github) return;
+    api<{ repos: { name: string; private: boolean; branch: string }[] }>("GET", "/api/account/codefix/github/repos").then((r) => setRepos(r.repos)).catch((x) => toast(x.message));
+  }, [data.github?.login]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => (files ?? []).filter((x) => !filter || x.path.toLowerCase().includes(filter.toLowerCase())).slice(0, 200), [files, filter]);
+  const run = async (what: string, fn: () => Promise<void>) => { setBusy(what); try { await fn(); } catch (x: any) { toast(x.message); } finally { setBusy(""); } };
+
+  if (!data.github) return (
+    <form className="card stack" style={{ gap: 10 }} onSubmit={(e) => { e.preventDefault(); run("connect", async () => { await api("PUT", "/api/account/codefix/github", { token }); setToken(""); toast("GitHub connected"); reload(); }); }}>
+      <b>Connect GitHub</b>
+      <span className="small soft">CodeFix reads the files you pick and sends the fix as a <b>pull request</b> on a new branch, so you review it before anything changes. It never pushes to your main branch.</span>
+      <ol className="small" style={{ margin: 0, paddingLeft: 18 }}>
+        <li>On GitHub open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Settings → Developer settings → Fine-grained tokens → Generate new token</a>.</li>
+        <li>Under <b>Repository access</b> choose only the repositories CodeFix may work on.</li>
+        <li>Under <b>Permissions → Repository</b> set <b>Contents</b> and <b>Pull requests</b> to <b>Read and write</b>.</li>
+        <li>Generate the token and paste it below. We store it locked (encrypted); remove it here any time.</li>
+      </ol>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="github_pat_…" autoComplete="off" style={{ maxWidth: 360 }} aria-label="GitHub token" />
+        <button className="btn primary" disabled={!token.trim() || busy === "connect"}>{busy === "connect" ? "Checking…" : "Connect"}</button>
+      </div>
+    </form>
+  );
+
+  const fix = () => run("fix", async () => {
+    const r = await api<{ chatId: string }>("POST", "/api/account/codefix/github/fix", { repo, branch, paths: picked, ...f });
+    onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
+  });
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <span className="small">Connected as <b>{data.github.login}</b></span>
+        <button className="btn sm ghost" onClick={() => run("off", async () => { if (!confirm("Disconnect GitHub? The saved token is deleted.")) return; await api("DELETE", "/api/account/codefix/github"); reload(); })}>Disconnect</button>
+      </div>
+      {repos === null ? <span className="muted small">Loading your repositories…</span> : !repos.length ? <span className="small">The token can&apos;t see any repository yet. On GitHub, give it access to the repositories you want fixed.</span> : (
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <select value={repo} aria-label="Repository" style={{ maxWidth: 320 }} onChange={(e) => { const r = repos.find((x) => x.name === e.target.value); setRepo(e.target.value); setBranch(r?.branch ?? ""); setFiles(null); setPicked([]); }}>
+            <option value="">Choose a repository</option>
+            {repos.map((r) => <option key={r.name} value={r.name}>{r.name}{r.private ? " (private)" : ""}</option>)}
+          </select>
+          {repo && <input value={branch} onChange={(e) => { setBranch(e.target.value); setFiles(null); setPicked([]); }} placeholder="branch" style={{ maxWidth: 160 }} aria-label="Branch" />}
+          {repo && <button className="btn sm ghost" disabled={!branch || busy === "files"} onClick={() => run("files", async () => { setFiles((await api<{ files: { path: string; size: number }[] }>("GET", `/api/account/codefix/github/files?repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}`)).files); })}>{busy === "files" ? "Loading…" : "Show files"}</button>}
+        </div>
+      )}
+      {files && (
+        <>
+          <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={`Search ${files.length} files`} aria-label="Search files" />
+          <div style={{ maxHeight: 260, overflow: "auto", border: "1px solid var(--border)", borderRadius: 8, padding: 8 }} className="stack">
+            {shown.map((x) => (
+              <label key={x.path} className="row small" style={{ gap: 6 }}>
+                <input type="checkbox" checked={picked.includes(x.path)} onChange={(e) => {
+                  if (e.target.checked && picked.length >= data.plan.files) { toast(`Your plan fixes ${data.plan.files} files at a time`); return; }
+                  setPicked(e.target.checked ? [...picked, x.path] : picked.filter((p) => p !== x.path));
+                }} />
+                <span style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace" }}>{x.path}</span><span className="xs muted">{(x.size / 1024).toFixed(1)} KB</span>
+              </label>
+            ))}
+            {files.length > shown.length && <span className="xs muted">Search to see more files.</span>}
+          </div>
+          <span className="xs muted">{picked.length} of up to {data.plan.files} files chosen.</span>
+          <textarea value={f.error} onChange={(e) => setF({ ...f, error: e.target.value })} rows={3} placeholder="The error message (copy it exactly)" style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: 13 }} aria-label="Error message" />
+          <input value={f.question} onChange={(e) => setF({ ...f, question: e.target.value })} placeholder="What should happen, or what's wrong" aria-label="What's wrong" />
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <select value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value as "fix" | "teach" })} aria-label="Mode" style={{ maxWidth: 200 }}>
+              <option value="fix">Fix it</option><option value="teach">Fix it and teach me why</option>
+            </select>
+            <button className="btn primary" disabled={!picked.length || busy === "fix" || !data.ready || !data.emailVerified} onClick={fix}>{busy === "fix" ? "CodeFix is working… (up to a minute)" : "Fix these files"}</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function VsCodeTab({ data, reload }: { data: Data; reload: () => void }) {
+  const toast = useToast();
+  const [name, setName] = useState("My laptop");
+  const [shown, setShown] = useState("");
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <b>CodeFix in VS Code</b>
+      <ol className="small" style={{ margin: 0, paddingLeft: 18 }}>
+        <li>Install the <b>Royalman CodeFix</b> extension in VS Code.</li>
+        <li>Make a CodeFix key below and copy it.</li>
+        <li>In VS Code press Ctrl+Shift+P (Cmd+Shift+P on Mac), run <b>CodeFix: Set my key</b> and paste it.</li>
+        <li>Select the broken code (or nothing, for the whole file) and run <b>CodeFix: Fix this</b> or <b>CodeFix: Fix and teach me</b>. You see the changes side by side and choose <b>Apply</b> or <b>Reject</b>.</li>
+      </ol>
+      <span className="xs muted">A CodeFix key can only ask for repairs: it can&apos;t open your account, pay or change anything. Repairs from VS Code count in the same daily allowance.</span>
+      {shown && (
+        <div className="banner stack" style={{ gap: 6, margin: 0 }}>
+          <span className="small"><b>Your new key — copy it now.</b> For your safety it won&apos;t be shown again.</span>
+          <code style={{ wordBreak: "break-all" }}>{shown}</code>
+          <div><button className="btn sm" onClick={() => { copyText(shown); toast("Copied"); }}>Copy</button> <button className="btn sm ghost" onClick={() => setShown("")}>I&apos;ve saved it</button></div>
+        </div>
+      )}
+      {data.tokens.map((t) => (
+        <div key={t.id} className="row between small" style={{ gap: 8 }}>
+          <span><b>{t.name}</b> · cfx_…{t.last4} · made {date(t.createdAt)}{t.lastUsedAt ? ` · last used ${date(t.lastUsedAt)}` : " · not used yet"}</span>
+          <button className="btn sm ghost" onClick={async () => { if (!confirm(`Remove the key "${t.name}"? VS Code using it stops working.`)) return; await api("DELETE", `/api/account/codefix/tokens/${t.id}`); reload(); }}>Remove</button>
+        </div>
+      ))}
+      <form className="row" style={{ gap: 8, flexWrap: "wrap" }} onSubmit={async (e) => { e.preventDefault(); try { const r = await api<{ token: string }>("POST", "/api/account/codefix/tokens", { name }); setShown(r.token); reload(); } catch (x: any) { toast(x.message); } }}>
+        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder="Key name, like My laptop" style={{ maxWidth: 240 }} aria-label="Key name" />
+        <button className="btn primary" disabled={!name.trim()}>Make a key</button>
+      </form>
+    </div>
+  );
+}
+
+function Plans({ data }: { data: Data }) {
+  const toast = useToast();
+  const [cycle, setCycle] = useState<"monthly" | "annual">("monthly");
+  const buy = (x: Product) => {
+    cart.add({ kind: "dev_plan", productId: x.id, cycle, price: cycle === "annual" ? x.annual : x.monthly, label: `${x.name} · ${cycle === "annual" ? "1 year" : "1 month"}` });
+    toast("Added to cart — pay to switch it on");
+    window.location.href = "/cart";
+  };
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <span><b>Your plan: {data.plan.name}</b>{data.plan.paidUntil ? <span className="xs muted"> · until {date(data.plan.paidUntil)}</span> : null}</span>
+        <span className="small">{data.plan.daily} repairs a day · {data.plan.files} files · {data.plan.chars.toLocaleString("en")} characters at a time</span>
+      </div>
+      {data.plan.current !== "pro" && (
+        <>
+          <div className="row" style={{ gap: 6 }}>
+            <button type="button" className={`btn sm ${cycle === "monthly" ? "primary" : "ghost"}`} onClick={() => setCycle("monthly")}>Monthly</button>
+            <button type="button" className={`btn sm ${cycle === "annual" ? "primary" : "ghost"}`} onClick={() => setCycle("annual")}>Yearly (2 months free)</button>
+          </div>
+          <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10 }}>
+            {data.products.filter((x) => x.onSale && !(data.plan.current === "student" && x.id === "codefix_student")).map((x) => (
+              <div key={x.id} className="card stack" style={{ gap: 6 }}>
+                <b>{x.name}</b>
+                <span style={{ fontSize: 22 }}>{ngn(cycle === "annual" ? x.annual : x.monthly)}<span className="small muted">/{cycle === "annual" ? "year" : "month"}</span></span>
+                <span className="small soft">{x.description}</span>
+                <span className="small">{x.limits.daily} repairs a day · {x.limits.files} files · {x.limits.chars.toLocaleString("en")} characters at a time</span>
+                <button className="btn primary" onClick={() => buy(x)}>Choose {x.name.replace(/^CodeFix\s*/i, "")}</button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      <span className="xs muted">Every account gets free repairs each day; customers with active hosting get more.</span>
+    </div>
+  );
+}

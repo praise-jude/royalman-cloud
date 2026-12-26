@@ -36,6 +36,7 @@ export const PAGES = [
   ["/ai-visibility", "AI Visibility (GEO & AEO): get recommended by ChatGPT, Gemini and Perplexity; weekly AI answer tracking and fixes"],
   ["/shop-assistant", "AI chatbot for your website and WhatsApp: answers from your prices, FAQs and documents, takes enquiries and orders, saves every chat; free to start, up to 5 chatbots on Pro"],
   ["/content-writer", "AI content writer: drafts of blog posts, product descriptions, social and WhatsApp posts in English, Pidgin, Yoruba, Hausa, Igbo or French; you approve and publish them yourself"],
+  ["/codefix", "CodeFix: AI code repair for PHP, JavaScript, Python and WordPress; the fixed code with every change shown, on the web, in VS Code and as GitHub pull requests"],
   ["/payment-links", "Payment links: get paid online by card or bank transfer, in naira"],
   ["/school-fees", "School fees collection online for Nigerian schools"],
   ["/business-reminders", "Free business reminders: CAC annual returns, tax and licence renewal dates"],

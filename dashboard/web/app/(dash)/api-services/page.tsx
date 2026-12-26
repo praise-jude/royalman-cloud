@@ -238,6 +238,13 @@ function PaymentLinksAdmin() {
         </div>
         {edit && <ProductSettings k="content_writer" on={!!data.writer.on_sale} reload={reload} values={{ monthly: data.writer.monthly, rewrites: data.writer.rewrites ?? 30 }} fields={[["monthly", "Drafts and month plans per account per month", "int"], ["rewrites", "Rewrites per account per month", "int"]]} />}
       </>}
+      {data.codefix && <>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", padding: "10px 0", borderTop: "1px solid rgba(255,255,255,.06)" }}>
+          <span><b>CodeFix</b> <span className="small" style={{ color: C.dim }}>· AI code repair on the website, VS Code and GitHub · free: {data.codefix.free_daily} repairs a day ({data.codefix.hosting_daily} for hosting customers) · Student and Pro plans are in Pricing · cost shows under AI services as &quot;CodeFix&quot;</span></span>
+          <span style={{ color: data.codefix.on_sale ? C.ok : C.dim, fontWeight: 800 }}>{data.codefix.on_sale ? "● ON SALE" : "○ OFF"}</span>
+        </div>
+        {edit && <ProductSettings k="codefix" on={!!data.codefix.on_sale} reload={reload} values={{ free_daily: data.codefix.free_daily, hosting_daily: data.codefix.hosting_daily }} fields={[["free_daily", "Free repairs per account per day", "int"], ["hosting_daily", "Free repairs per day for hosting customers", "int"]]} />}
+      </>}
       <div style={{ borderTop: "1px solid rgba(255,255,255,.06)", paddingTop: 10 }}>
         <b>Withdrawals {pending.length ? <span style={{ color: C.warn }}>· {pending.length} waiting for you</span> : ""}</b>
         {!data.withdrawals.length && <div className="small" style={{ color: C.dim, padding: "6px 0" }}>None yet.</div>}

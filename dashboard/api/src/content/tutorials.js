@@ -1059,6 +1059,76 @@ Each account has a number of free drafts and rewrites a month, shown at the top 
     ],
   },
   {
+    service: "Business tools",
+    slug: "how-to-fix-code-errors-with-ai-codefix",
+    needs: "codefix",
+    keyword: "fix code errors with ai",
+    title: "How to fix code errors with AI: Royalman CodeFix",
+    description: "Paste your code and the error and get the fixed code with every change shown. Works on the web, in VS Code and on GitHub. For owners, developers and students.",
+    page: "/codefix",
+    body: `
+## Quick answer
+Open **My account → CodeFix**. Paste your code (or upload the files), paste the error message exactly as you see it, say what should happen and press **Fix it**. In under a minute you get the problem in plain words, the corrected code with every changed line shown, and how to test it. Copy or download the fixed file and try it. Nothing is changed for you.
+
+## Step 1: Fix my code
+1. Sign in and open **My account → CodeFix**. Confirm your email first if asked.
+2. On **Fix my code**, paste the error message. Copy it exactly, with the file name and line number if it shows one.
+3. Say what should happen or what's wrong, such as *The contact form sends nothing and the page goes blank*.
+4. Paste the code, or press **Upload files**. Give each file its real name (like *contact.php*), so the fix comes back for the right file. Send only the files the error is about.
+5. Leave **Language** on *find it for me*, or choose it, then press **Fix it**.
+
+## Step 2: Read the answer
+- **The problem**: what is wrong, in plain words.
+- **The fix**: what was changed and why.
+- **The changes**: a before and after of only the lines that changed: red lines were removed, green lines were added. Press **Show whole file** to see the full corrected file, then **Copy** or **Download**.
+- **How to test it**: what to do to see that it works.
+- **How sure**: *Sure of this fix*, *Fairly sure* or *Not sure*. Test carefully when it's not sure.
+
+Keep a copy of your old file before you replace it.
+
+## Step 3: Still not working?
+Under the answer, paste the new error or say what happened and press **Send**. CodeFix carries on from the same conversation. Your past repairs stay under **Your recent repairs**.
+
+## Teach me (for students and learners)
+The **Teach me** tab fixes the code the same way and adds a **Lesson**: why the code broke and the rule to remember, so you learn and don't repeat it.
+
+## My website
+On **My website**, choose your website (or type its address) and say what's wrong, like *Error establishing a database connection*. CodeFix checks the website first, or uses what the Website Doctor already found, and gives you the exact steps to fix it on your hosting or WordPress.
+
+## In VS Code
+1. Install the **Royalman CodeFix** extension in VS Code.
+2. On **My account → CodeFix → VS Code**, press **Make a key** and copy it. It's shown only once.
+3. In VS Code press Ctrl+Shift+P (Cmd+Shift+P on a Mac), run **CodeFix: Set my key** and paste it.
+4. Select the broken code (or nothing, for the whole file) and run **CodeFix: Fix this** or **CodeFix: Fix and teach me**. The change opens side by side: press **Apply** to use it or **Reject** to leave your file as it was.
+
+A CodeFix key can only ask for repairs. It can't open your account or pay for anything. Remove a key any time on the same page.
+
+## On GitHub (pull requests)
+1. On GitHub make a **fine-grained token**: Settings → Developer settings → Fine-grained tokens → Generate new token. Choose only the repositories CodeFix may work on, and set **Contents** and **Pull requests** to **Read and write**.
+2. On **My account → CodeFix → GitHub**, paste the token and press **Connect**. It is stored locked.
+3. Choose the repository and branch, press **Show files**, tick the broken files, paste the error and press **Fix these files**.
+4. Check the answer, then press **Open pull request**. The fix goes on a new branch as a pull request; your main branch isn't changed until you review and merge it.
+
+## Your passwords and keys stay private
+Before your code goes to the AI, CodeFix replaces passwords, API keys, tokens and private keys with placeholders, then puts them back in the fixed code. Even so, it's best not to paste live passwords.
+
+## How many repairs?
+Every account gets free repairs each day, and customers with active hosting get more. **CodeFix Student** gives 40 a day with up to 10 files at a time; **CodeFix Pro** gives 150 a day with up to 20 files. A repair that fails doesn't count. The number left today is at the top of the page.
+
+## Tips
+- Copy the whole error message, not a summary of it.
+- Send the file the error names, and the files it uses.
+- Fix one problem at a time.
+`,
+    faq: [
+      { q: "Can CodeFix repair my code?", a: "Yes. Paste the code and the error. It finds the problem, gives you the corrected code with every change shown, and tells you how to test it." },
+      { q: "Which languages does it fix?", a: "PHP, JavaScript, TypeScript, Python, HTML and CSS, SQL, Java, C#, C and C++, Go, Dart and Flutter, Kotlin, Swift, Ruby, Bash and WordPress code." },
+      { q: "Does it change my website or GitHub by itself?", a: "No. Every fix is a suggestion. On GitHub it opens a pull request on a new branch, and in VS Code you choose Apply or Reject." },
+      { q: "Is my code safe?", a: "Passwords, API keys and tokens are replaced with placeholders before the AI sees your code, and put back in the answer." },
+      { q: "Is CodeFix good for students?", a: "Yes. Teach me fixes the code and explains why it broke and the rule to remember. CodeFix Student gives 40 repairs a day." },
+    ],
+  },
+  {
     service: "Schools",
     slug: "how-to-collect-school-fees-online",
     keyword: "school fees collection software nigeria",

@@ -1,0 +1,107 @@
+{
+  "name": "royalman-codefix",
+  "displayName": "Royalman CodeFix",
+  "description": "Fix code errors with AI: select the broken code, see the fix side by side, apply or reject it. Teach me explains why.",
+  "version": "0.1.0",
+  "publisher": "royalmancloud",
+  "license": "UNLICENSED",
+  "homepage": "https://royalmancloud.com/codefix",
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Other"
+  ],
+  "keywords": [
+    "ai",
+    "fix",
+    "debug",
+    "error",
+    "php",
+    "wordpress"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      {
+        "command": "codefix.fix",
+        "title": "Fix this",
+        "category": "CodeFix"
+      },
+      {
+        "command": "codefix.teach",
+        "title": "Fix and teach me",
+        "category": "CodeFix"
+      },
+      {
+        "command": "codefix.setKey",
+        "title": "Set my key",
+        "category": "CodeFix"
+      },
+      {
+        "command": "codefix.removeKey",
+        "title": "Remove my key",
+        "category": "CodeFix"
+      },
+      {
+        "command": "codefix.apply",
+        "title": "Apply the fix",
+        "category": "CodeFix",
+        "icon": "$(check)"
+      },
+      {
+        "command": "codefix.reject",
+        "title": "Reject the fix",
+        "category": "CodeFix",
+        "icon": "$(close)"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "codefix.fix",
+          "group": "codefix@1"
+        },
+        {
+          "command": "codefix.teach",
+          "group": "codefix@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "codefix.apply",
+          "when": "codefix.reviewing && resourceScheme == codefix",
+          "group": "navigation@1"
+        },
+        {
+          "command": "codefix.reject",
+          "when": "codefix.reviewing && resourceScheme == codefix",
+          "group": "navigation@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "codefix.apply",
+          "when": "codefix.reviewing"
+        },
+        {
+          "command": "codefix.reject",
+          "when": "codefix.reviewing"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Royalman CodeFix",
+      "properties": {
+        "codefix.server": {
+          "type": "string",
+          "default": "https://royalmancloud.com",
+          "description": "CodeFix server address. Leave as it is."
+        }
+      }
+    }
+  }
+}

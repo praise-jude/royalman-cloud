@@ -24,6 +24,7 @@ import ndpaRoutes from "./ndpa.js";
 import reminderRoutes from "./reminders.js";
 import shopAssistantRoutes from "./shop-assistant.js";
 import contentWriterRoutes from "./content-writer.js";
+import codefixRoutes from "./codefix.js";
 import myWebsitesRoutes from "./my-websites.js";
 import googleReviewRoutes from "./google-reviews.js";
 import marketplaceRoutes from "./marketplace.js";
@@ -133,6 +134,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(reminderRoutes, { ctx });
   await app.register(shopAssistantRoutes, { ctx });
   await app.register(contentWriterRoutes, { ctx });
+  await app.register(codefixRoutes, { ctx });
   await app.register(myWebsitesRoutes, { ctx });
   await app.register(googleReviewRoutes, { ctx });
   await app.register(marketplaceRoutes, { ctx });
