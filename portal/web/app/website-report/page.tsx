@@ -102,7 +102,7 @@ function ReportPage() {
         <div className="card stack" style={{ gap: 10, maxWidth: 780 }} aria-live="polite">
           <b>Checking {rep.domain}… <span className="muted small">(one to two minutes)</span></b>
           {STEPS.map((s, i) => <span key={s} className="small" style={{ color: i < step ? "var(--ok)" : i === step ? "var(--text)" : "var(--muted)" }}>{i < step ? "✓" : i === step ? "●" : "○"} {s}</span>)}
-          {step === STEPS.length - 1 && <span className="xs muted">Big websites with many pages and pictures take up to three minutes. You can leave this page open — the report appears here by itself.</span>}
+          {step === STEPS.length - 1 && <span className="xs muted">Big websites with many pages and pictures take up to four minutes. You can leave this page open — the report appears here by itself.</span>}
         </div>
       )}
       {rep?.status === "failed" && <div className="banner warn" style={{ maxWidth: 780 }}>We couldn&apos;t finish checking {rep.domain}: {rep.error}. Check the address and try again.</div>}

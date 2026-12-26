@@ -38,7 +38,7 @@ export async function runWebsiteReport(ctx, domain) {
   // the score the report gave. It gets the time left before the report's limit, at most 90 seconds.
   const started = Date.now();
   const [seo, security, speed] = await Promise.allSettled([run.seo(), run.security(), run.speed()]);
-  const [vitalsRun] = await Promise.allSettled([run.vitals ? run.vitals({ timeoutMs: Math.max(20_000, Math.min(90_000, 160_000 - (Date.now() - started))) }) : Promise.resolve(null)]);
+  const [vitalsRun] = await Promise.allSettled([run.vitals ? run.vitals({ timeoutMs: Math.max(20_000, Math.min(90_000, 225_000 - (Date.now() - started))) }) : Promise.resolve(null)]);
   // Core Web Vitals (Google PageSpeed): measured numbers join the Speed area; its score becomes the average of our
   // speed check and Google's phone score. If Google couldn't test the page, the Speed area is our check alone.
   const vitals = vitalsRun.status === "fulfilled" ? vitalsRun.value : null;
@@ -104,7 +104,7 @@ export default async function websiteReportRoutes(app, { ctx }) {
     const job = (async () => {
       let timer;
       try {
-        const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("The website took too long to check")), 170_000); timer.unref?.(); });
+        const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("The website took too long to check")), 240_000); timer.unref?.(); });
         const r = await Promise.race([runWebsiteReport(ctx, domain), late]);
         await db.query("UPDATE website_checks SET status = 'done', score = $2, result = $3, finished_at = now() WHERE id = $1", [row.id, r.score, JSON.stringify(r)]);
       } catch (e) {
