@@ -6,6 +6,7 @@ const path = require("path");
 const https = require("https");
 const http = require("http");
 const crypto = require("crypto");
+const net = require("net");
 
 const KEY = "codefix.key";
 const KEY_RE = /^cfx_[A-Za-z0-9]{40}$/;
@@ -188,6 +189,8 @@ class Chat {
     if (m.type === "preview") return this.preview(String(m.url ?? ""));
     if (m.type === "stop") { this.req?.destroy(Object.assign(new Error("Stopped"), { stopped: true })); return; }
     if (m.type === "apply") return this.apply(m.id);
+    if (m.type === "selfFix") return this.selfFix(m.id);
+    if (m.type === "undoFix") return this.undoFix(m.id);
     if (m.type === "diff") return this.diff(m.id);
     if (m.type === "copy") { const f = this.fixes.get(m.id); if (f) { await vscode.env.clipboard.writeText(f.code); vscode.window.showInformationMessage("Fixed code copied."); } }
   }
@@ -224,11 +227,12 @@ class Chat {
   // opts: round (files CodeFix asked for), silent (no new bubble), noOpen (leave out the open file), error (extra error text).
   async send(text, mode, opts = {}) {
     if (this.busy) return;
+    if (!opts.selfCheck && !opts.round && !opts.silent) this.selfRounds = 0; // a new message from them
     const key = await this.key();
     if (!key) return this.post({ type: "auth", signedIn: false });
     const ed = !opts.noOpen && this.useOpenFile && this.editor && !this.editor.document.isClosed ? this.editor : null;
     if (!ed && !this.attached.length && !text.trim()) return this.post({ type: "error", text: "Open the file with the problem, add files with +, or type your question." });
-    let files = [], error = opts.error ?? "", where = "", target = null;
+    let files = [], error = opts.error ?? "", where = "", target = null, fixAgain = null;
     const targets = new Map();
     if (ed) {
       const doc = ed.document;
@@ -297,7 +301,12 @@ class Chat {
       }
       this.post({ type: "answer", answer: { ...r.answer, files: undefined }, fixes, left: r.daily != null ? Math.max(0, r.daily - r.used) : null, daily: r.daily, tokens: r.usage ?? null });
       // Auto: the fixes go straight into the files (Ctrl+Z undoes each one).
-      if (this.ctx.globalState.get("codefix.auto")) for (const f of fixes) if (f.canApply) await this.apply(f.id, true);
+      if (this.ctx.globalState.get("codefix.auto")) {
+        const broke = [];
+        for (const f of fixes) if (f.canApply) { const c = await this.apply(f.id, true); if (c && !c.ok) broke.push(f.id); }
+        // Its own change added errors: it fixes them by itself (twice at most), like a developer who checks their work.
+        if (broke.length && (this.selfRounds ?? 0) < 2) { this.selfRounds = (this.selfRounds ?? 0) + 1; fixAgain = broke[0]; }
+      }
       }
     } catch (e) {
       if (e.status === 401) { await this.ctx.secrets.delete(KEY); this.post({ type: "auth", signedIn: false, note: "Please sign in again." }); }
@@ -308,6 +317,7 @@ class Chat {
       if (!again) this.post({ type: "thinking", on: false });
     }
     if (again) { this.attached = again.attached; this.post({ type: "thinking", on: false, keep: true }); return this.send(text, mode, again.opts); }
+    if (fixAgain) return this.selfFix(fixAgain, mode);
   }
 
   // Paths CodeFix asked for → files in the open folder (exact path first, else the one file that ends with it).
@@ -377,6 +387,13 @@ class Chat {
   async preview(url) {
     const u = url.replace("0.0.0.0", "localhost");
     if (!/^https?:\/\/[^\s"'<>]+$/i.test(u)) return;
+    // Nothing running there yet: say so (and how to start it) instead of a "connection refused" page.
+    const m = /^https?:\/\/(localhost|127\.0\.0\.1)(?::(\d+))?/i.exec(u);
+    if (m) {
+      const port = Number(m[2] || (u.startsWith("https") ? 443 : 80));
+      const open = (host) => new Promise((ok) => { const s = net.connect({ host, port }); const t = setTimeout(() => { s.destroy(); ok(false); }, 900); s.on("connect", () => { clearTimeout(t); s.destroy(); ok(true); }); s.on("error", () => { clearTimeout(t); ok(false); }); });
+      if (!(await open("127.0.0.1")) && !(await open("::1"))) return this.post({ type: "notRunning", url: u, port });
+    }
     try { await vscode.commands.executeCommand("simpleBrowser.show", u); }
     catch { await vscode.env.openExternal(vscode.Uri.parse(u)); }
   }
@@ -453,6 +470,50 @@ class Chat {
     return null;
   }
 
+  // Errors VS Code reports in one file (from its language checkers: TypeScript, Python, PHP…).
+  errorsIn(uri) {
+    return vscode.languages.getDiagnostics(uri).filter((d) => d.severity === vscode.DiagnosticSeverity.Error)
+      .map((d) => ({ line: d.range.start.line + 1, msg: String(d.message).split("\n")[0].slice(0, 300) }));
+  }
+  // Waits until VS Code has checked the file again after an edit (or a few seconds, for files nobody checks).
+  waitChecked(uri, ms = 5000) {
+    return new Promise((done) => {
+      let settle = null;
+      const end = () => { clearTimeout(cap); clearTimeout(settle); sub.dispose(); done(); };
+      const sub = vscode.languages.onDidChangeDiagnostics((e) => { if (e.uris.some((u) => u.toString() === uri.toString())) { clearTimeout(settle); settle = setTimeout(end, 700); } });
+      const cap = setTimeout(end, ms);
+    });
+  }
+  // After a change: did it add errors? Compared with the errors the file had before (lines can move, so by message).
+  async checkChange(id, f, before) {
+    await this.waitChecked(f.uri);
+    const left = [...before.map((e) => e.msg)];
+    const added = this.errorsIn(f.uri).filter((e) => { const i = left.indexOf(e.msg); if (i >= 0) { left.splice(i, 1); return false; } return true; });
+    f.added = added;
+    this.post({ type: "check", id, path: f.path, ok: !added.length, errors: added.slice(0, 6).map((e) => `line ${e.line}: ${e.msg}`), more: Math.max(0, added.length - 6), auto: !!this.ctx.globalState.get("codefix.auto"), retry: (this.selfRounds ?? 0) < 2 });
+    return { ok: !added.length, added };
+  }
+  // "Fix them": CodeFix gets its own broken file and the errors it added, and repairs only those.
+  async selfFix(id, mode = "fix") {
+    const f = this.fixes.get(id);
+    if (!f?.uri || !f.added?.length) return;
+    this.attached = [{ uri: f.uri, path: f.path }]; this.pushFiles();
+    const list = f.added.slice(0, 15).map((e) => `${f.path} line ${e.line}: ${e.msg}`).join("\n");
+    this.post({ type: "selfFixing", path: f.path, n: f.added.length });
+    return this.send(`Your last change to ${f.path} added these errors. Fix only them, keep everything else as it is, and don't change other files.`, mode, { selfCheck: true, noOpen: true, error: list });
+  }
+  // "Undo my change": the file goes back to how it was before CodeFix changed it.
+  async undoFix(id) {
+    const f = this.fixes.get(id);
+    if (!f?.uri || f.prev == null) return;
+    const doc = await vscode.workspace.openTextDocument(f.uri);
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(f.uri, new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), f.prev);
+    if (!(await vscode.workspace.applyEdit(edit))) return this.post({ type: "error", text: "VS Code didn't accept the undo — press Ctrl+Z in the file instead." });
+    Object.assign(f, { start: 0, end: f.prev.length, original: f.prev, added: [] });
+    this.post({ type: "undone", id, path: f.path });
+  }
+
   async apply(id, auto = false) {
     const f = this.fixes.get(id);
     if (!f?.canApply) return;
@@ -466,13 +527,18 @@ class Chat {
         edit.insert(f.uri, new vscode.Position(0, 0), f.code);
         if (!(await vscode.workspace.applyEdit(edit))) return this.post({ type: "error", text: `VS Code didn't create ${f.path}.` });
         const doc = await vscode.workspace.openTextDocument(f.uri); await doc.save();
-        Object.assign(f, { isNew: false, start: 0, end: f.code.length, original: f.code });
+        Object.assign(f, { isNew: false, start: 0, end: f.code.length, original: f.code, prev: null });
         await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
-        return this.post({ type: "applied", id, auto, created: true });
+        this.post({ type: "applied", id, auto, created: true });
+        return this.checkChange(id, f, []);
       }
     }
     const at = await this.locate(f);
     if (!at) return this.post({ type: "error", text: "The file changed since this fix was made, so it wasn't applied. Ask CodeFix again." });
+    const before = this.errorsIn(at.doc.uri); f.uri ??= at.doc.uri;
+    // Undo goes back to the file as it was before CodeFix's first change, even after its own repairs of that change.
+    const earlier = [...this.fixes.values()].find((x) => x !== f && x.added?.length && x.prev != null && x.uri?.toString() === at.doc.uri.toString());
+    f.prev = earlier ? earlier.prev : at.doc.getText();
     const edit = new vscode.WorkspaceEdit();
     edit.replace(at.doc.uri, new vscode.Range(at.doc.positionAt(at.start), at.doc.positionAt(at.end)), f.code);
     if (!(await vscode.workspace.applyEdit(edit))) return this.post({ type: "error", text: "VS Code didn't accept the change." });
@@ -480,6 +546,7 @@ class Chat {
     Object.assign(f, { start: at.start, end: at.start + f.code.length, original: f.code });
     await vscode.window.showTextDocument(at.doc, { preview: false, viewColumn: vscode.ViewColumn.One });
     this.post({ type: "applied", id, auto });
+    return this.checkChange(id, f, before);
   }
 
   async diff(id) {
@@ -523,6 +590,8 @@ function html(nonce, logo = "", csp = "") {
   .ask { margin-top: 8px; padding: 8px; border: 1px solid var(--vscode-focusBorder); border-radius: 6px; }
   .ask button { margin: 2px 4px 2px 0; }
   .err { color: var(--vscode-errorForeground); }
+  .warn { border: 1px solid var(--vscode-editorWarning-foreground, #cca700); border-radius: 6px; padding: 8px; font-size: 12.5px; }
+  .warn button { margin-right: 6px; }
   .muted { opacity: .7; font-size: 12px; }
   #box { padding: 6px 10px 10px; }
   #composer { border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, #555)); border-radius: 12px; background: var(--vscode-input-background); padding: 6px 8px 4px; }
@@ -777,6 +846,8 @@ function html(nonce, logo = "", csp = "") {
     const l = e.target.closest("a[data-url]"); if (l) { e.preventDefault(); return vs.postMessage({ type: "openUrl", url: l.dataset.url }); }
     const rn = e.target.closest("button[data-run]"); if (rn) return vs.postMessage({ type: "run", cmd: rn.dataset.run });
     const an = e.target.closest("button[data-answer]"); if (an) { an.closest(".ask").querySelectorAll("button").forEach((x) => (x.disabled = true)); $("text").value = an.dataset.answer; return send(); }
+    const sf = e.target.closest("button[data-selffix]"); if (sf) { if (busy) return; sf.closest(".msg").querySelectorAll("button").forEach((b) => (b.disabled = true)); return vs.postMessage({ type: "selfFix", id: sf.dataset.selffix }); }
+    const uf = e.target.closest("button[data-undofix]"); if (uf) { uf.disabled = true; return vs.postMessage({ type: "undoFix", id: uf.dataset.undofix }); }
     const pv = e.target.closest("button[data-preview]"); if (pv) return vs.postMessage({ type: "preview", url: pv.dataset.preview });
     const u = e.target.closest("button[data-unqueue]"); if (u) { queue.splice(Number(u.dataset.unqueue), 1); return showQueue(); }
     const c = e.target.closest("button[data-next]"); if (c) { if (busy) return; c.closest(".next").remove(); stopped = false; return carryOn(c.dataset.next); }
@@ -868,6 +939,20 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "streamReset") { liveRaw = ""; liveShown = 0; if (liveEl) liveEl.innerHTML = ""; }
     if (m.type === "searching") step("Searched Google: " + m.q + (m.n ? "" : " (nothing found)"), !m.n);
     if (m.type === "ran") step("Ran in the terminal: " + m.cmd);
+    // CodeFix checks its own change, like a developer: VS Code's errors in that file before and after.
+    if (m.type === "check") {
+      if (m.ok) step("Checked " + m.path + " — no new errors");
+      else {
+        const d = add("warn", "<b>⚠ My change added " + (m.errors.length + m.more) + " error" + (m.errors.length + m.more === 1 ? "" : "s") + " in " + esc(m.path) + "</b><br>" + m.errors.map(esc).join("<br>") + (m.more ? "<br>…and " + m.more + " more" : "")
+          + (m.auto && m.retry ? '<div class="muted" style="margin-top:4px">Fixing them now…</div>' : '<div class="row" style="margin-top:6px">' + (m.retry || !m.auto ? '<button data-selffix="' + m.id + '">Fix them</button>' : "") + '<button class="ghost" data-undofix="' + m.id + '">Undo my change</button></div>'));
+        d.dataset.check = m.id;
+        const last = [...document.querySelectorAll(".msg.ai")].at(-1);
+        if (last) last.querySelectorAll(".sure").forEach((x) => { if (/confident|Fairly|Not fully/.test(x.textContent)) x.textContent = "⚠ Not confirmed yet — VS Code found errors after my change"; });
+      }
+    }
+    if (m.type === "selfFixing") step("Fixing the " + m.n + " error" + (m.n === 1 ? "" : "s") + " my change added in " + m.path);
+    if (m.type === "undone") { step("Put " + m.path + " back as it was before my change"); document.querySelectorAll('[data-check="' + m.id + '"] button').forEach((b) => (b.disabled = true)); }
+    if (m.type === "notRunning") step("Nothing is running at " + m.url + " yet — start the app first (press ▶ Run on its start command), then open the preview again.", true);
     if (m.type === "stopped") { liveEnd(); }
     if (m.type === "stopped") { add("muted", "Stopped. Tell CodeFix what to do next, or say <b>continue</b>."); pendingNext = ""; }
     if (m.type === "error") { liveEnd(); add("err", esc(m.text)); }

@@ -88,6 +88,12 @@ Front end (website, VS Code, Chrome, phone app):
 - [x] Memory per project (by folder name) next to notes about you; "General:" notes apply to every project. Memory tab shows the project.
 - [x] Honest wrap-up from the files themselves: "This step: 2 new files, 1 changed"; planned files not written are named and CodeFix carries on with them.
 
+## Step 5b: Checks its own work (VS Code 0.5.0)
+- [x] After each change, VS Code's errors in that file before and after: "Checked auth.ts — no new errors", or "My change added 2 errors" with Fix them / Undo my change. In Edit automatically it repairs them by itself (twice at most); the confidence line changes to "Not confirmed yet".
+- [x] Undo returns the file to how it was before CodeFix's first change.
+- [x] Open preview checks the port first; the AI takes ports from the project (no more localhost:3000 for an app on 8080).
+- [x] Code that mentions passwords or tokens is no longer hidden as a secret (that lost brackets in auth.ts).
+
 ## Step 6: Releases
 - [ ] VS Code: package each new version; you upload it, and Update now reaches everyone.
 - [ ] Chrome: upload 0.4.0 (or newer) after Google approves the current review.
