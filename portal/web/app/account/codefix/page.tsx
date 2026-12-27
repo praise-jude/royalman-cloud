@@ -317,7 +317,8 @@ function DesignPreview({ file, all }: { file: FixedFile; all: FixedFile[] }) {
 function AnswerView({ a }: { a: Answer }) {
   const toast = useToast();
   const [full, setFull] = useState<Record<string, boolean>>({});
-  const conf = a.confidence === "high" ? ["ok", "Sure of this fix"] : a.confidence === "medium" ? ["", "Fairly sure — test it"] : a.confidence === "low" ? ["warn", "Not sure — test carefully"] : null;
+  // How sure CodeFix is about the change it made (shown only when it changed code, so it never reads like a question).
+  const conf = !a.files.length ? null : a.confidence === "high" ? ["ok", "✓ I'm confident in this fix"] : a.confidence === "medium" ? ["", "Fairly confident — give it a quick test"] : a.confidence === "low" ? ["warn", "Not fully sure — test it carefully"] : null;
   return (
     <div className="stack" style={{ gap: 10 }}>
       {!!a.searched?.length && <span className="xs muted">{a.searched.map((q) => `🔎 Searched Google: ${q.q}${q.n ? "" : " (nothing found)"}`).join(" · ")}</span>}

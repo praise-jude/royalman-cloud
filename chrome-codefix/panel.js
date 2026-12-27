@@ -8,7 +8,7 @@ const log = $("log");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const fmt = (s) => esc(s).replace(/```[\w+-]*\n?([\s\S]*?)```/g, (_m, c) => "<pre>" + c + "</pre>").replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
 const clock = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return t < 60 ? t + "s" : Math.floor(t / 60) + "m " + String(t % 60).padStart(2, "0") + "s"; };
-const sure = { high: "Sure of this fix", medium: "Fairly sure — test it", low: "Not sure — test carefully" };
+const sure = { high: "✓ I'm confident in this fix", medium: "Fairly confident — give it a quick test", low: "Not fully sure — test it carefully" };
 const TOOLS = ["read", "pick", "phone", "speed", "whole", "site"];
 const ADD_CSS = "When the change is only styling, answer with a new file named codefix.css holding just the CSS to add, so it can be tried on the page.";
 
@@ -129,7 +129,7 @@ function render(a) {
   if (a.lesson) h += `<h4>Lesson</h4><p>${fmt(a.lesson)}</p>`;
   if (a.sources?.length) h += `<h4>Sources</h4><p>${a.sources.filter((x) => /^https?:\/\//.test(x.url)).map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a> <span class="muted">${esc(new URL(x.url).hostname)}</span>`).join("<br>")}</p>`;
   if (a.remember?.length) h += `<div class="sure">🧠 Remembered for next time: ${esc(a.remember.join(" · "))}</div>`;
-  if (a.confidence) h += `<div class="sure">${sure[a.confidence]}${a.why ? " · " + fmt(a.why) : ""}</div>`;
+  if (a.confidence && a.files?.length) h += `<div class="sure">${sure[a.confidence]}${a.why ? " · " + fmt(a.why) : ""}</div>`;
   add("ai", h);
 }
 function save(blob, name) {

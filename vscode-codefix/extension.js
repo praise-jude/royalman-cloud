@@ -34,12 +34,27 @@ const MAX_FILE = 200_000;
 
 const server = () => vscode.workspace.getConfiguration("codefix").get("server") || "https://royalmancloud.com";
 
-function call(method, route, key, body, onReq) {
+function call(method, route, key, body, onReq, onLine) {
   const url = new URL(route, server());
   const lib = url.protocol === "http:" ? http : https;
   const data = body ? Buffer.from(JSON.stringify(body)) : null;
   return new Promise((resolve, reject) => {
-    const req = lib.request(url, { method, timeout: 300_000, headers: { ...(data ? { "content-type": "application/json", "content-length": data.length } : {}), authorization: `Bearer ${key}`, "user-agent": "royalman-codefix-vscode/0.2" } }, (res) => {
+    const req = lib.request(url, { method, timeout: 300_000, headers: { ...(data ? { "content-type": "application/json", "content-length": data.length } : {}), authorization: `Bearer ${key}`, ...(onLine ? { accept: "application/x-ndjson" } : {}), "user-agent": "royalman-codefix-vscode/0.2" } }, (res) => {
+      // Live answer: one JSON line per piece, then { done } or { error }.
+      if (onLine && /ndjson/.test(res.headers["content-type"] ?? "")) {
+        let buf = "", end = null;
+        res.setEncoding("utf8");
+        res.on("data", (c) => {
+          buf += c; let nl;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const l = buf.slice(0, nl); buf = buf.slice(nl + 1); if (!l.trim()) continue;
+            let o; try { o = JSON.parse(l); } catch { continue; }
+            if (o.done) end = { ok: o.done }; else if (o.error) end = { err: Object.assign(new Error(o.error), { status: o.status }) }; else onLine(o);
+          }
+        });
+        res.on("end", () => end?.ok ? resolve(end.ok) : reject(end?.err ?? new Error("CodeFix stopped answering — please try again")));
+        return;
+      }
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => {
@@ -158,6 +173,8 @@ class Chat {
     if (m.type === "toggleOpen") { this.useOpenFile = !this.useOpenFile; return this.pushContext(); }
     if (m.type === "send") this.kind = KINDS.includes(m.kind) ? m.kind : "";
     if (m.type === "send") return this.send(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", m.cont ? { silent: true, cont: true } : {});
+    if (m.type === "run") return this.runCommand(String(m.cmd ?? ""));
+    if (m.type === "preview") return this.preview(String(m.url ?? ""));
     if (m.type === "stop") { this.req?.destroy(Object.assign(new Error("Stopped"), { stopped: true })); return; }
     if (m.type === "apply") return this.apply(m.id);
     if (m.type === "diff") return this.diff(m.id);
@@ -239,7 +256,11 @@ class Chat {
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
-      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project }, (q) => (this.req = q));
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project }, (q) => (this.req = q), (o) => {
+        if (o.text) this.post({ type: "stream", text: o.text });
+        else if (o.reset) this.post({ type: "streamReset" });
+        else if (o.searched) for (const q of o.searched) this.post({ type: "searching", q: q.q, n: q.n });
+      });
       this.chatId = r.chatId;
       // CodeFix asked to see more files: read them from the project and ask again by itself (twice at most).
       if (r.answer.need?.length && !r.answer.files?.length && (opts.round ?? 0) < 2) {
@@ -291,6 +312,48 @@ class Chat {
       if (hit && !out.some((f) => f.uri.toString() === hit.toString())) out.push({ uri: hit, path: vscode.workspace.asRelativePath(hit, false) });
     }
     return out;
+  }
+
+  // ▶ Run: a command from an answer goes to the "CodeFix" terminal when you press Run (never by itself). A path that
+  // starts with a workspace folder's name ("vidora - web/app") is turned into that folder, and commands that can
+  // delete or overwrite things ask first.
+  async runCommand(cmd) {
+    let c = cmd.split("\n").map((l) => l.replace(/^\s*[$>]\s+/, "").trim()).filter((l) => l && !l.startsWith("#")).join(" && ");
+    if (!c || c.length > 1000) return;
+    const DANGER = /\brm\s+-[a-z]*(rf|fr)|\brm\s+-[a-z]*r\b|\bdel\s+\/[sq]|\brmdir\s+\/s|\bformat\s+[a-z]:|\bmkfs|\bdd\s+if=|git\s+push\b.*(--force|\s-f\b)|git\s+reset\s+--hard|git\s+clean\s+-[a-z]*f|drop\s+(database|table|schema)|\bshutdown\b|Remove-Item\b.*-Recurse|chmod\s+-R\s+777|(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b|\biwr\b[^|]*\|\s*iex|prisma\s+migrate\s+reset|--accept-data-loss/i;
+    if (DANGER.test(c)) {
+      const ok = await vscode.window.showWarningMessage(`This command can delete or overwrite things:\n\n${c}\n\nRun it only if you're sure.`, { modal: true }, "Run anyway");
+      if (ok !== "Run anyway") return;
+    }
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    let cwd = folders[0]?.uri;
+    c = c.replace(/^cd\s+(?:"([^"]+)"|'([^']+)'|(\S+))/, (all, a, b, d) => {
+      const want = (a ?? b ?? d).replace(/\\/g, "/").replace(/^\.\//, "");
+      const f = folders.find((w) => want === w.name || want.startsWith(w.name + "/"));
+      if (!f) return all;
+      cwd = f.uri; const rest = want.slice(f.name.length + 1);
+      return rest ? `cd "${rest}"` : "";
+    }).replace(/^\s*&&\s*/, "");
+    const ps = /powershell(\.exe)?$/i.test(vscode.env.shell ?? "");
+    if (ps && c.includes("&&")) { const parts = c.split(/\s*&&\s*/); c = parts.slice(1).reduce((acc, x) => `${acc}; if ($?) { ${x} }`, parts[0]); }
+    // One CodeFix terminal per folder, so a running app (npm run dev) keeps running when a command is for another folder.
+    this.terminals ??= new Map();
+    const where = cwd?.toString() ?? "";
+    let t = this.terminals.get(where);
+    if (!t || !vscode.window.terminals.includes(t)) {
+      const name = folders.length > 1 && cwd ? `CodeFix · ${folders.find((w) => w.uri.toString() === where)?.name ?? ""}` : "CodeFix";
+      t = vscode.window.createTerminal({ name, ...(cwd ? { cwd } : {}) }); this.terminals.set(where, t);
+    }
+    t.show(true);
+    if (c) t.sendText(c, true);
+    this.post({ type: "ran", cmd: c || "(opened the folder)" });
+  }
+  // 🌐 Open preview: a local address (like http://localhost:5173) opens inside VS Code, next to your code.
+  async preview(url) {
+    const u = url.replace("0.0.0.0", "localhost");
+    if (!/^https?:\/\/[^\s"'<>]+$/i.test(u)) return;
+    try { await vscode.commands.executeCommand("simpleBrowser.show", u); }
+    catch { await vscode.env.openExternal(vscode.Uri.parse(u)); }
   }
 
   // A file CodeFix wrote that wasn't sent: the same file in the project (replaced whole), or a new file in the project
@@ -448,6 +511,13 @@ function html(nonce, logo = "", csp = "") {
   .queued { opacity: .6; border-style: dashed !important; }
   .queued .x { float: right; background: transparent; color: inherit; padding: 0 4px; }
   .next { margin-top: 8px; font-size: 12.5px; }
+  .live p { margin: 0 0 4px; white-space: pre-wrap; }
+  .live .caret { display: inline-block; width: 7px; height: 14px; background: currentColor; opacity: .6; vertical-align: -2px; margin-left: 1px; animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .writing { font-size: 12.5px; opacity: .75; margin: 2px 0; }
+  .tok { opacity: .6; }
+  .runbar { display: flex; gap: 6px; margin: 2px 0 8px; flex-wrap: wrap; }
+  .runbar button { padding: 2px 9px; font-size: 12px; }
   .next button { margin-left: 6px; padding: 3px 10px; }
   #ctx { font-size: 11px; margin-bottom: 4px; min-height: 14px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--vscode-panel-border, #555); border-radius: 10px; padding: 1px 4px 1px 8px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
@@ -575,11 +645,49 @@ function html(nonce, logo = "", csp = "") {
   $("ctx").addEventListener("click", (e) => { const b = e.target.closest("button[data-x]"); if (!b) return; if (b.dataset.x === "open") vs.postMessage({ type: "toggleOpen" }); else vs.postMessage({ type: "unattach", i: b.dataset.x }); });
   log.addEventListener("click", (e) => {
     const l = e.target.closest("a[data-url]"); if (l) { e.preventDefault(); return vs.postMessage({ type: "openUrl", url: l.dataset.url }); }
+    const rn = e.target.closest("button[data-run]"); if (rn) return vs.postMessage({ type: "run", cmd: rn.dataset.run });
+    const pv = e.target.closest("button[data-preview]"); if (pv) return vs.postMessage({ type: "preview", url: pv.dataset.preview });
     const u = e.target.closest("button[data-unqueue]"); if (u) { queue.splice(Number(u.dataset.unqueue), 1); return showQueue(); }
     const c = e.target.closest("button[data-next]"); if (c) { if (busy) return; c.closest(".next").remove(); stopped = false; return carryOn(c.dataset.next); }
     const b = e.target.closest("button[data-do]"); if (b) vs.postMessage({ type: b.dataset.do, id: b.dataset.id });
   });
-  const sure = { high: "Sure of this fix", medium: "Fairly sure — test it", low: "Not sure — test carefully" };
+  const sure = { high: "✓ I'm confident in this fix", medium: "Fairly confident — give it a quick test", low: "Not fully sure — test it carefully" };
+  // Live answer: the words appear as CodeFix writes them, a little at a time like typing; a file being written shows as one line.
+  let liveRaw = "", liveShown = 0, liveEl = null, liveTimer = null;
+  const tokens = (n) => n < 1000 ? n + " tokens" : (n / 1000).toFixed(1) + "k tokens";
+  const LABEL = { PROBLEM: "", FIX: "What I changed", STEPS: "Steps", TEST: "How to test it", LESSON: "Lesson" };
+  const liveHtml = (t) => {
+    const parts = t.split(/^===\\s*(.+?)\\s*===\\s*$/m); let h = parts[0].trim() ? "<p>" + fmt(parts[0].trim()) + "</p>" : "";
+    for (let i = 1; i < parts.length; i += 2) {
+      const head = parts[i], body = (parts[i + 1] ?? "").replace(/^\\r?\\n/, "");
+      if (/^FILE:/.test(head)) { h += '<div class="writing">✍ Writing ' + esc(head.slice(5).trim()) + " (" + body.split("\\n").length + " lines)</div>"; continue; }
+      if (!(head in LABEL) || !body.trim()) continue;
+      h += (LABEL[head] ? "<h4>" + LABEL[head] + "</h4>" : "") + "<p>" + fmt(body.trim()) + "</p>";
+    }
+    return h;
+  };
+  const liveTick = () => {
+    if (!liveEl) return;
+    const gap = liveRaw.length - liveShown;
+    if (gap > 0) { liveShown += Math.max(3, Math.ceil(gap / 6)); liveEl.innerHTML = liveHtml(liveRaw.slice(0, liveShown)) + '<span class="caret"></span>'; log.scrollTop = log.scrollHeight; }
+    const tk = thinking?.querySelector(".tk"); if (tk) tk.textContent = " · ↓ " + tokens(Math.round(liveRaw.length / 4));
+  };
+  const liveEnd = () => { clearInterval(liveTimer); liveTimer = null; liveEl?.remove(); liveEl = null; liveRaw = ""; liveShown = 0; };
+  // ▶ Run on commands and 🌐 Open preview on local addresses in an answer.
+  const CMD = /^(cd|npm|npx|yarn|pnpm|bun|node|python3?|py|pip3?|php|composer|git|flutter|dart|expo|eas|docker|go|cargo|dotnet|mvn|gradle|\\.\\/gradlew|gradlew|deno|rails|bundle|rake|pytest|uvicorn|django-admin|mkdir|vite|next|ng|vercel|firebase|supabase|prisma)\\b/;
+  const isCmd = (t) => { const ls = t.split("\\n").map((l) => l.replace(/^\\s*[$>]\\s+/, "").trim()).filter((l) => l && !l.startsWith("#")); return ls.length > 0 && ls.length <= 6 && t.length <= 600 && ls.every((l) => CMD.test(l)); };
+  const addRunButtons = (el) => {
+    el.querySelectorAll("pre, code").forEach((c) => {
+      if (c.closest("pre") && c.tagName === "CODE") return;
+      if (c.closest(".file") || !isCmd(c.textContent)) return;
+      const b = document.createElement("button"); b.className = "ghost"; b.dataset.run = c.textContent; b.textContent = "▶ Run"; b.title = "Run this in VS Code's terminal";
+      b.style.cssText = "padding:1px 8px;font-size:12px;margin:0 4px;vertical-align:1px";
+      if (c.tagName === "PRE") { const bar = document.createElement("div"); bar.className = "runbar"; bar.appendChild(b); c.after(bar); }
+      else c.after(b);
+    });
+    const urls = [...new Set((el.textContent.match(/https?:\\/\\/(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0)(?::\\d{2,5})?(?:\\/[^\\s"'<>)\\]]*)?/g) || []).map((u) => u.replace(/[.,;:]+$/, "")))].slice(0, 3);
+    if (urls.length) { const bar = Object.assign(document.createElement("div"), { className: "runbar" }); for (const u of urls) { const b = document.createElement("button"); b.dataset.preview = u; b.textContent = "🌐 Open preview " + u.replace(/^https?:\\/\\//, ""); b.title = "Open it inside VS Code (start the app first)"; bar.appendChild(b); } el.appendChild(bar); }
+  };
   window.addEventListener("message", ({ data: m }) => {
     if (m.type === "auth") {
       $("signin").hidden = m.signedIn; $("chat").hidden = !m.signedIn; $("chat").style.display = m.signedIn ? "flex" : "none";
@@ -604,7 +712,7 @@ function html(nonce, logo = "", csp = "") {
       if (m.on && thinking) return;
       if (m.on) {
         const t0 = Date.now();
-        thinking = add("working", '<span class="star">✻</span> <b class="verb">' + VERBS[verb % VERBS.length] + '…</b> <span class="secs">0s</span>');
+        thinking = add("working", '<span class="star">✻</span> <b class="verb">' + VERBS[verb % VERBS.length] + '…</b> <span class="tok">(<span class="secs">0s</span><span class="tk"></span>)</span>');
         timer = setInterval(() => {
           if (!thinking) return;
           const t = Date.now() - t0;
@@ -614,12 +722,21 @@ function html(nonce, logo = "", csp = "") {
         startedAt = t0;
       } else { thinking?.remove(); thinking = null; afterTurn(); }
     }
+    if (m.type === "stream") {
+      if (!liveEl) { liveEl = add("ai live", ""); if (thinking) log.appendChild(thinking); liveTimer = setInterval(liveTick, 30); }
+      liveRaw += m.text;
+    }
+    if (m.type === "streamReset") { liveRaw = ""; liveShown = 0; if (liveEl) liveEl.innerHTML = ""; }
+    if (m.type === "searching") step("Searched Google: " + m.q + (m.n ? "" : " (nothing found)"), !m.n);
+    if (m.type === "ran") step("Ran in the terminal: " + m.cmd);
+    if (m.type === "stopped") { liveEnd(); }
     if (m.type === "stopped") { add("muted", "Stopped. Tell CodeFix what to do next, or say <b>continue</b>."); pendingNext = ""; }
-    if (m.type === "error") add("err", esc(m.text));
+    if (m.type === "error") { liveEnd(); add("err", esc(m.text)); }
     if (m.type === "applied") { const b = document.querySelector('button[data-do="apply"][data-id="' + m.id + '"]'); if (b) { b.textContent = m.created ? "Created ✓" : (m.auto ? "Applied automatically ✓" : "Applied ✓") + "  (Ctrl+Z undoes it)"; b.disabled = true; } }
     if (m.type === "answer") {
-      const a = m.answer; let h = "";
-      for (const q of (a.searched || [])) step("Searched Google: " + q.q + (q.n ? "" : " (nothing found)"), !q.n);
+      const a = m.answer; let h = ""; const streamed = !!liveEl;
+      liveEnd();
+      if (!streamed) for (const q of (a.searched || [])) step("Searched Google: " + q.q + (q.n ? "" : " (nothing found)"), !q.n);
       if (startedAt) step("Thought for " + clock(Math.max(1000, Date.now() - startedAt)));
       if (a.problem) h += "<p>" + fmt(a.problem) + "</p>"; // said like a friend would, no heading
       if (a.fix) h += "<h4>What I changed</h4><p>" + fmt(a.fix) + "</p>";
@@ -633,11 +750,11 @@ function html(nonce, logo = "", csp = "") {
       if (a.lesson) h += "<h4>Lesson</h4><p>" + fmt(a.lesson) + "</p>";
       if (a.sources && a.sources.length) h += '<h4>Sources</h4><p class="sources">' + a.sources.map((x) => '<a href="#" data-url="' + esc(x.url) + '">' + esc(x.title) + '</a> <span class="muted">' + esc(x.url.split("/")[2] || "") + "</span>").join("<br>") + "</p>";
       if (a.remember && a.remember.length) h += '<div class="sure">🧠 Remembered for next time: ' + esc(a.remember.join(" · ")) + "</div>";
-      if (a.confidence) h += '<div class="sure">' + sure[a.confidence] + (a.why ? " · " + fmt(a.why) : "") + "</div>";
+      if (a.confidence && m.fixes && m.fixes.length) h += '<div class="sure">' + sure[a.confidence] + (a.why ? " · " + fmt(a.why) : "") + "</div>"; // only about real changes
       pendingNext = a.next && !stopped ? a.next : "";
       if (pendingNext && !auto()) h += '<div class="next">↻ Next: ' + fmt(pendingNext) + ' <button data-next="' + esc(pendingNext) + '">Continue</button></div>';
       if (!h && a.need && a.need.length) h = "<p>I'd like to see <b>" + a.need.map(esc).join(", ") + "</b>. Press + to add " + (a.need.length > 1 ? "them" : "it") + ", then ask again.</p>";
-      add("ai", h || "<p>Sorry, I lost my words on that one. Please ask again, maybe in other words.</p>");
+      addRunButtons(add("ai", h || "<p>Sorry, I lost my words on that one. Please ask again, maybe in other words.</p>"));
       if (m.daily != null) { $("left").textContent = m.left + " left today"; $("left").title = m.left + " of " + m.daily + " repairs left today"; }
     }
   });

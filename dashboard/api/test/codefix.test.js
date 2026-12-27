@@ -14,7 +14,8 @@ before(async () => {
   admin = app; db = admin.ctx.db;
   pctx = await createContext({ ...cfg, service: "portal", portalUrl: "http://portal.test" }, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
   pctx.ownsDb = false;
-  pctx.codefixAI = { provider: "test", configured: true, maxChars: 50_000, run: async (mode, messages) => {
+  // The fake AI hands its answer out in small pieces, like a real one writing.
+  pctx.codefixAI = { provider: "test", configured: true, maxChars: 50_000, run: async (mode, messages, onText) => { const t = await (async () => {
     seen.push({ mode, messages });
     if (mode === "design") return "=== PROBLEM ===\nThe page has no clear main action.\n=== FIX ===\n- One button.\n=== FILE: index.html ===\n<main><a class=\"cta\">Order now</a></main>\n=== CONFIDENCE ===\nhigh clear\n=== REMEMBER ===\n- Uses Tailwind CSS 3 and plain HTML\n- Owner email is tunde@shop.ng\n- DB_PASSWORD=hunter2hunter";
     const last = messages.at(-1).content;
@@ -26,7 +27,7 @@ before(async () => {
     if (/say nothing/.test(last)) return "=== REMEMBER ===\n- nothing";
     if (mode === "site") return "=== PROBLEM ===\nYour contact form page is missing.\n=== STEPS ===\n1. Bring the page back.\n=== CONFIDENCE ===\nmedium the scan shows a broken link";
     return `=== PROBLEM ===\nA semicolon is missing on line 5.\n=== FIX ===\n- Added the semicolon.\n=== FILE: cart.php ===\n${FIXED}=== TEST ===\nOpen the cart page.\n=== CONFIDENCE ===\nhigh: PHP stops at that line.${mode === "teach" ? "\n=== LESSON ===\nEvery PHP statement ends with ;" : ""}`;
-  } };
+  })(); if (onText) { onText(null); for (let i = 0; i < t.length; i += 7) onText(t.slice(i, i + 7)); } return t; } };
   portal = await buildPortalApp({ ...cfg, portalUrl: "http://portal.test" }, { ctx: pctx });
 });
 after(async () => { await portal.close(); await admin.close(); });
@@ -163,6 +164,17 @@ test("CodeFix in VS Code: a CodeFix key can only ask for repairs; removed keys s
   assert.equal(wants.answer.problem, "Let me look at Home.tsx and store.tsx first, so my answer fits your code.");
   assert.match(seen.at(-1).messages.at(-1).content, /^ANSWER IN: Yoruba\n/);
   assert.match((await ask("say nothing")).answer.problem, /ask again/);
+  // Live words for VS Code: the answer comes in pieces (secrets back in, never a placeholder), then the same final answer.
+  await db.query("DELETE FROM codefix_uses WHERE customer_id = (SELECT id FROM customers WHERE email = 'vscode@example.com')");
+  const live = await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { files: [{ path: "cart.php", code: BUGGY }] }, headers: { authorization: `Bearer ${token}`, accept: "application/x-ndjson" } });
+  assert.equal(live.statusCode, 200); assert.match(live.headers["content-type"], /ndjson/);
+  const lines = live.body.trim().split("\n").map((l) => JSON.parse(l));
+  const said = lines.filter((l) => l.text).map((l) => l.text).join("");
+  assert.match(said, /=== PROBLEM ===\nA semicolon is missing/); assert.match(said, /Sup3rSecret99/); assert.doesNotMatch(said, /__SECRET_/);
+  const done = lines.at(-1).done;
+  assert.ok(done?.chatId, live.body.slice(-300)); assert.match(done.answer.files[0].code, /Sup3rSecret99/);
+  const liveBad = await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: {}, headers: { authorization: `Bearer ${token}`, accept: "application/x-ndjson" } });
+  assert.deepEqual(JSON.parse(liveBad.body.trim().split("\n").at(-1)), { error: "paste your code or the error message", status: 400 });
   // CodeFix searches Google when it needs current facts, answers with the results and cites them. A hidden password never reaches Google.
   await db.query("DELETE FROM codefix_uses WHERE customer_id = (SELECT id FROM customers WHERE email = 'vscode@example.com')"); // a fresh day's allowance
   const queries = [];

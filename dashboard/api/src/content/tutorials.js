@@ -1123,6 +1123,8 @@ On **My website**, choose your website (or type its address) and say what's wron
 More in VS Code:
 - **No file open?** Just ask, like *what does this project do?* or *continue building the login page*. CodeFix sees your project's file names, opens the files it needs by itself, then answers or writes the next part.
 - **⚠ Fix all problems** appears when VS Code shows errors: one press sends every file with errors.
+- **Watch it work**: the answer appears word by word as CodeFix writes it, with the seconds and the tokens counting.
+- **▶ Run and 🌐 Open preview**: a command in an answer (like *npm run dev*) has a **▶ Run** button that runs it in VS Code's terminal, in the right folder. Commands that can delete or overwrite things ask you first. An address like *http://localhost:5173* gets **🌐 Open preview**, which shows your app inside VS Code: run the app, then open the preview.
 - **Big jobs, step by step**: ask for something big, like *build a new version* or *add a shop with a cart*. CodeFix decides how, does one step, and carries on. With **⚡ Edit automatically** it writes the files (new files too) and keeps going by itself until the job is done (it checks with you after 10 steps). With **✋ Ask before edits** you press **Continue** for each step. Press **■** to stop.
 - **Type while it works**: your next message waits its turn and goes when CodeFix finishes (press × on it to take it back).
 - **⌨ Read the terminal**: run your command in VS Code's terminal (npm run build, pip install, php artisan…), then press **⌨**. CodeFix reads what it printed and tells you what went wrong. When a command fails, **⚠ Fix it: … failed in the terminal** appears, so one press is enough. Type a question first if you want, like *why does this fail on my laptop?*

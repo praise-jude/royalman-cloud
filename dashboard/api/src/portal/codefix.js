@@ -58,7 +58,7 @@ export default async function codefixRoutes(app, { ctx }) {
   }
 
   // The repair itself, the same for the website, VS Code and GitHub.
-  async function runFix(customer, b, source, reply, github = null) {
+  async function runFix(customer, b, source, reply, github = null, onWords = null) {
     const s = await codefixSettings(db);
     if (!s.on_sale) return bad(reply, 503, "CodeFix isn't open yet");
     if (!customer.email_verified_at) return bad(reply, 403, "confirm your account email first");
@@ -93,7 +93,15 @@ export default async function codefixRoutes(app, { ctx }) {
         else history.push({ role: "assistant", content: hide(answerText(m.answer)) });
       }
       while (history.length && history[0].role !== "user") history.shift();
-      let text = await ai.run(b.mode, [...history, { role: "user", content: requestText(now) }]);
+      // Live words for an editor that wants them: secrets are put back only once a placeholder is complete.
+      let raw = "", sentTo = 0;
+      const words = onWords && ((d) => {
+        if (d === null) { if (raw) onWords({ reset: true }); raw = ""; sentTo = 0; return; }
+        raw += d;
+        const tail = /_[_A-Z0-9]*$/.exec(raw.slice(-40)); const cut = tail ? raw.length - tail[0].length : raw.length;
+        if (cut > sentTo) { onWords({ text: restore(raw.slice(sentTo, cut), secrets) }); sentTo = cut; }
+      });
+      let text = await ai.run(b.mode, [...history, { role: "user", content: requestText(now) }], words);
       let answer = parseAnswer(restore(text, secrets));
       // CodeFix wants to look something up: Google (once per message, within the daily allowance), then it answers with the results.
       // The search words come from the answer before secrets are put back, so a hidden password can never reach Google.
@@ -103,7 +111,8 @@ export default async function codefixRoutes(app, { ctx }) {
         const search = await codefixSearch(ctx);
         const n = search ? searchAllowance(customer.id, asked.length) : 0;
         for (const q of asked.slice(0, n)) { try { searched.push({ q, results: await search(q) }); } catch (e) { reply.log.warn({ err: e.message }, "codefix search failed"); } }
-        text = await ai.run(b.mode, [...history, { role: "user", content: `${requestText(now)}\n\n${resultsText(searched)}` }]);
+        onWords?.({ searched: searched.map((s) => ({ q: s.q, n: s.results.length })) });
+        text = await ai.run(b.mode, [...history, { role: "user", content: `${requestText(now)}\n\n${resultsText(searched)}` }], words);
         answer = parseAnswer(restore(text, secrets));
       }
       answer.search = [];
@@ -246,7 +255,27 @@ export default async function codefixRoutes(app, { ctx }) {
     const chrome = /royalman-codefix-chrome/.test(req.headers["user-agent"] ?? "") || req.headers["x-codefix-client"] === "chrome";
     // Website checks need a public address (the Chrome extension sends the website open in the tab).
     if (b.data.mode === "site" && !chrome) return bad(reply, 400, "website checks are on royalmancloud.com/account/codefix");
-    return runFix(req.customer, b.data, chrome ? "chrome" : "vscode", reply);
+    if (!/ndjson/.test(req.headers.accept ?? "")) return runFix(req.customer, b.data, chrome ? "chrome" : "vscode", reply);
+    // Live: one JSON line per piece ({ text } words as they're written, { reset } when another model starts again,
+    // { searched }), then { done } with the same answer as the plain request, or { error }. A heartbeat keeps the line open.
+    reply.hijack();
+    const out = reply.raw;
+    out.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" });
+    const line = (o) => { if (!out.writableEnded) out.write(JSON.stringify(o) + "\n"); };
+    let pending = "", flushAt = 0;
+    const flush = () => { if (pending) { line({ text: pending }); pending = ""; } flushAt = Date.now(); };
+    const beat = setInterval(() => { flush(); line({ beat: 1 }); }, 15_000);
+    let failed = null;
+    const fake = { code(c) { failed = { status: c }; return fake; }, send(body) { if (failed) failed.error = body?.error ?? "CodeFix couldn't answer"; return fake; }, header() { return fake; }, log: reply.log };
+    try {
+      const r = await runFix(req.customer, b.data, chrome ? "chrome" : "vscode", fake, null, (p) => {
+        if (p.text) { pending += p.text; if (Date.now() - flushAt > 120) flush(); return; }
+        flush(); line(p);
+      });
+      flush();
+      line(failed || r === fake ? { error: failed?.error ?? "CodeFix couldn't answer", status: failed?.status ?? 500 } : { done: r });
+    } catch (e) { reply.log.warn({ err: e.message }, "codefix stream failed"); line({ error: "CodeFix couldn't answer — please try again", status: 500 }); }
+    finally { clearInterval(beat); out.end(); }
   });
 
   // ---------- GitHub ----------
