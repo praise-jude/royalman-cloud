@@ -54,7 +54,28 @@ export default function Home() {
             </div>
           ))}
         </div>
-        <p className="soft small" style={{ marginTop: 14 }}><b>New for developers and students:</b> <Link href="/codefix" style={{ fontWeight: 650 }}>CodeFix, the AI coding assistant</Link> — fix code errors in any language, build features and apps, on the web, in VS Code and in Chrome. Free to start.</p>
+      </section>
+
+      <section className="section wrap" id="codefix">
+        <div className="card" style={{ display: "grid", gap: 22, gridTemplateColumns: "repeat(auto-fit, minmax(min(300px, 100%), 1fr))", alignItems: "center" }}>
+          <div className="stack">
+            <span className="tag gold" style={{ alignSelf: "flex-start" }}>New · free to start</span>
+            <h2 style={{ margin: 0 }}>Code broken? <span className="grad">CodeFix</span> fixes it.</h2>
+            <p className="soft" style={{ margin: 0 }}>Our AI coding assistant for developers, students and business owners. Paste the code and the error: CodeFix finds the real cause, shows exactly what it changed, and checks its own work. It also builds new features, pages and whole apps step by step.</p>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <Link className="btn primary" href="/account/codefix">Fix my code free</Link>
+              <Link className="btn" href="/codefix">See what it does</Link>
+            </div>
+            <p className="muted xs" style={{ margin: 0 }}>Free every day with a Royalman Cloud account, plus a welcome gift of extra AI tokens. No card needed.</p>
+          </div>
+          <ul className="soft" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 8 }}>
+            <li><b>Every language</b>: PHP, JavaScript, Python, React, Laravel, WordPress, Flutter and more.</li>
+            <li><b>In VS Code</b>: chats beside your code, edits your files, runs your commands and shows each step as it works.</li>
+            <li><b>In Chrome</b>: fixes the website you&apos;re looking at, and does browser jobs you ask in plain words.</li>
+            <li><b>On GitHub</b>: opens a pull request with the fix, never touching your main branch.</li>
+            <li><b>Safe</b>: passwords and keys in your code are hidden from the AI.</li>
+          </ul>
+        </div>
       </section>
 
       <section className="section wrap">

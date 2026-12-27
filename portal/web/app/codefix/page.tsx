@@ -4,6 +4,7 @@ import { CodeFixOpen } from "./open";
 
 const BASE = "https://royalmancloud.com";
 const VSCODE = "https://marketplace.visualstudio.com/items?itemName=royalmancloud.royalman-codefix";
+const CHROME = "https://chromewebstore.google.com/detail/royalman-codefix/bomhjlgchmmhhnegglglohmijgepoaih";
 
 export const metadata = {
   title: "CodeFix: free AI coding assistant to fix code errors in any language (VS Code, Chrome, web)",
@@ -28,7 +29,7 @@ const LD = [
   { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: FAQ.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) },
   { "@context": "https://schema.org", "@type": "SoftwareApplication", name: "Royalman CodeFix", applicationCategory: "DeveloperApplication", operatingSystem: "Web, Windows, macOS, Linux (VS Code), Chrome",
     description: "AI coding assistant that finds and fixes code errors, builds features and whole apps, checks its own changes and reads the terminal, in every programming language.",
-    url: `${BASE}/codefix`, downloadUrl: VSCODE, offers: { "@type": "Offer", price: "0", priceCurrency: "NGN", description: "Free daily allowance with a Royalman Cloud account" },
+    url: `${BASE}/codefix`, downloadUrl: [VSCODE, CHROME], offers: { "@type": "Offer", price: "0", priceCurrency: "NGN", description: "Free daily allowance with a Royalman Cloud account" },
     publisher: { "@type": "Organization", name: "Royalman Cloud", url: BASE } },
 ];
 
@@ -37,6 +38,12 @@ export default function Page() {
     <Info title="Royalman CodeFix" badge="New" lead="An AI coding assistant that works next to you. Paste your code and the error, or chat in VS Code: CodeFix finds the real cause, fixes it with every change shown, builds new features and whole apps step by step, and checks its own work. For developers, students and business owners.">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(LD).replace(/</g, "\\u003c") }} />
       <CodeFixOpen />
+      <h2>Start free in 3 steps</h2>
+      <ol>
+        <li><Link href="/register">Create a free Royalman Cloud account</Link> (or <Link href="/login">sign in</Link>). You get free repairs every day and a welcome gift of extra AI tokens. No card needed.</li>
+        <li>Choose where you code: <Link href="/account/codefix">on the website</Link>, <a href={VSCODE} target="_blank" rel="noopener noreferrer">in VS Code</a> or <a href={CHROME} target="_blank" rel="noopener noreferrer">in Chrome</a>.</li>
+        <li>Paste your code and the error, or just say what you want built, and press Send.</li>
+      </ol>
       <h2>What it does</h2>
       <ul>
         <li><b>Fixes code in every language</b>: PHP, JavaScript, TypeScript, Python, HTML and CSS, SQL, Java, C#, Go, Rust, Dart and Flutter, Kotlin, Swift, React, Laravel, Django, WordPress and more.</li>
@@ -55,22 +62,24 @@ export default function Page() {
         <li><b>Watch it work</b>: the files it read, its plan and each file as it writes it, with the seconds and tokens counting.</li>
         <li><b>Checks its own work</b>: after every change it looks for new errors in that file. If it broke something it says so and fixes it, and <b>Undo my change</b> puts the file back.</li>
         <li><b>Reads your terminal</b>: when <code>npm run dev</code> or a build fails, even while it is still running, CodeFix sees the error and offers the fix.</li>
-        <li><b>Runs and previews</b>: ▶ Run sends its commands to a terminal in the right folder, and Open preview shows your app inside VS Code once it is running.</li>
+        <li><b>Runs and previews</b>: ▶ Run sends its commands to a terminal in the right folder and shows each one as a step (Running, then Done or Failed, with the time and the output). Open preview shows your app inside VS Code once it is running.</li>
         <li><b>Type /</b> for every command: /fix, /teach, /design, /run, /preview, /problems, /usage and more.</li>
       </ul>
       <p><a className="btn" href={VSCODE} target="_blank" rel="noopener noreferrer">Get CodeFix for VS Code</a> <span className="small">Free, or search &quot;Royalman CodeFix&quot; in VS Code&apos;s Extensions.</span></p>
+      <p><a className="btn" href={CHROME} target="_blank" rel="noopener noreferrer">Add CodeFix to Chrome</a> <span className="small">Free from the Chrome Web Store. Works in Chrome, Edge and Brave.</span></p>
       <h2>Where it works</h2>
       <ul>
         <li><b>On the website</b>: paste code or upload files from your phone or computer. On a phone, install CodeFix as an app.</li>
         <li><b>In VS Code</b>: everything above.</li>
-        <li><b>In Chrome</b>: a CodeFix panel beside any website. It reads the page you&apos;re on (its code, broken pictures and errors), fixes it, and lets you try the fix on the page straight away.</li>
+        <li><b>In Chrome</b>: a CodeFix panel beside any website. It reads the page you&apos;re on (its code, broken pictures and errors), fixes it, and lets you try the fix on the page straight away. Ask it in plain words to mute a tab, open a site or find a Chrome setting and it does it.</li>
         <li><b>On GitHub</b>: pick the files in your repository and CodeFix opens a pull request with the fix on a new branch. Your main branch isn&apos;t touched until you merge it.</li>
       </ul>
       <h2>Safe by design</h2>
       <ul>
         <li>Passwords, API keys and tokens in your code are replaced with placeholders before the AI sees them, and put back in the answer.</li>
         <li>You stay in control. Nothing is changed on your website or GitHub until you apply it; in VS Code, CodeFix writes into your files by itself only if you switch on Edit automatically (Ctrl+Z undoes each change).</li>
-        <li>CodeFix says how sure it is of each fix, and never claims success when its change added errors.</li>
+        <li>CodeFix says how sure it is of each fix, and never claims success when its change added errors. When a fix doesn&apos;t work, it says so plainly and tries a different way.</li>
+        <li>Press <b>It worked</b> under an answer and CodeFix remembers what fixed it. You can switch off sharing on your Memory tab.</li>
       </ul>
       <h2>Questions people ask</h2>
       {FAQ.map(([q, a]) => <details key={q}><summary><b>{q}</b></summary><p>{a}</p></details>)}
