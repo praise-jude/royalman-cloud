@@ -68,7 +68,7 @@ export async function buildPortalApp(cfg, deps = {}) {
     if (!c.public && !c.customer) throw new Error(`portal route ${methods} ${url} must be public or customer`);
   });
 
-  const origins = new Set([new URL(cfg.portalUrl).origin, ...cfg.allowedOrigins]);
+  const origins = new Set([new URL(cfg.portalUrl).origin, ...(cfg.codefixUrl ? [new URL(cfg.codefixUrl).origin] : []), ...cfg.allowedOrigins]);
   // Cloudflare (in front of every page) replaces a 502/504 coming from us with its own HTML error page, so the customer
   // would see "Bad gateway" instead of our message. Errors from a partner (bank, registrar, GitHub…) go out as 424.
   app.addHook("onSend", async (req, reply, payload) => {

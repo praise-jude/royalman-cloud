@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { api } from "@/lib/api";
 
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<unknown> };
 
@@ -9,6 +10,8 @@ export function CodeFixApp() {
   const [prompt, setPrompt] = useState<InstallPrompt | null>(null);
   const [iphone, setIphone] = useState(false);
   const [app, setApp] = useState(false);
+  const [away, setAway] = useState(false);
+  const [going, setGoing] = useState(false);
   useEffect(() => {
     const standalone = matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
     if (new URLSearchParams(location.search).get("app") === "codefix") sessionStorage.setItem("cfx-app", "1");
@@ -21,9 +24,21 @@ export function CodeFixApp() {
     window.addEventListener("beforeinstallprompt", offer);
     window.addEventListener("appinstalled", done);
     setIphone(/iphone|ipad|ipod/i.test(navigator.userAgent) && !standalone);
+    setAway(location.hostname === "royalmancloud.com" && /android|iphone|ipad|ipod/i.test(navigator.userAgent));
     return () => { window.removeEventListener("beforeinstallprompt", offer); window.removeEventListener("appinstalled", done); document.documentElement.classList.remove("cfx-app"); };
   }, []);
   if (app) return null;
+  // On the main address a phone with the Royalman Cloud app can't install CodeFix separately, so the app is installed
+  // from codefix.<site>; a one-time link carries the sign-in over.
+  if (away) return (
+    <div className="banner small row between" style={{ gap: 8, flexWrap: "wrap", margin: 0 }}>
+      <span>📱 Put CodeFix on your phone as its own app: it opens straight to the chat.</span>
+      <button className="btn sm primary" disabled={going} onClick={async () => {
+        setGoing(true);
+        try { const r = await api<{ url: string }>("POST", "/api/account/codefix/app-link"); location.href = r.url; } catch { setGoing(false); }
+      }}>{going ? "Opening…" : "Get the CodeFix app"}</button>
+    </div>
+  );
   if (prompt) return (
     <div className="banner small row between" style={{ gap: 8, flexWrap: "wrap", margin: 0 }}>
       <span>📱 Put CodeFix on your phone: it opens like an app, straight to the chat.</span>

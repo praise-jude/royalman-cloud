@@ -15,6 +15,17 @@ export function proxy(req: NextRequest, event: NextFetchEvent) {
   if (host === `www.${HOME}`) {
     return NextResponse.redirect(`https://${HOME}${path}${req.nextUrl.search}`, 308);
   }
+  // codefix.royalmancloud.com is the CodeFix phone app's own address (so it installs apart from the Royalman Cloud app):
+  // it opens CodeFix and the sign-in pages; anything else goes back to the main site. Never indexed.
+  if (host === `codefix.${HOME}`) {
+    if (path === "/") return NextResponse.redirect(new URL("/account/codefix?app=codefix", req.url), 307);
+    if (!/^\/(account\/codefix|login|register|forgot-password|reset-password|verify-email)(\/|$)/.test(path)) {
+      return NextResponse.redirect(`https://${HOME}${path}${req.nextUrl.search}`, 308);
+    }
+    const res = NextResponse.next();
+    res.headers.set("X-Robots-Tag", "noindex");
+    return res;
+  }
   const ua = req.headers.get("user-agent") || "";
   if (CRAWLER.test(ua)) {
     event.waitUntil(fetch(`${API}/api/internal/crawl`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ua: ua.slice(0, 500), path: path.slice(0, 500) }), signal: AbortSignal.timeout(3000) }).catch(() => {}));

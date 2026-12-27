@@ -6,6 +6,9 @@ const env = process.env;
 const bool = (v, d = false) => (v === undefined || v === "" ? d : ["1", "true", "yes", "on"].includes(String(v).toLowerCase()));
 const int = (v, d) => (v === undefined || v === "" ? d : Number.parseInt(v, 10));
 const list = (v) => (v ? String(v).split(",").map((s) => s.trim()).filter(Boolean) : []);
+const codefixAddress = (portal) => {
+  try { const u = new URL(portal); return /^(localhost|127\.|\d+\.\d+\.\d+\.\d+$)/.test(u.hostname) ? "" : `${u.protocol}//codefix.${u.host}`; } catch { return ""; }
+};
 
 export function loadConfig(overrides = {}) {
   const dataDir = env.DATA_DIR || path.resolve(process.cwd(), ".data");
@@ -150,6 +153,9 @@ export function loadConfig(overrides = {}) {
     portalPort: int(env.PORTAL_PORT, 8090),
     portalUrl: env.PORTAL_URL || "http://localhost:3100",
     portalCookieName: "rc_customer",
+    // The CodeFix phone app's own address (codefix.<site>), so it installs separately from the Royalman Cloud app.
+    // Empty on localhost: the app then stays on the main address.
+    codefixUrl: env.CODEFIX_URL ?? codefixAddress(env.PORTAL_URL || "http://localhost:3100"),
     // Portal → admin calls (registrar actions). The portal never holds registrar credentials.
     serviceToken: env.SERVICE_TOKEN || (env.DATABASE_URL ? "" : "local-dev-service-token"),
     adminInternalUrl: env.ADMIN_INTERNAL_URL || "http://dashboard-api:8080",

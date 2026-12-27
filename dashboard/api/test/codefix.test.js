@@ -12,7 +12,7 @@ const FIXED = `<?php\n$db_password = "__SECRET_1__";\n$total = 0;\nforeach ($ite
 before(async () => {
   const { app, cfg } = await makeApp({ portalUrl: "http://portal.test" });
   admin = app; db = admin.ctx.db;
-  pctx = await createContext({ ...cfg, service: "portal", portalUrl: "http://portal.test" }, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
+  pctx = await createContext({ ...cfg, service: "portal", portalUrl: "http://portal.test", codefixUrl: "http://codefix.portal.test" }, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
   pctx.ownsDb = false;
   // The fake AI hands its answer out in small pieces, like a real one writing.
   pctx.codefixAI = { provider: "test", configured: true, maxChars: 50_000, run: async (mode, messages, onText) => { const t = await (async () => {
@@ -28,7 +28,7 @@ before(async () => {
     if (mode === "site") return "=== PROBLEM ===\nYour contact form page is missing.\n=== STEPS ===\n1. Bring the page back.\n=== CONFIDENCE ===\nmedium the scan shows a broken link";
     return `=== PROBLEM ===\nA semicolon is missing on line 5.\n=== FIX ===\n- Added the semicolon.\n=== FILE: cart.php ===\n${FIXED}=== TEST ===\nOpen the cart page.\n=== CONFIDENCE ===\nhigh: PHP stops at that line.${mode === "teach" ? "\n=== LESSON ===\nEvery PHP statement ends with ;" : ""}`;
   })(); if (onText) { onText(null); for (let i = 0; i < t.length; i += 7) onText(t.slice(i, i + 7)); } return t; } };
-  portal = await buildPortalApp({ ...cfg, portalUrl: "http://portal.test" }, { ctx: pctx });
+  portal = await buildPortalApp({ ...cfg, portalUrl: "http://portal.test", codefixUrl: "http://codefix.portal.test" }, { ctx: pctx });
 });
 after(async () => { await portal.close(); await admin.close(); });
 
@@ -278,4 +278,24 @@ test("CodeFix for business owners: the website's problem explained from the Webs
   const sent = seen.at(-1);
   assert.equal(sent.mode, "site"); assert.match(sent.messages[0].content, /amaka\.ng[\s\S]*contact page[\s\S]*broken link[\s\S]*WordPress|wordpress/i);
   assert.equal((await b.me("POST", "/api/account/codefix", { mode: "site", question: "help" })).statusCode, 400, "the website is needed");
+});
+
+test("CodeFix phone app: a one-time link signs the customer in on the app's own address", async () => {
+  const c = await customer("app@example.ng");
+  const r = await c.me("POST", "/api/account/codefix/app-link", {});
+  assert.equal(r.statusCode, 200);
+  const url = new URL(r.json().url);
+  assert.equal(url.origin, "http://codefix.portal.test");
+  const code = url.searchParams.get("c");
+  assert.equal((await portal.inject({ method: "GET", url: "/api/account/codefix", headers: { cookie: `rc_customer=handoff:${code}` } })).statusCode, 401, "the code itself is never a session");
+  const open = await portal.inject({ method: "GET", url: `/api/codefix/app-open?c=${code}` });
+  assert.equal(open.statusCode, 302);
+  assert.equal(open.headers.location, "/account/codefix?app=codefix");
+  const token = open.cookies.find((x) => x.name === "rc_customer").value;
+  assert.equal((await portal.inject({ method: "GET", url: "/api/account/codefix", headers: { cookie: `rc_customer=${token}` } })).statusCode, 200);
+  const again = await portal.inject({ method: "GET", url: `/api/codefix/app-open?c=${code}` });
+  assert.match(again.headers.location, /^\/login/, "works only once");
+  assert.ok(!again.cookies.find((x) => x.name === "rc_customer"));
+  const post = await portal.inject({ method: "POST", url: "/api/account/codefix/app-link", payload: {}, headers: { cookie: `rc_customer=${token}`, origin: "http://codefix.portal.test" } });
+  assert.equal(post.statusCode, 200, "the app's address may send requests");
 });

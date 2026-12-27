@@ -218,6 +218,29 @@ export default async function codefixRoutes(app, { ctx }) {
     return runFix(req.customer, b.data, "web", reply);
   });
 
+  // ---------- the CodeFix phone app ----------
+  // The app lives on its own address (codefix.royalmancloud.com) so a phone that already has the Royalman Cloud app
+  // can still install CodeFix as a separate app. Cookies don't cross addresses, so a signed-in customer gets a one-time
+  // link (2 minutes, works once) that signs them in over there. It is kept as a session row whose hash no cookie can
+  // ever match ("handoff:" prefix), and turned into a real session when used.
+  app.post("/api/account/codefix/app-link", { config: { customer: true } }, async (req) => {
+    if (!cfg.codefixUrl) return { url: "/account/codefix?app=codefix" };
+    const code = crypto.randomBytes(24).toString("base64url");
+    await db.query("INSERT INTO customer_sessions (token_hash, customer_id, ip, expires_at) VALUES ($1,$2,$3, now() + interval '2 minutes')", [`handoff:${sha256(code)}`, req.customer.id, req.ip]);
+    return { url: `${cfg.codefixUrl}/api/codefix/app-open?c=${code}` };
+  });
+  app.get("/api/codefix/app-open", { config: { public: true } }, async (req, reply) => {
+    const code = String(req.query?.c ?? "");
+    const token = crypto.randomBytes(32).toString("base64url");
+    const { rows: [s] } = code.length >= 20 && code.length <= 64 ? await db.query(
+      "UPDATE customer_sessions SET token_hash = $2, ip = $3, expires_at = now() + interval '14 days' WHERE token_hash = $1 AND expires_at > now() RETURNING id",
+      [`handoff:${sha256(code)}`, sha256(token), req.ip]) : { rows: [] };
+    reply.header("cache-control", "no-store").header("referrer-policy", "no-referrer");
+    if (!s) return reply.redirect("/login?next=" + encodeURIComponent("/account/codefix?app=codefix"), 302);
+    reply.setCookie(cfg.portalCookieName, token, { httpOnly: true, secure: cfg.cookieSecure, sameSite: "lax", path: "/", maxAge: 14 * 86400 });
+    return reply.redirect("/account/codefix?app=codefix", 302);
+  });
+
   // ---------- CodeFix keys (VS Code) ----------
   app.post("/api/account/codefix/tokens", { config: { customer: true } }, async (req, reply) => {
     const b = z.object({ name: z.string().trim().min(1).max(40).default("VS Code") }).safeParse(req.body ?? {});
