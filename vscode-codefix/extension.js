@@ -142,7 +142,7 @@ class Chat {
     try {
       const me = await call("GET", "/api/codefix/v1/me", key);
       this.maxFiles = me.files;
-      this.post({ type: "auth", signedIn: true, name: me.name, left: Math.max(0, me.daily - me.used), daily: me.daily });
+      this.post({ type: "auth", signedIn: true, name: me.name, plan: me.plan, left: Math.max(0, me.daily - me.used), daily: me.daily, version: String(this.ctx.extension?.packageJSON?.version ?? "") });
       this.pushProblems(); this.pushTerminal();
     } catch (e) {
       if (e.status === 401) { await this.ctx.secrets.delete(KEY); return this.post({ type: "auth", signedIn: false, note: "Please sign in again." }); }
@@ -165,6 +165,9 @@ class Chat {
     if (m.type === "openUrl") { if (/^https?:\/\//i.test(String(m.url ?? ""))) await vscode.env.openExternal(vscode.Uri.parse(String(m.url))); return; }
     if (m.type === "pasteKey") return this.pasteKey();
     if (m.type === "newChat") return this.newChat();
+    if (m.type === "update") return checkUpdate(this.ctx, true);
+    if (m.type === "page") { const path = String(m.path ?? ""); if (/^\/account\/codefix(\?[a-z=&]*)?$/.test(path)) await vscode.env.openExternal(vscode.Uri.parse(server() + path)); return; }
+    if (m.type === "signOut") return vscode.commands.executeCommand("codefix.removeKey");
     if (m.type === "attach") return this.attach();
     if (m.type === "problems") return this.fixProblems(m.mode === "teach" ? "teach" : "fix");
     if (m.type === "terminal") return this.readTerminal(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", !!m.failed);
@@ -380,7 +383,11 @@ class Chat {
       .filter(([u, d]) => u.scheme === "file" && !/[\\/](node_modules|dist|build|\.next|vendor)[\\/]/.test(u.fsPath) && d.some((x) => x.severity === vscode.DiagnosticSeverity.Error))
       .map(([u, d]) => ({ uri: u, path: vscode.workspace.asRelativePath(u, false), errors: d.filter((x) => x.severity === vscode.DiagnosticSeverity.Error) }));
   }
-  pushTerminal() { const r = lastFailed(); this.post({ type: "termFail", cmd: r ? r.cmd.slice(0, 60) : "" }); }
+  pushTerminal() {
+    // One clean line: the first command typed (a pasted block shows "+ N more"), never lines run together.
+    const r = lastFailed(); const ls = r ? String(r.cmd).split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean) : [];
+    this.post({ type: "termFail", cmd: ls.length ? (ls[0].length > 60 ? ls[0].slice(0, 57) + "…" : ls[0]) + (ls.length > 1 ? " (+" + (ls.length - 1) + " more)" : "") : "" });
+  }
   // Read what the terminal shows and ask about it. The last command CodeFix saw (or the one that failed); when the
   // terminal has no shell integration, the visible terminal text is copied (your clipboard is put back afterwards).
   async readTerminal(text, mode, failed) {
@@ -539,6 +546,14 @@ function html(nonce, logo = "", csp = "") {
   .step { position: relative; margin: 0 0 6px; padding-left: 16px; font-size: 12.5px; opacity: .75; }
   .step::before { content: ""; position: absolute; left: 2px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: #2e9e5b; }
   .step.bad::before { background: #e8783c; }
+  #slash { position: relative; }
+  #slash .menu { position: absolute; left: 0; right: 0; bottom: 4px; max-height: 260px; overflow-y: auto; background: var(--vscode-editorWidget-background, var(--vscode-dropdown-background)); border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border, #555)); border-radius: 8px; padding: 4px; box-shadow: 0 4px 14px rgba(0,0,0,.35); z-index: 5; }
+  #slash .it { display: flex; gap: 10px; padding: 4px 8px; border-radius: 5px; cursor: pointer; font-size: 12.5px; align-items: baseline; }
+  #slash .it b { font-weight: 600; min-width: 96px; font-family: var(--vscode-editor-font-family); }
+  #slash .it span { opacity: .7; }
+  #slash .it.on { background: var(--vscode-list-activeSelectionBackground, #04395e); color: var(--vscode-list-activeSelectionForeground, #fff); }
+  #slash .it.on span { opacity: .9; }
+  #slash .hint { font-size: 11px; opacity: .55; padding: 3px 8px 1px; }
   .dots::after { content: "…"; animation: d 1.2s steps(4) infinite; }
   @keyframes d { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
 </style></head><body>
@@ -558,9 +573,10 @@ function html(nonce, logo = "", csp = "") {
   <div id="box">
     <button id="probs" class="ghost" hidden style="width:100%;margin-bottom:6px;text-align:left"></button>
     <button id="termFail" class="ghost" hidden style="width:100%;margin-bottom:6px;text-align:left"></button>
+    <div id="slash"></div>
     <div id="composer">
       <div id="ctx"></div>
-      <textarea id="text" rows="2" placeholder="Ask CodeFix to fix, build or explain… (Enter to send)"></textarea>
+      <textarea id="text" rows="2" placeholder="Ask CodeFix to fix, build or explain… (Enter to send, / for commands)"></textarea>
       <div id="bar">
         <button id="plus" class="icon" title="Add files from your project or computer">+</button>
         <button id="term" class="icon" title="Read the terminal: send what it shows (with what you typed) to CodeFix">⌨</button>
@@ -604,14 +620,68 @@ function html(nonce, logo = "", csp = "") {
   const setBusyUi = () => {
     const working = busy || !!pendingNext && auto() && !stopped;
     $("send").textContent = busy ? "■" : "↑"; $("send").classList.toggle("stop", busy); $("send").title = busy ? "Stop" : "Send (Enter)";
-    $("text").placeholder = busy ? "CodeFix is working — type your next message and it will wait its turn" : "Ask CodeFix to fix, build or explain… (Enter to send)";
+    $("text").placeholder = busy ? "CodeFix is working — type your next message and it will wait its turn" : "Ask CodeFix to fix, build or explain… (Enter to send, / for commands)";
   };
   const showQueue = () => {
     document.querySelectorAll(".queued").forEach((d) => d.remove());
     queue.forEach((q, i) => { const d = add("me queued", '<button class="x" data-unqueue="' + i + '" title="Remove">×</button><span class="tag">Queued</span>' + fmt(q.text)); });
   };
+  // "/" commands, like Claude Code: type / and a menu shows every command with what it does. Arrow keys or a click
+  // picks one, Enter runs it, Esc closes. Commands that need more (like /run) wait for the rest of the line.
+  let me = { plan: "", left: null, daily: null, version: "" };
+  const setSel = (id, v) => { $(id).value = v; $(id).dispatchEvent(new Event("change")); };
+  const note = (h) => add("muted", h);
+  const SLASH = [
+    { c: "fix", d: "Fix mode: find the problem and fix the code", run: () => { setSel("mode", "fix"); note("🔧 Fix mode"); } },
+    { c: "teach", d: "Teach me: fix it and explain why, step by step", run: () => { setSel("mode", "teach"); note("🎓 Teach me mode"); } },
+    { c: "design", d: "Design: build or restyle pages, logos, flyers and more", run: () => { setSel("mode", "design"); note("🎨 Design mode — pick what to design next to it"); } },
+    { c: "auto", d: "Edit automatically: changes go into your files and CodeFix keeps going", run: () => { setSel("apply", "auto"); note("⚡ Edit automatically is on (Ctrl+Z undoes)"); } },
+    { c: "ask", d: "Ask before edits: you press Apply for each change", run: () => { setSel("apply", "manual"); note("✋ Ask before edits is on"); } },
+    { c: "new", d: "Start a new chat (CodeFix forgets this conversation)", run: () => vs.postMessage({ type: "newChat" }) },
+    { c: "clear", d: "Same as /new: clear the chat and start fresh", run: () => vs.postMessage({ type: "newChat" }) },
+    { c: "continue", d: "Carry on with the next step of the job", run: () => { const b = log.querySelector("button[data-next]"); if (b) b.click(); else if (!busy) vs.postMessage(msg("continue")); } },
+    { c: "stop", d: "Stop what CodeFix is doing now", run: () => { if (busy) $("send").click(); else note("Nothing is running."); } },
+    { c: "files", d: "Add files from your project or computer", run: () => vs.postMessage({ type: "attach" }) },
+    { c: "terminal", d: "Read the terminal and explain or fix what it shows", run: () => termAsk(false) },
+    { c: "run", d: "Run a command in the terminal, e.g. /run npm run dev", arg: "command", run: (a) => a ? vs.postMessage({ type: "run", cmd: a }) : note("Type the command after /run, e.g. <code>/run npm run dev</code>") },
+    { c: "preview", d: "Open your app inside VS Code (default localhost:3000)", arg: "address", run: (a) => vs.postMessage({ type: "preview", url: /^\\d+$/.test(a) ? "http://localhost:" + a : a || "http://localhost:3000" }) },
+    { c: "problems", d: "Fix every error VS Code shows in the Problems panel", run: () => { if (!busy) vs.postMessage({ type: "problems", mode: $("mode").value }); } },
+    { c: "usage", d: "How much you have used today and what's left", run: () => note(me.daily == null ? "Usage isn't loaded yet — try again in a moment." : "📊 <b>" + esc(me.plan || "Your plan") + "</b>: " + (me.daily - me.left) + " of " + me.daily + " used today, <b>" + me.left + " left</b>. It resets at midnight (Lagos time). <a data-page=\\"/account/codefix\\">See plans</a>") },
+    { c: "plan", d: "Your plan, and upgrading to Student or Pro", run: () => vs.postMessage({ type: "page", path: "/account/codefix" }) },
+    { c: "memory", d: "What CodeFix remembers about your projects", run: () => vs.postMessage({ type: "page", path: "/account/codefix" }) },
+    { c: "update", d: "Check for a new CodeFix version and install it", run: () => vs.postMessage({ type: "update" }) },
+    { c: "signout", d: "Sign out of CodeFix in VS Code", run: () => vs.postMessage({ type: "signOut" }) },
+    { c: "help", d: "List every command", run: () => note("<b>Commands</b> (type / to pick one):<br>" + SLASH.map((x) => "<code>/" + x.c + (x.arg ? " &lt;" + x.arg + "&gt;" : "") + "</code> — " + esc(x.d)).join("<br>") + (me.version ? "<br><span class=\\"muted\\">CodeFix " + esc(me.version) + "</span>" : "")) },
+  ];
+  let slashItems = [], slashOn = 0;
+  const closeSlash = () => { slashItems = []; $("slash").innerHTML = ""; };
+  const drawSlash = () => {
+    if (!slashItems.length) return closeSlash();
+    $("slash").innerHTML = '<div class="menu">' + slashItems.map((x, i) => '<div class="it' + (i === slashOn ? " on" : "") + '" data-i="' + i + '"><b>/' + x.c + (x.arg ? " …" : "") + "</b><span>" + esc(x.d) + "</span></div>").join("") + '<div class="hint">↑↓ to choose · Enter to run · Esc to close</div></div>';
+    $("slash").querySelector(".it.on")?.scrollIntoView({ block: "nearest" });
+  };
+  const openSlash = () => {
+    const v = $("text").value;
+    if (!v.startsWith("/") || v.includes(" ") || v.includes("\\n")) return closeSlash();
+    const q = v.slice(1).toLowerCase();
+    const was = slashItems[slashOn]?.c;
+    slashItems = SLASH.filter((x) => x.c.startsWith(q)).concat(q ? SLASH.filter((x) => !x.c.startsWith(q) && x.c.includes(q)) : []);
+    slashOn = Math.max(0, slashItems.findIndex((x) => x.c === was));
+    drawSlash();
+  };
+  const pickSlash = (x) => {
+    if (!x) return;
+    if (x.arg) { $("text").value = "/" + x.c + " "; closeSlash(); $("text").focus(); return; }
+    $("text").value = ""; closeSlash(); x.run("");
+  };
+  const slashRun = (text) => {
+    const m = text.trim().match(/^\\/([a-z]+)(?:\\s+([\\s\\S]*))?$/i); if (!m) return false;
+    const x = SLASH.find((y) => y.c === m[1].toLowerCase()); if (!x) return false;
+    x.run((m[2] || "").trim()); return true;
+  };
   const send = () => {
     const text = $("text").value; if (!text.trim() && busy) return;
+    if (slashRun(text)) { $("text").value = ""; closeSlash(); return; }
     $("text").value = "";
     if (busy) { queue.push(msg(text)); showQueue(); return; }
     stopped = false; steps = 0; pendingNext = "";
@@ -626,7 +696,16 @@ function html(nonce, logo = "", csp = "") {
     }
   };
   $("send").onclick = () => { if (busy) { stopped = true; pendingNext = ""; queue = []; showQueue(); vs.postMessage({ type: "stop" }); return; } send(); };
-  $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+  $("text").addEventListener("keydown", (e) => {
+    if (slashItems.length) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); slashOn = (slashOn + (e.key === "ArrowDown" ? 1 : slashItems.length - 1)) % slashItems.length; return drawSlash(); }
+      if (e.key === "Escape") { e.preventDefault(); return closeSlash(); }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !/\\s/.test($("text").value.trim()))) { e.preventDefault(); return pickSlash(slashItems[slashOn]); }
+    }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+  });
+  $("text").addEventListener("input", () => openSlash());
+  $("slash").addEventListener("mousedown", (e) => { const it = e.target.closest(".it"); if (!it) return; e.preventDefault(); pickSlash(slashItems[Number(it.dataset.i)]); });
   $("signinBtn").onclick = () => vs.postMessage({ type: "signIn" });
   $("pasteKey").onclick = () => vs.postMessage({ type: "pasteKey" });
   $("plus").onclick = () => vs.postMessage({ type: "attach" });
@@ -644,6 +723,7 @@ function html(nonce, logo = "", csp = "") {
   };
   $("ctx").addEventListener("click", (e) => { const b = e.target.closest("button[data-x]"); if (!b) return; if (b.dataset.x === "open") vs.postMessage({ type: "toggleOpen" }); else vs.postMessage({ type: "unattach", i: b.dataset.x }); });
   log.addEventListener("click", (e) => {
+    const pg = e.target.closest("a[data-page]"); if (pg) { e.preventDefault(); return vs.postMessage({ type: "page", path: pg.dataset.page }); }
     const l = e.target.closest("a[data-url]"); if (l) { e.preventDefault(); return vs.postMessage({ type: "openUrl", url: l.dataset.url }); }
     const rn = e.target.closest("button[data-run]"); if (rn) return vs.postMessage({ type: "run", cmd: rn.dataset.run });
     const pv = e.target.closest("button[data-preview]"); if (pv) return vs.postMessage({ type: "preview", url: pv.dataset.preview });
@@ -692,6 +772,7 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "auth") {
       $("signin").hidden = m.signedIn; $("chat").hidden = !m.signedIn; $("chat").style.display = m.signedIn ? "flex" : "none";
       $("signinNote").textContent = m.waiting ? "Finish in your browser: sign in, press Connect VS Code, then allow it to open VS Code." : (m.note || "");
+      if (m.signedIn) me = { plan: m.plan || me.plan, left: m.left ?? me.left, daily: m.daily ?? me.daily, version: m.version || me.version };
       if (m.signedIn && m.daily != null) { $("left").textContent = m.left + " left today"; $("left").title = m.left + " of " + m.daily + " repairs left today"; }
       if (m.signedIn) fitAll();
       if (m.signedIn) $("text").focus();
@@ -813,13 +894,13 @@ async function latestVersion() {
   const v = (await r.json())?.results?.[0]?.extensions?.[0]?.versions?.[0]?.version;
   return typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v) ? v : null;
 }
-async function checkUpdate(ctx) {
+async function checkUpdate(ctx, manual = false) {
   try {
     const mine = String(ctx.extension?.packageJSON?.version ?? vscode.extensions.getExtension(EXT_ID)?.packageJSON?.version ?? "");
     const latest = await latestVersion();
-    if (!mine || !latest || !newer(latest, mine)) return;
+    if (!mine || !latest || !newer(latest, mine)) { if (manual) vscode.window.showInformationMessage(latest ? `You have the newest CodeFix (${mine}).` : "Couldn't reach the Marketplace — try again in a minute."); return; }
     const asked = ctx.globalState.get("codefix.updateAsked") ?? {};
-    if (asked.v === latest && Date.now() - asked.at < 86_400_000) return; // "Later" waits a day
+    if (!manual && asked.v === latest && Date.now() - asked.at < 86_400_000) return; // "Later" waits a day
     const pick = await vscode.window.showInformationMessage(`A new CodeFix (${latest}) is ready. You have ${mine}.`, "Update now", "Later");
     if (pick !== "Update now") return ctx.globalState.update("codefix.updateAsked", { v: latest, at: Date.now() });
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Updating CodeFix to ${latest}…` }, async () => {

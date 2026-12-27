@@ -15,6 +15,7 @@ Chat with AI that fixes your code, right inside VS Code.
 - **Show changes** puts your code and the fix side by side.
 - **Fix and teach me** also explains why the code broke, for students and anyone learning.
 - **Types its answer live**: you watch the words appear as CodeFix writes them, with the seconds and tokens counting, and "Writing app/src/Login.tsx" while it writes a file.
+- **/ commands**: type **/** in the box and a menu shows every command with what it does: /fix, /teach, /design, /auto, /ask, /new, /continue, /stop, /files, /terminal, /run <command>, /preview, /problems, /usage, /plan, /memory, /update, /signout and /help. Arrow keys choose, Enter runs, Esc closes.
 - **▶ Run and 🌐 Open preview**: commands in an answer get a Run button (they go to a CodeFix terminal in the right folder; commands that can delete things ask first), and an address like http://localhost:5173 gets Open preview, which shows your app inside VS Code.
 - **Keeps working until the job is done**: ask for something big ("build a new version", "add a shop with a cart") and CodeFix does it step by step. With **⚡ Edit automatically** it writes and creates the files and carries on by itself (up to 10 steps, then it checks with you); with **✋ Ask before edits** you press **Continue** for each step. **■** stops it at any time.
 - **Queue messages**: type while CodeFix works; your message waits its turn, like in Claude Code.

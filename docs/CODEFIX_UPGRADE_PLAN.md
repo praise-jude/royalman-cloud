@@ -1,0 +1,95 @@
+# CodeFix upgrade plan
+
+We work through this list one step at a time, from top to bottom. Each step is tested, and goes live only when you say "commit and push". Tick a step when it's live.
+
+**Where CodeFix stands today (27 Dec 2026)**
+- Free accounts get 5 repairs a day. Hosting customers get more. Student gets 40 a day and Pro gets 150. "Unlimited" accounts (like yours) get 1000.
+- Limits count **repairs** (messages), not **tokens**.
+- In Admin you can turn CodeFix sales on or off and set the free and hosting daily numbers. Student and Pro prices are under Pricing.
+- VS Code 0.4.6 is live on the Marketplace; 0.4.7 waits on your Desktop. Chrome 0.4.0 waits for Google's review.
+
+---
+
+## Step 1: CodeFix phone app on its own address (live)
+- [x] Backend: one-time sign-in link to codefix.royalmancloud.com, and the API accepts the new address.
+- [x] Front end: a "Get the CodeFix app" button on phones; the new address opens only CodeFix.
+- [x] Tutorial updated.
+- [x] Server: tunnel line added and restarted; codefix.royalmancloud.com opens CodeFix.
+- [ ] Your phone: press Get the CodeFix app, then Install. I check it from the laptop.
+
+## Step 2: "/" commands in VS Code, like Claude Code (VS Code 0.4.7, ready to upload)
+Front end (VS Code extension, then the website and Chrome):
+- [x] Typing **/** opens a small menu above the box. Arrow keys or a tap picks; Esc closes.
+- [x] Commands:
+  - `/fix`, `/teach`, `/design`: switch mode.
+  - `/auto`, `/ask`: Edit automatically or Ask before edits.
+  - `/new` or `/clear`: start a fresh chat.
+  - `/continue`: carry on with the NEXT step.
+  - `/stop`.
+  - `/terminal`: read the terminal.
+  - `/run <command>`.
+  - `/preview`.
+  - `/files`: add files.
+  - `/problems`: fix every error in VS Code's Problems panel.
+  - `/signout`.
+  - `/memory`: what CodeFix remembers about the project.
+  - `/usage`: today's use and what's left.
+  - `/plan`: your plan and upgrade.
+  - `/help`: what each command does.
+  - `/update`: check for a new version.
+- [x] Each command shows a one-line explanation in the menu, the way Claude Code does.
+- [x] The "⚠ Fix it" line shows the failed command cleanly, without joined-up text like "npm run devcd …".
+
+## Step 3: Plans and token allowances, like Claude Code
+Backend:
+- [ ] Count **tokens** used by every answer (in and out), stored per customer per day.
+- [ ] Each plan gets a token allowance as well as a repair count:
+  - Free: small daily allowance.
+  - Free with hosting: more.
+  - Student: monthly allowance plus a daily cap.
+  - Pro: large allowance.
+  - Unlimited: no cap.
+- [ ] "Usage resets at …" time, like Claude Code's 5-hour or daily limit message.
+- [ ] When the allowance runs out: a friendly message with the reset time and an Upgrade button, never a raw error.
+- [ ] Bigger, stronger AI only on paid plans (when switched on); free uses the fast AI.
+- [ ] Sign-up gift: new accounts get a starting token bonus once (amount set in Admin).
+
+Front end (website, VS Code, Chrome, phone app):
+- [ ] A usage bar: "62% of today's tokens used · resets 11:00 pm".
+- [ ] A warning at 80% and 100%.
+- [ ] `/usage` and the Plans tab show tokens, repairs and the reset time.
+- [ ] Upgrade to Student or Pro from inside VS Code (opens the payment page).
+
+## Step 4: Admin control centre for CodeFix
+- [ ] One CodeFix page in Admin:
+  - plans and prices;
+  - free and hosting allowances (repairs and tokens);
+  - the sign-up gift;
+  - which AI each plan uses;
+  - on/off for selling.
+- [ ] Usage dashboard:
+  - repairs and tokens today and this month;
+  - top users;
+  - AI cost against income;
+  - which door is used (website, VS Code, Chrome, GitHub, phone).
+- [ ] Per customer:
+  - see their plan and use;
+  - give extra tokens or days;
+  - make them Unlimited;
+  - block abuse.
+- [ ] Alerts when AI cost for the day passes a limit you set.
+
+## Step 5: Think and talk like a person (keeps improving)
+- [ ] Shows short "Thinking…", "Reading cart.php…", "Writing…" lines while it works, like Claude Code.
+- [ ] Asks one short question when the request is unclear, instead of guessing.
+- [ ] Remembers the conversation and the project between sessions (memory per project).
+
+## Step 6: Releases
+- [ ] VS Code: package each new version; you upload it, and Update now reaches everyone.
+- [ ] Chrome: upload 0.4.0 (or newer) after Google approves the current review.
+- [ ] Optional later: Play Store app.
+
+## Waiting on you
+- Upload `royalman-codefix-0.4.7.vsix` from the Desktop to the VS Code Marketplace.
+- Install CodeFix on the phone after Step 1 is live.
+- Tell me the prices and allowances you want for Step 3. I'll suggest numbers first.
