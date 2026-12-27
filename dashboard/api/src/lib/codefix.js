@@ -81,12 +81,17 @@ const SECRET_PATTERNS = [
   /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/'"]+:)([^\s@/'"]{3,})(@)/gi, // user:password@ in connection strings
 ];
 const ASSIGN = /((?:pass(?:word|wd)?|pwd|secret|api[_-]?key|apikey|access[_-]?key|auth[_-]?token|token|private[_-]?key|client[_-]?secret|db[_-]?pass(?:word)?)["']?\s*(?:=>|[:=])\s*["']?)([^"'\s,;)]{6,})/gi;
+// An unquoted value that is code, not a secret: a call or object (z.string(…), signToken(user.id), {…}), a property
+// (user.password, req.body.token) or a type or keyword (password: string). Hiding those broke the code around them:
+// the AI saw "__SECRET_1__).min(8" and "repaired" it, and the bracket was lost when the real text was put back.
+const isCode = (v) => /[([{<]/.test(v) || (/^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+$/.test(v) && !/\d/.test(v))
+  || /^(?:string|number|boolean|undefined|null|true|false|String|Number|Boolean|unknown|any|never|object|this|await|new|typeof|required|optional|nullable|bytes|text|varchar)\b/.test(v);
 /** Replaces secrets with placeholders. Returns { text, secrets } — restore() puts them back in the AI's answer. */
 export function redact(text, secrets = new Map()) {
   const hold = (v) => { for (const [k, x] of secrets) if (x === v) return k; const k = `__SECRET_${secrets.size + 1}__`; secrets.set(k, v); return k; };
   let out = String(text);
   out = out.replace(SECRET_PATTERNS[0], (m) => hold(m)).replace(SECRET_PATTERNS[1], (m) => hold(m)).replace(SECRET_PATTERNS[2], (_m, a, p, b) => a + hold(p) + b);
-  out = out.replace(ASSIGN, (m, k, v) => (/^__SECRET_\d+__$|^\$|^process\.env|^getenv|^os\.environ|^env\(/i.test(v) ? m : k + hold(v)));
+  out = out.replace(ASSIGN, (m, k, v) => (/^__SECRET_\d+__$|^\$|^process\.env|^getenv|^os\.environ|^env\(/i.test(v) || (!/["']\s*$/.test(k) && isCode(v)) ? m : k + hold(v)));
   return { text: out, secrets };
 }
 export const restore = (text, secrets) => (secrets.size ? String(text).replace(/__SECRET_\d+__/g, (k) => secrets.get(k) ?? k) : String(text));

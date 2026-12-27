@@ -390,3 +390,12 @@ test("CodeFix step 5: a plan with files still to write, one question with answer
   const old = (await c.me("POST", "/api/account/codefix", { question: "make a vague marketplace" })).json();
   assert.match(old.answer.problem, /Who sells on it\?\n- Many sellers\n- Only you/);
 });
+
+test("CodeFix: code that mentions passwords or tokens is not hidden as a secret (it lost brackets in auth.ts)", () => {
+  const code = 'const schema = z.object({\n  password: z.string().min(8, "Password must be at least 8 characters."),\n});\nres.json({ token: signToken(user.id), password: user.passwordHash });\nlet password: string;\nconst t = req.body.token;';
+  const { text, secrets } = redact(code);
+  assert.equal(secrets.size, 0, text);
+  assert.equal(text, code);
+  // Real secrets are still hidden.
+  for (const s of ['DB_PASSWORD=hunter2hunter', 'password: "Sup3rSecret99"', 'api_key: abcd1234efgh', 'password=pa.ss.word9']) assert.equal(redact(s).secrets.size, 1, s);
+});
