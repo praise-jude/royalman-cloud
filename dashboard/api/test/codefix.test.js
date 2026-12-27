@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { makeApp } from "./helpers.js";
 import { buildPortalApp } from "../src/portal/app.js";
 import { createContext } from "../src/context.js";
+import { sameFile } from "../src/portal/codefix.js";
 import { createCodeFixAI, diffHunks, lineDiff, parseAnswer, redact, restore } from "../src/lib/codefix.js";
 
 let admin, portal, pctx, db;
@@ -25,6 +26,8 @@ before(async () => {
       : /SEARCH RESULTS: the search couldn't run/.test(last) ? "=== PROBLEM ===\nI couldn't check online, but from what I know: use Node 22."
       : "=== PROBLEM ===\nLet me check what's new in Expo SDK 99.\n=== SEARCH ===\n- expo sdk 99 node version\n- __SECRET_1__ deploy key help";
     if (/say nothing/.test(last)) return "=== REMEMBER ===\n- nothing";
+    if (/build the marketplace/.test(last)) return "=== PROBLEM ===\nHere is the marketplace screen.\n=== FILE: app/src/screens/Marketplace.tsx ===\nexport default function Marketplace() { return null; }\n";
+    if (/tidy the schema/.test(last)) return "=== PROBLEM ===\nTidied.\n=== FILE: prisma/schema.prisma ===\nmodel User { id Int @id }\n";
     if (mode === "site") return "=== PROBLEM ===\nYour contact form page is missing.\n=== STEPS ===\n1. Bring the page back.\n=== CONFIDENCE ===\nmedium the scan shows a broken link";
     return `=== PROBLEM ===\nA semicolon is missing on line 5.\n=== FIX ===\n- Added the semicolon.\n=== FILE: cart.php ===\n${FIXED}=== TEST ===\nOpen the cart page.\n=== CONFIDENCE ===\nhigh: PHP stops at that line.${mode === "teach" ? "\n=== LESSON ===\nEvery PHP statement ends with ;" : ""}`;
   })(); if (onText) { onText(null); for (let i = 0; i < t.length; i += 7) onText(t.slice(i, i + 7)); } return t; } };
@@ -339,4 +342,21 @@ test("CodeFix AI: free plans skip the strongest AI when a free one is set up, an
   const only = createCodeFixAI({ groq: "q" }, {}, { fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: "=== PROBLEM ===\nhi" } }], usage: { prompt_tokens: 40, completion_tokens: 2 } }), { status: 200 }) });
   await only.run("fix", [{ role: "user", content: "x" }], null, { onUsage: (n) => { tokens = n; } });
   assert.equal(tokens, 42);
+});
+
+test("CodeFix: a new file in the answer is a new file, never written into the one file that was sent", async () => {
+  assert.equal(sameFile("server/prisma/schema.prisma", "app/src/screens/Marketplace.tsx"), false);
+  assert.equal(sameFile("vidora - web/server/prisma/schema.prisma", "server\\prisma\\schema.prisma"), true);
+  assert.equal(sameFile("app.ts", "myapp.ts"), false, "only whole folder names count");
+  const c = await customer("newfile@shop.ng");
+  await db.query("UPDATE customers SET codefix_bonus = 1000000 WHERE id = $1", [c.id]);
+  const schema = "model User {\n  id Int @id\n}\n";
+  const r = await c.me("POST", "/api/account/codefix", { question: "build the marketplace", files: [{ path: "server/prisma/schema.prisma", code: schema }] });
+  assert.equal(r.statusCode, 200, r.body);
+  const [f] = r.json().answer.files;
+  assert.equal(f.path, "app/src/screens/Marketplace.tsx");
+  assert.equal(f.isNew, true);
+  const same = (await c.me("POST", "/api/account/codefix", { question: "tidy the schema", files: [{ path: "server/prisma/schema.prisma", code: schema }] })).json();
+  assert.equal(same.answer.files[0].path, "server/prisma/schema.prisma", "the same file with fewer folders is still that file");
+  assert.equal(same.answer.files[0].isNew, false);
 });

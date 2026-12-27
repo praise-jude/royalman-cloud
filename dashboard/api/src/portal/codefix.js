@@ -20,6 +20,15 @@ const ASK = z.object({
   files: z.array(FILE).max(40).default([]), project: z.string().max(8000).default(""), siteId: z.string().uuid().optional(), domain: z.string().trim().max(253).optional(),
 });
 
+// Two names for the same file: equal once slashes and "./" are tidied, or one is the other with folders in front
+// ("web/app/src/App.tsx" and "app/src/App.tsx"). Different file names are never the same file.
+export function sameFile(a, b) {
+  const tidy = (p) => String(p ?? "").replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+/g, "/").toLowerCase();
+  const x = tidy(a), y = tidy(b);
+  if (!x || !y || x === "snippet" || y === "snippet") return false;
+  return x === y || x.endsWith("/" + y) || y.endsWith("/" + x);
+}
+
 export default async function codefixRoutes(app, { ctx }) {
   const { db, cfg, limiter, sealer } = ctx;
   const bad = (reply, code, error) => reply.code(code).send({ error });
@@ -167,8 +176,11 @@ export default async function codefixRoutes(app, { ctx }) {
       const sent = new Map(b.files.map((f) => [f.path, f.code]));
       const lone = b.files.length === 1 ? b.files[0] : null;
       answer.files = answer.files.slice(0, 40).map((f) => {
-        const before = sent.get(f.path) ?? (lone && (f.path === "snippet" || answer.files.length === 1) ? lone.code : null);
-        const path = sent.has(f.path) ? f.path : before != null && lone ? lone.path : f.path;
+        // A file named like one that was sent is that file; for one pasted snippet, the one answer is that snippet. Any
+        // other name is a new file, never poured into the open one (that overwrote schema.prisma with a React screen).
+        const match = sent.has(f.path) ? f.path : b.files.find((s) => sameFile(s.path, f.path))?.path ?? (lone && (f.path === "snippet" || (lone.path === "snippet" && answer.files.length === 1)) ? lone.path : null);
+        const before = match != null ? sent.get(match) : null;
+        const path = match ?? f.path;
         const code = before != null && /\r?\n$/.test(before) && !/\n$/.test(f.code) ? f.code + (before.endsWith("\r\n") ? "\r\n" : "\n") : f.code; // keep their final newline
         return { path, code, isNew: before == null && !github?.shas?.[path], diff: diffHunks(lineDiff(before ?? "", code)) };
       });

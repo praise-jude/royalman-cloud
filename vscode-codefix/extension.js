@@ -71,6 +71,14 @@ function call(method, route, key, body, onReq, onLine) {
   });
 }
 
+// Two names for the same file: equal once slashes and "./" are tidied, or one is the other with folders in front.
+function sameFile(a, b) {
+  const tidy = (p) => String(p ?? "").replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+/g, "/").toLowerCase();
+  const x = tidy(a), y = tidy(b);
+  if (!x || !y || x === "snippet" || y === "snippet") return false;
+  return x === y || x.endsWith("/" + y) || y.endsWith("/" + x);
+}
+
 class Chat {
   constructor(ctx) {
     this.ctx = ctx;
@@ -279,9 +287,11 @@ class Chat {
       const fixes = [];
       for (const [i, f] of (r.answer.files ?? []).entries()) {
         const id = `${r.chatId}-${Date.now()}-${i}`;
-        // Matched to the file it fixes; a lone answer for a lone file is that file; else the same file in the project,
-        // else a new file in the project folder (created when applied).
-        const t = targets.get(f.path) ?? (targets.size === 1 && r.answer.files.length === 1 ? [...targets.values()][0] : null) ?? await this.projectTarget(f.path);
+        // Matched to the file it fixes (the same name, maybe with fewer folders); a "snippet" answer is the lone file sent;
+        // else the same file in the project, else a new file in the project folder (created when applied). A new name is
+        // never written into the open file.
+        const sent = [...targets.entries()];
+        const t = targets.get(f.path) ?? sent.find(([p]) => sameFile(p, f.path))?.[1] ?? (f.path === "snippet" && targets.size === 1 ? sent[0][1] : null) ?? await this.projectTarget(f.path);
         this.fixes.set(id, { ...(t ?? {}), code: f.code, path: t?.path ?? f.path, canApply: !!t });
         fixes.push({ id, path: t ? t.path : f.path, code: f.code, canApply: !!t, isNew: !!t?.isNew });
       }
@@ -330,13 +340,25 @@ class Chat {
     }
     const folders = vscode.workspace.workspaceFolders ?? [];
     let cwd = folders[0]?.uri;
-    c = c.replace(/^cd\s+(?:"([^"]+)"|'([^']+)'|(\S+))/, (all, a, b, d) => {
-      const want = (a ?? b ?? d).replace(/\\/g, "/").replace(/^\.\//, "");
-      const f = folders.find((w) => want === w.name || want.startsWith(w.name + "/"));
-      if (!f) return all;
-      cwd = f.uri; const rest = want.slice(f.name.length + 1);
-      return rest ? `cd "${rest}"` : "";
-    }).replace(/^\s*&&\s*/, "");
+    // "cd <folder>": a folder name of the workspace becomes that folder; a path that isn't there ("vidora/app" when the
+    // project is "vidora - web/app") becomes the folder that is, found by dropping the front folders one by one.
+    const cdm = c.match(/^cd\s+(?:"([^"]+)"|'([^']+)'|(\S+))/);
+    if (cdm) {
+      const want = (cdm[1] ?? cdm[2] ?? cdm[3]).replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+      const isDir = async (base, rel) => !rel || (await vscode.workspace.fs.stat(vscode.Uri.joinPath(base, rel)).then((x) => (x.type & vscode.FileType.Directory) !== 0, () => false));
+      let found = null;
+      const named = folders.find((w) => want === w.name || want.startsWith(w.name + "/"));
+      if (named) found = { f: named, rest: want.slice(named.name.length + 1) };
+      else if (!/^([a-z]:|\/|~)/i.test(want) && !want.split("/").includes("..")) {
+        const parts = want.split("/").filter(Boolean);
+        search: for (let k = 0; k < parts.length; k++) for (const f of folders) {
+          const rest = parts.slice(k).join("/");
+          if (await isDir(f.uri, rest)) { found = { f, rest }; break search; }
+        }
+      }
+      if (found) { cwd = found.f.uri; c = (found.rest ? `cd "${found.rest}"` : "") + c.slice(cdm[0].length); }
+    }
+    c = c.replace(/^\s*&&\s*/, "").trim();
     const ps = /powershell(\.exe)?$/i.test(vscode.env.shell ?? "");
     if (ps && c.includes("&&")) { const parts = c.split(/\s*&&\s*/); c = parts.slice(1).reduce((acc, x) => `${acc}; if ($?) { ${x} }`, parts[0]); }
     // One CodeFix terminal per folder, so a running app (npm run dev) keeps running when a command is for another folder.
@@ -791,7 +813,10 @@ function html(nonce, logo = "", csp = "") {
       if (c.tagName === "PRE") { const bar = document.createElement("div"); bar.className = "runbar"; bar.appendChild(b); c.after(bar); }
       else c.after(b);
     });
-    const urls = [...new Set((el.textContent.match(/https?:\\/\\/(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0)(?::\\d{2,5})?(?:\\/[^\\s"'<>)\\]]*)?/g) || []).map((u) => u.replace(/[.,;:]+$/, "")))].slice(0, 3);
+    // Addresses in the words only (not inside written files), and only real ones: code like /products\${id} is not a page.
+    const words = el.cloneNode(true); words.querySelectorAll(".file").forEach((x) => x.remove());
+    const said = words.textContent;
+    const urls = [...new Set([...said.matchAll(/https?:\\/\\/(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0)(?::\\d{2,5})?(?:\\/[^\\s"'<>()\\[\\]{}\\\`$|]*)?/g)].filter((x) => !/^[$\\{\`]/.test(said.slice(x.index + x[0].length))).map((x) => x[0].replace(/[.,;:]+$/, "")))].slice(0, 3);
     if (urls.length) { const bar = Object.assign(document.createElement("div"), { className: "runbar" }); for (const u of urls) { const b = document.createElement("button"); b.dataset.preview = u; b.textContent = "🌐 Open preview " + u.replace(/^https?:\\/\\//, ""); b.title = "Open it inside VS Code (start the app first)"; bar.appendChild(b); } el.appendChild(bar); }
   };
   window.addEventListener("message", ({ data: m }) => {
@@ -846,7 +871,7 @@ function html(nonce, logo = "", csp = "") {
       if (!streamed) for (const q of (a.searched || [])) step("Searched Google: " + q.q + (q.n ? "" : " (nothing found)"), !q.n);
       if (startedAt) step("Thought for " + clock(Math.max(1000, Date.now() - startedAt)));
       if (a.problem) h += "<p>" + fmt(a.problem) + "</p>"; // said like a friend would, no heading
-      if (a.fix) h += "<h4>What I changed</h4><p>" + fmt(a.fix) + "</p>";
+      if (a.fix) h += "<h4>" + ((m.fixes || []).length ? "What I changed" : "What I found") + "</h4><p>" + fmt(a.fix) + "</p>";
       if (a.steps) h += "<h4>Steps</h4><p>" + fmt(a.steps) + "</p>";
       for (const f of m.fixes) h += '<div class="file"><b>📄 ' + esc(f.path) + (f.isNew ? ' <span class="muted">(new file)</span>' : "") + "</b><div class=\\"row\\">"
         + (f.canApply && f.isNew ? '<button data-do="apply" data-id="' + f.id + '">Create file</button><button class="ghost" data-do="diff" data-id="' + f.id + '">Open</button>'
