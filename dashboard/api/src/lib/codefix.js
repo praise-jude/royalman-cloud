@@ -3,7 +3,7 @@
 //   teach students: the same repair, explained step by step as a lesson, with a tip and a small exercise;
 //   site  business owners: "my website shows an error" → plain-words diagnosis from the Website Doctor's real scan and
 //         the steps (or the Doctor's one-click repair on websites hosted with us).
-// The AI runs on what the server has: Claude (ANTHROPIC_API_KEY) → Google Gemini (free tier; the key from Admin → SEO
+// The AI runs on what the server has: Claude (Fable 5.2 or Opus 5.6 by plan; the key from ANTHROPIC_API_KEY or Admin → CodeFix) → Google Gemini (free tier; the key from Admin → SEO
 // engine) → Groq (free). Passwords and API keys in the code are swapped for placeholders before anything is sent and put
 // back in the answer. Nothing is changed on anyone's website or computer: the customer copies or downloads the fix.
 import Anthropic from "@anthropic-ai/sdk";
@@ -49,29 +49,37 @@ const PLAN_TOKENS = { student: 500_000, pro: 2_000_000 };
 // How much code each AI can take in one request (Groq's free plan allows few tokens a minute).
 const PROVIDER_CHARS = { anthropic: 200_000, gemini: 120_000, groq: 24_000 };
 
-// Which AI each plan uses, chosen in Admin → CodeFix: "best" = Claude first (when its key is set up), then the free AIs;
+// Which AI each plan uses, chosen in Admin → CodeFix: "fable" = Claude Fable 5.2 (the strongest), "opus" = Claude Opus 5.6
+// (very strong, half the price), each first when a Claude key is set up, with the free AIs stepping in when it's busy;
 // "free" = only the free AIs (Gemini, Groq), so the plan costs almost nothing. Claude still answers if no free AI is set up.
+// Paying plans get Claude; free and hosting stay on the free AIs until there is income to pay for Claude.
 export const AI_PLANS = ["free", "hosting", "student", "pro", "unlimited"];
-export const AI_CHOICE = { free: "free", hosting: "free", student: "free", pro: "best", unlimited: "best" };
+export const AI_LEVELS = ["fable", "opus", "free"];
+export const AI_CHOICE = { free: "free", hosting: "free", student: "opus", pro: "fable", unlimited: "fable" };
+export const CLAUDE_MODELS = { fable: "claude-fable-5-2", opus: "claude-opus-5-6" };
+// Settings saved before the two Claude levels said "best" (Claude first): that is now the plan's own Claude level.
+const level = (k, v) => (AI_LEVELS.includes(v) ? v : v === "best" ? (AI_CHOICE[k] === "free" ? "opus" : AI_CHOICE[k]) : AI_CHOICE[k]);
 export async function codefixSettings(db) {
-  const saved = (await db.query("SELECT value FROM settings WHERE key = 'codefix'")).rows[0]?.value ?? {};
+  const { claude_key, ...saved } = (await db.query("SELECT value FROM settings WHERE key = 'codefix'")).rows[0]?.value ?? {};
+  const ai = Object.fromEntries(AI_PLANS.map((k) => [k, level(k, saved.ai?.[k])]));
   return { on_sale: false, free_daily: FREE.daily, hosting_daily: 15, free_tokens: 50_000, hosting_tokens: 150_000, gift_tokens: 100_000,
-    ...saved, ai: { ...AI_CHOICE, ...(saved.ai ?? {}) } };
+    ...saved, ai, claudeKeySaved: !!claude_key };
 }
 
 // What this customer may do today: their plan (Student/Pro), else free (more for hosting customers).
 export async function codefixPlan(db, customerId, s = null) {
   s ??= await codefixSettings(db);
   const { rows: [c] } = await db.query("SELECT unlimited FROM customers WHERE id = $1", [customerId]);
-  const best = (k) => (s.ai?.[k] ?? AI_CHOICE[k]) === "best";
-  if (c?.unlimited) return { plan: "pro", name: "Unlimited", paidUntil: null, ...UNLIMITED, strong: best("unlimited") };
+  // model: the Claude model this plan answers with (null = free AIs only); strong: may use Claude at all.
+  const use = (k) => { const m = CLAUDE_MODELS[level(k, s.ai?.[k])] ?? null; return { strong: !!m, model: m }; };
+  if (c?.unlimited) return { plan: "pro", name: "Unlimited", paidUntil: null, ...UNLIMITED, ...use("unlimited") };
   for (const [id, plan] of [["codefix_pro", "pro"], ["codefix_student", "student"]]) {
     const p = await activePlan(db, customerId, id);
-    if (p) return { plan, name: p.name, paidUntil: p.paidUntil, ...FREE, tokens: PLAN_TOKENS[plan], ...p.limits, strong: best(plan) };
+    if (p) return { plan, name: p.name, paidUntil: p.paidUntil, ...FREE, tokens: PLAN_TOKENS[plan], ...p.limits, ...use(plan) };
   }
   const { rows: [h] } = await db.query("SELECT 1 FROM hosting_services WHERE customer_id = $1 AND status = 'active' LIMIT 1", [customerId]).catch(() => ({ rows: [] }));
   const daily = h ? Math.max(Number(s.free_daily), Number(s.hosting_daily)) : Number(s.free_daily);
-  return { plan: h ? "hosting" : "free", name: h ? "Free with hosting" : "Free", paidUntil: null, ...FREE, daily, tokens: Number(h ? s.hosting_tokens : s.free_tokens), strong: best(h ? "hosting" : "free") };
+  return { plan: h ? "hosting" : "free", name: h ? "Free with hosting" : "Free", paidUntil: null, ...FREE, daily, tokens: Number(h ? s.hosting_tokens : s.free_tokens), ...use(h ? "hosting" : "free") };
 }
 
 // ---------- secrets never leave the server ----------
@@ -316,26 +324,40 @@ async function keysOf(ctx) {
   const saved = await getSetting(ctx.db, "ai_visibility_keys", {}).catch(() => ({})) ?? {};
   let gemini = ctx.cfg.aiVisibility?.geminiKey || "";
   if (!gemini && saved.gemini && ctx.sealer) gemini = await ctx.sealer.open(saved.gemini).catch(() => "");
-  ctx.codefixKeys = { anthropic: ctx.cfg.supportAi?.apiKey || "", gemini, groq: ctx.cfg.supportAi?.groqKey || "" };
+  // The Claude key: the server's ANTHROPIC_API_KEY, else the one pasted in Admin → CodeFix (kept sealed).
+  let anthropic = ctx.cfg.supportAi?.apiKey || "";
+  if (!anthropic && ctx.sealer) {
+    const sealed = (await ctx.db.query("SELECT value->>'claude_key' AS k FROM settings WHERE key = 'codefix'").catch(() => ({ rows: [] }))).rows[0]?.k;
+    if (sealed) anthropic = await ctx.sealer.open(sealed).catch(() => "");
+  }
+  ctx.codefixKeys = { anthropic, gemini, groq: ctx.cfg.supportAi?.groqKey || "" };
   ctx.codefixKeysAt = Date.now();
   return ctx.codefixKeys;
 }
 
 // Used when the main Gemini model is overloaded or out of free quota (Flash-Lite has its own free allowance).
 const GEMINI_FALLBACKS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"];
+// Forget the keys read a minute ago (a Claude key was just saved or removed).
+export function forgetCodefixKeys(ctx) { ctx.codefixKeys = null; ctx.codefixKeysAt = 0; }
+// How hard each Claude model thinks: Fable starts at high, Opus 5.6 at medium (its default), as Anthropic advises.
+const EFFORT = { "claude-fable-5-2": "high", "claude-opus-5-6": "medium" };
 export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { headers: 20_000, firstWords: 60_000 } } = {}) {
   const provider = keys.anthropic ? "anthropic" : keys.gemini ? "gemini" : keys.groq ? "groq" : null;
-  const claude = keys.anthropic ? new Anthropic({ apiKey: keys.anthropic, maxRetries: 1, timeout: 180_000, fetch: fetchImpl }) : null;
+  const claude = keys.anthropic ? new Anthropic({ apiKey: keys.anthropic, authToken: null, maxRetries: 1, timeout: 600_000, fetch: fetchImpl }) : null;
   const ai = cfg.supportAi ?? {};
   const busy = () => Object.assign(new Error("CodeFix is very busy right now — try again in a minute"), { statusCode: 429 });
   // meter.used: the tokens of the answer (in + out), for the customer's allowance. One meter per answer.
   const count = (meter, i, o) => { meter.used = (Number(i) || 0) + (Number(o) || 0); };
-  async function viaClaude(system, messages, onText, meter) {
-    const model = ai.model || "claude-opus-5-5";
-    const stream = claude.messages.stream({ model, max_tokens: 32_000, output_config: { effort: "medium" }, system, messages: messages.map(forClaude) });
+  // Streamed (a big build can take minutes). If Claude's safety check declines a request, the API itself hands it to
+  // another Claude model (server-side fallback, "default" routing); only when the whole chain declines is it a refusal.
+  async function viaClaude(system, messages, onText, meter, model) {
+    model ||= CLAUDE_MODELS.opus;
+    const stream = claude.beta.messages.stream({ model, max_tokens: 64_000, output_config: { effort: EFFORT[model] ?? "medium" },
+      betas: ["server-side-fallback-2026-07-01"], fallbacks: "default", system, messages: messages.map(forClaude) });
     if (onText) stream.on("text", (d) => onText(d));
     const r = await stream.finalMessage();
-    trackAi("codefix", "anthropic", model, r.usage); count(meter, (r.usage?.input_tokens ?? 0) + (r.usage?.cache_read_input_tokens ?? 0) + (r.usage?.cache_creation_input_tokens ?? 0), r.usage?.output_tokens);
+    const u = r.usage ?? {};
+    trackAi("codefix", "anthropic", r.model || model, u); count(meter, (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), u.output_tokens);
     if (r.stop_reason === "refusal") return "=== PROBLEM ===\nSorry, CodeFix can't help with this request.";
     if (r.stop_reason === "max_tokens") throw Object.assign(new Error("Claude ran out of room"), { passOn: true });
     return r.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
@@ -406,6 +428,7 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
     has: { claude: !!keys.anthropic, gemini: !!keys.gemini, groq: !!keys.groq },
     // onText (optional) gets the answer's words as they are written; null means "start again" (the next model is answering).
     // opts.strong === false (free plans) leaves out the strongest AI (Claude) when a free one is set up.
+    // opts.model: the Claude model for this customer's plan (Fable 5.2 or Opus 5.6).
     // opts.onUsage(tokens) gets the answer's real token count (input + output), or an estimate if the AI gave none.
     async run(mode, messages, onText = null, opts = {}) {
       if (!provider) throw Object.assign(new Error("CodeFix is resting — try again later"), { statusCode: 503 });
@@ -416,7 +439,7 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
       // Claude, then each free Gemini model, then free Groq (only if the code fits its smaller limit).
       const steps = [], meter = { used: null };
       const free = !!(keys.gemini || keys.groq);
-      if (keys.anthropic && (opts.strong !== false || !free)) steps.push(() => viaClaude(system, messages, onText, meter));
+      if (keys.anthropic && (opts.strong !== false || !free)) steps.push(() => viaClaude(system, messages, onText, meter, opts.model));
       if (keys.gemini) for (const m of [...new Set([cfg.aiVisibility?.geminiModel || "gemini-flash-latest", ...GEMINI_FALLBACKS])]) steps.push(() => viaGemini(system, messages, m, onText, meter));
       if (keys.groq && !pictures && size <= PROVIDER_CHARS.groq + 8000) steps.push(async () => { const t = await viaGroq(system, messages, meter); onText?.(t); return t; });
       let wasBusy = false;

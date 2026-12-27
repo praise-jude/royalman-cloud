@@ -129,7 +129,7 @@ export default async function studyRoutes(app, { ctx, bad, take, tokenState, spe
     try {
       let used = null;
       const content = studyText(s, rows);
-      const text = await ai.run("usability", [{ role: "user", content, images: s.picture ? [{ type: s.picture_type, data: s.picture }] : [] }], null, { strong: plan.strong !== false, onUsage: (n) => { used = n; } });
+      const text = await ai.run("usability", [{ role: "user", content, images: s.picture ? [{ type: s.picture_type, data: s.picture }] : [] }], null, { strong: plan.strong !== false, model: plan.model, onUsage: (n) => { used = n; } });
       const summary = parseSummary(text);
       if (!summary.summary && !summary.problems) throw new Error("empty summary");
       await spend(req.customer.id, useId, used ?? Math.ceil((content.length + text.length) / 4) + (s.picture ? 1500 : 0), plan);

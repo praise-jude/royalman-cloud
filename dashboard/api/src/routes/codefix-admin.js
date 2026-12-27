@@ -5,7 +5,8 @@
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { aiCaps } from "../lib/ai-usage.js";
-import { AI_PLANS, codefixAI, codefixPlan, codefixSettings } from "../lib/codefix.js";
+import Anthropic from "@anthropic-ai/sdk";
+import { AI_LEVELS, AI_PLANS, codefixAI, codefixPlan, codefixSettings, forgetCodefixKeys } from "../lib/codefix.js";
 import { startCodefixReport } from "../lib/codefix-report.js";
 
 // Lagos has no summer time: days and months start at midnight there.
@@ -45,7 +46,7 @@ export default async function codefixAdminRoutes(app, { ctx }) {
     const has = (await codefixAI(ctx).catch(() => null))?.has ?? null;
     return {
       settings: s,
-      ai: { choice: s.ai, has },
+      ai: { choice: s.ai, has, claudeKey: cfg.supportAi?.apiKey ? "server" : s.claudeKeySaved ? "saved" : null },
       today: { repairs: today.repairs, tokens: num(today.tokens), people: today.people },
       month: { repairs: month.repairs, tokens: num(month.tokens), people: month.people },
       byDay: byDay.map((r) => ({ day: r.day, repairs: r.repairs, tokens: num(r.tokens), people: r.people })),
@@ -82,14 +83,40 @@ export default async function codefixAdminRoutes(app, { ctx }) {
   // Controls for one account. addTokens adds to (or takes from) its extra tokens; never below 0.
   const CHANGE = z.object({ addTokens: z.number().int().min(-10_000_000).max(10_000_000).optional(), unlimited: z.boolean().optional(), blocked: z.boolean().optional() })
     .refine((b) => b.addTokens !== undefined || b.unlimited !== undefined || b.blocked !== undefined, "nothing to change");
-  // Which AI each plan uses: "best" (Claude first) or "free" (free AIs only). Saved next to the other CodeFix settings.
-  const AI = z.object(Object.fromEntries(AI_PLANS.map((k) => [k, z.enum(["best", "free"])]))).strict();
+  // Which AI each plan uses: "fable" (Claude Fable 5.2 first), "opus" (Claude Opus 5.6 first) or "free" (free AIs only).
+  const AI = z.object(Object.fromEntries(AI_PLANS.map((k) => [k, z.enum(AI_LEVELS)]))).strict();
   app.post("/api/codefix-admin/ai", { config: { perm: "billing.manage" } }, async (req, reply) => {
     const b = AI.safeParse(req.body ?? {});
-    if (!b.success) return reply.code(400).send({ error: "choose Best or Free for every plan" });
+    if (!b.success) return reply.code(400).send({ error: "choose Fable, Opus or Free for every plan" });
     await db.query("INSERT INTO settings (key, value) VALUES ('codefix', $1) ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value", [JSON.stringify({ ai: b.data })]);
     await audit(db, req, "codefix.ai", "settings", b.data);
     return { ok: true, ai: b.data };
+  });
+
+  // The Claude key (from console.anthropic.com → API keys), pasted here by the owner: checked with Anthropic (listing the
+  // models is free), then kept sealed in the CodeFix settings and never shown again. A key in the server's
+  // ANTHROPIC_API_KEY wins over it. { clear: true } removes it.
+  const KEY = z.union([z.object({ key: z.string().trim().regex(/^sk-ant-[A-Za-z0-9_-]{20,300}$/) }).strict(), z.object({ clear: z.literal(true) }).strict()]);
+  app.post("/api/codefix-admin/claude-key", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const b = KEY.safeParse(req.body ?? {});
+    if (!b.success) return reply.code(400).send({ error: "paste the whole key: it starts with sk-ant-" });
+    if (b.data.clear) {
+      await db.query("UPDATE settings SET value = value - 'claude_key' WHERE key = 'codefix'");
+      forgetCodefixKeys(ctx);
+      await audit(db, req, "codefix.claude_key", "settings", { removed: true });
+      return { ok: true, claudeKey: cfg.supportAi?.apiKey ? "server" : null };
+    }
+    try {
+      await new Anthropic({ apiKey: b.data.key, authToken: null, maxRetries: 0, timeout: 20_000, fetch: ctx.anthropicFetch ?? fetch }).models.list({ limit: 1 });
+    } catch (e) {
+      const why = e.status === 401 ? "Anthropic says this key isn't valid — copy it again" : e.status === 403 ? "this key isn't allowed to use the API" : "couldn't reach Anthropic to check the key — try again in a minute";
+      return reply.code(400).send({ error: why });
+    }
+    await db.query("INSERT INTO settings (key, value) VALUES ('codefix', $1) ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value",
+      [JSON.stringify({ claude_key: await ctx.sealer.seal(b.data.key) })]);
+    forgetCodefixKeys(ctx);
+    await audit(db, req, "codefix.claude_key", "settings", { saved: true, last4: b.data.key.slice(-4) });
+    return { ok: true, claudeKey: cfg.supportAi?.apiKey ? "server" : "saved" };
   });
 
   app.post("/api/codefix-admin/customers/:id", { config: { perm: "billing.manage" } }, async (req, reply) => {

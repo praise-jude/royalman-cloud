@@ -62,25 +62,65 @@ test("Admin → CodeFix: usage, top users, money and per-account controls (extra
   assert.ok(log.rows.length >= 4, "every change is in the audit log");
 });
 
-test("Admin → CodeFix: choose which AI each plan uses (best = Claude first, free = free AIs only)", async () => {
+test("Admin → CodeFix: choose which AI each plan uses (Fable, Opus or the free AIs)", async () => {
   admin.ctx.codefixAI = { has: { claude: true, gemini: true, groq: false } };
   const o = (await owner("GET", "/api/codefix-admin")).json();
-  assert.deepEqual(o.ai.choice, { free: "free", hosting: "free", student: "free", pro: "best", unlimited: "best" }, "today's behaviour is the default");
+  assert.deepEqual(o.ai.choice, { free: "free", hosting: "free", student: "opus", pro: "fable", unlimited: "fable" }, "paying plans get Claude, free stays on the free AIs");
   assert.deepEqual(o.ai.has, { claude: true, gemini: true, groq: false }, "the page shows which AIs are set up");
   const k = await customer("amaka@example.ng");
   const ask = () => k.me("POST", "/api/account/codefix", { files: [{ path: "a.js", code: "let a = 1" }], error: "x" });
+  assert.equal((await ask()).statusCode, 200); assert.equal(lastOpts.strong, false, "a free account doesn't use Claude");
+  assert.equal(lastOpts.model, null);
   await db.query("UPDATE customers SET unlimited = true WHERE id = $1", [k.id]);
-  assert.equal((await ask()).statusCode, 200); assert.equal(lastOpts.strong, true, "Unlimited gets the best AI by default");
+  assert.equal((await ask()).statusCode, 200); assert.equal(lastOpts.strong, true); assert.equal(lastOpts.model, "claude-fable-5-2", "Unlimited gets Fable 5.2");
   assert.equal((await dev("POST", "/api/codefix-admin/ai", { ...o.ai.choice, unlimited: "free" })).statusCode, 403, "admins only");
   assert.equal((await owner("POST", "/api/codefix-admin/ai", { free: "free" })).statusCode, 400, "every plan must be chosen");
-  assert.equal((await owner("POST", "/api/codefix-admin/ai", { ...o.ai.choice, unlimited: "free", free: "best" })).statusCode, 200);
-  assert.equal((await ask()).statusCode, 200); assert.equal(lastOpts.strong, false, "now Unlimited uses the free AIs");
+  assert.equal((await owner("POST", "/api/codefix-admin/ai", { ...o.ai.choice, unlimited: "best" })).statusCode, 400, "the old Best is no longer a choice");
+  assert.equal((await owner("POST", "/api/codefix-admin/ai", { ...o.ai.choice, unlimited: "opus", free: "opus" })).statusCode, 200);
+  assert.equal((await ask()).statusCode, 200); assert.equal(lastOpts.model, "claude-opus-5-6", "now Unlimited uses Opus 5.6");
+  await owner("POST", "/api/codefix-admin/ai", { ...o.ai.choice, unlimited: "free" });
+  assert.equal((await ask()).statusCode, 200); assert.equal(lastOpts.strong, false, "and the free AIs when chosen");
   await db.query("UPDATE customers SET unlimited = false WHERE id = $1", [k.id]);
-  assert.equal((await ask()).statusCode, 200); assert.equal(lastOpts.strong, true, "and Free gets the best AI");
+  // Settings saved before Fable/Opus said "best": that becomes the plan's own Claude level (Opus for free plans).
+  await db.query(`UPDATE settings SET value = jsonb_set(value, '{ai}', '{"free":"best","hosting":"free","student":"free","pro":"best","unlimited":"best"}') WHERE key = 'codefix'`);
+  const old = (await owner("GET", "/api/codefix-admin")).json().ai.choice;
+  assert.deepEqual(old, { free: "opus", hosting: "free", student: "free", pro: "fable", unlimited: "fable" });
+  await owner("POST", "/api/codefix-admin/ai", o.ai.choice);
   const s = (await owner("GET", "/api/codefix-admin")).json().settings;
   assert.equal(s.free_daily, 5, "the other CodeFix settings are kept");
   const { rows: [a] } = await db.query("SELECT 1 FROM audit_log WHERE action = 'codefix.ai'");
   assert.ok(a, "the change is in the audit log");
+});
+
+test("Admin → CodeFix: the Claude key is checked with Anthropic, kept sealed and never shown", async () => {
+  const good = "sk-ant-api03-" + "A".repeat(40) + "wxyz";
+  const seen = [];
+  // This SDK sends the key as "Authorization: Bearer <key>" (older ones used x-api-key).
+  const keyOf = (h) => { const g = (n) => (typeof h?.get === "function" ? h.get(n) : h?.[n]); return g("x-api-key") ?? String(g("authorization") ?? "").replace(/^Bearer /, ""); };
+  admin.ctx.anthropicFetch = async (url, o) => {
+    seen.push({ url: String(url), key: keyOf(o?.headers) });
+    return keyOf(o?.headers) === good ? Response.json({ data: [], has_more: false, first_id: null, last_id: null })
+      : Response.json({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }, { status: 401 });
+  };
+  assert.equal((await dev("POST", "/api/codefix-admin/claude-key", { key: good })).statusCode, 403, "admins only");
+  assert.equal((await owner("POST", "/api/codefix-admin/claude-key", { key: "hello" })).statusCode, 400, "must look like a Claude key");
+  const bad = await owner("POST", "/api/codefix-admin/claude-key", { key: "sk-ant-api03-" + "B".repeat(40) });
+  assert.equal(bad.statusCode, 400); assert.match(bad.json().error, /isn't valid/);
+  assert.equal((await db.query("SELECT value ? 'claude_key' AS k FROM settings WHERE key = 'codefix'")).rows[0]?.k ?? false, false, "a refused key isn't saved");
+  const ok = await owner("POST", "/api/codefix-admin/claude-key", { key: good });
+  assert.equal(ok.statusCode, 200); assert.equal(ok.json().claudeKey, "saved");
+  assert.ok(seen.every((x) => x.url.includes("api.anthropic.com/v1/models")), "only the free model list is asked");
+  const raw = JSON.stringify((await db.query("SELECT value FROM settings WHERE key = 'codefix'")).rows[0].value);
+  assert.ok(raw.includes("claude_key") && !raw.includes(good), "kept sealed, never in plain text");
+  const page = await owner("GET", "/api/codefix-admin");
+  assert.ok(!page.body.includes(good) && !page.body.includes("claude_key"), "never sent back to the page");
+  assert.equal(page.json().ai.claudeKey, "saved");
+  assert.equal(page.json().settings.claudeKeySaved, true);
+  const { rows: [l] } = await db.query("SELECT string_agg(detail::text, ' ') AS d FROM audit_log WHERE action = 'codefix.claude_key'");
+  assert.ok(l && !l.d.includes(good), "audited without the key");
+  assert.equal((await owner("POST", "/api/codefix-admin/claude-key", { clear: true })).json().claudeKey, null);
+  assert.equal((await owner("GET", "/api/codefix-admin")).json().ai.claudeKey, null, "removed");
+  delete admin.ctx.anthropicFetch;
 });
 
 test("CodeFix weekly report: last week's numbers to the team on Monday from 8 am Lagos, once", async () => {

@@ -154,7 +154,7 @@ export default async function codefixRoutes(app, { ctx }) {
       let spent = 0;
       const ask = async (messages) => {
         let got = null;
-        const t = await ai.run(b.mode, messages, words, { strong: plan.strong !== false, onUsage: (x) => { got = x; } });
+        const t = await ai.run(b.mode, messages, words, { strong: plan.strong !== false, model: plan.model, onUsage: (x) => { got = x; } });
         spent += got ?? Math.ceil((messages.reduce((k, m) => k + m.content.length + (m.images?.length ?? 0) * 6000, 0) + t.length) / 4);
         return t;
       };

@@ -508,3 +508,45 @@ test("CodeFix never writes a half-written file, an unfinished AI answer goes to 
   assert.match(JSON.stringify(seen.at(-1).messages.slice(0, -1)), /turn 36/, "the AI still sees the last turns");
   assert.equal((await c.me("GET", `/api/account/codefix/chats/${next.json().chatId}`)).json().messages.length, 8);
 });
+
+test("CodeFix AI: paid plans ask Claude with their own model (Fable 5.2 or Opus 5.6) and server-side fallback on", async () => {
+  const calls = [];
+  const sse = (events) => new Response(events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join(""), { status: 200, headers: { "content-type": "text/event-stream" } });
+  const answer = (model, stop = "end_turn", text = "=== PROBLEM ===\nFixed.") => sse([
+    ["message_start", { type: "message_start", message: { id: "m", type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 0 } } }],
+    ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
+    ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }],
+    ["content_block_stop", { type: "content_block_stop", index: 0 }],
+    ["message_delta", { type: "message_delta", delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 20 } }],
+    ["message_stop", { type: "message_stop" }]]);
+  let stop = "end_turn";
+  const fetchImpl = async (url, o) => {
+    if (String(url).includes("anthropic")) { const body = JSON.parse(o.body); calls.push({ url: String(url), beta: new Headers(o.headers).get("anthropic-beta"), body }); return answer(body.model, stop); }
+    return Response.json({ candidates: [{ content: { parts: [{ text: "=== PROBLEM ===\nfrom gemini" }] }, finishReason: "STOP" }] });
+  };
+  const ai = createCodeFixAI({ anthropic: "a", gemini: "g" }, {}, { fetchImpl });
+  let used = 0;
+  assert.match(await ai.run("fix", [{ role: "user", content: "x" }], null, { strong: true, model: "claude-fable-5-2", onUsage: (n) => { used = n; } }), /Fixed/);
+  const f = calls.at(-1);
+  assert.equal(f.body.model, "claude-fable-5-2");
+  assert.equal(f.body.output_config.effort, "high", "Fable starts at high effort");
+  assert.equal(f.body.fallbacks, "default", "a declined request is re-run on another Claude model by the API");
+  assert.match(f.beta, /server-side-fallback-2026-07-01/);
+  assert.equal(f.body.thinking, undefined, "Fable's thinking is always on: never sent");
+  assert.equal(f.body.temperature, undefined);
+  assert.equal(f.body.stream, true, "streamed");
+  assert.equal(used, 120, "tokens counted from Claude's own numbers");
+  await ai.run("fix", [{ role: "user", content: "x" }], null, { strong: true, model: "claude-opus-5-6" });
+  assert.equal(calls.at(-1).body.model, "claude-opus-5-6");
+  assert.equal(calls.at(-1).body.output_config.effort, "medium", "Opus 5.6 effort set explicitly");
+  // The whole chain declined: a polite no, never Claude's half answer.
+  stop = "refusal";
+  assert.match(await ai.run("fix", [{ role: "user", content: "x" }], null, { strong: true, model: "claude-opus-5-6" }), /can't help/);
+  // Out of room: the free AI answers instead of a cut-off file.
+  stop = "max_tokens";
+  assert.match(await ai.run("fix", [{ role: "user", content: "x" }], null, { strong: true, model: "claude-fable-5-2" }), /from gemini/);
+  // A free plan never reaches Claude while a free AI is set up.
+  const before = calls.length;
+  assert.match(await ai.run("fix", [{ role: "user", content: "x" }], null, { strong: false, model: null }), /from gemini/);
+  assert.equal(calls.length, before);
+});
