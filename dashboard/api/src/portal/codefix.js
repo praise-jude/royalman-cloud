@@ -5,7 +5,7 @@
 import crypto from "node:crypto";
 import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
-import { DESIGN_KINDS, LANGUAGES, MODES, REPLY_LANGS, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
+import { DESIGN_KINDS, LANGUAGES, MODES, REPLY_LANGS, looksCutOff, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
 import { createGithub } from "../lib/codefix-github.js";
 import { codefixSearch, resultsText, safeQuery, searchAllowance } from "../lib/codefix-search.js";
 import { guidesFor } from "../lib/doctor/guides.js";
@@ -114,11 +114,12 @@ export default async function codefixRoutes(app, { ctx }) {
     const cap = Math.min(plan.chars, ai.maxChars || plan.chars);
     const size = b.files.reduce((n, f) => n + f.code.length, 0) + b.error.length + b.question.length; // the file list is extra (names only)
     if (size > cap) return bad(reply, 413, `that's ${size.toLocaleString("en")} characters of code — up to ${cap.toLocaleString("en")} at a time${plan.plan === "pro" ? "" : " on your plan"}. Send only the files the error is about`);
-    let chat = null;
+    let chat = null, carried = [];
     if (b.chatId) {
       chat = (await db.query("SELECT * FROM codefix_chats WHERE id = $1 AND customer_id = $2", [b.chatId, customer.id])).rows[0];
       if (!chat) return bad(reply, 404, "conversation not found");
-      if (chat.messages.length >= 40) return bad(reply, 400, "this conversation is full — start a new one");
+      // A full conversation carries on by itself in a new one that starts with its last turns (all the AI sees anyway).
+      if (chat.messages.length >= 40) { carried = chat.messages.slice(-6); chat = null; }
     }
     const useId = await take(customer.id, plan.daily);
     if (!useId) return bad(reply, 429, `you've used today's ${plan.daily} repairs${plan.plan === "pro" ? "" : " — CodeFix Student gives 40 a day and Pro 150"}. More tomorrow`);
@@ -136,8 +137,8 @@ export default async function codefixRoutes(app, { ctx }) {
       const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, reply: b.reply, kind: b.kind, pictures: images.length };
       // Earlier turns of this conversation (the last three), so "still not working" is understood.
       const history = [];
-      for (const m of (chat?.messages ?? []).slice(-6)) {
-        if (m.role === "user") history.push({ role: "user", content: requestText({ ...m, pictures: 0, question: hide(m.question ?? "") + (m.pictures ? `\n(${m.pictures} picture${m.pictures > 1 ? "s" : ""} came with this message; you saw ${m.pictures > 1 ? "them" : "it"} then.)` : ""), error: hide(m.error ?? ""), files: (m.files ?? []).map((f) => ({ path: f.path, code: hide(f.code) })), mode: chat.mode, site: m.site ?? null }) });
+      for (const m of (chat?.messages ?? carried).slice(-6)) {
+        if (m.role === "user") history.push({ role: "user", content: requestText({ ...m, pictures: 0, question: hide(m.question ?? "") + (m.pictures ? `\n(${m.pictures} picture${m.pictures > 1 ? "s" : ""} came with this message; you saw ${m.pictures > 1 ? "them" : "it"} then.)` : ""), error: hide(m.error ?? ""), files: (m.files ?? []).map((f) => ({ path: f.path, code: hide(f.code) })), mode: chat?.mode ?? b.mode, site: m.site ?? null }) });
         else history.push({ role: "assistant", content: hide(answerText(m.answer)) });
       }
       while (history.length && history[0].role !== "user") history.shift();
@@ -196,8 +197,16 @@ export default async function codefixRoutes(app, { ctx }) {
         const before = match != null ? sent.get(match) : null;
         const path = match ?? f.path;
         const code = before != null && /\r?\n$/.test(before) && !/\n$/.test(f.code) ? f.code + (before.endsWith("\r\n") ? "\r\n" : "\n") : f.code; // keep their final newline
-        return { path, code, isNew: before == null && !github?.shas?.[path], diff: diffHunks(lineDiff(before ?? "", code)) };
+        return { path, code, before, isNew: before == null && !github?.shas?.[path], diff: diffHunks(lineDiff(before ?? "", code)) };
       });
+      // A file the AI stopped writing halfway is never handed out to be written: CodeFix writes it again in full next.
+      const cut = answer.files.filter((f) => looksCutOff(f.code, f.path, f.before)).map((f) => f.path);
+      answer.files = answer.files.filter((f) => !cut.includes(f.path)).map(({ before, ...f }) => f);
+      if (cut.length) {
+        answer.cut = cut;
+        answer.problem = [answer.problem, `My answer for ${cut.join(", ")} was cut off before the end, so I didn't change ${cut.length > 1 ? "those files" : "that file"}. I'll write ${cut.length > 1 ? "them" : "it"} again in full.`].filter(Boolean).join("\n\n");
+        if (!answer.next) answer.next = `Write ${cut.join(", ")} again in full (the last answer was cut off before the end)`.slice(0, 300);
+      }
       // Honest about the work: files it planned but didn't write are named, and CodeFix carries on with them by itself.
       answer.missing = answer.plan.filter((p) => !answer.files.some((f) => sameFile(f.path, p.path) || f.path === p.path)).map((p) => p.path);
       if (answer.missing.length && !answer.next && !answer.need.length && !answer.question && answer.files.length)
@@ -210,8 +219,8 @@ export default async function codefixRoutes(app, { ctx }) {
       const title = (site ? `${site.domain}: ${b.question}` : b.question || b.error.split("\n")[0] || b.files[0]?.path || "Code repair").slice(0, 80);
       if (chat) await db.query("UPDATE codefix_chats SET messages = messages || $2::jsonb, updated_at = now() WHERE id = $1", [chat.id, JSON.stringify([turnUser, turnAi])]);
       else chat = (await db.query("INSERT INTO codefix_chats (customer_id, mode, source, title, messages, github) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *",
-        [customer.id, b.mode, source, title, JSON.stringify([turnUser, turnAi]), github ? JSON.stringify(github) : null])).rows[0];
-      return { chatId: chat.id, answer, by: ai.provider, used: await usedToday(customer.id), daily: plan.daily, usage: await tokenState(customer.id, plan, s) };
+        [customer.id, b.mode, source, title, JSON.stringify([...carried, turnUser, turnAi]), github ? JSON.stringify(github) : null])).rows[0];
+      return { chatId: chat.id, ...(carried.length ? { continued: true } : {}), answer, by: ai.provider, used: await usedToday(customer.id), daily: plan.daily, usage: await tokenState(customer.id, plan, s) };
     } catch (e) {
       await giveBack(useId);
       if (e.statusCode) return bad(reply, e.statusCode, e.message);

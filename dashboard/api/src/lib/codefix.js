@@ -243,6 +243,38 @@ export function parseAnswer(text) {
 }
 
 /** Line diff (LCS) → [{ t: " " | "-" | "+", s }]. Very long files fall back to "all removed, all added". */
+// How many brackets are left open at the end of a code file ({ ( [), skipping strings and comments. Quotes end at the
+// line's end, and a ' after a letter is an apostrophe ("Don't" in JSX text). null for files it doesn't check.
+const BRACKETED = /\.(m?[jt]sx?|cjs|json|css|scss|less|php|java|kts?|swift|dart|go|rs|c|cc|cpp|h|hpp|cs|vue|svelte)$/i;
+export function openBrackets(code, path) {
+  if (!BRACKETED.test(path)) return null;
+  let open = 0, q = null, i = 0;
+  const s = String(code);
+  while (i < s.length) {
+    const c = s[i], n = s[i + 1];
+    if (q) {
+      if (c === "\\") { i += 2; continue; }
+      if (c === q || (c === "\n" && q !== "`")) q = null;
+      i++; continue;
+    }
+    if (c === "/" && n === "/") { const e = s.indexOf("\n", i); i = e < 0 ? s.length : e; continue; }
+    if (c === "/" && n === "*") { const e = s.indexOf("*/", i + 2); i = e < 0 ? s.length : e + 2; continue; }
+    if (c === '"' || c === "`" || (c === "'" && !/[A-Za-z0-9]/.test(s[i - 1] ?? ""))) q = c; // Don't, it's: an apostrophe, not a string
+    else if (c === "{" || c === "(" || c === "[") open++;
+    else if (c === "}" || c === ")" || c === "]") open--;
+    i++;
+  }
+  return open;
+}
+// An answer file the AI stopped writing halfway (more brackets left open than in the file that was sent): never written
+// into a project (Gemini once stopped after 16 lines of a 126-line Home.tsx, and the rest of the screen was lost).
+export function looksCutOff(code, path, before = null) {
+  const now = openBrackets(code, path);
+  if (now == null || now <= 0) return false;
+  const was = before == null ? 0 : openBrackets(before, path) ?? 0;
+  return now > Math.max(0, was);
+}
+
 export function lineDiff(before, after) {
   const lines = (x) => String(x ?? "").replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n"); // a final newline isn't a line
   const a = lines(before), b = lines(after);
@@ -305,6 +337,7 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
     const r = await stream.finalMessage();
     trackAi("codefix", "anthropic", model, r.usage); count(meter, (r.usage?.input_tokens ?? 0) + (r.usage?.cache_read_input_tokens ?? 0) + (r.usage?.cache_creation_input_tokens ?? 0), r.usage?.output_tokens);
     if (r.stop_reason === "refusal") return "=== PROBLEM ===\nSorry, CodeFix can't help with this request.";
+    if (r.stop_reason === "max_tokens") throw Object.assign(new Error("Claude ran out of room"), { passOn: true });
     return r.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
   }
   // Pictures (screenshots, designs, photos of an error) go before the words of the message they came with.
@@ -326,6 +359,7 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
       if (res.status === 429 || res.status >= 500 || res.status === 404) throw passOn(res.status);
       if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(`Gemini ${res.status}: ${j.error?.message ?? ""}`.slice(0, 200)); }
       const chunks = [];
+      let finish = null;
       if (/event-stream/.test(res.headers.get("content-type") ?? "") && res.body) {
         quiet = setTimeout(() => stop.abort(), waits.firstWords);
         const reader = res.body.getReader(), dec = new TextDecoder();
@@ -339,12 +373,14 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
             const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
             if (!line.startsWith("data:")) continue;
             try {
-              const c = JSON.parse(line.slice(5)); chunks.push(c); clearTimeout(quiet);
+              const c = JSON.parse(line.slice(5)); chunks.push(c); clearTimeout(quiet); finish = c.candidates?.[0]?.finishReason ?? finish;
               if (onText) for (const p of c.candidates?.[0]?.content?.parts ?? []) if (!p.thought && p.text) onText(p.text);
             } catch { /* partial line */ }
           }
         }
-      } else chunks.push(await res.json().catch(() => ({})));
+      } else { const j = await res.json().catch(() => ({})); chunks.push(j); finish = j.candidates?.[0]?.finishReason ?? null; }
+      // An answer that didn't finish (out of room, or the stream ended early) goes to the next AI, never used half-written.
+      if (finish !== "STOP") throw Object.assign(new Error(`Gemini stopped early (${finish ?? "no end"})`), { passOn: true });
       const u = chunks.findLast((c) => c.usageMetadata)?.usageMetadata ?? {};
       trackAi("codefix", "google", model, { input_tokens: u.promptTokenCount ?? 0, output_tokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) });
       count(meter, u.promptTokenCount, (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0));

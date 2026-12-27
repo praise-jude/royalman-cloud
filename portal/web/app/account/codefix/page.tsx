@@ -232,7 +232,8 @@ function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach" | "desi
     else if (t.length > 4000) { sendFiles.push({ path: "message.txt", code: t }); question = "My full request is in message.txt."; }
     setBusy(true);
     try {
-      const r = await api<{ chatId: string }>("POST", "/api/account/codefix", { mode, chatId, question, files: sendFiles, ...(kind ? { kind } : {}), ...(pictures.length ? { images: pictures.map(({ name, type, data }) => ({ name, type, data })) } : {}) });
+      const r = await api<{ chatId: string; continued?: boolean }>("POST", "/api/account/codefix", { mode, chatId, question, files: sendFiles, ...(kind ? { kind } : {}), ...(pictures.length ? { images: pictures.map(({ name, type, data }) => ({ name, type, data })) } : {}) });
+      if (r.continued) toast("That conversation was full, so CodeFix carried on in a new one");
       onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
       setFiles([]); setText(""); setPictures([]);
     } catch (x: any) { toast(x.message); } finally { setBusy(false); }
@@ -491,7 +492,7 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
           <button className="btn primary" disabled={busy} onClick={pr}>{busy ? "Opening…" : "Open pull request"}</button>
         </div>
       )}
-      {chat.messages.length < 40 && (chat.mode === "site"
+      {(chat.mode === "site"
         ? <SiteForm data={data} chatId={chat.id} domain={siteDomain} onDone={onUpdate} />
         : chat.source !== "github" ? <AskForm mode={chat.mode} data={data} chatId={chat.id} onDone={onUpdate} /> : null)}
     </div>

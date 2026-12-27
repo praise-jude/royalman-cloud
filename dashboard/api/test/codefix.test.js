@@ -4,7 +4,7 @@ import { makeApp } from "./helpers.js";
 import { buildPortalApp } from "../src/portal/app.js";
 import { createContext } from "../src/context.js";
 import { sameFile } from "../src/portal/codefix.js";
-import { createCodeFixAI, diffHunks, lineDiff, parseAnswer, redact, restore } from "../src/lib/codefix.js";
+import { createCodeFixAI, looksCutOff, diffHunks, lineDiff, parseAnswer, redact, restore } from "../src/lib/codefix.js";
 
 let admin, portal, pctx, db;
 const seen = [];
@@ -30,6 +30,7 @@ before(async () => {
     if (/plan two files/.test(last)) return "=== PROBLEM ===\nI'll build it in two files.\n=== PLAN ===\n- app/src/api.ts — the API calls\n- app/src/screens/Shop.tsx — the shop screen\n=== FILE: app/src/api.ts ===\nexport const api = 1;\n=== REMEMBER ===\n- The app lives in app/ and starts with npm run dev\n- General: prefers TypeScript";
     if (/a vague marketplace/.test(last)) return "=== PROBLEM ===\nQuick question first.\n=== QUESTION ===\nWho sells on it?\n- Many sellers\n- Only you";
     if (/build the marketplace/.test(last)) return "=== PROBLEM ===\nHere is the marketplace screen.\n=== FILE: app/src/screens/Marketplace.tsx ===\nexport default function Marketplace() { return null; }\n";
+    if (/cut my screen/.test(last)) return "=== PROBLEM ===\nI added a welcome banner.\n=== FILE: app/src/screens/Home.tsx ===\nimport x from \"y\";\nconst ICONS = {\n";
     if (/tidy the schema/.test(last)) return "=== PROBLEM ===\nTidied.\n=== FILE: prisma/schema.prisma ===\nmodel User { id Int @id }\n";
     if (mode === "site") return "=== PROBLEM ===\nYour contact form page is missing.\n=== STEPS ===\n1. Bring the page back.\n=== CONFIDENCE ===\nmedium the scan shows a broken link";
     return `=== PROBLEM ===\nA semicolon is missing on line 5.\n=== FIX ===\n- Added the semicolon.\n=== FILE: cart.php ===\n${FIXED}=== TEST ===\nOpen the cart page.\n=== CONFIDENCE ===\nhigh: PHP stops at that line.${mode === "teach" ? "\n=== LESSON ===\nEvery PHP statement ends with ;" : ""}`;
@@ -71,7 +72,7 @@ test("CodeFix engine: secrets hidden and put back, answer sections, line diff of
 test("CodeFix AI: Claude, then free Gemini, then free Groq; a busy free AI says so", async () => {
   assert.equal(createCodeFixAI({ anthropic: "a", gemini: "g", groq: "q" }).provider, "anthropic");
   const calls = [];
-  const fetchImpl = async (url, o) => { calls.push({ url, body: JSON.parse(o.body) }); return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "thinking", thought: true }, { text: "=== PROBLEM ===\nok" }] } }], usageMetadata: { promptTokenCount: 5 } })); };
+  const fetchImpl = async (url, o) => { calls.push({ url, body: JSON.parse(o.body) }); return new Response(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "thinking", thought: true }, { text: "=== PROBLEM ===\nok" }] } }], usageMetadata: { promptTokenCount: 5 } })); };
   const g = createCodeFixAI({ gemini: "g", groq: "q" }, {}, { fetchImpl });
   assert.equal(g.provider, "gemini"); assert.equal(g.maxChars, 120_000);
   assert.equal(await g.run("teach", [{ role: "user", content: "fix" }, { role: "assistant", content: "a" }, { role: "user", content: "again" }]), "=== PROBLEM ===\nok");
@@ -86,7 +87,7 @@ test("CodeFix AI: Claude, then free Gemini, then free Groq; a busy free AI says 
     seen.push(String(url).includes("groq") ? "groq" : decodeURIComponent(/models\/([^:]+)/.exec(String(url))[1]));
     if (String(url).includes("flash-lite-latest") || String(url).includes("gemini-flash-latest")) return new Response(JSON.stringify({ error: { message: "high demand" } }), { status: 503 });
     if (String(url).includes("groq")) return new Response(JSON.stringify({ choices: [{ message: { content: "=== PROBLEM ===\nfrom groq" } }] }), { status: 200 });
-    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "=== PROBLEM ===\nfrom lite" }] } }] }), { status: 200 });
+    return new Response(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "=== PROBLEM ===\nfrom lite" }] } }] }), { status: 200 });
   } });
   assert.match(await chain.run("fix", [{ role: "user", content: "x" }]), /from lite/);
   assert.deepEqual(seen, ["gemini-flash-latest", "gemini-3.5-flash-lite"]);
@@ -96,7 +97,7 @@ test("CodeFix AI: Claude, then free Gemini, then free Groq; a busy free AI says 
   const none = createCodeFixAI({ gemini: "g" }, {}, { fetchImpl: async () => new Response("{}", { status: 503 }) });
   await assert.rejects(none.run("fix", [{ role: "user", content: "x" }]), (e) => e.statusCode === 429 && /busy/.test(e.message));
   // A model that hangs is left after a short wait; a streamed answer is put together from its pieces.
-  const sse = (texts) => new Response(new ReadableStream({ start(c) { for (const t of texts) c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: t }] } }] })}\n\n`)); c.close(); } }), { headers: { "content-type": "text/event-stream" } });
+  const sse = (texts) => new Response(new ReadableStream({ start(c) { for (const t of texts) c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: t }] } }] })}\n\n`)); c.close(); } }), { headers: { "content-type": "text/event-stream" } });
   const hang = createCodeFixAI({ gemini: "g" }, {}, { waits: { headers: 50, firstWords: 50 }, fetchImpl: async (url, o) => String(url).includes("gemini-flash-latest")
     ? new Promise((_, no) => o.signal.addEventListener("abort", () => no(Object.assign(new Error("aborted"), { name: "AbortError" }))))
     : sse(["=== PROBLEM ===\n", "from ", "stream"]) });
@@ -336,7 +337,7 @@ test("CodeFix tokens, like Claude Code: each answer's tokens count against the d
 test("CodeFix AI: free plans skip the strongest AI when a free one is set up, and each answer reports its tokens", async () => {
   const urls = [];
   const fetchImpl = async (url) => { urls.push(String(url)); return String(url).includes("anthropic") ? new Response("{}", { status: 500 })
-    : new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "=== PROBLEM ===\nok" }] } }], usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 30, thoughtsTokenCount: 5 } })}\n\n`, { headers: { "content-type": "text/event-stream" } }); };
+    : new Response(`data: ${JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "=== PROBLEM ===\nok" }] } }], usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 30, thoughtsTokenCount: 5 } })}\n\n`, { headers: { "content-type": "text/event-stream" } }); };
   const ai = createCodeFixAI({ anthropic: "a", gemini: "g" }, {}, { fetchImpl });
   let tokens = null;
   assert.match(await ai.run("fix", [{ role: "user", content: "x" }], null, { strong: false, onUsage: (n) => { tokens = n; } }), /ok/);
@@ -420,7 +421,7 @@ test("CodeFix pictures: a screenshot reaches the AI with this message only, Clau
   // Each AI gets the picture in its own way; Groq can't see pictures, so it isn't asked.
   const bodies = [];
   const fetchImpl = async (url, o) => { bodies.push({ url: String(url), body: JSON.parse(o.body) }); return String(url).includes("anthropic") ? new Response("{}", { status: 500 })
-    : new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "=== PROBLEM ===\nok" }] } }] })}\n\n`, { headers: { "content-type": "text/event-stream" } }); };
+    : new Response(`data: ${JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "=== PROBLEM ===\nok" }] } }] })}\n\n`, { headers: { "content-type": "text/event-stream" } }); };
   const ai = createCodeFixAI({ anthropic: "a", gemini: "g", groq: "q" }, {}, { fetchImpl });
   await ai.run("design", [{ role: "user", content: "look", images: [{ type: "image/png", data: png }] }]);
   const claude = bodies.find((b) => b.url.includes("anthropic")).body.messages.at(-1).content;
@@ -475,4 +476,35 @@ test("CodeFix usability tests: tasks and a 5-second test shared by link, real te
   assert.equal((await pub("POST", `/api/public/codefix-test/${st.code}`, { tasks: [{ done: "yes" }, { done: "yes" }] })).statusCode, 409);
   await c.me("DELETE", `/api/account/codefix/studies/${st.id}`);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM codefix_study_answers WHERE study_id = $1", [st.id])).rows[0].n, 0);
+});
+
+test("CodeFix never writes a half-written file, an unfinished AI answer goes to the next AI, and a full conversation carries on", async () => {
+  // The broken Home.tsx: Gemini stopped after 16 lines of a 126-line screen.
+  const full = "import { useState } from \"react\";\nconst ICONS = {\n  a: 1,\n};\nexport default function Home() {\n  return (<p>Don't worry {x}</p>);\n}\n";
+  assert.equal(looksCutOff(full, "Home.tsx", full), false);
+  assert.equal(looksCutOff(full.slice(0, 50), "Home.tsx", full), true);
+  assert.equal(looksCutOff("  if (a) {\n    b();", "x.ts", "  if (a) {\n    c();"), false, "selected lines that were open to begin with are fine");
+  assert.equal(looksCutOff("<div>", "a.html"), false);
+  const c = await customer("cutoff@shop.ng");
+  await db.query("UPDATE customers SET codefix_bonus = 1000000 WHERE id = $1", [c.id]);
+  const r = (await c.me("POST", "/api/account/codefix", { question: "cut my screen please", files: [{ path: "app/src/screens/Home.tsx", code: full }] })).json();
+  assert.equal(r.answer.files.length, 0, "the cut-off file isn't handed out");
+  assert.deepEqual(r.answer.cut, ["app/src/screens/Home.tsx"]);
+  assert.match(r.answer.problem, /cut off before the end/); assert.match(r.answer.next, /again in full/);
+  // Gemini's stream that ends without finishing: the next model answers.
+  const urls = [];
+  const sse = (finish) => new Response(`data: ${JSON.stringify({ candidates: [{ ...(finish ? { finishReason: finish } : {}), content: { parts: [{ text: finish === "STOP" ? "=== PROBLEM ===\nwhole" : "=== PROBLEM ===\nhal" }] } }] })}\n\n`, { headers: { "content-type": "text/event-stream" } });
+  const ai = createCodeFixAI({ gemini: "g" }, { aiVisibility: { geminiModel: "m1" } }, { fetchImpl: async (u) => { urls.push(String(u)); return sse(urls.length === 1 ? null : urls.length === 2 ? "MAX_TOKENS" : "STOP"); } });
+  assert.match(await ai.run("fix", [{ role: "user", content: "x" }]), /whole/);
+  assert.equal(urls.length, 3, "two unfinished answers were passed on");
+  // A full conversation (40 messages) carries on in a new one that starts with its last turns.
+  const first = (await c.me("POST", "/api/account/codefix", { question: "hello" })).json();
+  const filler = Array.from({ length: 38 }, (_, i) => i % 2 ? { role: "assistant", at: new Date().toISOString(), answer: { problem: `answer ${i}`, files: [] } } : { role: "user", at: new Date().toISOString(), question: `turn ${i}` });
+  await db.query("UPDATE codefix_chats SET messages = messages || $2::jsonb WHERE id = $1", [first.chatId, JSON.stringify(filler)]);
+  seen.length = 0;
+  const next = await c.me("POST", "/api/account/codefix", { chatId: first.chatId, question: "let me see how it looks on local host" });
+  assert.equal(next.statusCode, 200, next.body);
+  assert.notEqual(next.json().chatId, first.chatId); assert.equal(next.json().continued, true);
+  assert.match(JSON.stringify(seen.at(-1).messages.slice(0, -1)), /turn 36/, "the AI still sees the last turns");
+  assert.equal((await c.me("GET", `/api/account/codefix/chats/${next.json().chatId}`)).json().messages.length, 8);
 });
