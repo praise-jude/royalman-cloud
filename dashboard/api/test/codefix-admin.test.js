@@ -4,13 +4,13 @@ import { makeApp, login } from "./helpers.js";
 import { createContext } from "../src/context.js";
 import { buildPortalApp } from "../src/portal/app.js";
 
-let admin, portal, owner, dev, db;
+let admin, portal, owner, dev, db, lastOpts = {};
 before(async () => {
   const { app, cfg } = await makeApp({ portalUrl: "http://portal.test" });
   admin = app; db = admin.ctx.db;
   const pctx = await createContext({ ...cfg, service: "portal", portalUrl: "http://portal.test" }, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
   pctx.ownsDb = false;
-  pctx.codefixAI = { provider: "test", configured: true, maxChars: 50_000, run: async () => "=== PROBLEM ===\nA semicolon is missing.\n=== FILE: a.js ===\nlet a = 1;\n=== CONFIDENCE ===\nhigh: clear" };
+  pctx.codefixAI = { provider: "test", configured: true, maxChars: 50_000, has: { claude: true, gemini: true, groq: false }, run: async (mode, messages, onText, opts = {}) => (lastOpts = opts, "=== PROBLEM ===\nA semicolon is missing.\n=== FILE: a.js ===\nlet a = 1;\n=== CONFIDENCE ===\nhigh: clear") };
   portal = await buildPortalApp({ ...cfg, portalUrl: "http://portal.test" }, { ctx: pctx });
   owner = await login(admin, "praise@royalman.ng");
   dev = await login(admin, "tobi@royalman.ng");
@@ -59,4 +59,25 @@ test("Admin → CodeFix: usage, top users, money and per-account controls (extra
   assert.equal((await owner("POST", "/api/codefix-admin/customers/00000000-0000-0000-0000-000000000000", { blocked: true })).statusCode, 404);
   const log = await db.query("SELECT action FROM audit_log WHERE action = 'codefix.customer'");
   assert.ok(log.rows.length >= 4, "every change is in the audit log");
+});
+
+test("Admin → CodeFix: choose which AI each plan uses (best = Claude first, free = free AIs only)", async () => {
+  admin.ctx.codefixAI = { has: { claude: true, gemini: true, groq: false } };
+  const o = (await owner("GET", "/api/codefix-admin")).json();
+  assert.deepEqual(o.ai.choice, { free: "free", hosting: "free", student: "free", pro: "best", unlimited: "best" }, "today's behaviour is the default");
+  assert.deepEqual(o.ai.has, { claude: true, gemini: true, groq: false }, "the page shows which AIs are set up");
+  const k = await customer("amaka@example.ng");
+  const ask = () => k.me("POST", "/api/account/codefix", { files: [{ path: "a.js", code: "let a = 1" }], error: "x" });
+  await db.query("UPDATE customers SET unlimited = true WHERE id = $1", [k.id]);
+  assert.equal((await ask()).statusCode, 200); assert.equal(lastOpts.strong, true, "Unlimited gets the best AI by default");
+  assert.equal((await dev("POST", "/api/codefix-admin/ai", { ...o.ai.choice, unlimited: "free" })).statusCode, 403, "admins only");
+  assert.equal((await owner("POST", "/api/codefix-admin/ai", { free: "free" })).statusCode, 400, "every plan must be chosen");
+  assert.equal((await owner("POST", "/api/codefix-admin/ai", { ...o.ai.choice, unlimited: "free", free: "best" })).statusCode, 200);
+  assert.equal((await ask()).statusCode, 200); assert.equal(lastOpts.strong, false, "now Unlimited uses the free AIs");
+  await db.query("UPDATE customers SET unlimited = false WHERE id = $1", [k.id]);
+  assert.equal((await ask()).statusCode, 200); assert.equal(lastOpts.strong, true, "and Free gets the best AI");
+  const s = (await owner("GET", "/api/codefix-admin")).json().settings;
+  assert.equal(s.free_daily, 5, "the other CodeFix settings are kept");
+  const { rows: [a] } = await db.query("SELECT 1 FROM audit_log WHERE action = 'codefix.ai'");
+  assert.ok(a, "the change is in the audit log");
 });

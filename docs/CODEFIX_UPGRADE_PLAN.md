@@ -80,7 +80,7 @@ Front end (website, VS Code, Chrome, phone app):
   - switch CodeFix off for abuse (refused on every door).
   - Admins only, and every change is in the audit log.
 - [x] Alerts when AI cost passes a limit: already there in AI services (monthly cap for CodeFix, a Telegram alert at 80% and at the cap).
-- [ ] Later: choose which AI each plan uses from Admin (today Pro and Unlimited get Claude when a Claude key is set up).
+- [x] Choose which AI each plan uses in Admin → CodeFix: Best (Claude first) or Free AIs only, for Free, Free with hosting, Student, Pro and Unlimited (default: Pro and Unlimited get Best).
 
 ## Step 5: Think and talk like a person (built, tested — VS Code 0.4.9)
 - [x] Progress lines like Claude Code: "Read cart.php", "📋 Plan: 3 files", "✍ Writing Shop.tsx (2 of 3)".

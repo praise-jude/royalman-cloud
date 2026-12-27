@@ -49,23 +49,29 @@ const PLAN_TOKENS = { student: 500_000, pro: 2_000_000 };
 // How much code each AI can take in one request (Groq's free plan allows few tokens a minute).
 const PROVIDER_CHARS = { anthropic: 200_000, gemini: 120_000, groq: 24_000 };
 
+// Which AI each plan uses, chosen in Admin → CodeFix: "best" = Claude first (when its key is set up), then the free AIs;
+// "free" = only the free AIs (Gemini, Groq), so the plan costs almost nothing. Claude still answers if no free AI is set up.
+export const AI_PLANS = ["free", "hosting", "student", "pro", "unlimited"];
+export const AI_CHOICE = { free: "free", hosting: "free", student: "free", pro: "best", unlimited: "best" };
 export async function codefixSettings(db) {
+  const saved = (await db.query("SELECT value FROM settings WHERE key = 'codefix'")).rows[0]?.value ?? {};
   return { on_sale: false, free_daily: FREE.daily, hosting_daily: 15, free_tokens: 50_000, hosting_tokens: 150_000, gift_tokens: 100_000,
-    ...((await db.query("SELECT value FROM settings WHERE key = 'codefix'")).rows[0]?.value ?? {}) };
+    ...saved, ai: { ...AI_CHOICE, ...(saved.ai ?? {}) } };
 }
 
 // What this customer may do today: their plan (Student/Pro), else free (more for hosting customers).
 export async function codefixPlan(db, customerId, s = null) {
   s ??= await codefixSettings(db);
   const { rows: [c] } = await db.query("SELECT unlimited FROM customers WHERE id = $1", [customerId]);
-  if (c?.unlimited) return { plan: "pro", name: "Unlimited", paidUntil: null, ...UNLIMITED };
+  const best = (k) => (s.ai?.[k] ?? AI_CHOICE[k]) === "best";
+  if (c?.unlimited) return { plan: "pro", name: "Unlimited", paidUntil: null, ...UNLIMITED, strong: best("unlimited") };
   for (const [id, plan] of [["codefix_pro", "pro"], ["codefix_student", "student"]]) {
     const p = await activePlan(db, customerId, id);
-    if (p) return { plan, name: p.name, paidUntil: p.paidUntil, ...FREE, tokens: PLAN_TOKENS[plan], strong: plan === "pro", ...p.limits };
+    if (p) return { plan, name: p.name, paidUntil: p.paidUntil, ...FREE, tokens: PLAN_TOKENS[plan], ...p.limits, strong: best(plan) };
   }
   const { rows: [h] } = await db.query("SELECT 1 FROM hosting_services WHERE customer_id = $1 AND status = 'active' LIMIT 1", [customerId]).catch(() => ({ rows: [] }));
   const daily = h ? Math.max(Number(s.free_daily), Number(s.hosting_daily)) : Number(s.free_daily);
-  return { plan: h ? "hosting" : "free", name: h ? "Free with hosting" : "Free", paidUntil: null, ...FREE, daily, tokens: Number(h ? s.hosting_tokens : s.free_tokens), strong: false };
+  return { plan: h ? "hosting" : "free", name: h ? "Free with hosting" : "Free", paidUntil: null, ...FREE, daily, tokens: Number(h ? s.hosting_tokens : s.free_tokens), strong: best(h ? "hosting" : "free") };
 }
 
 // ---------- secrets never leave the server ----------
@@ -339,6 +345,7 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
   }
   return {
     provider, configured: !!provider, maxChars: PROVIDER_CHARS[provider] ?? 0,
+    has: { claude: !!keys.anthropic, gemini: !!keys.gemini, groq: !!keys.groq },
     // onText (optional) gets the answer's words as they are written; null means "start again" (the next model is answering).
     // opts.strong === false (free plans) leaves out the strongest AI (Claude) when a free one is set up.
     // opts.onUsage(tokens) gets the answer's real token count (input + output), or an estimate if the AI gave none.

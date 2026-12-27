@@ -13,7 +13,10 @@ type Plan = { id: string; name: string; monthly: number; annual: number; limits:
 type Data = {
   settings: Record<string, any>; today: Use; month: Use; byDay: ({ day: string } & Use)[]; doors: { source: string; chats: number }[]; top: Top[]; plans: Plan[];
   money: { incomeKobo: number; sales: number; aiUsd: number; aiNgn: number | null; aiCalls: number; unknownPrices: boolean; fx: number | null; capUsd: number | null }; days: number;
+  ai?: { choice: Record<AiPlan, "best" | "free">; has: { claude: boolean; gemini: boolean; groq: boolean } | null };
 };
+type AiPlan = "free" | "hosting" | "student" | "pro" | "unlimited";
+const AI_PLAN_NAMES: [AiPlan, string][] = [["free", "Free"], ["hosting", "Free with hosting"], ["student", "Student"], ["pro", "Pro"], ["unlimited", "Unlimited accounts"]];
 type Customer = { id: string; email: string; name: string | null; status: string; verified: boolean; unlimited: boolean; blocked: boolean; bonus: number | null;
   plan: { name: string; daily: number; tokens: number | null; paidUntil: string | null }; today: { repairs: number; tokens: number }; month: { repairs: number; tokens: number } };
 
@@ -74,6 +77,36 @@ function CustomerRow({ c, reload }: { c: Customer; reload: () => void }) {
   );
 }
 
+// Which AI each plan uses: Best (Claude first, then the free AIs) or Free AIs only (Gemini, Groq — costs almost nothing).
+function AiChoice({ ai, reload }: { ai: NonNullable<Data["ai"]>; reload: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const set = async (k: AiPlan, v: "best" | "free") => {
+    setBusy(true);
+    try { await api("POST", "/api/codefix-admin/ai", { ...ai.choice, [k]: v }); toast("Saved — the next answers use it"); reload(); } catch (e: any) { toast(e.message, true); }
+    setBusy(false);
+  };
+  const h = ai.has;
+  const set_up = h ? [h.claude && "Claude", h.gemini && "Gemini (free)", h.groq && "Groq (free)"].filter(Boolean).join(", ") || "none" : "unknown";
+  return (
+    <Card title="Which AI each plan uses" note="Best: Claude answers first (strongest, costs money), the free AIs step in when it's busy. Free AIs only: Gemini and Groq (almost no cost). If no free AI is set up, Claude answers anyway so CodeFix never stops.">
+      <p className="note" style={{ marginTop: 0 }}>Set up now: <b>{set_up}</b>{h && !h.claude ? " — add a Claude key in AI services for Best to use Claude." : ""}</p>
+      <div className="grid" style={{ gap: 6 }}>
+        {AI_PLAN_NAMES.map(([k, name]) => (
+          <div key={k} className="row" style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <span style={{ minWidth: 170 }}>{name}</span>
+            {(["best", "free"] as const).map((v) => (
+              <button key={v} disabled={busy} className={`btn sm ${ai.choice[k] === v ? "primary" : "ghost"}`} aria-pressed={ai.choice[k] === v} onClick={() => ai.choice[k] !== v && set(k, v)}>
+                {v === "best" ? "Best AI (Claude first)" : "Free AIs only"}
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 function Customers({ q, setQ }: { q: string; setQ: (s: string) => void }) {
   const [typed, setTyped] = useState(q);
   const { data, error, reload } = useApi<{ customers: Customer[] }>(q.trim().length >= 2 ? `/api/codefix-admin/customers?q=${encodeURIComponent(q.trim())}` : null);
@@ -92,7 +125,7 @@ function Customers({ q, setQ }: { q: string; setQ: (s: string) => void }) {
 }
 
 export default function CodeFixAdmin() {
-  const { data: d, error } = useApi<Data>("/api/codefix-admin", { interval: 60_000 });
+  const { data: d, error, reload } = useApi<Data>("/api/codefix-admin", { interval: 60_000 });
   const [q, setQ] = useState("");
   if (!d) return <Loading error={error} />;
   const s = d.settings, m = d.money;
@@ -117,6 +150,8 @@ export default function CodeFixAdmin() {
         <Tile label="Income after AI cost" value={cost != null ? naira((income - cost) * 100) : "—"} color={cost != null && income - cost < 0 ? C.bad : C.ok}
           sub={cost != null ? "plans sold minus AI cost, this month" : "set the dollar rate in Pricing to see this"} />
       </div>
+
+      {d.ai && <AiChoice ai={d.ai} reload={reload} />}
 
       <Customers q={q} setQ={setQ} />
 

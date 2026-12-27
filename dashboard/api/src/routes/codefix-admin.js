@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { aiCaps } from "../lib/ai-usage.js";
-import { codefixPlan, codefixSettings } from "../lib/codefix.js";
+import { AI_PLANS, codefixAI, codefixPlan, codefixSettings } from "../lib/codefix.js";
 
 // Lagos has no summer time: days and months start at midnight there.
 const DAY = "date_trunc('day', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'";
@@ -39,8 +39,10 @@ export default async function codefixAdminRoutes(app, { ctx }) {
       FROM ai_usage WHERE feature = 'codefix' AND day >= (${MONTH})::date`);
     const fx = Number(cfg.pricing?.fx) || 0;
     const { caps } = await aiCaps(db);
+    const has = (await codefixAI(ctx).catch(() => null))?.has ?? null;
     return {
       settings: s,
+      ai: { choice: s.ai, has },
       today: { repairs: today.repairs, tokens: num(today.tokens), people: today.people },
       month: { repairs: month.repairs, tokens: num(month.tokens), people: month.people },
       byDay: byDay.map((r) => ({ day: r.day, repairs: r.repairs, tokens: num(r.tokens), people: r.people })),
@@ -77,6 +79,16 @@ export default async function codefixAdminRoutes(app, { ctx }) {
   // Controls for one account. addTokens adds to (or takes from) its extra tokens; never below 0.
   const CHANGE = z.object({ addTokens: z.number().int().min(-10_000_000).max(10_000_000).optional(), unlimited: z.boolean().optional(), blocked: z.boolean().optional() })
     .refine((b) => b.addTokens !== undefined || b.unlimited !== undefined || b.blocked !== undefined, "nothing to change");
+  // Which AI each plan uses: "best" (Claude first) or "free" (free AIs only). Saved next to the other CodeFix settings.
+  const AI = z.object(Object.fromEntries(AI_PLANS.map((k) => [k, z.enum(["best", "free"])]))).strict();
+  app.post("/api/codefix-admin/ai", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const b = AI.safeParse(req.body ?? {});
+    if (!b.success) return reply.code(400).send({ error: "choose Best or Free for every plan" });
+    await db.query("INSERT INTO settings (key, value) VALUES ('codefix', $1) ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value", [JSON.stringify({ ai: b.data })]);
+    await audit(db, req, "codefix.ai", "settings", b.data);
+    return { ok: true, ai: b.data };
+  });
+
   app.post("/api/codefix-admin/customers/:id", { config: { perm: "billing.manage" } }, async (req, reply) => {
     const b = CHANGE.safeParse(req.body ?? {});
     if (!b.success) return reply.code(400).send({ error: b.error.issues[0]?.message ?? "check what you sent" });
