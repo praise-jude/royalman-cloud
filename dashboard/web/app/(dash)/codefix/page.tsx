@@ -135,6 +135,44 @@ function AiChoice({ ai, reload }: { ai: NonNullable<Data["ai"]>; reload: () => v
   );
 }
 
+// What CodeFix learned from fixes customers said worked. Who gave a lesson is never shown; a wrong or unhelpful one can be deleted.
+type Lesson = { id: string; language: string | null; problem: string; fix: string; worked: number; at: string };
+function Lessons() {
+  const toast = useToast();
+  const [q, setQ] = useState("");
+  const [typed, setTyped] = useState("");
+  const { data, error, reload } = useApi<{ total: number; worked: number; lessons: Lesson[] }>(`/api/codefix-admin/lessons${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+  const del = async (l: Lesson) => {
+    if (!confirm(`Delete this lesson?\n\n${l.problem}`)) return;
+    try { await api("DELETE", `/api/codefix-admin/lessons/${l.id}`); toast("Lesson deleted"); reload(); } catch (e: any) { toast(e.message, true); }
+  };
+  return (
+    <Card title="What CodeFix has learned" note="When a customer presses It worked, CodeFix keeps a short lesson in general words (never their code, names or contacts) and gives it as a hint to the next person with the same problem. Customers can switch sharing off. Delete any lesson that is wrong.">
+      {error && <div className="banner">{error}</div>}
+      {data && <p className="note" style={{ marginTop: 0 }}><b>{data.total}</b> lesson{data.total === 1 ? "" : "s"}, marked as worked <b>{data.worked}</b> time{data.worked === 1 ? "" : "s"}.</p>}
+      <form className="row" style={{ gap: 8, marginBottom: 10 }} onSubmit={(e) => { e.preventDefault(); setQ(typed.trim()); }}>
+        <input className="input" placeholder="search lessons" value={typed} onChange={(e) => setTyped(e.target.value)} style={{ height: 32, flex: 1, maxWidth: 360 }} aria-label="Search lessons" />
+        <button className="btn sm" type="submit">Search</button>
+      </form>
+      {!data ? <Loading /> : !data.lessons.length ? <p className="note">{q ? "No lesson matches." : "None yet. Lessons appear when customers press It worked on an answer."}</p> : (
+        <div className="grid" style={{ gap: 8 }}>
+          {data.lessons.map((l) => (
+            <div key={l.id} className="tile" style={{ gap: 4 }}>
+              <span><b>{l.problem}</b></span>
+              <span className="note">{l.fix}</span>
+              <span className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                {l.language && <Tag>{l.language}</Tag>}
+                <span className="note" style={{ fontSize: 11.5 }}>Worked {l.worked} time{l.worked === 1 ? "" : "s"} · {when(l.at)}</span>
+                <button className="btn sm ghost" onClick={() => del(l)}>Delete</button>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function Customers({ q, setQ }: { q: string; setQ: (s: string) => void }) {
   const [typed, setTyped] = useState(q);
   const { data, error, reload } = useApi<{ customers: Customer[] }>(q.trim().length >= 2 ? `/api/codefix-admin/customers?q=${encodeURIComponent(q.trim())}` : null);
@@ -180,6 +218,7 @@ export default function CodeFixAdmin() {
       </div>
 
       {d.ai && <AiChoice ai={d.ai} reload={reload} />}
+      <Lessons />
 
       <Customers q={q} setQ={setQ} />
 

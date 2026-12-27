@@ -149,3 +149,18 @@ test("CodeFix weekly report: last week's numbers to the team on Monday from 8 am
   const { rows } = await db.query("SELECT channel, kind FROM notifications WHERE dedupe_key = 'codefix_weekly:2026-06-01'");
   assert.deepEqual(rows, [{ channel: "staff", kind: "codefix_weekly" }], "sent as a team alert (email and Telegram)");
 });
+
+test("Admin → CodeFix: shared lessons listed (never who gave them) and deleted", async () => {
+  const k = await customer("lesson-giver@example.ng");
+  await db.query("INSERT INTO codefix_lessons (customer_id, language, problem, fix, worked) VALUES ($1, 'React', 'React list renders nothing because map has no return.', 'Return the element from the map callback or use parentheses.', 3)", [k.id]);
+  assert.equal((await dev("GET", "/api/codefix-admin/lessons")).statusCode, 403, "admins only");
+  const r = (await owner("GET", "/api/codefix-admin/lessons?q=map")).json();
+  assert.equal(r.total, 1); assert.equal(r.worked, 3);
+  assert.equal(r.lessons[0].problem, "React list renders nothing because map has no return.");
+  assert.ok(!JSON.stringify(r).includes(k.id) && !JSON.stringify(r).includes("lesson-giver"), "who gave it is never shown");
+  assert.equal((await owner("GET", "/api/codefix-admin/lessons?q=django")).json().lessons.length, 0);
+  assert.equal((await owner("DELETE", `/api/codefix-admin/lessons/${r.lessons[0].id}`)).statusCode, 200);
+  assert.equal((await owner("DELETE", `/api/codefix-admin/lessons/${r.lessons[0].id}`)).statusCode, 404);
+  assert.equal((await owner("GET", "/api/codefix-admin/lessons")).json().total, 0);
+  assert.ok((await db.query("SELECT 1 FROM audit_log WHERE action = 'codefix.lesson_deleted'")).rows.length, "audited");
+});

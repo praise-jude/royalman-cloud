@@ -5,7 +5,7 @@
 import crypto from "node:crypto";
 import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
-import { DESIGN_KINDS, LANGUAGES, MODES, REPLY_LANGS, looksCutOff, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
+import { DESIGN_KINDS, LANGUAGES, MODES, REPLY_LANGS, cleanLesson, lessonWords, looksCutOff, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
 import { createGithub } from "../lib/codefix-github.js";
 import { codefixSearch, resultsText, safeQuery, searchAllowance } from "../lib/codefix-search.js";
 import { guidesFor } from "../lib/doctor/guides.js";
@@ -134,7 +134,8 @@ export default async function codefixRoutes(app, { ctx }) {
       const site = b.mode === "site" ? await siteContext(customer.id, b) : null;
       const projectName = b.mode === "site" ? "" : b.projectName;
       const memory = await memoryNotes(customer.id, projectName);
-      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, reply: b.reply, kind: b.kind, pictures: images.length };
+      const lessons = b.mode === "fix" || b.mode === "teach" ? await lessonsFor(`${b.error}\n${b.question}`, b.language) : [];
+      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, lessons, reply: b.reply, kind: b.kind, pictures: images.length };
       // Earlier turns of this conversation (the last three), so "still not working" is understood.
       const history = [];
       for (const m of (chat?.messages ?? carried).slice(-6)) {
@@ -214,13 +215,15 @@ export default async function codefixRoutes(app, { ctx }) {
       // Editors that can't show a question with answer buttons get it in the words.
       if (answer.question && !b.features.includes("question"))
         answer.problem = [answer.problem, answer.question.text, ...answer.question.options.map((o) => `- ${o}`)].filter(Boolean).join("\n");
-      const turnUser = { role: "user", at: new Date().toISOString(), pictures: images.length || undefined, question: b.question, error: b.error, language: b.language, reply: b.reply, kind: b.kind, files: b.files.map((f) => ({ path: f.path, code: f.code.slice(0, 200_000) })), ...(site ? { site: { domain: site.domain, context: site.context } } : {}) };
+      const turnUser = { role: "user", at: new Date().toISOString(), projectName: projectName || undefined, pictures: images.length || undefined, question: b.question, error: b.error, language: b.language, reply: b.reply, kind: b.kind, files: b.files.map((f) => ({ path: f.path, code: f.code.slice(0, 200_000) })), ...(site ? { site: { domain: site.domain, context: site.context } } : {}) };
       const turnAi = { role: "assistant", at: new Date().toISOString(), answer: { ...answer, files: answer.files.map(({ diff, ...f }) => f) }, by: ai.provider };
       const title = (site ? `${site.domain}: ${b.question}` : b.question || b.error.split("\n")[0] || b.files[0]?.path || "Code repair").slice(0, 80);
+      // at: where this answer sits in the conversation (for "It worked" on it later).
+      const at = (chat ? chat.messages.length : carried.length) + 1;
       if (chat) await db.query("UPDATE codefix_chats SET messages = messages || $2::jsonb, updated_at = now() WHERE id = $1", [chat.id, JSON.stringify([turnUser, turnAi])]);
       else chat = (await db.query("INSERT INTO codefix_chats (customer_id, mode, source, title, messages, github) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *",
         [customer.id, b.mode, source, title, JSON.stringify([...carried, turnUser, turnAi]), github ? JSON.stringify(github) : null])).rows[0];
-      return { chatId: chat.id, ...(carried.length ? { continued: true } : {}), answer, by: ai.provider, used: await usedToday(customer.id), daily: plan.daily, usage: await tokenState(customer.id, plan, s) };
+      return { chatId: chat.id, at, ...(carried.length ? { continued: true } : {}), answer, by: ai.provider, used: await usedToday(customer.id), daily: plan.daily, usage: await tokenState(customer.id, plan, s) };
     } catch (e) {
       await giveBack(useId);
       if (e.statusCode) return bad(reply, e.statusCode, e.message);
@@ -244,6 +247,55 @@ export default async function codefixRoutes(app, { ctx }) {
     if (fresh.length) await db.query("DELETE FROM codefix_memory WHERE customer_id = $1 AND id NOT IN (SELECT id FROM codefix_memory WHERE customer_id = $1 ORDER BY created_at DESC LIMIT $2)", [customerId, MEMORY_MAX]);
     return fresh.map((n) => n.note);
   }
+  // ---------- shared lessons: what fixed other people's problems ----------
+  // Up to 3 lessons whose words match the error and question (at least 2 words in common, or 1 for a short error).
+  async function lessonsFor(text, language = "auto") {
+    const words = lessonWords(text);
+    if (!words.length) return [];
+    const { rows } = await db.query(`SELECT problem, fix, worked, language FROM codefix_lessons
+      WHERE NOT hidden AND to_tsvector('simple', problem || ' ' || fix) @@ to_tsquery('simple', $1)
+      ORDER BY ts_rank(to_tsvector('simple', problem || ' ' || fix), to_tsquery('simple', $1)) * ln(worked + 2) DESC LIMIT 12`, [words.join(" | ")]).catch(() => ({ rows: [] }));
+    const need = words.length >= 4 ? 2 : 1;
+    return rows.filter((r) => { const have = new Set(lessonWords(`${r.problem} ${r.fix}`)); return words.filter((w) => have.has(w)).length >= need; })
+      .filter((r) => !r.language || language === "auto" || r.language === language).slice(0, 3).map((r) => ({ problem: r.problem, fix: r.fix, worked: r.worked }));
+  }
+  // "It worked" on an answer: marked in the conversation, remembered for this customer (what fixed their error), and,
+  // unless they switched sharing off, kept as a shared lesson. The lesson is written by the free AI from the question
+  // and the answer only (never the files), then checked for anything private before it is kept.
+  async function worked(customer, chatId, at) {
+    const { rows: [chat] } = await db.query("SELECT * FROM codefix_chats WHERE id = $1 AND customer_id = $2", [chatId, customer.id]);
+    if (!chat) throw Object.assign(new Error("conversation not found"), { statusCode: 404 });
+    const i = at ?? chat.messages.findLastIndex((m) => m.role === "assistant");
+    const m = chat.messages[i], asked = chat.messages[i - 1];
+    if (m?.role !== "assistant" || asked?.role !== "user") throw Object.assign(new Error("choose an answer from CodeFix"), { statusCode: 400 });
+    if (m.worked) return { ok: true, already: true };
+    await db.query("UPDATE codefix_chats SET messages = jsonb_set(messages, $2::text[], 'true'::jsonb) WHERE id = $1", [chat.id, `{${i},worked}`]);
+    const a = m.answer ?? {};
+    if (!a.problem && !a.fix && !a.files?.length) return { ok: true, shared: false, remembered: [] };
+    const hide = (t, n) => redact(String(t ?? "").slice(0, n)).text;
+    const content = [asked.language && asked.language !== "auto" ? `LANGUAGE: ${asked.language}` : "", asked.error ? `ERROR:\n${hide(asked.error, 1500)}` : "",
+      asked.question ? `QUESTION:\n${hide(asked.question, 1000)}` : "", `WHAT CODEFIX SAID WAS WRONG:\n${hide(a.problem, 1500)}`, a.fix ? `THE FIX:\n${hide(a.fix, 1500)}` : "",
+      a.files?.length ? `FILES CHANGED: ${a.files.length}` : ""].filter(Boolean).join("\n\n");
+    let lesson = null;
+    try { lesson = cleanLesson(await (await codefixAI(ctx)).run("lesson", [{ role: "user", content }], null, { strong: false })); } catch (e) { ctx.log?.warn?.({ err: e.message }, "codefix lesson failed"); }
+    if (!lesson) return { ok: true, shared: false, remembered: [] };
+    const remembered = await remember(customer.id, [((n) => (n.length > 200 ? n.slice(0, 199) + "…" : n))(`Fixed before: ${lesson.problem} → ${lesson.fix}`)], await memoryNotes(customer.id, asked.projectName ?? ""), asked.projectName ?? "");
+    const { rows: [c] } = await db.query("SELECT codefix_share FROM customers WHERE id = $1", [customer.id]);
+    if (c?.codefix_share === false) return { ok: true, shared: false, remembered };
+    const language = asked.language && asked.language !== "auto" && asked.language.length <= 40 ? asked.language : null;
+    await db.query(`INSERT INTO codefix_lessons (customer_id, language, problem, fix) VALUES ($1,$2,$3,$4)
+      ON CONFLICT (lower(problem)) DO UPDATE SET worked = codefix_lessons.worked + 1, updated_at = now()`, [customer.id, language, lesson.problem, lesson.fix]);
+    return { ok: true, shared: true, remembered };
+  }
+  const WORKED = z.object({ at: z.number().int().min(1).max(200).optional() });
+  const markWorked = async (req, reply) => {
+    const b = WORKED.safeParse(req.body ?? {});
+    if (!b.success || !/^[0-9a-f-]{36}$/i.test(String(req.params.id))) return bad(reply, 400, "choose an answer from CodeFix");
+    const r = await limiter.take(`codefix-worked:${req.customer.id}`, cfg.env === "test" ? 1000 : 10);
+    if (!r.ok) return bad(reply, 429, "thanks — wait a minute before the next one");
+    try { return await worked(req.customer, req.params.id, b.data.at); } catch (e) { if (e.statusCode) return bad(reply, e.statusCode, e.message); throw e; }
+  };
+
   const memoryList = async (customerId) => (await db.query("SELECT id, note, project, created_at FROM codefix_memory WHERE customer_id = $1 ORDER BY project NULLS FIRST, created_at DESC", [customerId])).rows.map((r) => ({ id: r.id, note: r.note, project: r.project, at: r.created_at }));
 
   const answerText = (a = {}) => [a.problem && `=== PROBLEM ===\n${a.problem}`, a.fix && `=== FIX ===\n${a.fix}`, ...(a.files ?? []).map((f) => `=== FILE: ${f.path} ===\n${f.code}`),
@@ -270,6 +322,7 @@ export default async function codefixRoutes(app, { ctx }) {
     return { onSale: !!s.on_sale, ready: ai.configured, emailVerified: !!req.customer.email_verified_at, languages: LANGUAGES, designKinds: Object.entries(DESIGN_KINDS).map(([id, k]) => ({ id, label: k.label })),
       plan: { current: plan.plan, name: plan.name, paidUntil: plan.paidUntil, daily: plan.daily, files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars) }, used: await usedToday(id), usage: await tokenState(id, plan, s),
       chats: await chatList(id), sites, github: gh ? { login: gh.login } : null, memory: await memoryList(id),
+      share: (await db.query("SELECT codefix_share FROM customers WHERE id = $1", [id])).rows[0]?.codefix_share !== false,
       tokens: tokens.map((t) => ({ id: t.id, name: t.name, last4: t.last4, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
       products: products.map((x) => ({ id: x.id, name: x.name, description: x.description, monthly: Number(x.price_monthly), annual: Number(x.price_annual), limits: x.limits, onSale: x.on_sale })) };
   });
@@ -295,6 +348,15 @@ export default async function codefixRoutes(app, { ctx }) {
   app.delete("/api/account/codefix/memory", { config: { customer: true } }, async (req) => {
     await db.query("DELETE FROM codefix_memory WHERE customer_id = $1", [req.customer.id]);
     return { ok: true };
+  });
+  app.post("/api/account/codefix/chats/:id/worked", { config: { customer: true } }, markWorked);
+  // Sharing lessons with other CodeFix users (on unless switched off). Switching it off deletes the lessons they gave.
+  app.put("/api/account/codefix/sharing", { config: { customer: true } }, async (req, reply) => {
+    const share = req.body?.share;
+    if (typeof share !== "boolean") return bad(reply, 400, "say on or off");
+    await db.query("UPDATE customers SET codefix_share = $2 WHERE id = $1", [req.customer.id, share]);
+    const removed = share ? 0 : (await db.query("DELETE FROM codefix_lessons WHERE customer_id = $1", [req.customer.id])).rowCount;
+    return { ok: true, share, removed };
   });
   app.post("/api/account/codefix", { config: { customer: true }, bodyLimit: BODY }, async (req, reply) => {
     const b = ASK.safeParse(req.body ?? {});
@@ -356,6 +418,17 @@ export default async function codefixRoutes(app, { ctx }) {
     const plan = await codefixPlan(db, req.customer.id, s);
     const ai = await codefixAI(ctx);
     return { usage: await tokenState(req.customer.id, plan, s), replyLangs: REPLY_LANGS, designKinds: Object.entries(DESIGN_KINDS).map(([id, k]) => ({ id, label: k.label })), name: req.customer.name, plan: plan.name, daily: plan.daily, used: await usedToday(req.customer.id), files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars), languages: LANGUAGES };
+  });
+  app.post("/api/codefix/v1/chats/:id/worked", key, markWorked);
+  // Recent conversations for the editor's history button, and one conversation to carry on (its turns as sent and answered).
+  app.get("/api/codefix/v1/chats", key, async (req) => ({ chats: await chatList(req.customer.id) }));
+  app.get("/api/codefix/v1/chats/:id", key, async (req, reply) => {
+    if (!/^[0-9a-f-]{36}$/i.test(String(req.params.id))) return bad(reply, 404, "conversation not found");
+    const { rows: [c] } = await db.query("SELECT id, title, mode, source, messages FROM codefix_chats WHERE id = $1 AND customer_id = $2", [req.params.id, req.customer.id]);
+    if (!c) return bad(reply, 404, "conversation not found");
+    return { id: c.id, title: c.title, mode: c.mode, source: c.source, domain: c.messages.find((m) => m.site)?.site?.domain ?? null,
+      messages: c.messages.map((m) => (m.role === "user" ? { role: "user", question: m.question ?? "", error: m.error ?? "", files: (m.files ?? []).map((f) => f.path), pictures: m.pictures ?? 0 }
+        : { role: "assistant", answer: m.answer, worked: !!m.worked })) };
   });
   app.post("/api/codefix/v1/fix", { ...key, bodyLimit: BODY }, async (req, reply) => {
     const b = ASK.safeParse(req.body ?? {});

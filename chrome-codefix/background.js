@@ -29,3 +29,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   });
   return true;
 });
+
+// "Keep new tabs muted" (Extension settings → Sound): every new tab starts muted while it is on.
+chrome.tabs.onCreated.addListener(async (tab) => {
+  const { keepMuted } = await chrome.storage.local.get("keepMuted");
+  if (keepMuted && tab.id != null) chrome.tabs.update(tab.id, { muted: true }).catch(() => {});
+});

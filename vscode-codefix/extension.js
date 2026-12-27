@@ -15,6 +15,19 @@ const EXT_ID = "royalmancloud.royalman-codefix";
 // Terminal: VS Code's shell integration tells extensions each command run in the terminal, its output and exit code
 // (PowerShell, Git Bash, bash, zsh). CodeFix keeps the last few in memory only, so it can read them when asked.
 const TERM_KEEP = 8, TERM_SEND = 6000;
+// A short title for a command's card, in plain words ("npm test" → "Run the tests").
+const runTitle = (c) => {
+  const x = String(c ?? "").replace(/^cd\s+\S+\s*(?:&&|;\s*if \(\$\?\) \{)\s*/i, "").trim();
+  const R = [[/\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|\bpytest\b|\bphpunit\b|\bgo test\b|\bcargo test\b|\bnode --test\b|\bvitest\b|\bjest\b/i, "Run the tests"],
+    [/\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve)\b|\bnext dev\b|\bvite\b(?!\s+build)|\bexpo start\b|\bphp artisan serve\b|\bmanage\.py runserver\b|\bflask run\b|\buvicorn\b/i, "Start the app"],
+    [/\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?build\b|\bvite build\b|\bnext build\b|\bcargo build\b|\bgo build\b|\btsc\b/i, "Build the project"],
+    [/\b(?:npm|pnpm|yarn|bun)\s+(?:install|i|add|ci)\b|\bpip install\b|\bcomposer (?:install|require)\b/i, "Install packages"],
+    [/\b(?:npm|pnpm|yarn)\s+(?:run\s+)?lint\b|\beslint\b/i, "Check the code (lint)"],
+    [/\bprisma\s+(?:migrate|db push|generate)\b|\bphp artisan migrate\b|\bmanage\.py migrate\b/i, "Update the database"],
+    [/^git\s+(\w+)/i, "Git"]];
+  for (const [re, t] of R) if (re.test(x)) return t === "Git" ? "Git " + x.match(/^git\s+(\w+)/i)[1] : t;
+  return x ? "Run " + x.split(/\s+/)[0] : "Open the folder";
+};
 const terminalRuns = [];
 const cleanTerm = (t) => String(t)
   .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, "").replace(/\x1b[@-Z\\-_]/g, "")
@@ -405,7 +418,11 @@ class Chat {
     }
     t.show(true);
     if (c) t.sendText(c, true);
-    this.post({ type: "ran", cmd: c || "(opened the folder)" });
+    // A card in the chat follows this command: Running → Done / Failed (exit code), its time, and its output.
+    const id = "run" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    this.runCards ??= [];
+    if (c) { this.runCards.push({ id, terminal: t, at: Date.now(), run: null }); if (this.runCards.length > 20) this.runCards.shift(); }
+    this.post({ type: "ran", id, cmd: c || "(opened the folder)", title: runTitle(c), tracked: !!(c && vscode.window.onDidStartTerminalShellExecution) });
   }
   // 🌐 Open preview: a local address (like http://localhost:5173) opens inside VS Code, next to your code.
   async preview(url) {
@@ -670,6 +687,20 @@ function html(nonce, logo = "", csp = "") {
   .working .verb { color: #e8783c; font-weight: 600; }
   .star { display: inline-block; color: #e8783c; animation: spin 2.4s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .msg.run { border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); border-radius: 10px; padding: 8px 10px; }
+  .runhead, .runfoot { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+  .runhead .grow, .runfoot .grow { flex: 1; }
+  .run .dot { width: 9px; height: 9px; border-radius: 50%; border: 2px solid #d97757; flex: none; }
+  .run[data-state="running"] .dot { animation: cfx-pulse 1.2s infinite; }
+  .run[data-state="done"] .dot, .run[data-state="ready"] .dot { background: #2e9e5b; border-color: #2e9e5b; }
+  .run[data-state="failed"] .dot, .run[data-state="error"] .dot { background: #e5534b; border-color: #e5534b; }
+  .run .badge { font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--vscode-badge-background, rgba(128,128,128,.25)); color: var(--vscode-badge-foreground, inherit); }
+  .run[data-state="done"] .badge, .run[data-state="ready"] .badge { background: rgba(46,158,91,.18); color: #3fb96f; }
+  .run[data-state="failed"] .badge, .run[data-state="error"] .badge { background: rgba(229,83,75,.18); color: #f0716a; }
+  .runcmd { margin: 6px 0; white-space: pre-wrap; word-break: break-word; }
+  .runout { max-height: 220px; overflow: auto; margin: 6px 0 0; font-size: 11.5px; }
+  .runfoot a { font-size: 12px; }
+  @keyframes cfx-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
   .step { position: relative; margin: 0 0 6px; padding-left: 16px; font-size: 12.5px; opacity: .75; }
   .step::before { content: ""; position: absolute; left: 2px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: #2e9e5b; }
   .step.bad::before { background: #e8783c; }
@@ -730,6 +761,34 @@ function html(nonce, logo = "", csp = "") {
   // While CodeFix works: a word that changes every few seconds; each real step (a file read) gets its own line.
   const VERBS = ["Thinking", "Reading", "Hatching", "Stewing", "Ideating", "Pondering", "Untangling", "Tinkering", "Brewing", "Puzzling", "Cooking", "Polishing", "Noodling", "Crafting"];
   let verb = Math.floor(Math.random() * VERBS.length);
+  // A command CodeFix ran, as a card: title, the command, a badge (Running, Ready, Done, Failed), the time and its output.
+  const runCards = new Map();
+  const BADGE = { sent: "Sent", running: "Running", ready: "Ready", error: "Error", done: "Done", failed: "Failed", ended: "Ended" };
+  function runCard(m) {
+    const d = add("run", '<div class="runhead"><span class="dot"></span><span class="muted">Terminal</span> <b>' + esc(m.title || "Run") + '</b><span class="grow"></span><span class="badge">' + (m.tracked ? "Running" : "Sent") + '</span></div>'
+      + '<pre class="runcmd">$ ' + esc(m.cmd) + '</pre><div class="runfoot"><span class="muted when">Started ' + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + '</span><span class="grow"></span>'
+      + '<a href="#" class="showout" hidden>Show output</a></div><pre class="runout" hidden></pre>');
+    d.dataset.state = m.tracked ? "running" : "sent";
+    runCards.set(m.id, { el: d, t0: Date.now() });
+    if (thinking) log.appendChild(thinking);
+  }
+  function runState(id, state, code, ms) {
+    const c = runCards.get(id); if (!c || !state) return;
+    c.el.dataset.state = state;
+    c.el.querySelector(".badge").textContent = BADGE[state] + (state === "failed" && code != null ? " (exit " + code + ")" : "");
+    if (ms != null) c.el.querySelector(".when").textContent = (state === "failed" ? "Failed after " : "Finished in ") + clock(ms);
+  }
+  function runOutput(id, out) {
+    const c = runCards.get(id); if (!c || out == null) return;
+    const pre = c.el.querySelector(".runout"); pre.textContent = out || "(no output)";
+    c.el.querySelector(".showout").hidden = false;
+    if (!pre.hidden) pre.scrollTop = pre.scrollHeight;
+  }
+  log.addEventListener("click", (e) => {
+    const a = e.target.closest("a.showout"); if (!a) return;
+    e.preventDefault(); const pre = a.closest(".msg").querySelector(".runout"); pre.hidden = !pre.hidden; a.textContent = pre.hidden ? "Show output" : "Hide output";
+    if (!pre.hidden) pre.scrollTop = pre.scrollHeight;
+  });
   const step = (text, bad) => { const d = add("step" + (bad ? " bad" : ""), esc(text)); if (thinking) log.appendChild(thinking); return d; };
   const clock = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return t < 60 ? t + "s" : Math.floor(t / 60) + "m " + String(t % 60).padStart(2, "0") + "s"; };
   // Each menu is as wide as the option chosen, like Claude Code's footer.
@@ -1011,7 +1070,10 @@ function html(nonce, logo = "", csp = "") {
     }
     if (m.type === "streamReset") { liveRaw = ""; liveShown = 0; if (liveEl) liveEl.innerHTML = ""; }
     if (m.type === "searching") step("Searched Google: " + m.q + (m.n ? "" : " (nothing found)"), !m.n);
-    if (m.type === "ran") step("Ran in the terminal: " + m.cmd);
+    if (m.type === "ran") runCard(m);
+    if (m.type === "runStart") runState(m.id, "running");
+    if (m.type === "runOut") { runOutput(m.id, m.out); runState(m.id, m.state); }
+    if (m.type === "runEnd") { runOutput(m.id, m.out); runState(m.id, m.code == null ? "ended" : m.code === 0 ? "done" : "failed", m.code, m.ms); }
     // CodeFix checks its own change, like a developer: VS Code's errors in that file before and after.
     if (m.type === "check") {
       if (m.ok) step("Checked " + m.path + " — no new errors");
@@ -1093,8 +1155,13 @@ function activate(ctx) {
   if (vscode.window.onDidStartTerminalShellExecution) {
     ctx.subscriptions.push(
       vscode.window.onDidStartTerminalShellExecution(async (e) => {
-        const run = { terminal: e.terminal, term: e.terminal.name, cmd: e.execution.commandLine?.value ?? "", cwd: e.execution.cwd?.fsPath ?? "", out: "", code: null, end: 0, exec: e.execution };
+        const run = { terminal: e.terminal, term: e.terminal.name, cmd: e.execution.commandLine?.value ?? "", cwd: e.execution.cwd?.fsPath ?? "", out: "", code: null, end: 0, exec: e.execution, start: Date.now() };
         terminalRuns.push(run); if (terminalRuns.length > TERM_KEEP) terminalRuns.shift();
+        // The command CodeFix sent to this terminal (▶ Run) gets its card updated as it runs.
+        const card = (chat.runCards ?? []).find((x) => !x.run && x.terminal === e.terminal && Date.now() - x.at < 60_000);
+        if (card) { card.run = run; run.cardId = card.id; chat.post({ type: "runStart", id: card.id }); }
+        let lastPush = 0;
+        const pushOut = (force) => { if (!run.cardId || (!force && Date.now() - lastPush < 700)) return; lastPush = Date.now(); chat.post({ type: "runOut", id: run.cardId, out: run.out.slice(-4000), state: run.broken ? "error" : run.okAt != null ? "ready" : "running" }); };
         try {
           for await (const d of e.execution.read()) {
             const was = run.out.length; run.out = cleanTerm(run.out + d).slice(-20_000);
@@ -1108,12 +1175,15 @@ function activate(ctx) {
               const i = fresh.search(RUN_OK);
               if (i >= 0 && !RUN_ERROR.test(fresh.slice(i))) { run.broken = 0; run.autoAsked = false; run.okAt = from + i; chat.pushTerminal(); }
             }
+            if (run.okAt == null && !run.broken && RUN_OK.test(fresh)) run.okAt = run.out.length;
+            pushOut(false);
           }
         } catch { /* the terminal closed */ }
       }),
       vscode.window.onDidEndTerminalShellExecution((e) => {
         const run = terminalRuns.find((r) => r.exec === e.execution); if (!run) return;
         run.code = e.exitCode ?? null; run.end = Date.now(); chat.pushTerminal();
+        if (run.cardId) chat.post({ type: "runEnd", id: run.cardId, code: run.code, ms: run.end - run.start, out: run.out.slice(-4000) });
       }),
     );
   }

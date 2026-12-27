@@ -12,7 +12,7 @@ const sure = { high: "✓ I'm confident in this fix", medium: "Fairly confident 
 const TOOLS = ["read", "pick", "phone", "speed", "whole", "site"];
 const ADD_CSS = "When the change is only styling, answer with a new file named codefix.css holding just the CSS to add, so it can be tried on the page.";
 
-let askedToRead = false, key = null, chatId = null, chatMode = "fix", siteDomain = null, busy = false, attached = [], fixes = new Map(), fileMax = 3, charsMax = 12_000, page = null, picked = null;
+let account = null, askedToRead = false, key = null, chatId = null, chatMode = "fix", siteDomain = null, busy = false, attached = [], fixes = new Map(), fileMax = 3, charsMax = 12_000, page = null, picked = null;
 
 async function api(method, route, body) {
   const res = await fetch(SERVER + route, { method, headers: { authorization: `Bearer ${key}`, "x-codefix-client": "chrome", ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined })
@@ -27,9 +27,9 @@ const showLeft = (left, daily) => { if (daily != null) $("left").textContent = `
 
 async function showAuth(note = "") {
   ({ key } = await chrome.storage.local.get("key"));
-  if (!key) { $("signin").hidden = false; $("chat").hidden = true; $("newChat").hidden = true; $("signOut").hidden = true; $("signinNote").textContent = note; return; }
-  $("signin").hidden = true; $("chat").hidden = false; $("newChat").hidden = false; $("signOut").hidden = false;
-  try { const me = await api("GET", "/api/codefix/v1/me"); fileMax = me.files ?? 3; charsMax = me.chars ?? 12_000; showLeft(Math.max(0, me.daily - me.used), me.daily); }
+  if (!key) { showPage(null); $("signin").hidden = false; $("chat").hidden = true; $("bar").hidden = true; $("signinNote").textContent = note; return; }
+  $("signin").hidden = true; $("chat").hidden = false; $("bar").hidden = false;
+  try { const me = await api("GET", "/api/codefix/v1/me"); account = me; fileMax = me.files ?? 3; charsMax = me.chars ?? 12_000; showLeft(Math.max(0, me.daily - me.used), me.daily); }
   catch (e) { if (e.status === 401) { await chrome.storage.local.remove("key"); return showAuth("Please sign in again."); } }
   $("text").focus();
 }
@@ -47,7 +47,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 // The language CodeFix answers in (kept on this computer).
 chrome.storage.local.get("reply").then(({ reply }) => { if (reply) $("reply").value = reply; });
-$("reply").onchange = () => chrome.storage.local.set({ reply: $("reply").value });
+$("reply").onchange = () => { chrome.storage.local.set({ reply: $("reply").value }); $("setReply").value = $("reply").value; };
 $("mode").addEventListener("change", () => { $("kind").hidden = $("mode").value !== "design"; });
 
 // ---------- files and the picked part of the page ----------
@@ -76,12 +76,12 @@ const looksLikeCode = (t) => t.split("\n").length >= 3 && /[;{}<>()=$]/.test(t) 
 const VERBS = ["Thinking", "Reading", "Hatching", "Stewing", "Ideating", "Pondering", "Untangling", "Tinkering", "Brewing", "Puzzling", "Cooking", "Polishing", "Noodling", "Crafting"];
 let timer = null, startedAt = 0, thinking = null;
 function working(on, what = "") {
-  busy = on; $("send").disabled = on; for (const t of TOOLS) $(t).disabled = on;
+  busy = on; $("send").disabled = on; $("send").classList.toggle("busy", on); for (const t of TOOLS) $(t).disabled = on;
   clearInterval(timer); thinking?.remove(); thinking = null;
   if (on) {
     startedAt = Date.now();
     let k = Math.floor(Math.random() * VERBS.length);
-    thinking = add("working", `<span class="star">✻</span> <b class="verb">${esc(what || VERBS[k])}…</b> <span class="secs">0s</span>`);
+    thinking = add("working", `<span class="dots3" aria-hidden="true"><i></i><i></i><i></i></span> <b class="verb">${esc(what || VERBS[k])}…</b> <span class="secs">0s</span>`);
     timer = setInterval(() => {
       if (!thinking) return;
       const t = Date.now() - startedAt;
@@ -98,10 +98,10 @@ async function ask(body, label, shown) {
   working(true);
   try {
     const r = await api("POST", "/api/codefix/v1/fix", { ...body, reply: $("reply").value, ...(body.mode === "design" && $("kind").value ? { kind: $("kind").value } : {}), chatId: chatId ?? undefined });
-    chatId = r.chatId;
+    chatId = r.chatId; lastAt = r.at;
     for (const q of r.answer.searched ?? []) step(`Searched Google: ${q.q}${q.n ? "" : " (nothing found)"}`, !!q.n);
     step(`Thought for ${clock(Math.max(1000, Date.now() - startedAt))}`);
-    render(r.answer);
+    render(r.answer, r.at);
     showLeft(Math.max(0, r.daily - r.used), r.daily);
   } catch (e) {
     if (e.status === 401) { await chrome.storage.local.remove("key"); return showAuth("Please sign in again."); }
@@ -110,7 +110,8 @@ async function ask(body, label, shown) {
 }
 
 const fileName = (f) => (f.path === "snippet" ? "fixed-code.txt" : f.path);
-function render(a) {
+let lastAt = null;
+function render(a, at = null, worked = false) {
   let h = "";
   const talk = !a.fix && !a.files?.length && !a.steps && !a.test; // conversation: just the words, like a friend would say them
   if (a.problem) h += (talk ? "" : `<h4>${chatMode === "site" ? "What's wrong" : "The problem"}</h4>`) + `<p>${fmt(a.problem)}</p>`;
@@ -130,6 +131,9 @@ function render(a) {
   if (a.sources?.length) h += `<h4>Sources</h4><p>${a.sources.filter((x) => /^https?:\/\//.test(x.url)).map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a> <span class="muted">${esc(new URL(x.url).hostname)}</span>`).join("<br>")}</p>`;
   if (a.remember?.length) h += `<div class="sure">🧠 Remembered for next time: ${esc(a.remember.join(" · "))}</div>`;
   if (a.confidence && a.files?.length) h += `<div class="sure">${sure[a.confidence]}${a.why ? " · " + fmt(a.why) : ""}</div>`;
+  // "It worked" teaches CodeFix (privately, and as a shared lesson unless sharing is switched off on the website).
+  if (at != null && chatId && (a.fix || a.files?.length || a.steps)) h += worked ? `<div class="sure">✓ You said this worked — thank you</div>`
+    : `<div class="row"><button class="ghost sm" data-worked="${at}" data-chat="${esc(chatId)}">👍 It worked</button></div>`;
   add("ai", h);
 }
 function save(blob, name) {
@@ -145,6 +149,13 @@ function zipAll({ zip, notes }) {
   save(makeZip([...zip.map((f) => ({ name: fileName(f), text: f.code })), { name: "CODEFIX-NOTES.txt", text: where + text + "\n" }]), `codefix-${host}-${new Date().toISOString().slice(0, 10)}.zip`);
 }
 log.addEventListener("click", async (e) => {
+  const w = e.target.closest("button[data-worked]");
+  if (w) {
+    w.disabled = true;
+    try { const r = await api("POST", `/api/codefix/v1/chats/${w.dataset.chat}/worked`, { at: Number(w.dataset.worked) }); w.outerHTML = `<span class="sure">✓ Thanks! ${r.shared ? "CodeFix learned from this fix." : "CodeFix will remember this fix for you."}</span>`; }
+    catch (x) { w.disabled = false; add("err", esc(x.message)); }
+    return;
+  }
   const img = e.target.closest("img.shot"); if (img) return chrome.tabs.create({ url: img.src }).catch(() => {});
   const b = e.target.closest("button[data-do]"); if (!b) return;
   const f = fixes.get(b.dataset.id); if (!f) return;
@@ -480,8 +491,131 @@ async function tryOnPage(f, b) {
   b.textContent = "✓ On the page — reload it to undo";
   add("muted", "This change is only in your browser, to see how it looks. To keep it, copy the fixed code into your website's files (or ask CodeFix how).");
 }
-$("signOut").onclick = async () => { if (!confirm("Sign out of CodeFix in Chrome?")) return; await chrome.storage.local.remove("key"); newChat(); showAuth("Signed out. To remove this computer completely, delete its key in My account → CodeFix → VS Code."); };
-$("newChat").onclick = () => { newChat(); add("muted", "New chat. Paste your code, press 📎 to add files, or use a button for the open page."); };
+$("signOut").onclick = async () => { if (!confirm("Sign out of CodeFix in Chrome?")) return; await chrome.storage.local.remove("key"); newChat(); showPage(null); showAuth("Signed out. To remove this computer completely, delete its key in My account → CodeFix → VS Code."); };
+$("newChat").onclick = () => { showPage(null); newChat(); add("muted", "New chat. Paste your code, press + to add files, or use a button for the open page."); };
+
+// ---------- header: sound, history, the ⋯ menu, and the settings page ----------
+const LANGS = [...$("reply").options].map((o) => [o.value, o.textContent.replace(/^🗣\s*/, "")]);
+function showPage(id) {
+  for (const p of ["history", "settings"]) $(p).hidden = p !== id;
+  if (key) $("chat").hidden = !!id;
+  closeMenu();
+}
+for (const b of document.querySelectorAll("[data-back]")) b.onclick = () => showPage(null);
+function closeMenu() { $("menu").hidden = true; $("langMenu").hidden = true; $("moreBtn").setAttribute("aria-expanded", "false"); }
+$("moreBtn").onclick = (e) => { e.stopPropagation(); const open = $("menu").hidden; closeMenu(); $("menu").hidden = !open; $("moreBtn").setAttribute("aria-expanded", String(open)); if (open) $("menu").querySelector("button").focus(); };
+document.addEventListener("click", (e) => { if (!e.target.closest("#menu")) closeMenu(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeMenu(); } });
+$("langMenu").innerHTML = LANGS.map(([v, t]) => `<button role="menuitemradio" data-lang="${esc(v)}">${esc(t)}</button>`).join("");
+const markLang = () => { for (const b of $("langMenu").querySelectorAll("button")) b.setAttribute("aria-checked", String(b.dataset.lang === $("reply").value)); };
+function setReply(v) { $("reply").value = v; $("setReply").value = v; chrome.storage.local.set({ reply: v }); markLang(); }
+$("menu").onclick = (e) => {
+  e.stopPropagation();
+  const lang = e.target.closest("[data-lang]");
+  if (lang) { setReply(lang.dataset.lang); return closeMenu(); }
+  const b = e.target.closest("[data-menu]"); if (!b) return;
+  const m = b.dataset.menu;
+  if (m === "language") { markLang(); $("langMenu").hidden = !$("langMenu").hidden; return; }
+  closeMenu();
+  if (m === "settings") return openSettings();
+  if (m === "chrome") { openSettings(); $("chromeGroup").scrollIntoView({ block: "start" }); $("chromeSearch").focus(); return; }
+  if (m === "sound") return toggleSound();
+  if (m === "website") chrome.tabs.create({ url: `${SERVER}/account/codefix` });
+};
+
+// Sound: one press mutes every tab (press again to unmute). "Keep new tabs muted" is done by background.js.
+async function allMuted() { const tabs = await chrome.tabs.query({}); return tabs.length > 0 && tabs.every((t) => t.mutedInfo?.muted); }
+async function setAllMuted(muted) {
+  const tabs = await chrome.tabs.query({});
+  await Promise.all(tabs.map((t) => chrome.tabs.update(t.id, { muted }).catch(() => {})));
+  await paintSound();
+  return tabs.length;
+}
+async function toggleSound() {
+  const muted = !(await allMuted());
+  const n = await setAllMuted(muted);
+  add("ai", esc(`${muted ? "🔇 Muted" : "🔊 Unmuted"} ${n} tab${n === 1 ? "" : "s"}.`));
+}
+async function paintSound() {
+  const m = await allMuted();
+  $("soundBtn").classList.toggle("muted", m);
+  $("soundBtn").title = $("soundBtn").ariaLabel = m ? "Unmute all tabs" : "Mute all tabs";
+  const item = $("menu").querySelector('[data-menu="sound"]'); if (item) item.textContent = m ? "Unmute all tabs" : "Mute all tabs";
+}
+$("soundBtn").onclick = toggleSound;
+chrome.tabs.onUpdated.addListener((_id, info) => { if (info.mutedInfo) paintSound(); });
+chrome.tabs.onCreated.addListener(() => setTimeout(paintSound, 300));
+paintSound();
+
+// History: recent conversations (website, VS Code and Chrome); opening one carries it on here.
+const DOORS = { web: "Website", vscode: "VS Code", chrome: "Chrome", github: "GitHub" };
+const ago = (d) => { const m = Math.round((Date.now() - new Date(d)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(d).toLocaleDateString(); };
+$("historyBtn").onclick = async () => {
+  if ($("history").hidden === false) return showPage(null);
+  showPage("history");
+  $("historyList").innerHTML = `<p class="muted">Loading…</p>`;
+  try {
+    const { chats } = await api("GET", "/api/codefix/v1/chats");
+    $("historyList").innerHTML = chats.length ? chats.map((c) => `<button class="item" data-chat="${esc(c.id)}"><span class="t">${esc(c.title)}</span><span class="muted">${esc(DOORS[c.source] ?? c.source)} · ${esc(ago(c.at))}</span></button>`).join("")
+      : `<p class="muted">No chats yet. Your conversations here, on the website and in VS Code show up here.</p>`;
+  } catch (x) { $("historyList").innerHTML = `<p class="err">${esc(x.message)}</p>`; }
+};
+$("historyList").onclick = async (e) => {
+  const b = e.target.closest("[data-chat]"); if (!b || busy) return;
+  try {
+    const c = await api("GET", `/api/codefix/v1/chats/${b.dataset.chat}`);
+    showPage(null); newChat();
+    chatId = c.id; chatMode = c.mode; siteDomain = c.mode === "site" ? c.domain : null;
+    if (["fix", "teach", "design"].includes(c.mode)) $("mode").value = c.mode;
+    $("kind").hidden = $("mode").value !== "design";
+    add("muted", `Carrying on: <b>${esc(c.title)}</b>`);
+    c.messages.forEach((m, i) => {
+      if (m.role === "user") add("me", (m.files.length ? `<span class="tag">${esc(m.files.join(", "))}</span>` : "") + esc(m.question || m.error || "Fix these files"));
+      else render(m.answer, i, m.worked);
+    });
+  } catch (x) { add("err", esc(x.message)); }
+};
+
+// Settings
+$("setReply").innerHTML = LANGS.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
+$("setReply").onchange = () => setReply($("setReply").value);
+$("setMode").onchange = () => { chrome.storage.local.set({ startMode: $("setMode").value }); $("mode").value = $("setMode").value; $("kind").hidden = $("mode").value !== "design"; };
+chrome.storage.local.get(["startMode", "keepMuted"]).then(({ startMode, keepMuted }) => {
+  if (startMode) { $("setMode").value = startMode; $("mode").value = startMode; $("kind").hidden = startMode !== "design"; }
+  $("keepMuted").checked = !!keepMuted;
+});
+$("keepMuted").onchange = () => chrome.storage.local.set({ keepMuted: $("keepMuted").checked });
+$("muteAllBtn").onclick = async () => { const n = await setAllMuted(true); $("muteAllBtn").textContent = `🔇 Muted ${n} tab${n === 1 ? "" : "s"}`; };
+$("unmuteAllBtn").onclick = async () => { const n = await setAllMuted(false); $("unmuteAllBtn").textContent = `🔊 Unmuted ${n} tab${n === 1 ? "" : "s"}`; };
+$("manageBtn").onclick = () => chrome.tabs.create({ url: `${SERVER}/account/codefix` });
+$("shortcutLink").onclick = () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
+$("privacyLink").onclick = () => chrome.tabs.create({ url: `${SERVER}/legal/codefix-privacy` });
+$("version").textContent = `Royalman CodeFix ${chrome.runtime.getManifest().version}`;
+async function paintAccess() {
+  const on = await chrome.permissions.contains(ALL_SITES);
+  $("accessNote").textContent = on ? "Allowed. CodeFix reads a page only when you press a page button or ask about the page."
+    : "Not allowed yet. CodeFix asks the first time you press a page button (📄 Read page, 🎯 Point & fix…).";
+  $("accessBtn").textContent = on ? "Remove access" : "Allow";
+}
+$("accessBtn").onclick = async () => {
+  if (await chrome.permissions.contains(ALL_SITES)) await chrome.permissions.remove(ALL_SITES).catch(() => {});
+  else await chrome.permissions.request(ALL_SITES).catch(() => {});
+  paintAccess();
+};
+function paintChrome() {
+  const q = $("chromeSearch").value.trim().toLowerCase();
+  const list = chromePages.filter((p) => !q || `${p.label} ${p.tip}`.toLowerCase().includes(q));
+  $("chromeList").innerHTML = list.length ? list.map((p) => `<button class="item" data-url="${esc(p.url)}"><span class="t">${esc(p.label)}</span><span class="muted">${esc(p.tip)}</span></button>`).join("")
+    : `<p class="muted">Nothing called that. Try another word, or ask in the chat.</p>`;
+}
+$("chromeSearch").oninput = paintChrome;
+$("chromeList").onclick = (e) => { const b = e.target.closest("[data-url]"); if (b) chrome.tabs.create({ url: b.dataset.url }); };
+function openSettings() {
+  showPage("settings");
+  $("whoami").textContent = account ? `${account.name ? account.name + " · " : ""}${account.plan} · ${Math.max(0, account.daily - account.used)} of ${account.daily} repairs left today` : "Signed in";
+  $("setReply").value = $("reply").value;
+  paintAccess(); paintChrome();
+}
 
 // Voice: Chrome's speech recognition when it's allowed here, otherwise the computer's own dictation.
 const VOICE = { Yoruba: "yo-NG", Igbo: "ig-NG", Hausa: "ha-NG", French: "fr-FR" };
@@ -492,8 +626,8 @@ $("mic").onclick = () => {
   const r = new SR(); r.lang = VOICE[$("reply").value] ?? "en-NG"; r.interimResults = false;
   r.onresult = (e) => { $("text").value += ($("text").value ? " " : "") + e.results[0][0].transcript; };
   r.onerror = () => add("muted", "🎤 Chrome couldn't use the microphone here. Press <b>Windows + H</b> (Mac: <b>Fn</b> twice) and talk instead.");
-  r.onstart = () => { $("mic").textContent = "⏺"; };
-  r.onend = () => { $("mic").textContent = "🎤"; };
+  r.onstart = () => { $("mic").classList.add("rec"); };
+  r.onend = () => { $("mic").classList.remove("rec"); };
   try { r.start(); } catch { r.onerror(); }
 };
 

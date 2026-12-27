@@ -26,6 +26,7 @@ export default function Page() {
       <ul>
         <li><b>Your conversations:</b> the questions, code and answers of each repair, so you can read them again and continue them. They stay until you delete them (<b>Delete</b> next to each repair in My account → CodeFix).</li>
         <li><b>Memory:</b> short notes CodeFix keeps about your projects (like &ldquo;Laravel 10 app&rdquo; or &ldquo;uses Tailwind&rdquo;) to answer better next time — never passwords, keys, emails, phone numbers or code. See and delete them in My account → CodeFix → <b>Memory</b>.</li>
+        <li><b>Lessons from fixes that worked:</b> when you press <b>It worked</b> on an answer, CodeFix writes a one- or two-sentence lesson in general words (the kind of problem and what fixed it) and uses it as a hint for other CodeFix users with the same problem. It is written from your question and the answer only, never your files, and is kept only if it contains no code, file paths, names, emails, phone numbers, web addresses or keys. Nobody can see who a lesson came from. Switch sharing off in My account → CodeFix → <b>Memory</b>; the lessons you gave are then deleted.</li>
         <li><b>Daily count:</b> how many repairs you made each day, for your plan&apos;s allowance.</li>
         <li><b>Connected editors:</b> each VS Code or Chrome key is stored only as a one-way hash, with its name and when it was last used. Remove a key in My account → CodeFix → VS Code and that editor stops working at once. The Chrome extension keeps its key in Chrome&apos;s storage on your computer; <b>Sign out</b> in the panel, or removing the extension, deletes it there.</li>
         <li><b>GitHub:</b> your GitHub token is stored encrypted and used only for the repositories and actions you choose (reading files and opening pull requests). Disconnect it any time on the GitHub tab.</li>
@@ -42,6 +43,7 @@ export default function Page() {
       <h2 id="delete">Deleting your data</h2>
       <ul>
         <li>Delete a conversation, a memory note or all memory in My account → CodeFix.</li>
+        <li>Stop sharing lessons from your fixes (and delete those you shared) in My account → CodeFix → Memory.</li>
         <li>Remove VS Code or Chrome keys, and disconnect GitHub, in My account → CodeFix.</li>
         <li>To delete everything, write to <a href="mailto:info@royalmancloud.com?subject=Delete%20my%20CodeFix%20data">info@royalmancloud.com</a> from your account email; we delete it within 7 days.</li>
       </ul>
@@ -51,7 +53,7 @@ export default function Page() {
 
       <h2>Contact</h2>
       <p>Questions about privacy: <a href="mailto:info@royalmancloud.com">info@royalmancloud.com</a>. We will update this page if anything changes; the date below shows the latest version.</p>
-      <p className="small muted">Last updated 26 December 2026.</p>
+      <p className="small muted">Last updated 27 December 2026.</p>
     </Info>
   );
 }

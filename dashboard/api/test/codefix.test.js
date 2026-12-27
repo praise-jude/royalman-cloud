@@ -19,6 +19,10 @@ before(async () => {
   pctx.codefixAI = { provider: "test", configured: true, maxChars: 50_000, run: async (mode, messages, onText) => { const t = await (async () => {
     seen.push({ mode, messages });
     if (mode === "usability") return "=== SUMMARY ===\nEarly signs from 2 testers: ordering works, but paying is hard.\n=== WORKED ===\n- Both found the menu.\n=== PROBLEMS ===\n- [high] The pay button is hidden — 1 of 2 gave up (\"where do I pay\").\n=== FIX FIRST ===\n- Put the pay button at the top of the cart.\n=== NEXT TEST ===\nTest paying with 5 phone users.";
+    if (mode === "lesson") { const c = messages.at(-1).content;
+      return /privatecase/.test(c) ? "=== PROBLEM ===\nMail to tunde@shop.ng fails from the PHP contact form.\n=== FIX ===\nUse port 587 for SMTP."
+        : /nothing general/.test(c) ? "NONE"
+        : "=== PROBLEM ===\nPHP stops with a parse error when a statement inside a loop has no semicolon.\n=== FIX ===\nAdd the missing semicolon at the end of the statement the error points to."; }
     if (mode === "design") return "=== PROBLEM ===\nThe page has no clear main action.\n=== FIX ===\n- One button.\n=== FILE: index.html ===\n<main><a class=\"cta\">Order now</a></main>\n=== CONFIDENCE ===\nhigh clear\n=== REMEMBER ===\n- Uses Tailwind CSS 3 and plain HTML\n- Owner email is tunde@shop.ng\n- DB_PASSWORD=hunter2hunter";
     const last = messages.at(-1).content;
     if (/what files do you want/.test(last)) return "=== NEED FILES ===\n- src/screens/Home.tsx\n- src/lib/store.tsx";
@@ -549,4 +553,95 @@ test("CodeFix AI: paid plans ask Claude with their own model (Fable 5.2 or Opus 
   const before = calls.length;
   assert.match(await ai.run("fix", [{ role: "user", content: "x" }], null, { strong: false, model: null }), /from gemini/);
   assert.equal(calls.length, before);
+});
+
+test("CodeFix learns: \"It worked\" keeps a private note and a shared lesson (no code or private details) that helps the next person; sharing can be switched off", async () => {
+  const a = await customer("learn-a@example.com");
+  const r = await a.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }], error: "PHP Parse error: syntax error, unexpected '}'", projectName: "shop" });
+  assert.equal(r.statusCode, 200, r.body);
+  const chatId = r.json().chatId;
+  assert.equal((await a.me("POST", `/api/account/codefix/chats/${chatId}/worked`, { at: 0 })).statusCode, 400, "only an answer can be marked");
+  const w = await a.me("POST", `/api/account/codefix/chats/${chatId}/worked`, {});
+  assert.equal(w.statusCode, 200, w.body);
+  assert.equal(w.json().shared, true);
+  const asked = seen.at(-1);
+  assert.equal(asked.mode, "lesson");
+  assert.doesNotMatch(asked.messages[0].content, /Sup3rSecret99|foreach|\$total/, "the lesson is written from the question and answer only, never the code");
+  assert.match(w.json().remembered[0], /^Fixed before: PHP stops with a parse error/, "the customer remembers what fixed it");
+  const mem = (await a.me("GET", "/api/account/codefix")).json();
+  assert.equal(mem.share, true, "sharing is on until switched off");
+  assert.equal(mem.memory.find((m) => /^Fixed before/.test(m.note)).project, "shop", "kept with the project it was about");
+  assert.equal((await a.me("POST", `/api/account/codefix/chats/${chatId}/worked`, {})).json().already, true, "marked once");
+  const chat = (await a.me("GET", `/api/account/codefix/chats/${chatId}`)).json();
+  assert.equal(chat.messages.at(-1).worked, true, "the conversation shows it worked");
+  const { rows: [l] } = await db.query("SELECT * FROM codefix_lessons");
+  assert.equal(l.worked, 1); assert.equal(l.customer_id, a.id);
+
+  // The next person with the same kind of error gets the lesson as a hint (never who it came from).
+  const b = await customer("learn-b@example.com");
+  const rb = await b.me("POST", "/api/account/codefix", { files: [{ path: "loop.php", code: "<?php\nforeach ($a as $x) {\n  echo $x\n}\n" }], error: "PHP Parse error: unexpected '}' — semicolon missing in my loop?" });
+  assert.equal(rb.statusCode, 200);
+  const hint = seen.findLast((x) => x.mode === "fix").messages.at(-1).content;
+  assert.match(hint, /LESSONS FROM FIXES THAT WORKED[^\n]*\n- Problem: PHP stops with a parse error/);
+  assert.doesNotMatch(hint, /learn-a|Tunde/);
+  assert.equal((await b.me("POST", `/api/account/codefix/chats/${rb.json().chatId}/worked`, {})).json().shared, true);
+  assert.equal((await db.query("SELECT worked FROM codefix_lessons")).rows[0].worked, 2, "the same lesson worked again");
+  // An unrelated question gets no lessons.
+  await b.me("POST", "/api/account/codefix", { question: "make my navbar sticky in tailwind" });
+  assert.doesNotMatch(seen.findLast((x) => x.mode === "fix").messages.at(-1).content, /LESSONS FROM/);
+  // A cross-account chat can't be marked.
+  assert.equal((await b.me("POST", `/api/account/codefix/chats/${chatId}/worked`, {})).statusCode, 404);
+
+  // A lesson with anything private (here an email) is never kept; "too specific" (NONE) neither.
+  const c = await customer("learn-c@example.com");
+  const rc = await c.me("POST", "/api/account/codefix", { question: "privatecase my contact form mail fails", files: [{ path: "mail.php", code: "<?php mail();" }] });
+  const wc = (await c.me("POST", `/api/account/codefix/chats/${rc.json().chatId}/worked`, {})).json();
+  assert.equal(wc.shared, false); assert.deepEqual(wc.remembered, []);
+  const rn = await c.me("POST", "/api/account/codefix", { question: "nothing general here", files: [{ path: "x.php", code: "<?php echo 1;" }] });
+  assert.equal((await c.me("POST", `/api/account/codefix/chats/${rn.json().chatId}/worked`, {})).json().shared, false);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM codefix_lessons")).rows[0].n, 1);
+
+  // Sharing off: their lessons are deleted, nothing new is shared, but their own memory still learns.
+  assert.equal((await c.me("PUT", "/api/account/codefix/sharing", { share: "no" })).statusCode, 400);
+  assert.equal((await c.me("PUT", "/api/account/codefix/sharing", { share: false })).json().share, false);
+  const rc2 = await c.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }], error: "Parse error" });
+  const wc2 = (await c.me("POST", `/api/account/codefix/chats/${rc2.json().chatId}/worked`, {})).json();
+  assert.equal(wc2.shared, false); assert.equal(wc2.remembered.length, 1);
+  assert.equal((await db.query("SELECT worked FROM codefix_lessons")).rows[0].worked, 2, "not counted when sharing is off");
+  assert.equal((await c.me("GET", "/api/account/codefix")).json().share, false);
+  const off = (await a.me("PUT", "/api/account/codefix/sharing", { share: false })).json();
+  assert.equal(off.removed, 1, "switching sharing off deletes the lessons they gave");
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM codefix_lessons")).rows[0].n, 0);
+});
+
+test("CodeFix in Chrome: history of recent chats and one chat to carry on, with the answer's place for It worked", async () => {
+  const v = await customer("chrome-history@example.com");
+  const { token } = (await v.me("POST", "/api/account/codefix/tokens", { name: "Chrome" })).json();
+  const call = (m, u, p, tok = token) => portal.inject({ method: m, url: u, payload: p, headers: { authorization: `Bearer ${tok}`, "x-codefix-client": "chrome" } });
+  const one = (await call("POST", "/api/codefix/v1/fix", { files: [{ path: "cart.php", code: BUGGY }], error: "Parse error" })).json();
+  assert.equal(one.at, 1, "the first answer is turn 1");
+  const two = (await call("POST", "/api/codefix/v1/fix", { chatId: one.chatId, question: "still broken?" })).json();
+  assert.equal(two.at, 3);
+  const list = (await call("GET", "/api/codefix/v1/chats")).json().chats;
+  assert.equal(list.length, 1); assert.equal(list[0].source, "chrome");
+  const c = (await call("GET", `/api/codefix/v1/chats/${one.chatId}`)).json();
+  assert.equal(c.messages.length, 4);
+  assert.deepEqual(c.messages[0].files, ["cart.php"], "file names only, not the code");
+  assert.ok(!JSON.stringify(c.messages[0]).includes("foreach"), "the code they sent isn't sent back (the fixed files are in the answer, as on the website)");
+  assert.equal((await call("POST", `/api/codefix/v1/chats/${one.chatId}/worked`, { at: 1 })).json().shared, true);
+  const after = (await call("GET", `/api/codefix/v1/chats/${one.chatId}`)).json();
+  assert.equal(after.messages[1].worked, true); assert.equal(after.messages[3].worked, false, "only the answer that worked");
+  const other = await customer("chrome-other@example.com");
+  const { token: t2 } = (await other.me("POST", "/api/account/codefix/tokens", { name: "x" })).json();
+  assert.equal((await call("GET", `/api/codefix/v1/chats/${one.chatId}`, undefined, t2)).statusCode, 404, "never someone else's chat");
+  assert.equal((await call("GET", "/api/codefix/v1/chats", undefined, "cfx_" + "x".repeat(40))).statusCode, 401);
+});
+
+test("CodeFix checks its own work and owns its mistakes, like a careful developer", async () => {
+  const { SYSTEMS } = await import("../src/lib/codefix.js");
+  for (const m of ["fix", "teach", "design"]) {
+    assert.match(SYSTEMS[m], /Check your own work before you answer/);
+    assert.match(SYSTEMS[m], /That was my mistake/);
+    assert.match(SYSTEMS[m], /never send the same fix again/);
+  }
 });

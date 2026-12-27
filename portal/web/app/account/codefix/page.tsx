@@ -9,7 +9,7 @@ type Row = { t: " " | "-" | "+" | "…"; s: string };
 type FixedFile = { path: string; code: string; isNew?: boolean; diff?: Row[] };
 type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string; remember?: string[]; missing?: string[]; searched?: { q: string; n: number }[]; sources?: { title: string; url: string }[] };
 type Msg = { role: "user"; at: string; pictures?: number; question?: string; error?: string; files?: { path: string; code: string }[]; site?: { domain: string } }
-  | { role: "assistant"; at: string; answer: Answer; by?: string; pr?: { url: string; number: number }; published?: Published };
+  | { role: "assistant"; at: string; answer: Answer; by?: string; pr?: { url: string; number: number }; published?: Published; worked?: boolean };
 type Published = { repo: string; url: string; pages: string; pagesOn: boolean };
 type Chat = { id: string; title: string; mode: Mode; source: "web" | "vscode" | "github" | "chrome"; github: { repo: string; branch: string; build?: { name: string; brief: string } } | null; messages: Msg[] };
 type Mode = "fix" | "teach" | "site" | "design";
@@ -39,7 +39,7 @@ type Data = { onSale: boolean; ready: boolean; emailVerified: boolean; languages
   plan: { current: "free" | "hosting" | "student" | "pro"; name: string; paidUntil: string | null; daily: number; files: number; chars: number }; used: number; usage?: Tokens;
   chats: { id: string; title: string; mode: Mode; source: string; at: string }[]; sites: { id: string; domain: string }[];
   github: { login: string } | null; tokens: { id: string; name: string; last4: string; createdAt: string; lastUsedAt: string | null }[]; products: Product[];
-  memory: { id: string; note: string; project?: string | null; at: string }[] };
+  memory: { id: string; note: string; project?: string | null; at: string }[]; share?: boolean };
 type Tab = "fix" | "teach" | "design" | "site" | "github" | "vscode" | "people" | "memory" | "plans";
 type Pasted = { path: string; code: string };
 
@@ -471,6 +471,7 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
           <span className="xs muted">CodeFix · {date(m.at)}</span>
           <AnswerView a={m.answer} />
           {m.published && <PublishedView p={m.published} />}
+          <WorkedButton chatId={chat.id} at={i} worked={!!m.worked} share={data.share !== false} onDone={async () => onUpdate(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`))} />
           {m.pr && <span className="small">Pull request opened: <a href={m.pr.url} target="_blank" rel="noopener noreferrer">#{m.pr.number}</a> — review it on GitHub, then merge it if it works.</span>}
         </div>
       ))}
@@ -677,6 +678,28 @@ function Plans({ data }: { data: Data }) {
   );
 }
 
+// "It worked": CodeFix remembers what fixed it (for this customer) and, unless sharing is off, learns a short lesson
+// in general words that helps the next person with the same problem.
+function WorkedButton({ chatId, at, worked, share, onDone }: { chatId: string; at: number; worked: boolean; share: boolean; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  if (worked) return <span className="xs muted">✓ You said this worked — thank you{share ? ", CodeFix learned from it" : ""}.</span>;
+  const press = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ shared?: boolean; remembered?: string[] }>("POST", `/api/account/codefix/chats/${chatId}/worked`, { at });
+      toast(r.shared ? "Thanks! CodeFix learned from this fix." : r.remembered?.length ? "Thanks! CodeFix will remember this fix for you." : "Thanks for letting us know!");
+      onDone();
+    } catch (x: any) { toast(x.message); } finally { setBusy(false); }
+  };
+  return (
+    <span className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+      <button className="btn sm ghost" disabled={busy} onClick={press}>{busy ? "Saving…" : "👍 It worked"}</button>
+      <span className="xs muted">Helps CodeFix get better{share ? " for everyone" : ""}.</span>
+    </span>
+  );
+}
+
 function MemoryTab({ data, reload }: { data: Data; reload: () => void }) {
   const toast = useToast();
   const forget = async (id?: string) => {
@@ -694,6 +717,18 @@ function MemoryTab({ data, reload }: { data: Data; reload: () => void }) {
         </div>
       ))}
       {data.memory.length > 1 && <span><button className="btn sm ghost" onClick={() => forget()}>Forget everything</button></span>}
+      <div className="stack" style={{ gap: 6, borderTop: "1px solid var(--border)", paddingTop: 10, marginTop: 4 }}>
+        <b>Help CodeFix learn</b>
+        <span className="small soft">When you press <b>It worked</b> on an answer, CodeFix writes a short lesson in general words, like &quot;Next.js build fails with &apos;window is not defined&apos;: load the library only in the browser&quot;, and uses it as a hint when someone else has the same problem. It never shares your code, file names, project name, name, email, phone number or keys, and nobody can see who a lesson came from. Lessons from others still help you if you switch this off.</span>
+        <label className="row" style={{ gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={data.share !== false} onChange={async (e) => {
+            const on = e.target.checked;
+            if (!on && !confirm("Stop sharing? The lessons you have shared are deleted too.")) return;
+            try { const r = await api<{ removed: number }>("PUT", "/api/account/codefix/sharing", { share: on }); toast(on ? "Sharing is on — thank you" : `Sharing is off${r.removed ? ` and your ${r.removed} lesson${r.removed > 1 ? "s were" : " was"} deleted` : ""}`); reload(); } catch (x: any) { toast(x.message); }
+          }} />
+          <span className="small">Share lessons from my fixes that worked</span>
+        </label>
+      </div>
     </div>
   );
 }

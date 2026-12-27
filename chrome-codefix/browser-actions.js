@@ -2,6 +2,8 @@
 // "mute this tab", "unmute", "mute all other tabs", "open facebook", "go to royalmancloud.com", "search for cheap hosting",
 // "close this tab", "reload", "go back", "zoom in", "pin this tab", "scroll down", "click Sign in",
 // "type hello@x.com into email", "press enter". Several jobs can be joined with "then" ("open facebook then mute it").
+// "Where do I clear my history?", "take me to my passwords", "I can't find pop-up settings": CodeFix opens that Chrome
+// settings page for people who are lost (CHROME_PAGES, also listed in the panel's settings).
 // Tab jobs need no extra permission. Clicking, typing and scrolling run inside the page, so they use the same
 // "read pages" OK that the page buttons ask for. Nothing here talks to the server, so these jobs are free.
 (function (root) {
@@ -15,6 +17,56 @@
     royalman: "https://royalmancloud.com", "royalman cloud": "https://royalmancloud.com", royalmancloud: "https://royalmancloud.com",
     vidora: "https://vidora.royalmancloud.com", "google drive": "https://drive.google.com", maps: "https://maps.google.com",
   };
+  // Chrome's own pages for the things people most often look for. [words that mean it, label, address, what to do there]
+  const CHROME_PAGES = [
+    [/clear|delete|wipe|remove|erase/, /history|cache|cookies|browsing data|data/, "Clear browsing data", "chrome://settings/clearBrowserData", "Choose the time range and what to delete, then press Delete data."],
+    [null, /passwords?|saved logins?|password manager/, "Passwords", "chrome://password-manager/passwords", "Search for a website to see, change or delete its saved password."],
+    [null, /history/, "History", "chrome://history", "Search the pages you visited, or delete them."],
+    [null, /download (?:folder|location)|where (?:my )?(?:downloads?|files) (?:go|save|are saved)|save (?:my )?downloads/, "Download location", "chrome://settings/downloads", "Change where files are saved, or ask each time."],
+    [null, /downloads?/, "Downloads", "chrome://downloads", "Open, show in folder or delete what you downloaded."],
+    [null, /bookmarks?|favou?rites/, "Bookmarks", "chrome://bookmarks", "Find, edit or delete your bookmarks."],
+    [null, /extensions?|add-?ons?|plugins?/, "Extensions", "chrome://extensions", "Turn extensions on or off, or remove them."],
+    [null, /shortcuts?|hotkeys?|keyboard/, "Extension shortcuts", "chrome://extensions/shortcuts", "Set a keyboard shortcut to open CodeFix."],
+    [null, /pop-?ups?|redirects?/, "Pop-ups and redirects", "chrome://settings/content/popups", "Allow or block pop-ups for all sites or one site."],
+    [null, /notifications?/, "Notifications", "chrome://settings/content/notifications", "Stop or allow websites sending you notifications."],
+    [null, /camera|webcam/, "Camera", "chrome://settings/content/camera", "Choose which websites can use your camera."],
+    [null, /micro?phone|mic\b/, "Microphone", "chrome://settings/content/microphone", "Choose which websites can use your microphone."],
+    [null, /location|gps/, "Location", "chrome://settings/content/location", "Choose which websites can see your location."],
+    [null, /\bsound\b|auto-?play|mute (?:sites|websites)/, "Sound", "chrome://settings/content/sound", "Mute websites that play sound."],
+    [null, /cookies?|third-party/, "Cookies", "chrome://settings/cookies", "Block third-party cookies or allow a site."],
+    [null, /site settings|permissions?/, "Site settings", "chrome://settings/content", "What websites may do: camera, location, pop-ups and more."],
+    [null, /privacy|security|safe browsing/, "Privacy and security", "chrome://settings/privacy", "Safe Browsing, cookies, site settings and more."],
+    [null, /safety check|is my (?:browser|chrome) safe/, "Safety check", "chrome://settings/safetyCheck", "Press Check now to find weak passwords, updates and bad extensions."],
+    [null, /search engine|default search|google search/, "Search engine", "chrome://settings/search", "Choose the search engine used in the address bar."],
+    [null, /home ?page|start ?up|new tab page|opens? (?:with|on)/, "On start-up", "chrome://settings/onStartup", "Choose what Chrome opens when it starts."],
+    [null, /appearance|theme|dark mode|font|text size|bookmarks bar/, "Appearance", "chrome://settings/appearance", "Theme, dark mode, font size and the bookmarks bar."],
+    [null, /languages?|translat/, "Languages", "chrome://settings/languages", "Add a language, or turn Google Translate on or off."],
+    [null, /addresses|autofill/, "Addresses", "chrome://settings/addresses", "Saved addresses that Chrome fills in for you."],
+    [null, /payment|cards?|debit|credit/, "Payment methods", "chrome://settings/payments", "Saved cards: delete or add one."],
+    [null, /default browser/, "Default browser", "chrome://settings/defaultBrowser", "Make Chrome the browser that opens links."],
+    [null, /update|version|about chrome/, "About Chrome", "chrome://settings/help", "Chrome checks for updates here; press Relaunch when asked."],
+    [null, /reset|restore (?:the )?(?:settings|defaults)/, "Reset settings", "chrome://settings/reset", "Puts Chrome's settings back to how they were at the start."],
+    [null, /performance|memory saver|energy saver|battery|slow/, "Performance", "chrome://settings/performance", "Memory saver and energy saver make Chrome lighter."],
+    [null, /accessibility|captions|screen reader/, "Accessibility", "chrome://settings/accessibility", "Live captions and other help."],
+    [null, /sync|google account|profile|sign ?in to chrome/, "You and Google", "chrome://settings/syncSetup", "Sync, your Google account and profiles."],
+    [null, /^(?:chrome |browser )?settings$/, "Chrome settings", "chrome://settings", "All of Chrome's settings, with a search box at the top."],
+  ];
+  // "where is / how do I / take me to / I can't find … settings" → the matching Chrome page; questions about their own
+  // code or website go to the AI as before.
+  function chromePage(text) {
+    const t = String(text ?? "").toLowerCase().replace(/[?!.]+$/, "").trim();
+    if (!t || t.length > 160 || /\b(?:my|our)\s+(?:code|app|project|website|site|function|component|api|server|database|users?)\b|\b(?:this|the)\s+(?:code|function|component|project|api|server|database)\b|\b(?:react|next\.?js|php|laravel|node|css|html|javascript|python)\b/.test(t)) return null;
+    const asks = /^(?:where(?:'s| is| are| do i| can i)|how (?:do|can|to) i?|how to|take me to|bring me to|go to|open|show(?: me)?|i can(?:'t|not) find|i(?:'m| am) looking for|help me (?:find|open)|find)\b|settings?\b|\bin chrome\b|\bon chrome\b/;
+    if (!asks.test(t)) return null;
+    const words = t.replace(/^(?:where(?:'s| is| are| do i| can i)|how (?:do|can|to) i?|how to|take me to|bring me to|go to|open|show(?: me)?|i can(?:'t|not) find|i(?:'m| am) looking for|help me (?:find|open)|find)\s*/, "")
+      .replace(/\b(?:my|the|chrome'?s?|browser'?s?|google|in|on|for|settings?|page|please)\b/g, " ").replace(/\s+/g, " ").trim();
+    for (const [verb, what, label, url, tip] of CHROME_PAGES) {
+      if (verb && !verb.test(t)) continue;
+      if (words && (what.test(words) || what.test(t))) return { do: "chromePage", label, url, tip };
+    }
+    if (!words && /settings?$/.test(t)) { const [, , label, url, tip] = CHROME_PAGES.at(-1); return { do: "chromePage", label, url, tip }; }
+    return null;
+  }
   const POLITE = /^(?:(?:please|pls|plz|kindly|can you|could you|would you|will you|i want you to|help me|abeg|hey codefix|codefix)[,\s]+)+/i;
   const TAIL = /[\s,]*(?:for me|now|please|pls|thanks|thank you|asap)?[\s.!?]*$/i;
   const THIS = "(?:this|the|current|my|that)?\\s*(?:tab|page|site|website|video|sound|audio)?";
@@ -38,6 +90,8 @@
     if ((m = t.match(new RegExp(`^(un)?mute(?:\\s+${THIS}|\\s+it)?$`, "i")))) return { do: "mute", muted: !m[1] };
     if (/^(?:turn|switch)\s+(?:the\s+)?(?:sound|audio|volume)\s+off$|^(?:silence|stop the sound|no sound)(?:\s+(?:this|the)\s+(?:tab|page))?$/i.test(t)) return { do: "mute", muted: true };
     if (/^(?:turn|switch)\s+(?:the\s+)?(?:sound|audio|volume)\s+(?:back\s+)?on$/i.test(t)) return { do: "mute", muted: false };
+    const cp = chromePage(t);
+    if (cp) return cp;
     if ((m = t.match(/^(?:search|google|look up)(?:\s+(?:google|the web))?\s+(?:for\s+)?(.+)$/i))) {
       if (/\b(?:my|this|the)\s+(?:code|file|page|site|website|project|app)\b|\b(?:error|bug)s?\s+in\b/i.test(m[1])) return null; // a code question, not a web search
       return { do: "search", q: m[1] };
@@ -156,6 +210,7 @@
             done.push(`🌐 Opened ${a.url.replace(/^https?:\/\/(www\.)?/, "")}.`); await settle(t.id); break;
           }
           case "search": { const t = await chrome.tabs.create({ url: "https://www.google.com/search?q=" + encodeURIComponent(a.q) }); done.push(`🔎 Searched Google for “${a.q}”.`); await settle(t.id); break; }
+          case "chromePage": { await chrome.tabs.create({ url: a.url }); done.push(`⚙ Opened ${a.label}. ${a.tip}`); break; }
           case "newTab": await chrome.tabs.create({}); done.push("➕ Opened a new tab."); break;
           case "close": await chrome.tabs.remove(tab.id); done.push("✖ Closed the tab."); break;
           case "closeOthers": {
@@ -187,6 +242,7 @@
   }
 
   root.parseBrowserCommands = parseBrowserCommands;
+  root.chromePages = CHROME_PAGES.map(([, , label, url, tip]) => ({ label, url, tip }));
   root.runBrowserActions = runBrowserActions;
   root.codefixPageTools = { pageClick, pageType, pageEnter, pageScroll }; // for tests
 })(typeof window !== "undefined" ? window : globalThis);

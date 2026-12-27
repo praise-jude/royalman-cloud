@@ -119,6 +119,23 @@ export default async function codefixAdminRoutes(app, { ctx }) {
     return { ok: true, claudeKey: cfg.supportAi?.apiKey ? "server" : "saved" };
   });
 
+  // Shared lessons (what fixed other people's problems): the newest and most used, searchable; any can be deleted.
+  // Who gave a lesson is never shown.
+  app.get("/api/codefix-admin/lessons", { config: { perm: "billing.manage" } }, async (req) => {
+    const q = String(req.query?.q ?? "").trim().toLowerCase().slice(0, 100);
+    const { rows } = await db.query(`SELECT id, language, problem, fix, worked, created_at, updated_at FROM codefix_lessons
+      WHERE $1 = '' OR lower(problem || ' ' || fix) LIKE $2 ORDER BY updated_at DESC LIMIT 50`, [q, `%${q.replace(/[%_\\]/g, "\\$&")}%`]);
+    const { rows: [t] } = await db.query("SELECT count(*)::int AS n, coalesce(sum(worked), 0)::int AS worked FROM codefix_lessons");
+    return { total: t.n, worked: t.worked, lessons: rows.map((r) => ({ id: r.id, language: r.language, problem: r.problem, fix: r.fix, worked: r.worked, at: r.updated_at })) };
+  });
+  app.delete("/api/codefix-admin/lessons/:id", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    if (!/^[0-9a-f-]{36}$/i.test(String(req.params.id))) return reply.code(404).send({ error: "lesson not found" });
+    const { rows: [l] } = await db.query("DELETE FROM codefix_lessons WHERE id = $1 RETURNING problem", [req.params.id]);
+    if (!l) return reply.code(404).send({ error: "lesson not found" });
+    await audit(db, req, "codefix.lesson_deleted", req.params.id, { problem: l.problem });
+    return { ok: true };
+  });
+
   app.post("/api/codefix-admin/customers/:id", { config: { perm: "billing.manage" } }, async (req, reply) => {
     const b = CHANGE.safeParse(req.body ?? {});
     if (!b.success) return reply.code(400).send({ error: b.error.issues[0]?.message ?? "check what you sent" });
