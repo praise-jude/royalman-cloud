@@ -1,0 +1,93 @@
+// Admin → CodeFix: the control centre. How much CodeFix is used (repairs and AI tokens, by day and by door), who uses
+// it most, what the AI costs against what plans bring in, and per-customer controls: extra tokens, Unlimited, or
+// CodeFix switched off for one account. Plan prices are in Pricing; free allowances in API services; the AI
+// spending cap and its alerts in AI services (all linked from the page). Every change is in the audit log.
+import { z } from "zod";
+import { audit } from "../lib/audit.js";
+import { aiCaps } from "../lib/ai-usage.js";
+import { codefixPlan, codefixSettings } from "../lib/codefix.js";
+
+// Lagos has no summer time: days and months start at midnight there.
+const DAY = "date_trunc('day', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'";
+const MONTH = "date_trunc('month', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'";
+const num = (x) => Number(x ?? 0);
+
+export default async function codefixAdminRoutes(app, { ctx }) {
+  const { db, cfg } = ctx;
+
+  app.get("/api/codefix-admin", { config: { perm: "billing.manage" } }, async (req) => {
+    const days = Math.max(7, Math.min(90, Number(req.query?.days) || 30));
+    const s = await codefixSettings(db);
+    const sum = async (since) => (await db.query(`SELECT count(*) FILTER (WHERE repair)::int AS repairs, coalesce(sum(tokens), 0)::bigint AS tokens,
+      count(DISTINCT customer_id)::int AS people FROM codefix_uses WHERE created_at >= ${since}`)).rows[0];
+    const [today, month] = [await sum(DAY), await sum(MONTH)];
+    const { rows: byDay } = await db.query(`SELECT to_char(created_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM-DD') AS day, count(*) FILTER (WHERE repair)::int AS repairs,
+        coalesce(sum(tokens), 0)::bigint AS tokens, count(DISTINCT customer_id)::int AS people
+      FROM codefix_uses WHERE created_at >= ${DAY} - make_interval(days => $1) GROUP BY 1 ORDER BY 1`, [days - 1]);
+    const { rows: doors } = await db.query(`SELECT source, count(*)::int AS chats FROM codefix_chats WHERE updated_at >= ${MONTH} GROUP BY source ORDER BY 2 DESC`);
+    const { rows: top } = await db.query(`SELECT c.id, c.email, c.name, c.unlimited, c.codefix_blocked AS blocked, c.codefix_bonus AS bonus,
+        count(*) FILTER (WHERE u.repair)::int AS repairs, coalesce(sum(u.tokens), 0)::bigint AS tokens, max(u.created_at) AS last,
+        (SELECT p.name FROM dev_subscriptions d JOIN dev_products p ON p.id = d.product_id WHERE d.customer_id = c.id AND d.product_id IN ('codefix_pro', 'codefix_student') AND d.paid_until > now() ORDER BY d.product_id LIMIT 1) AS paid
+      FROM codefix_uses u JOIN customers c ON c.id = u.customer_id WHERE u.created_at >= ${MONTH}
+      GROUP BY c.id ORDER BY sum(u.tokens) DESC NULLS LAST, count(*) DESC LIMIT 20`);
+    const { rows: subs } = await db.query(`SELECT p.id, p.name, p.price_monthly, p.price_annual, p.limits, p.on_sale,
+        (SELECT count(*)::int FROM dev_subscriptions d WHERE d.product_id = p.id AND d.paid_until > now()) AS active
+      FROM dev_products p WHERE p.id IN ('codefix_student', 'codefix_pro') ORDER BY p.sort`);
+    const { rows: [inc] } = await db.query(`SELECT coalesce(sum(oi.amount), 0)::bigint AS kobo, count(*)::int AS sales FROM order_items oi JOIN orders o ON o.id = oi.order_id
+      WHERE oi.kind = 'dev_plan' AND oi.ref->>'productId' IN ('codefix_student', 'codefix_pro') AND oi.status = 'done' AND o.paid_at >= ${MONTH}`);
+    const { rows: [cost] } = await db.query(`SELECT coalesce(sum(cost_usd), 0)::float AS usd, coalesce(sum(calls), 0)::int AS calls, bool_or(cost_usd IS NULL) AS unknown
+      FROM ai_usage WHERE feature = 'codefix' AND day >= (${MONTH})::date`);
+    const fx = Number(cfg.pricing?.fx) || 0;
+    const { caps } = await aiCaps(db);
+    return {
+      settings: s,
+      today: { repairs: today.repairs, tokens: num(today.tokens), people: today.people },
+      month: { repairs: month.repairs, tokens: num(month.tokens), people: month.people },
+      byDay: byDay.map((r) => ({ day: r.day, repairs: r.repairs, tokens: num(r.tokens), people: r.people })),
+      doors: doors.map((r) => ({ source: r.source, chats: r.chats })),
+      top: top.map((r) => ({ id: r.id, email: r.email, name: r.name, plan: r.unlimited ? "Unlimited" : r.paid ?? "Free", blocked: r.blocked, bonus: r.bonus == null ? null : num(r.bonus),
+        repairs: r.repairs, tokens: num(r.tokens), last: r.last })),
+      plans: subs.map((p) => ({ id: p.id, name: p.name, monthly: num(p.price_monthly), annual: num(p.price_annual), limits: p.limits, onSale: p.on_sale, active: p.active })),
+      money: { incomeKobo: num(inc.kobo), sales: inc.sales, aiUsd: cost.usd, aiNgn: fx ? Math.round(cost.usd * fx) : null, aiCalls: cost.calls, unknownPrices: !!cost.unknown, fx: fx || null, capUsd: caps.codefix ?? null },
+      days,
+    };
+  });
+
+  // Find an account by email or name: its plan, what it used today and this month, and its controls.
+  app.get("/api/codefix-admin/customers", { config: { perm: "billing.manage" } }, async (req) => {
+    const q = String(req.query?.q ?? "").trim().toLowerCase().slice(0, 100);
+    if (q.length < 2) return { customers: [] };
+    const { rows } = await db.query(`SELECT c.id, c.email, c.name, c.status, c.unlimited, c.codefix_blocked AS blocked, c.codefix_bonus AS bonus, c.email_verified_at IS NOT NULL AS verified, c.created_at,
+        (SELECT count(*) FILTER (WHERE repair)::int FROM codefix_uses u WHERE u.customer_id = c.id AND u.created_at >= ${DAY}) AS repairs_today,
+        (SELECT coalesce(sum(tokens), 0)::bigint FROM codefix_uses u WHERE u.customer_id = c.id AND u.created_at >= ${DAY}) AS tokens_today,
+        (SELECT count(*) FILTER (WHERE repair)::int FROM codefix_uses u WHERE u.customer_id = c.id AND u.created_at >= ${MONTH}) AS repairs_month,
+        (SELECT coalesce(sum(tokens), 0)::bigint FROM codefix_uses u WHERE u.customer_id = c.id AND u.created_at >= ${MONTH}) AS tokens_month
+      FROM customers c WHERE lower(c.email) LIKE $1 OR lower(coalesce(c.name, '')) LIKE $1 ORDER BY c.created_at DESC LIMIT 10`, [`%${q.replace(/[%_\\]/g, "\\$&")}%`]);
+    const s = await codefixSettings(db);
+    const out = [];
+    for (const r of rows) {
+      const plan = await codefixPlan(db, r.id, s);
+      out.push({ id: r.id, email: r.email, name: r.name, status: r.status, verified: r.verified, unlimited: r.unlimited, blocked: r.blocked, bonus: r.bonus == null ? null : num(r.bonus), createdAt: r.created_at,
+        plan: { name: plan.name, daily: plan.daily, tokens: plan.tokens ?? null, paidUntil: plan.paidUntil },
+        today: { repairs: r.repairs_today, tokens: num(r.tokens_today) }, month: { repairs: r.repairs_month, tokens: num(r.tokens_month) } });
+    }
+    return { customers: out };
+  });
+
+  // Controls for one account. addTokens adds to (or takes from) its extra tokens; never below 0.
+  const CHANGE = z.object({ addTokens: z.number().int().min(-10_000_000).max(10_000_000).optional(), unlimited: z.boolean().optional(), blocked: z.boolean().optional() })
+    .refine((b) => b.addTokens !== undefined || b.unlimited !== undefined || b.blocked !== undefined, "nothing to change");
+  app.post("/api/codefix-admin/customers/:id", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const b = CHANGE.safeParse(req.body ?? {});
+    if (!b.success) return reply.code(400).send({ error: b.error.issues[0]?.message ?? "check what you sent" });
+    const id = String(req.params.id);
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return reply.code(404).send({ error: "account not found" });
+    const { rows: [c] } = await db.query(`UPDATE customers SET
+        codefix_bonus = CASE WHEN $2::int IS NULL THEN codefix_bonus ELSE GREATEST(0, coalesce(codefix_bonus, 0) + $2::int) END,
+        unlimited = coalesce($3::boolean, unlimited), codefix_blocked = coalesce($4::boolean, codefix_blocked)
+      WHERE id = $1 RETURNING email, unlimited, codefix_blocked AS blocked, codefix_bonus AS bonus`, [id, b.data.addTokens ?? null, b.data.unlimited ?? null, b.data.blocked ?? null]);
+    if (!c) return reply.code(404).send({ error: "account not found" });
+    await audit(db, req, "codefix.customer", id, { email: c.email, ...b.data });
+    return { ok: true, unlimited: c.unlimited, blocked: c.blocked, bonus: c.bonus == null ? null : num(c.bonus) };
+  });
+}

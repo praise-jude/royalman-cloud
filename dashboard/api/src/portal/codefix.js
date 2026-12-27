@@ -84,6 +84,7 @@ export default async function codefixRoutes(app, { ctx }) {
     const s = await codefixSettings(db);
     if (!s.on_sale) return bad(reply, 503, "CodeFix isn't open yet");
     if (!customer.email_verified_at) return bad(reply, 403, "confirm your account email first");
+    if (customer.codefix_blocked) return bad(reply, 403, "CodeFix is switched off for this account — please contact support");
     const r = await limiter.take(`codefix:${customer.id}`, cfg.env === "test" ? 1000 : 6);
     if (!r.ok) return bad(reply, 429, "one moment — wait a minute before the next repair");
     const ai = await codefixAI(ctx);

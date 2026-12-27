@@ -40,7 +40,7 @@ Front end (VS Code extension, then the website and Chrome):
 - [x] Each command shows a one-line explanation in the menu, the way Claude Code does.
 - [x] The "⚠ Fix it" line shows the failed command cleanly, without joined-up text like "npm run devcd …".
 
-## Step 3: Plans and token allowances, like Claude Code (built, tested; VS Code part is in 0.4.7)
+## Step 3: Plans and token allowances, like Claude Code (live; VS Code part is in 0.4.7)
 Backend:
 - [x] Count **tokens** used by every answer (in and out), stored per customer per day.
 - [x] Each plan gets a token allowance as well as a repair count:
@@ -61,24 +61,26 @@ Front end (website, VS Code, Chrome, phone app):
 - [x] `/usage` and the Plans tab show tokens, repairs and the reset time.
 - [x] Upgrade to Student or Pro from inside VS Code (`/plan` and the links open the Plans page).
 
-## Step 4: Admin control centre for CodeFix
-- [ ] One CodeFix page in Admin:
-  - plans and prices;
-  - free and hosting allowances (repairs and tokens);
-  - the sign-up gift;
-  - which AI each plan uses;
-  - on/off for selling.
-- [ ] Usage dashboard:
-  - repairs and tokens today and this month;
-  - top users;
-  - AI cost against income;
-  - which door is used (website, VS Code, Chrome, GitHub, phone).
-- [ ] Per customer:
+## Step 4: Admin control centre for CodeFix (built, tested — Admin → CodeFix)
+- [x] One CodeFix page in Admin. It shows:
+  - whether CodeFix is on sale;
+  - the free and hosting allowances and the sign-up gift;
+  - links to change allowances (API services), prices (Pricing) and the AI spending cap (AI services).
+- [x] Usage dashboard:
+  - repairs, tokens and people, today and this month;
+  - the last 30 days;
+  - which door is used (website, VS Code, Chrome, GitHub);
+  - plans sold and active subscribers;
+  - AI cost in dollars and naira, and income after AI cost.
+- [x] Top users this month; clicking one opens their controls.
+- [x] Per account:
   - see their plan and use;
-  - give extra tokens or days;
-  - make them Unlimited;
-  - block abuse.
-- [ ] Alerts when AI cost for the day passes a limit you set.
+  - give or take extra tokens;
+  - make them Unlimited (CodeFix and Website Doctor);
+  - switch CodeFix off for abuse (refused on every door).
+  - Admins only, and every change is in the audit log.
+- [x] Alerts when AI cost passes a limit: already there in AI services (monthly cap for CodeFix, a Telegram alert at 80% and at the cap).
+- [ ] Later: choose which AI each plan uses from Admin (today Pro and Unlimited get Claude when a Claude key is set up).
 
 ## Step 5: Think and talk like a person (keeps improving)
 - [ ] Shows short "Thinking…", "Reading cart.php…", "Writing…" lines while it works, like Claude Code.

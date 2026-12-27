@@ -1,0 +1,171 @@
+"use client";
+// Admin → CodeFix: the control centre. Use today and this month (repairs and AI tokens), money in against AI cost,
+// who uses it most, and per-account controls: extra tokens, Unlimited, or CodeFix switched off for one account.
+// Allowances are edited in API services, prices in Pricing, the AI spending cap in AI services (linked below).
+import Link from "next/link";
+import { useState } from "react";
+import { api, useApi } from "@/lib/api";
+import { Bar, C, Card, Loading, Tag, Toggle, useToast } from "@/components/ui";
+
+type Use = { repairs: number; tokens: number; people: number };
+type Top = { id: string; email: string; name: string | null; plan: string; blocked: boolean; bonus: number | null; repairs: number; tokens: number; last: string };
+type Plan = { id: string; name: string; monthly: number; annual: number; limits: { daily?: number; tokens?: number; files?: number }; onSale: boolean; active: number };
+type Data = {
+  settings: Record<string, any>; today: Use; month: Use; byDay: ({ day: string } & Use)[]; doors: { source: string; chats: number }[]; top: Top[]; plans: Plan[];
+  money: { incomeKobo: number; sales: number; aiUsd: number; aiNgn: number | null; aiCalls: number; unknownPrices: boolean; fx: number | null; capUsd: number | null }; days: number;
+};
+type Customer = { id: string; email: string; name: string | null; status: string; verified: boolean; unlimited: boolean; blocked: boolean; bonus: number | null;
+  plan: { name: string; daily: number; tokens: number | null; paidUntil: string | null }; today: { repairs: number; tokens: number }; month: { repairs: number; tokens: number } };
+
+const naira = (kobo: number) => "₦" + Math.round(Number(kobo) / 100).toLocaleString("en-NG");
+const tk = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+const when = (d: string) => new Date(d).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lagos" });
+const DOOR: Record<string, string> = { web: "Website", vscode: "VS Code", chrome: "Chrome", github: "GitHub" };
+
+function Tile({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
+  return (
+    <div className="tile">
+      <span className="note">{label}</span>
+      <b style={{ fontSize: 22, color: color ?? "var(--text)" }}>{value}</b>
+      {sub && <span className="note" style={{ fontSize: 11.5 }}>{sub}</span>}
+    </div>
+  );
+}
+
+function CustomerRow({ c, reload }: { c: Customer; reload: () => void }) {
+  const toast = useToast();
+  const [add, setAdd] = useState("");
+  const change = async (body: Record<string, unknown>, done: string) => {
+    try { await api("POST", `/api/codefix-admin/customers/${c.id}`, body); toast(done); setAdd(""); reload(); } catch (e: any) { toast(e.message, true); }
+  };
+  const pct = c.plan.tokens ? Math.min(100, Math.round((c.today.tokens / c.plan.tokens) * 100)) : 0;
+  return (
+    <div className="tile" style={{ gap: 8 }}>
+      <div className="row" style={{ justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+        <span><b>{c.email}</b>{c.name ? <span className="note"> · {c.name}</span> : null}</span>
+        <span className="row" style={{ gap: 6 }}>
+          <Tag kind={c.unlimited ? "gold" : "dim"}>{c.plan.name}</Tag>
+          {c.blocked && <Tag kind="bad">CodeFix off</Tag>}
+          {!c.verified && <Tag kind="warn">email not confirmed</Tag>}
+          {c.status !== "active" && <Tag kind="warn">{c.status}</Tag>}
+        </span>
+      </div>
+      <span className="note">
+        Today: {c.today.repairs} of {c.plan.daily} repairs · {tk(c.today.tokens)}{c.plan.tokens ? ` of ${tk(c.plan.tokens)}` : ""} tokens{c.plan.tokens ? ` (${pct}%)` : " (no limit)"}
+        {" · "}This month: {c.month.repairs} repairs, {tk(c.month.tokens)} tokens · Extra tokens: {c.bonus == null ? "gift not given yet" : tk(c.bonus)}
+        {c.plan.paidUntil ? ` · Paid until ${when(c.plan.paidUntil)}` : ""}
+      </span>
+      {c.plan.tokens ? <Bar pct={pct} color={pct >= 100 ? C.bad : pct >= 80 ? C.warn : C.ok} /> : null}
+      <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <span className="row" style={{ gap: 6 }}>
+          <input className="input" inputMode="numeric" placeholder="e.g. 100000" value={add} onChange={(e) => setAdd(e.target.value.replace(/[^\d-]/g, ""))} style={{ height: 30, width: 120 }} aria-label="Extra tokens to give" />
+          <button className="btn sm" disabled={!Number(add)} onClick={() => change({ addTokens: Number(add) }, Number(add) > 0 ? `Gave ${tk(Number(add))} tokens` : "Tokens taken off")}>Give extra tokens</button>
+        </span>
+        <span className="row" style={{ gap: 6 }}>
+          <Toggle on={c.unlimited} label="Unlimited" onClick={() => change({ unlimited: !c.unlimited }, c.unlimited ? "Back on their plan" : "Now Unlimited")} />
+          <span className="note">Unlimited <span style={{ fontSize: 11 }}>(CodeFix and Website Doctor)</span></span>
+        </span>
+        <span className="row" style={{ gap: 6 }}>
+          <Toggle on={c.blocked} label="Switch CodeFix off" onClick={() => change({ blocked: !c.blocked }, c.blocked ? "CodeFix back on" : "CodeFix switched off for this account")} />
+          <span className="note">Switch CodeFix off <span style={{ fontSize: 11 }}>(abuse)</span></span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function Customers({ q, setQ }: { q: string; setQ: (s: string) => void }) {
+  const [typed, setTyped] = useState(q);
+  const { data, error, reload } = useApi<{ customers: Customer[] }>(q.trim().length >= 2 ? `/api/codefix-admin/customers?q=${encodeURIComponent(q.trim())}` : null);
+  return (
+    <Card title="Find an account" note="Search by email or name. Give extra tokens, make an account Unlimited, or switch CodeFix off for it. Every change is in the audit log.">
+      <form className="row" style={{ gap: 8, marginBottom: 10 }} onSubmit={(e) => { e.preventDefault(); setQ(typed); }}>
+        <input className="input" placeholder="email or name" value={typed} onChange={(e) => setTyped(e.target.value)} style={{ height: 32, flex: 1, maxWidth: 360 }} aria-label="Email or name" />
+        <button className="btn sm primary" type="submit">Find</button>
+      </form>
+      {error && <div className="banner">{error}</div>}
+      {q.trim().length >= 2 && data && (data.customers.length
+        ? <div className="grid" style={{ gap: 8 }}>{data.customers.map((c) => <CustomerRow key={c.id} c={c} reload={reload} />)}</div>
+        : <p className="note">No account matches “{q}”.</p>)}
+    </Card>
+  );
+}
+
+export default function CodeFixAdmin() {
+  const { data: d, error } = useApi<Data>("/api/codefix-admin", { interval: 60_000 });
+  const [q, setQ] = useState("");
+  if (!d) return <Loading error={error} />;
+  const s = d.settings, m = d.money;
+  const income = m.incomeKobo / 100, cost = m.aiNgn;
+  const maxDay = Math.max(1, ...d.byDay.map((x) => x.tokens));
+  return (
+    <div className="grid" style={{ gap: 16 }}>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <Tag kind={s.on_sale ? "ok" : "dim"}>{s.on_sale ? "● ON SALE" : "○ OFF"}</Tag>
+        <span className="note">
+          Free: {s.free_daily} repairs and {tk(Number(s.free_tokens))} tokens a day · Hosting customers: {s.hosting_daily} repairs and {tk(Number(s.hosting_tokens))} tokens · Sign-up gift {tk(Number(s.gift_tokens))} tokens
+          {" · "}<Link href="/api-services" style={{ color: C.gold }}>Change allowances</Link> · <Link href="/pricing" style={{ color: C.gold }}>Change prices</Link> · <Link href="/ai" style={{ color: C.gold }}>AI spending cap</Link>
+        </span>
+      </div>
+
+      <div className="grid g200">
+        <Tile label="Today" value={`${d.today.repairs} repairs`} sub={`${tk(d.today.tokens)} tokens · ${d.today.people} ${d.today.people === 1 ? "person" : "people"}`} />
+        <Tile label="This month" value={`${d.month.repairs} repairs`} sub={`${tk(d.month.tokens)} tokens · ${d.month.people} ${d.month.people === 1 ? "person" : "people"}`} />
+        <Tile label="Plans sold this month" value={naira(m.incomeKobo)} sub={`${m.sales} payment${m.sales === 1 ? "" : "s"} · ${d.plans.map((p) => `${p.name.replace(/^CodeFix\s*/i, "")}: ${p.active} active`).join(" · ")}`} color={C.ok} />
+        <Tile label="AI cost this month" value={`$${m.aiUsd.toFixed(2)}`} color={m.capUsd && m.aiUsd >= m.capUsd * 0.8 ? C.warn : undefined}
+          sub={`${cost != null ? `≈ ${naira(cost * 100)} · ` : ""}${m.aiCalls} AI calls${m.capUsd ? ` · cap $${m.capUsd}` : " · no cap set"}${m.unknownPrices ? " · some prices unknown" : ""}`} />
+        <Tile label="Income after AI cost" value={cost != null ? naira((income - cost) * 100) : "—"} color={cost != null && income - cost < 0 ? C.bad : C.ok}
+          sub={cost != null ? "plans sold minus AI cost, this month" : "set the dollar rate in Pricing to see this"} />
+      </div>
+
+      <Customers q={q} setQ={setQ} />
+
+      <Card title="Who uses CodeFix most" note="This month, by AI tokens. Click an account to open its controls.">
+        {d.top.length ? (
+          <table className="table" style={{ width: "100%", fontSize: 12.5 }}>
+            <thead><tr><th>Account</th><th>Plan</th><th style={{ textAlign: "right" }}>Repairs</th><th style={{ textAlign: "right" }}>Tokens</th><th style={{ textAlign: "right" }}>Extra tokens</th><th>Last used</th></tr></thead>
+            <tbody>{d.top.map((t) => (
+              <tr key={t.id} onClick={() => { setQ(t.email); setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 50); }} style={{ cursor: "pointer" }}>
+                <td>{t.email}{t.blocked ? <> <Tag kind="bad">off</Tag></> : null}</td><td>{t.plan}</td>
+                <td className="mono" style={{ textAlign: "right" }}>{t.repairs}</td><td className="mono" style={{ textAlign: "right" }}>{tk(t.tokens)}</td>
+                <td className="mono" style={{ textAlign: "right" }}>{t.bonus == null ? "—" : tk(t.bonus)}</td><td className="note">{when(t.last)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        ) : <p className="note">Nobody has used CodeFix this month yet.</p>}
+      </Card>
+
+      <div className="grid g200" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(340px, 100%), 1fr))" }}>
+        <Card title={`Last ${d.days} days`} note="Repairs, AI tokens and people each day (Lagos time).">
+          {d.byDay.length ? (
+            <table className="table" style={{ width: "100%", fontSize: 12.5 }}>
+              <thead><tr><th>Day</th><th style={{ textAlign: "right" }}>Repairs</th><th style={{ width: "45%" }}>Tokens</th><th style={{ textAlign: "right" }}>People</th></tr></thead>
+              <tbody>{[...d.byDay].reverse().map((x) => (
+                <tr key={x.day} title={`${x.day}: ${x.repairs} repairs, ${x.tokens.toLocaleString("en")} tokens, ${x.people} people`}>
+                  <td className="mono">{x.day.slice(5)}</td><td className="mono" style={{ textAlign: "right" }}>{x.repairs}</td>
+                  <td><div className="row" style={{ gap: 6 }}><div style={{ flex: 1 }}><Bar pct={(x.tokens / maxDay) * 100} /></div><span className="mono" style={{ minWidth: 40, textAlign: "right" }}>{tk(x.tokens)}</span></div></td>
+                  <td className="mono" style={{ textAlign: "right" }}>{x.people}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          ) : <p className="note">No use yet.</p>}
+        </Card>
+        <Card title="Where people use it" note="Conversations this month, by door.">
+          {d.doors.length ? (
+            <table className="table" style={{ width: "100%", fontSize: 12.5 }}><tbody>{d.doors.map((x) => (
+              <tr key={x.source}><td>{DOOR[x.source] ?? x.source}</td><td style={{ width: "50%" }}><Bar pct={(x.chats / Math.max(...d.doors.map((y) => y.chats))) * 100} /></td><td className="mono" style={{ textAlign: "right" }}>{x.chats}</td></tr>
+            ))}</tbody></table>
+          ) : <p className="note">No conversations this month yet.</p>}
+          <div style={{ marginTop: 14 }}>
+            <b style={{ fontSize: 13 }}>Plans</b>
+            <table className="table" style={{ width: "100%", fontSize: 12.5, marginTop: 6 }}><tbody>{d.plans.map((p) => (
+              <tr key={p.id}><td>{p.name} {p.onSale ? null : <Tag kind="dim">not on sale</Tag>}</td>
+                <td className="note">{naira(p.monthly)}/month · {p.limits.daily ?? "—"} repairs · {p.limits.tokens ? tk(p.limits.tokens) : "—"} tokens a day</td>
+                <td className="mono" style={{ textAlign: "right" }}>{p.active} active</td></tr>
+            ))}</tbody></table>
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}

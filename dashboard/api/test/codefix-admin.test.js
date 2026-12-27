@@ -1,0 +1,62 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { makeApp, login } from "./helpers.js";
+import { createContext } from "../src/context.js";
+import { buildPortalApp } from "../src/portal/app.js";
+
+let admin, portal, owner, dev, db;
+before(async () => {
+  const { app, cfg } = await makeApp({ portalUrl: "http://portal.test" });
+  admin = app; db = admin.ctx.db;
+  const pctx = await createContext({ ...cfg, service: "portal", portalUrl: "http://portal.test" }, { db, sealer: admin.ctx.sealer, payments: admin.ctx.payments, registrar: null, skipMigrate: true });
+  pctx.ownsDb = false;
+  pctx.codefixAI = { provider: "test", configured: true, maxChars: 50_000, run: async () => "=== PROBLEM ===\nA semicolon is missing.\n=== FILE: a.js ===\nlet a = 1;\n=== CONFIDENCE ===\nhigh: clear" };
+  portal = await buildPortalApp({ ...cfg, portalUrl: "http://portal.test" }, { ctx: pctx });
+  owner = await login(admin, "praise@royalman.ng");
+  dev = await login(admin, "tobi@royalman.ng");
+});
+after(async () => { await portal.close(); await admin.close(); });
+
+async function customer(email) {
+  const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email, password: "correct-horse-battery", name: "Ngozi Obi", acceptTerms: true } });
+  const cookie = `rc_customer=${r.cookies.find((c) => c.name === "rc_customer").value}`;
+  const { rows: [c] } = await db.query("UPDATE customers SET email_verified_at = now() WHERE email = $1 RETURNING id", [email]);
+  return { id: c.id, me: (method, url, payload) => portal.inject({ method, url, payload, headers: { cookie } }) };
+}
+
+test("Admin → CodeFix: usage, top users, money and per-account controls (extra tokens, Unlimited, switched off)", async () => {
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 5, \"hosting_daily\": 15, \"free_tokens\": 1000, \"gift_tokens\": 0}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const n = await customer("ngozi@example.ng");
+  assert.equal((await n.me("POST", "/api/account/codefix", { files: [{ path: "a.js", code: "let a = 1" }], error: "x" })).statusCode, 200);
+  assert.equal((await dev("GET", "/api/codefix-admin")).statusCode, 403, "customer details are for admins only");
+  const o = (await owner("GET", "/api/codefix-admin")).json();
+  assert.equal(o.today.repairs, 1); assert.ok(o.today.tokens > 0); assert.equal(o.today.people, 1);
+  assert.equal(o.byDay.at(-1).repairs, 1);
+  assert.deepEqual(o.doors, [{ source: "web", chats: 1 }]);
+  assert.equal(o.top[0].email, "ngozi@example.ng"); assert.equal(o.top[0].plan, "Free");
+  assert.deepEqual(o.plans.map((p) => p.id), ["codefix_student", "codefix_pro"]);
+  assert.equal(o.plans[1].limits.tokens, 2_000_000, "Pro's token allowance is set by the migration");
+  assert.equal(typeof o.money.aiUsd, "number");
+  const found = (await owner("GET", "/api/codefix-admin/customers?q=ngozi")).json().customers;
+  assert.equal(found.length, 1); assert.equal(found[0].plan.name, "Free"); assert.equal(found[0].plan.tokens, 1000); assert.equal(found[0].today.repairs, 1);
+  // Extra tokens: an account out of today's tokens can carry on.
+  await db.query("UPDATE codefix_uses SET tokens = 1000 WHERE customer_id = $1", [n.id]);
+  assert.equal((await n.me("POST", "/api/account/codefix", { files: [{ path: "a.js", code: "let a = 1" }] })).statusCode, 429);
+  assert.equal((await dev("POST", `/api/codefix-admin/customers/${n.id}`, { addTokens: 5000 })).statusCode, 403);
+  const add = await owner("POST", `/api/codefix-admin/customers/${n.id}`, { addTokens: 5000 });
+  assert.equal(add.statusCode, 200, add.body); assert.equal(add.json().bonus, 5000);
+  assert.equal((await n.me("POST", "/api/account/codefix", { files: [{ path: "a.js", code: "let a = 1" }] })).statusCode, 200);
+  assert.equal((await owner("POST", `/api/codefix-admin/customers/${n.id}`, { addTokens: -999_999 })).json().bonus, 0, "never below 0");
+  // Switched off for abuse: refused on every door, then back on.
+  assert.equal((await owner("POST", `/api/codefix-admin/customers/${n.id}`, { blocked: true })).json().blocked, true);
+  const off = await n.me("POST", "/api/account/codefix", { files: [{ path: "a.js", code: "let a = 1" }] });
+  assert.equal(off.statusCode, 403); assert.match(off.json().error, /switched off for this account/);
+  await owner("POST", `/api/codefix-admin/customers/${n.id}`, { blocked: false, unlimited: true });
+  const u = (await owner("GET", "/api/codefix-admin/customers?q=ngozi@")).json().customers[0];
+  assert.equal(u.plan.name, "Unlimited"); assert.equal(u.plan.tokens, null); assert.equal(u.blocked, false);
+  assert.equal((await n.me("POST", "/api/account/codefix", { files: [{ path: "a.js", code: "let a = 1" }] })).statusCode, 200);
+  assert.equal((await owner("POST", `/api/codefix-admin/customers/${n.id}`, {})).statusCode, 400);
+  assert.equal((await owner("POST", "/api/codefix-admin/customers/00000000-0000-0000-0000-000000000000", { blocked: true })).statusCode, 404);
+  const log = await db.query("SELECT action FROM audit_log WHERE action = 'codefix.customer'");
+  assert.ok(log.rows.length >= 4, "every change is in the audit log");
+});

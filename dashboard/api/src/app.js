@@ -44,6 +44,7 @@ import clientServiceRoutes from "./routes/client-services.js";
 import reviewAdminRoutes from "./routes/reviews-admin.js";
 import siteAdminRoutes from "./routes/sites-admin.js";
 import hostingAdminRoutes from "./routes/hosting-admin.js";
+import codefixAdminRoutes from "./routes/codefix-admin.js";
 import paymentLinksAdminRoutes from "./routes/payment-links-admin.js";
 import googleReviewsAdminRoutes from "./routes/google-reviews-admin.js";
 import marketplaceAdminRoutes from "./routes/marketplace-admin.js";
@@ -141,7 +142,7 @@ export async function buildApp(cfg, deps = {}) {
     return { ok: true };
   });
 
-  for (const r of [authRoutes, overviewRoutes, appRoutes, stackRoutes, infraRoutes, userRoutes, vpsRoutes, numbersAdminRoutes, ownerEnvRoutes, analyticsRoutes, vtuAdminRoutes, walletsAdminRoutes, moneyAdminRoutes, leadfinderAdminRoutes, discountsAdminRoutes, followupsAdminRoutes, marketingAdminRoutes, whatsappAdminRoutes, smsAdminRoutes, vpnRoutes, serviceRoutes, apiServiceRoutes, internalRoutes, controlRoutes, billingAdminRoutes, maintenanceRoutes, platformDeployRoutes, supportChatRoutes, clientServiceRoutes, reviewAdminRoutes, siteAdminRoutes, hostingAdminRoutes, doctorAdminRoutes, paymentLinksAdminRoutes, googleReviewsAdminRoutes, marketplaceAdminRoutes, seoAdminRoutes, invoicesAdminRoutes, clientReportsAdminRoutes, leadsAdminRoutes, wordpressAdminRoutes, ownerScansAdminRoutes, supportCentreAdminRoutes]) {
+  for (const r of [authRoutes, codefixAdminRoutes, overviewRoutes, appRoutes, stackRoutes, infraRoutes, userRoutes, vpsRoutes, numbersAdminRoutes, ownerEnvRoutes, analyticsRoutes, vtuAdminRoutes, walletsAdminRoutes, moneyAdminRoutes, leadfinderAdminRoutes, discountsAdminRoutes, followupsAdminRoutes, marketingAdminRoutes, whatsappAdminRoutes, smsAdminRoutes, vpnRoutes, serviceRoutes, apiServiceRoutes, internalRoutes, controlRoutes, billingAdminRoutes, maintenanceRoutes, platformDeployRoutes, supportChatRoutes, clientServiceRoutes, reviewAdminRoutes, siteAdminRoutes, hostingAdminRoutes, doctorAdminRoutes, paymentLinksAdminRoutes, googleReviewsAdminRoutes, marketplaceAdminRoutes, seoAdminRoutes, invoicesAdminRoutes, clientReportsAdminRoutes, leadsAdminRoutes, wordpressAdminRoutes, ownerScansAdminRoutes, supportCentreAdminRoutes]) {
     await app.register(r, { ctx });
   }
   await app.register(korapayWebhook, { ctx });
