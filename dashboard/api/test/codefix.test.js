@@ -239,6 +239,12 @@ test("CodeFix on GitHub: connect with a token, pick files, fix, open a pull requ
   assert.equal(site.statusCode, 200, site.body);
   assert.equal(site.json().published.pages, "https://tundeade.github.io/mama-put/"); assert.equal(site.json().published.pagesOn, true);
   assert.match(seen.at(-1).messages.at(-1).content, /GitHub Pages/); assert.equal(seen.at(-1).mode, "design");
+  // Design categories: the size and rules for the kind of design go to the AI; an unknown kind is refused.
+  const { requestText } = await import("../src/lib/codefix.js");
+  assert.match(requestText({ mode: "design", kind: "flyer", question: "A flyer for Mama Put Kitchen's Easter promo" }), /DESIGN TYPE: Flyer \/ poster\. flyer\.html, A5 portrait 1240×1748 px[\s\S]*codefix-size/);
+  assert.doesNotMatch(requestText({ mode: "design", kind: "tattoo", question: "x" }), /DESIGN TYPE/);
+  assert.equal((await g.me("POST", "/api/account/codefix", { mode: "design", kind: "tattoo", question: "x" })).statusCode, 400);
+  assert.ok((await g.me("GET", "/api/account/codefix")).json().designKinds.some((k) => k.id === "logo"), "the website gets the list of design kinds");
   assert.ok(gh.includes("PUT /repos/tundeade/mama-put/contents/index.html"), "the website's files go in the new repository");
   assert.ok(!gh.some((x) => x.startsWith("PUT /repos/tundeade/shop/contents") && !x.endsWith("cart.php")), "no other repository is touched");
   const sc = (await g.me("GET", `/api/account/codefix/chats/${site.json().chatId}`)).json();

@@ -1094,6 +1094,16 @@ The **Teach me** tab fixes the code the same way and adds a **Lesson**: why the 
 ## Design (make a page look professional)
 On the **Design** tab, paste or upload your page (HTML, CSS, React, Vue, Flutter…) and say what you want, like *Make my landing page look professional on phones, with one clear Order now button*, or just describe a new page. CodeFix builds it in your own framework and colours, readable on phones and usable by everyone, and without the generic "AI website" look. Press **Design it**.
 
+### Designs for every need
+Above the box, pick what you want and CodeFix makes it at the right size:
+- **Website** (several pages) or **Landing page** (one page)
+- **Logo** (on its own and with your name)
+- **Flyer / poster** (A5), **Business card** (front and back), **Social media post** (1080 × 1080, or a status/story), **Banner / ad**
+- **App screens**, **Email template**, **Dashboard**
+- **Invoice / receipt** (in naira), **Certificate**, **Restaurant menu**
+
+Write your real details (name, offer, prices, address, WhatsApp) and CodeFix puts them in. Leave **Anything** chosen to just describe it. The answer shows the design as it looks; press **Download picture (PNG)** to save a flyer, post, card or logo as a picture you can print or post, or **Download** for the file itself. Not right? Say what to change, like *make the price bigger* or *use green and gold*.
+
 ## Memory
 As it works, CodeFix keeps short notes about your projects (your framework, coding style, what you're building) and uses them next time, on the website, in VS Code and in Chrome. Under an answer you may see *Remembered for next time*. See or delete the notes on the **Memory** tab. It never keeps passwords, keys, emails, phone numbers or code.
 
@@ -1114,7 +1124,7 @@ More in VS Code:
 - **No file open?** Just ask, like *what does this project do?* or *continue building the login page*. CodeFix sees your project's file names, opens the files it needs by itself, then answers or writes the next part.
 - **⚠ Fix all problems** appears when VS Code shows errors: one press sends every file with errors.
 - **Manual / Auto**: Auto puts each fix in your file straight away (Ctrl+Z undoes it).
-- Choose **Design / improve the look** to build or restyle pages.
+- Choose **Design / improve the look** to build or restyle pages; a second list then lets you pick what to design (logo, flyer, social media post, invoice…). In Chrome it works the same way.
 
 VS Code can only ask CodeFix for repairs. It can't open your account or pay for anything. To disconnect a computer, remove its key on **My account → CodeFix → VS Code**.
 

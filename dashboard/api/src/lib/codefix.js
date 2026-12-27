@@ -23,6 +23,24 @@ export const LANGUAGES = ["auto",
   // config, data and tools
   "Docker", "Kubernetes/YAML", "Terraform", "GitHub Actions", "Nginx/Apache", "GraphQL", "JSON", "Excel/Google Sheets formulas", "Regex", "Arduino"];
 // Per plan: fixes a day, characters of code per request, files per request.
+// Design categories: what to make and at what size. Fixed-size designs are one self-contained HTML file (or SVG) the
+// customer can preview and download as a picture; websites and landing pages are normal responsive pages.
+const FIXED = "One self-contained file: <body> has margin 0 and holds one root element of exactly that width and height in px; put <meta name=\"codefix-size\" content=\"WIDTHxHEIGHT\"> in <head>; all CSS in one <style> tag; pictures and icons as inline SVG or CSS shapes and gradients (never image files or links to pictures); no web fonts (use font stacks like 'Segoe UI', Roboto, Helvetica, Arial, sans-serif or Georgia, 'Times New Roman', serif); no scripts. Use their real name, offers, prices (naira ₦ by default) and contacts; when a contact isn't given use a clear placeholder like 0800 000 0000.";
+export const DESIGN_KINDS = {
+  website: { label: "Website (several pages)", spec: "A complete website: index.html and the other pages it needs (about.html, services.html, contact.html…), css/style.css, js/main.js only if needed. Responsive and phone-first, real content, contact by WhatsApp (https://wa.me/…), phone and email links." },
+  landing: { label: "Landing page", spec: "One responsive landing page in a single index.html with its CSS in a <style> tag: a hero with one clear action, benefits, proof (reviews or numbers), a call to action and a footer. Pictures as inline SVG or CSS." },
+  logo: { label: "Logo", spec: "Two files: logo.svg, the mark on its own (viewBox 0 0 512 512), and logo-wide.svg, the mark with the name (viewBox 0 0 1200 400). Flat vector shapes and text, at most 3 colours, clear at small sizes, transparent background, no images. In FIX, give the colours (hex) and the font family used." },
+  flyer: { label: "Flyer / poster", spec: "flyer.html, A5 portrait 1240×1748 px. " + FIXED + " A strong headline, the offer, date or price, where, and how to contact them, readable from a distance." },
+  card: { label: "Business card", spec: "card.html, 1100×1300 px: the front (1050×600 px) above the back (1050×600 px) with a 50 px gap, centred on a light background. " + FIXED },
+  social: { label: "Social media post", spec: "post.html, 1080×1080 px (Instagram, Facebook); 1080×1920 px when they say status, story or reel. " + FIXED + " Big, short text that reads on a phone." },
+  banner: { label: "Banner / ad", spec: "banner.html, 1500×500 px (X/Twitter header) unless they give a size (Facebook cover 1640×624, YouTube 2560×1440, web ad 728×90 or 300×250). " + FIXED },
+  app: { label: "App screens", spec: "app.html, 1290×900 px: three phone screens of 390×844 px side by side with 30 px gaps on a soft background (for example onboarding, home, detail). " + FIXED },
+  email: { label: "Email template", spec: "email.html: a 600 px wide email built with tables and inline styles so it works in Gmail and Outlook; one main message, one button, a footer with contact and unsubscribe text. No scripts or web fonts." },
+  dashboard: { label: "Dashboard", spec: "dashboard.html, 1440×900 px: a sidebar, stat tiles, one chart drawn in inline SVG, a recent-items table, realistic data for their business. " + FIXED },
+  invoice: { label: "Invoice / receipt", spec: "invoice.html, A4 portrait 1240×1754 px: their logo mark and details, the customer, invoice number and date, items with quantity, price and totals in naira, payment details and a thank-you line. " + FIXED },
+  certificate: { label: "Certificate", spec: "certificate.html, A4 landscape 1754×1240 px: a border, the title, the person's name large, what it is for, date and signature lines. " + FIXED },
+  menu: { label: "Restaurant menu", spec: "menu.html, A4 portrait 1240×1754 px: the restaurant's name, sections (for example rice, soups, swallow, drinks) with prices in naira, opening hours and how to order. " + FIXED },
+};
 export const REPLY_LANGS = ["auto", "English", "Nigerian Pidgin", "Yoruba", "Igbo", "Hausa", "French"];
 export const FREE = { daily: 5, chars: 12_000, files: 3 };
 const UNLIMITED = { daily: 1000, chars: 200_000, files: 40 };
@@ -130,11 +148,12 @@ ${REMEMBER}`,
 };
 
 /** The customer's request as one message. files: [{ path, code }]. */
-export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "", memory = [], reply = "auto" }) {
+export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "", memory = [], reply = "auto", kind = "" }) {
   const remembered = (memory.length ? `WHAT YOU REMEMBER ABOUT THIS CUSTOMER:\n${memory.map((n) => `- ${n}`).join("\n")}\n\n` : "") + (reply && reply !== "auto" ? `ANSWER IN: ${reply}\n\n` : "");
   if (mode === "site") return `${remembered}WEBSITE: ${site?.domain}\nWHAT THE OWNER SEES: ${question}\n\nWEBSITE DOCTOR SCAN:\n${JSON.stringify(site?.context ?? {}).slice(0, 12_000)}`;
   const parts = remembered ? [remembered.trim()] : [];
   if (language && language !== "auto") parts.push(`LANGUAGE: ${language}`);
+  if (DESIGN_KINDS[kind]) parts.push(`DESIGN TYPE: ${DESIGN_KINDS[kind].label}. ${DESIGN_KINDS[kind].spec}`);
   if (question) parts.push(`WHAT SHOULD HAPPEN / THE QUESTION:\n${question}`);
   if (error) parts.push(`ERROR MESSAGE:\n${error}`);
   if (project) parts.push(`PROJECT FILE LIST (names only):\n${project}`);

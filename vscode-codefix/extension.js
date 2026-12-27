@@ -10,6 +10,8 @@ const crypto = require("crypto");
 const KEY = "codefix.key";
 const KEY_RE = /^cfx_[A-Za-z0-9]{40}$/;
 const EXT_ID = "royalmancloud.royalman-codefix";
+// Design kinds the server knows (each comes at the right size: flyer A5, post 1080×1080, logo SVG…).
+const KINDS = ["website", "landing", "logo", "flyer", "card", "social", "banner", "app", "email", "dashboard", "invoice", "certificate", "menu"];
 const LANG = { php: "PHP", javascript: "JavaScript", javascriptreact: "JavaScript", typescript: "TypeScript", typescriptreact: "TypeScript", python: "Python", html: "HTML/CSS", css: "HTML/CSS", scss: "HTML/CSS",
   sql: "SQL", java: "Java", csharp: "C#", c: "C/C++", cpp: "C/C++", go: "Go", dart: "Dart/Flutter", kotlin: "Kotlin", swift: "Swift", ruby: "Ruby", shellscript: "Bash" };
 
@@ -140,6 +142,7 @@ class Chat {
     if (m.type === "auto") { await this.ctx.globalState.update("codefix.auto", !!m.on); return; }
     if (m.type === "unattach") { this.attached.splice(Number(m.i), 1); return this.pushFiles(); }
     if (m.type === "toggleOpen") { this.useOpenFile = !this.useOpenFile; return this.pushContext(); }
+    if (m.type === "send") this.kind = KINDS.includes(m.kind) ? m.kind : "";
     if (m.type === "send") return this.send(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix");
     if (m.type === "apply") return this.apply(m.id);
     if (m.type === "diff") return this.diff(m.id);
@@ -221,7 +224,7 @@ class Chat {
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
-      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error, question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project });
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error, question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project });
       this.chatId = r.chatId;
       // CodeFix asked to see more files: read them from the project and ask again by itself (twice at most).
       if (r.answer.need?.length && !r.answer.files?.length && (opts.round ?? 0) < 2) {
@@ -397,6 +400,7 @@ function html(nonce, logo = "", csp = "") {
       <select id="apply" title="Manual: you press Apply fix. Auto: fixes go into your files straight away (Ctrl+Z undoes)."><option value="manual">Manual</option><option value="auto">Auto</option></select>
       <button id="mic" class="ghost" title="Speak instead of typing">🎤</button>
       <select id="mode" title="Teach me also explains why"><option value="fix">Fix</option><option value="teach">Fix and teach me</option><option value="design">Design / improve the look</option></select>
+      <select id="kind" title="What to design (each comes at the right size)" hidden><option value="">Anything</option><option value="website">Website</option><option value="landing">Landing page</option><option value="logo">Logo</option><option value="flyer">Flyer / poster</option><option value="card">Business card</option><option value="social">Social post</option><option value="banner">Banner / ad</option><option value="app">App screens</option><option value="email">Email</option><option value="dashboard">Dashboard</option><option value="invoice">Invoice</option><option value="certificate">Certificate</option><option value="menu">Menu</option></select>
       <span class="muted" id="left"></span>
       <button id="send">Send</button>
     </div>
@@ -416,7 +420,8 @@ function html(nonce, logo = "", csp = "") {
   let verb = Math.floor(Math.random() * VERBS.length);
   const step = (text, bad) => { const d = add("step" + (bad ? " bad" : ""), esc(text)); if (thinking) log.appendChild(thinking); return d; };
   const clock = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return t < 60 ? t + "s" : Math.floor(t / 60) + "m " + String(t % 60).padStart(2, "0") + "s"; };
-  const send = () => { if (busy) return; vs.postMessage({ type: "send", text: $("text").value, mode: $("mode").value }); $("text").value = ""; };
+  $("mode").addEventListener("change", () => { $("kind").hidden = $("mode").value !== "design"; });
+  const send = () => { if (busy) return; vs.postMessage({ type: "send", text: $("text").value, mode: $("mode").value, kind: $("mode").value === "design" ? $("kind").value : "" }); $("text").value = ""; };
   $("send").onclick = send;
   $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
   $("signinBtn").onclick = () => vs.postMessage({ type: "signIn" });

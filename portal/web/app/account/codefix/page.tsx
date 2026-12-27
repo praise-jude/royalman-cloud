@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, date, ngn, useApi } from "@/lib/api";
 import { cart } from "@/lib/cart";
 import { useToast } from "@/components/site";
@@ -13,7 +13,7 @@ type Published = { repo: string; url: string; pages: string; pagesOn: boolean };
 type Chat = { id: string; title: string; mode: Mode; source: "web" | "vscode" | "github" | "chrome"; github: { repo: string; branch: string; build?: { name: string; brief: string } } | null; messages: Msg[] };
 type Mode = "fix" | "teach" | "site" | "design";
 type Product = { id: string; name: string; description: string; monthly: number; annual: number; limits: { daily: number; chars: number; files: number }; onSale: boolean };
-type Data = { onSale: boolean; ready: boolean; emailVerified: boolean; languages: string[];
+type Data = { onSale: boolean; ready: boolean; emailVerified: boolean; languages: string[]; designKinds?: { id: string; label: string }[];
   plan: { current: "free" | "hosting" | "student" | "pro"; name: string; paidUntil: string | null; daily: number; files: number; chars: number }; used: number;
   chats: { id: string; title: string; mode: Mode; source: string; at: string }[]; sites: { id: string; domain: string }[];
   github: { login: string } | null; tokens: { id: string; name: string; last4: string; createdAt: string; lastUsedAt: string | null }[]; products: Product[];
@@ -27,6 +27,22 @@ const download = (name: string, code: string) => {
   const url = URL.createObjectURL(new Blob([code], { type: "text/plain" }));
   const a = Object.assign(document.createElement("a"), { href: url, download: name.split("/").pop() || "fixed.txt" });
   a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+// What each design kind is good for, shown under the picker so a customer knows what they'll get.
+const KIND_HINT: Record<string, string> = {
+  website: "e.g. A website for my salon in Wuse with prices, a gallery and WhatsApp booking",
+  landing: "e.g. A page for my new skincare product with a big Order on WhatsApp button",
+  logo: "e.g. A logo for Ada's Kitchen, a Nigerian food business — warm colours, simple and modern",
+  flyer: "e.g. A flyer for our Easter sale: 20% off all shoes, 18–21 April, 12 Aminu Kano Crescent",
+  card: "e.g. A business card for Tunde Bello, plumber, 0803 000 0000, tundeplumbing.ng",
+  social: "e.g. An Instagram post: Jollof Friday, buy 2 plates get a free drink",
+  banner: "e.g. A Facebook cover for Royal Tailors — bespoke native wear, Abuja",
+  app: "e.g. Screens for a savings app: welcome, my savings, add money",
+  email: "e.g. An email telling customers our new branch in Lekki is open",
+  dashboard: "e.g. A sales dashboard for my supermarket: today's sales, top products, stock running low",
+  invoice: "e.g. An invoice from Bright Prints to Mr Okafor: 500 flyers ₦45,000, delivery ₦3,000",
+  certificate: "e.g. A certificate of completion for our 6-week coding class",
+  menu: "e.g. The menu for Mama Put Kitchen: rice, soups and swallow, drinks, open 8am–9pm",
 };
 const SOURCE: Record<string, string> = { web: "Website", vscode: "VS Code", github: "GitHub", chrome: "Chrome" };
 const MODE: Record<Mode, string> = { fix: "Fix", teach: "Teach me", site: "My website", design: "Design" };
@@ -130,6 +146,7 @@ function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach" | "desi
   const [files, setFiles] = useState<Pasted[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [kind, setKind] = useState("");
   const send = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const t = text.trim();
@@ -141,18 +158,25 @@ function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach" | "desi
     else if (t.length > 4000) { sendFiles.push({ path: "message.txt", code: t }); question = "My full request is in message.txt."; }
     setBusy(true);
     try {
-      const r = await api<{ chatId: string }>("POST", "/api/account/codefix", { mode, chatId, question, files: sendFiles });
+      const r = await api<{ chatId: string }>("POST", "/api/account/codefix", { mode, chatId, question, files: sendFiles, ...(kind ? { kind } : {}) });
       onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
       setFiles([]); setText("");
     } catch (x: any) { toast(x.message); } finally { setBusy(false); }
   };
-  const examples = mode === "design" ? "e.g. Build a website for my restaurant in Karu with a menu and WhatsApp orders — or paste your page and say: make it look professional on phones"
+  const examples = mode === "design" && KIND_HINT[kind] ? KIND_HINT[kind] : mode === "design" ? "e.g. Build a website for my restaurant in Karu with a menu and WhatsApp orders — or paste your page and say: make it look professional on phones"
     : mode === "teach" ? "e.g. Paste your code and the error, and ask why it happens"
     : "Say what you need in your own words: paste an error or your code, describe a bug, or an idea like “build a booking app for my salon”. CodeFix works out the language and the best way to build it.";
   return (
     <form onSubmit={send} className="card stack" style={{ gap: 10 }}>
       {!chatId && <b>{mode === "teach" ? "Fix it and teach me why" : mode === "design" ? "Design or build a page or website" : "What do you need?"}</b>}
       {chatId && <b>Carry on: say what happened or what to do next</b>}
+      {mode === "design" && !chatId && !!data.designKinds?.length && (
+        <div className="row" style={{ gap: 6, flexWrap: "wrap" }} role="group" aria-label="What to design">
+          {[{ id: "", label: "Anything" }, ...data.designKinds].map((k) => (
+            <button key={k.id} type="button" className={`btn sm ${kind === k.id ? "primary" : "ghost"}`} aria-pressed={kind === k.id} onClick={() => setKind(k.id)}>{k.label}</button>
+          ))}
+        </div>
+      )}
       <textarea value={text} onChange={(e) => setText(e.target.value)} rows={chatId ? 4 : 7} placeholder={examples} aria-label="What you need"
         onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); }}
         style={{ fontSize: 15, fontWeight: 600, border: "2px solid var(--accent, #2563eb)", borderRadius: 10, padding: "10px 12px" }} />
@@ -219,6 +243,77 @@ function Diff({ rows }: { rows: Row[] }) {
   );
 }
 
+// Designs (HTML pages and SVG logos) are shown as they look, in a sandboxed frame with no access to the account,
+// and fixed-size designs (flyer, post, card…) can be saved as a PNG picture.
+const isVisual = (p: string) => /\.(html?|svg)$/i.test(p);
+function designSize(f: FixedFile): { w: number; h: number; fixed: boolean } {
+  const m = /<meta[^>]+name=["']codefix-size["'][^>]+content=["'](\d{2,4})\s*[x×]\s*(\d{2,4})/i.exec(f.code) || /<meta[^>]+content=["'](\d{2,4})\s*[x×]\s*(\d{2,4})["'][^>]+name=["']codefix-size/i.exec(f.code);
+  if (m) return { w: Math.min(+m[1], 4000), h: Math.min(+m[2], 4000), fixed: true };
+  if (/\.svg$/i.test(f.path)) {
+    const v = /viewBox=["'][\d.\s-]*?\s([\d.]+)\s+([\d.]+)["']/.exec(f.code);
+    if (v) return { w: Math.round(+v[1]), h: Math.round(+v[2]), fixed: true };
+    return { w: 512, h: 512, fixed: true };
+  }
+  return { w: 1280, h: 800, fixed: false };
+}
+// A website's own CSS and JS files are put inside the preview, so a multi-file site shows with its styles.
+function inlineAssets(html: string, all: FixedFile[]): string {
+  const find = (href: string) => { const n = href.replace(/^\.?\//, "").split(/[?#]/)[0]; return all.find((x) => x.path.replace(/^\.?\//, "") === n || x.path.endsWith("/" + n)); };
+  return html
+    .replace(/<link\b[^>]*rel=["']stylesheet["'][^>]*>/gi, (tag) => { const h = /href=["']([^"']+)["']/i.exec(tag); const f = h && find(h[1]); return f ? `<style>${f.code.replace(/<\/style/gi, "<\\/style")}</style>` : tag; })
+    .replace(/<script\b([^>]*)\bsrc=["']([^"']+)["']([^>]*)><\/script>/gi, (tag, _a, src) => { const f = find(src); return f ? `<script>${f.code.replace(/<\/script/gi, "<\\/script")}</script>` : tag; });
+}
+async function toPng(f: FixedFile, w: number, h: number): Promise<string> {
+  let src: string, scale = 1;
+  if (/\.svg$/i.test(f.path)) { src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(f.code); scale = Math.max(1, Math.min(4, 1024 / Math.max(w, h))); }
+  else {
+    const doc = new DOMParser().parseFromString(f.code, "text/html");
+    doc.querySelectorAll("script").forEach((s) => s.remove());
+    const xhtml = new XMLSerializer().serializeToString(doc.documentElement);
+    src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject x="0" y="0" width="100%" height="100%">${xhtml}</foreignObject></svg>`);
+  }
+  const img = new Image(); img.src = src; await img.decode();
+  const c = document.createElement("canvas"); c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+  const g = c.getContext("2d")!; g.scale(scale, scale); g.drawImage(img, 0, 0, w, h);
+  return c.toDataURL("image/png");
+}
+function DesignPreview({ file, all }: { file: FixedFile; all: FixedFile[] }) {
+  const toast = useToast();
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(600);
+  const { w, h, fixed } = designSize(file);
+  useEffect(() => {
+    const el = box.current; if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth)); ro.observe(el); setWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const scale = Math.min(1, width / w, fixed ? 640 / h : 1);
+  const viewH = fixed ? h : 800;
+  const svg = /\.svg$/i.test(file.path);
+  const doc = svg ? `<!doctype html><html><body style="margin:0;display:grid;place-items:center;height:100vh;background:repeating-conic-gradient(#eee 0 25%,#fff 0 50%) 0 0/20px 20px">${file.code}</body></html>` : inlineAssets(file.code, all);
+  const png = async () => {
+    try {
+      const url = await toPng(file, w, h);
+      const a = Object.assign(document.createElement("a"), { href: url, download: (file.path.split("/").pop() || "design").replace(/\.\w+$/, "") + ".png" });
+      a.click();
+    } catch { toast("Couldn't make the picture in this browser. Download the file and open it in Chrome instead."); }
+  };
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div ref={box} style={{ width: "100%", border: "1px solid var(--border)", borderRadius: 8, background: "#f3f4f6", display: "flex", justifyContent: "center" }}>
+        <div style={{ width: w * scale, height: viewH * scale, overflow: "hidden" }}>
+          <iframe title={`Preview of ${file.path}`} srcDoc={doc} sandbox={fixed ? "" : "allow-scripts"} loading="lazy"
+            style={{ width: w, height: viewH, border: 0, transform: `scale(${scale})`, transformOrigin: "0 0", background: "#fff", display: "block" }} />
+        </div>
+      </div>
+      <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+        {fixed && <button className="btn sm primary" onClick={png}>Download picture (PNG)</button>}
+        <span className="xs muted">{fixed ? `${w} × ${h} px` : "Preview — the page as it looks on a computer. Download the files to put it online."}</span>
+      </div>
+    </div>
+  );
+}
+
 function AnswerView({ a }: { a: Answer }) {
   const toast = useToast();
   const [full, setFull] = useState<Record<string, boolean>>({});
@@ -234,12 +329,14 @@ function AnswerView({ a }: { a: Answer }) {
           <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
             <span className="small"><b>{f.path}</b>{f.isNew ? <span className="tag" style={{ marginLeft: 6 }}>new file</span> : null}</span>
             <span className="row" style={{ gap: 6 }}>
-              {f.diff && !f.isNew && <button className="btn sm ghost" onClick={() => setFull({ ...full, [f.path]: !full[f.path] })}>{full[f.path] ? "Show changes" : "Show whole file"}</button>}
+              {isVisual(f.path) && <button className="btn sm ghost" onClick={() => setFull({ ...full, ["code:" + f.path]: !full["code:" + f.path] })}>{full["code:" + f.path] ? "Show design" : "Show code"}</button>}
+              {f.diff && !f.isNew && (!isVisual(f.path) || full["code:" + f.path]) && <button className="btn sm ghost" onClick={() => setFull({ ...full, [f.path]: !full[f.path] })}>{full[f.path] ? "Show changes" : "Show whole file"}</button>}
               <button className="btn sm ghost" onClick={() => { copyText(f.code); toast("Copied"); }}>Copy</button>
               <button className="btn sm ghost" onClick={() => download(f.path, f.code)}>Download</button>
             </span>
           </div>
-          {f.diff && !f.isNew && !full[f.path] ? <Diff rows={f.diff} />
+          {isVisual(f.path) && !full["code:" + f.path] ? <DesignPreview file={f} all={a.files} />
+            : f.diff && !f.isNew && !full[f.path] ? <Diff rows={f.diff} />
             : <pre style={{ margin: 0, maxHeight: 520, overflow: "auto", fontSize: 12.5, border: "1px solid var(--border)", borderRadius: 8, padding: 10 }}>{f.code}</pre>}
         </div>
       ))}

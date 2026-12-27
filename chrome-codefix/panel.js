@@ -48,6 +48,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 // The language CodeFix answers in (kept on this computer).
 chrome.storage.local.get("reply").then(({ reply }) => { if (reply) $("reply").value = reply; });
 $("reply").onchange = () => chrome.storage.local.set({ reply: $("reply").value });
+$("mode").addEventListener("change", () => { $("kind").hidden = $("mode").value !== "design"; });
 
 // ---------- files and the picked part of the page ----------
 function chips() {
@@ -96,7 +97,7 @@ async function ask(body, label, shown) {
   add("me", (label ? `<span class="tag">${esc(label)}</span>` : "") + esc(shown));
   working(true);
   try {
-    const r = await api("POST", "/api/codefix/v1/fix", { ...body, reply: $("reply").value, chatId: chatId ?? undefined });
+    const r = await api("POST", "/api/codefix/v1/fix", { ...body, reply: $("reply").value, ...(body.mode === "design" && $("kind").value ? { kind: $("kind").value } : {}), chatId: chatId ?? undefined });
     chatId = r.chatId;
     for (const q of r.answer.searched ?? []) step(`Searched Google: ${q.q}${q.n ? "" : " (nothing found)"}`, !!q.n);
     step(`Thought for ${clock(Math.max(1000, Date.now() - startedAt))}`);
