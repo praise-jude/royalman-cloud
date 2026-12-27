@@ -157,6 +157,18 @@ log.addEventListener("click", async (e) => {
 async function sendTyped() {
   if (busy) return;
   const text = $("text").value.trim();
+  // Browser jobs in plain words ("mute this tab", "open facebook then search for hosting") are done straight away, free.
+  const acts = !attached.length && !picked ? parseBrowserCommands(text) : null;
+  if (acts) {
+    $("text").value = "";
+    add("me", esc(text));
+    busy = true;
+    try {
+      const r = await runBrowserActions(acts, { pageAccess });
+      add(r.failed ? "ai err" : "ai", r.done.map(esc).join("<br>"));
+    } finally { busy = false; }
+    return;
+  }
   if (picked) return askPicked(text);
   // A question with no code and no files is about the page that's open: read it first. Follow-ups in a page chat already have it.
   if (text && !attached.length && !looksLikeCode(text) && chatMode !== "site" && !page) {
