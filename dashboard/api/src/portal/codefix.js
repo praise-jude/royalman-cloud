@@ -12,6 +12,7 @@ import { guidesFor } from "../lib/doctor/guides.js";
 import studyRoutes from "./codefix-studies.js";
 
 const DAY_START = "date_trunc('day', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'";
+const WEEK_START = "date_trunc('week', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'"; // Monday
 const TOKEN_RE = /^cfx_[A-Za-z0-9]{40}$/;
 // Room for big files and up to 3 pictures (the site's usual limit is 256 KB).
 const BODY = 12 * 1024 * 1024;
@@ -47,27 +48,74 @@ export default async function codefixRoutes(app, { ctx }) {
   // Asking for files isn't a repair, but the AI tokens it used still count.
   const notARepair = (useId) => db.query("UPDATE codefix_uses SET repair = false WHERE id = $1", [useId]).catch(() => {});
 
-  // Tokens, like Claude Code's usage limit: each plan has AI tokens a day (in and out); the sign-up gift is used once
-  // the day's tokens run out. Everything resets at midnight, Lagos time (no summer time, so UTC+1 all year).
-  const tokensToday = async (id) => Number((await db.query(`SELECT coalesce(sum(tokens), 0)::bigint AS n FROM codefix_uses WHERE customer_id = $1 AND created_at >= ${DAY_START}`, [id])).rows[0].n);
+  // Tokens, like Claude Code's usage limit: each plan has AI tokens a day (in and out) and a week; the sign-up gift is
+  // used once those run out. Days reset at midnight and weeks on Monday at midnight, Lagos time (UTC+1 all year).
+  const tokensSince = async (id, since) => Number((await db.query(`SELECT coalesce(sum(tokens), 0)::bigint AS n FROM codefix_uses WHERE customer_id = $1 AND created_at >= ${since}`, [id])).rows[0].n);
+  const tokensToday = (id) => tokensSince(id, DAY_START);
+  const tokensWeek = (id) => tokensSince(id, WEEK_START);
   const resetsAt = () => { const h = 3600_000, d = 24 * h; return new Date(Math.floor((Date.now() + h) / d) * d + d - h).toISOString(); };
+  const weekResetsAt = () => { const h = 3600_000, d = 24 * h, lagos = new Date(Date.now() + h); const day = (lagos.getUTCDay() + 6) % 7; // 0 = Monday
+    return new Date(Math.floor(lagos.getTime() / d) * d + (7 - day) * d - h).toISOString(); };
+
+  // Sessions, like Claude Code's usage windows: the window opens with the first message and lasts plan.windowHours;
+  // inside it plan.session minutes of active use are allowed. Active time is the time from one message to the next,
+  // up to 5 minutes each (so a tab left open costs nothing), plus a minute for the first.
+  const GAP = 5 * 60_000;
+  async function sessionState(id, plan) {
+    if (!plan.session) return null;
+    const W = plan.windowHours * 3600_000;
+    const { rows: [c] } = await db.query("SELECT codefix_window_start AS ws FROM customers WHERE id = $1", [id]);
+    const ws = c?.ws ? new Date(c.ws).getTime() : null;
+    if (!ws || Date.now() >= ws + W) return { minutes: plan.session, used: 0, left: plan.session, open: false, resetsAt: null, windowHours: plan.windowHours, last: null };
+    const { rows } = await db.query("SELECT created_at FROM codefix_uses WHERE customer_id = $1 AND created_at >= $2 ORDER BY created_at", [id, new Date(ws)]);
+    let ms = rows.length ? 60_000 : 0;
+    for (let i = 1; i < rows.length; i++) ms += Math.min(GAP, new Date(rows[i].created_at) - new Date(rows[i - 1].created_at));
+    const used = Math.min(plan.session, Math.ceil(ms / 60_000));
+    return { minutes: plan.session, used, left: plan.session - used, open: true, resetsAt: new Date(ws + W).toISOString(), windowHours: plan.windowHours,
+      last: rows.length ? new Date(rows[rows.length - 1].created_at).getTime() : null };
+  }
+  const lagosTime = (iso) => new Date(iso).toLocaleTimeString("en-NG", { timeZone: "Africa/Lagos", hour: "numeric", minute: "2-digit" });
+  // Before a message: opens a window when none is open; says no (with when it comes back) once the minutes are used.
+  async function sessionGate(id, plan) {
+    const st = await sessionState(id, plan);
+    if (!st) return null;
+    if (!st.open) {
+      await db.query("UPDATE customers SET codefix_window_start = now() WHERE id = $1 AND (codefix_window_start IS NULL OR codefix_window_start <= now() - make_interval(secs => $2))", [id, plan.windowHours * 3600]);
+      return null;
+    }
+    // The minutes so far plus the time since their last message (up to 5 minutes): this message must fit inside.
+    const since = st.last ? Math.min(GAP, Math.max(0, Date.now() - st.last)) : 60_000;
+    if (st.used + Math.ceil(since / 60_000) < st.minutes) return null;
+    const paid = plan.plan === "student" || plan.plan === "pro";
+    return `you've used this session's ${st.minutes} minutes of CodeFix. It comes back at ${lagosTime(st.resetsAt)}, Lagos time (${st.windowHours} hours after your session started)${paid ? "" : " — CodeFix Student and Pro give more"}`;
+  }
+
   async function tokenState(id, plan, s) {
-    if (plan.tokens == null) return { daily: null, used: await tokensToday(id), bonus: 0, left: null, resetsAt: resetsAt() };
+    const session = await sessionState(id, plan);
+    const week = plan.weekly && plan.tokens != null ? { limit: Number(plan.weekly), used: await tokensWeek(id), resetsAt: weekResetsAt() } : null;
+    if (plan.tokens == null) return { daily: null, used: await tokensToday(id), bonus: 0, left: null, resetsAt: resetsAt(), session, week };
     await db.query("UPDATE customers SET codefix_bonus = $2 WHERE id = $1 AND codefix_bonus IS NULL", [id, Math.max(0, Number(s.gift_tokens) || 0)]);
     const { rows: [c] } = await db.query("SELECT codefix_bonus FROM customers WHERE id = $1", [id]);
     const used = await tokensToday(id), bonus = Number(c?.codefix_bonus ?? 0), daily = Number(plan.tokens);
-    return { daily, used, bonus, left: Math.max(0, daily - used) + bonus, resetsAt: resetsAt() };
+    const planLeft = Math.max(0, Math.min(daily - used, week ? week.limit - week.used : Infinity));
+    return { daily, used, bonus, left: planLeft + bonus, resetsAt: resetsAt(), session, week, weekFull: !!week && week.used >= week.limit };
   }
-  // After an answer: its tokens are recorded; whatever goes past the day's allowance comes off the gift.
+  // After an answer: its tokens are recorded; whatever goes past the day's (or the week's) allowance comes off the gift.
   async function spend(id, useId, tokens, plan) {
     await db.query("UPDATE codefix_uses SET tokens = $2 WHERE id = $1", [useId, tokens]);
     if (plan.tokens == null) return;
-    const over = Math.min(tokens, Math.max(0, (await tokensToday(id)) - Number(plan.tokens)));
+    const overDay = Math.max(0, (await tokensToday(id)) - Number(plan.tokens));
+    const overWeek = plan.weekly ? Math.max(0, (await tokensWeek(id)) - Number(plan.weekly)) : 0;
+    const over = Math.min(tokens, Math.max(overDay, overWeek));
     if (over > 0) await db.query("UPDATE customers SET codefix_bonus = GREATEST(0, coalesce(codefix_bonus, 0) - $2) WHERE id = $1", [id, over]);
   }
+  // The message when the tokens are used up: the week's or the day's.
+  const outOfTokens = (tk, plan) => tk.weekFull
+    ? `you've used this week's CodeFix allowance (${num(tk.week.limit)} tokens). It comes back on Monday at midnight, Lagos time${plan.plan === "pro" ? "" : " — or upgrade for more"}`
+    : `you've used today's CodeFix allowance (${num(tk.daily)} tokens). It comes back at midnight, Lagos time${plan.plan === "pro" ? "" : ` — or upgrade: Student gives ${num(500_000)} tokens a day and Pro ${num(2_000_000)}`}`;
   const num = (x) => Number(x).toLocaleString("en");
   // Usability tests with real people (their own file).
-  await studyRoutes(app, { ctx, bad, take, tokenState, spend, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI, BODY });
+  await studyRoutes(app, { ctx, bad, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI, BODY });
   const ghOf = async (customerId) => {
     const { rows: [g] } = await db.query("SELECT * FROM codefix_github WHERE customer_id = $1", [customerId]);
     if (!g) throw Object.assign(new Error("connect GitHub first"), { statusCode: 400 });
@@ -121,12 +169,14 @@ export default async function codefixRoutes(app, { ctx }) {
       // A full conversation carries on by itself in a new one that starts with its last turns (all the AI sees anyway).
       if (chat.messages.length >= 40) { carried = chat.messages.slice(-6); chat = null; }
     }
+    const stop = await sessionGate(customer.id, plan);
+    if (stop) return bad(reply, 429, stop);
     const useId = await take(customer.id, plan.daily);
     if (!useId) return bad(reply, 429, `you've used today's ${plan.daily} repairs${plan.plan === "pro" ? "" : " — CodeFix Student gives 40 a day and Pro 150"}. More tomorrow`);
     const tk = await tokenState(customer.id, plan, s);
     if (tk.left !== null && tk.left <= 0) {
       await giveBack(useId);
-      return bad(reply, 429, `you've used today's CodeFix allowance (${num(tk.daily)} tokens). It comes back at midnight, Lagos time${plan.plan === "pro" ? "" : ` — or upgrade: Student gives ${num(500_000)} tokens a day and Pro ${num(2_000_000)}`}`);
+      return bad(reply, 429, outOfTokens(tk, plan));
     }
     try {
       const secrets = new Map();
@@ -305,7 +355,8 @@ export default async function codefixRoutes(app, { ctx }) {
   app.get("/api/public/codefix", { config: { public: true } }, async () => {
     const s = await codefixSettings(db);
     const { rows } = await db.query("SELECT id, name, description, price_monthly, price_annual, limits FROM dev_products WHERE id IN ('codefix_student','codefix_pro') AND on_sale ORDER BY sort");
-    return { onSale: !!s.on_sale, free: { daily: Number(s.free_daily), hostingDaily: Number(s.hosting_daily), tokens: Number(s.free_tokens), hostingTokens: Number(s.hosting_tokens), gift: Number(s.gift_tokens) },
+    return { onSale: !!s.on_sale, free: { daily: Number(s.free_daily), hostingDaily: Number(s.hosting_daily), tokens: Number(s.free_tokens), hostingTokens: Number(s.hosting_tokens), gift: Number(s.gift_tokens),
+      session: Number(s.session_minutes) || null, paidSession: Number(s.paid_session_minutes) || null, windowHours: Number(s.window_hours) || 4 },
       plans: rows.map((x) => ({ id: x.id, name: x.name, description: x.description, monthly: Number(x.price_monthly), annual: Number(x.price_annual), limits: x.limits })) };
   });
 

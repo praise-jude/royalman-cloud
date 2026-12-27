@@ -338,6 +338,63 @@ test("CodeFix tokens, like Claude Code: each answer's tokens count against the d
   assert.equal((await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }] })).statusCode, 200);
 });
 
+test("CodeFix sessions and weekly tokens, like Claude Code: active minutes per 4-hour window, then it stops until the window ends; a weekly cap on top of the day's", async () => {
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 50, \"hosting_daily\": 50, \"free_tokens\": 100000, \"gift_tokens\": 0, \"session_minutes\": 10, \"window_hours\": 4, \"free_weekly_tokens\": 150000}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const t = await customer("session@example.ng");
+  const ready = (await t.me("GET", "/api/account/codefix")).json().usage;
+  assert.deepEqual([ready.session.minutes, ready.session.open, ready.session.windowHours], [10, false, 4], "no window until the first message");
+  assert.equal(ready.week.limit, 150000);
+  assert.ok(new Date(ready.week.resetsAt).getUTCDay() === 0 && new Date(ready.week.resetsAt).getUTCHours() === 23, "the week resets Monday 00:00 Lagos = Sunday 23:00 UTC");
+  const first = await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }], error: "syntax error" });
+  assert.equal(first.statusCode, 200, first.body);
+  const s1 = first.json().usage.session;
+  assert.equal(s1.open, true); assert.equal(s1.used, 1, "the first message counts a minute");
+  assert.ok(Math.abs(new Date(s1.resetsAt) - Date.now() - 4 * 3600_000) < 60_000, "the window ends 4 hours after it opened");
+
+  // Active time: 4 more messages 3 minutes apart (12 minutes) and one after a 2-hour break (only 5 minutes count).
+  const { rows: [w] } = await db.query("SELECT codefix_window_start AS ws FROM customers WHERE id = $1", [t.id]);
+  await db.query("UPDATE customers SET codefix_window_start = now() - interval '150 minutes' WHERE id = $1", [t.id]);
+  await db.query("UPDATE codefix_uses SET created_at = now() - interval '150 minutes' WHERE customer_id = $1", [t.id]);
+  for (const ago of [147, 144, 141]) await db.query("INSERT INTO codefix_uses (customer_id, created_at) VALUES ($1, now() - make_interval(mins => $2))", [t.id, ago]);
+  assert.ok(w.ws);
+  const mid = (await t.me("GET", "/api/account/codefix")).json().usage.session;
+  assert.equal(mid.used, 10, "1 + 3 + 3 + 3 minutes; the 2 hours since don't count");
+  const stop = await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }] });
+  assert.equal(stop.statusCode, 429);
+  assert.match(stop.json().error, /this session's 10 minutes of CodeFix\. It comes back at .+, Lagos time \(4 hours after your session started\).*Student and Pro/);
+  const before = (await db.query("SELECT count(*)::int AS n FROM codefix_uses WHERE customer_id = $1", [t.id])).rows[0].n;
+  assert.equal(before, 4, "a refused message isn't counted");
+
+  // The window ends: a new one opens with the next message.
+  await db.query("UPDATE customers SET codefix_window_start = now() - interval '4 hours 1 minute' WHERE id = $1", [t.id]);
+  const back = await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }] });
+  assert.equal(back.statusCode, 200, back.body);
+  assert.equal(back.json().usage.session.used, 1, "a fresh session");
+
+  // Weekly tokens: this week's used up stops it, with when it comes back; the gift still works.
+  await db.query("UPDATE codefix_uses SET tokens = 0 WHERE customer_id = $1", [t.id]);
+  await db.query("INSERT INTO codefix_uses (customer_id, tokens, repair, created_at) VALUES ($1, 150000, false, now())", [t.id]);
+  await db.query("UPDATE codefix_uses SET created_at = greatest(date_trunc('week', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos', now() - interval '1 second') WHERE customer_id = $1 AND tokens = 150000", [t.id]);
+  const wk = (await t.me("GET", "/api/account/codefix")).json().usage;
+  assert.equal(wk.weekFull, true); assert.equal(wk.left, 0);
+  const full = await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }] });
+  assert.equal(full.statusCode, 429);
+  assert.match(full.json().error, /this week's CodeFix allowance \(150,000 tokens\)\. It comes back on Monday at midnight, Lagos time/);
+  await db.query("UPDATE customers SET codefix_bonus = 5000 WHERE id = $1", [t.id]);
+  assert.equal((await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }] })).statusCode, 200, "gift tokens go past the weekly cap, like extra usage");
+
+  // 0 = no limit; Unlimited accounts have neither.
+  await db.query("UPDATE settings SET value = value || '{\"session_minutes\": 0, \"free_weekly_tokens\": 0}' WHERE key = 'codefix'");
+  const off = (await t.me("GET", "/api/account/codefix")).json().usage;
+  assert.equal(off.session, null); assert.equal(off.week, null);
+  await db.query("UPDATE settings SET value = value || '{\"session_minutes\": 10}' WHERE key = 'codefix'");
+  await db.query("UPDATE customers SET unlimited = true WHERE id = $1", [t.id]);
+  const un = (await t.me("GET", "/api/account/codefix")).json().usage;
+  assert.equal(un.session, null); assert.equal(un.week, null);
+  const pub = (await portal.inject({ method: "GET", url: "/api/public/codefix" })).json().free;
+  assert.deepEqual([pub.session, pub.windowHours], [10, 4], "the prices page shows the session rule");
+});
+
 test("CodeFix AI: free plans skip the strongest AI when a free one is set up, and each answer reports its tokens", async () => {
   const urls = [];
   const fetchImpl = async (url) => { urls.push(String(url)); return String(url).includes("anthropic") ? new Response("{}", { status: 500 })

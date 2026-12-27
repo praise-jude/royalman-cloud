@@ -825,9 +825,26 @@ function html(nonce, logo = "", csp = "") {
     if (me.daily == null) return;
     const t = me.tokens, pct = pctOf(t);
     $("left").textContent = me.left + " left" + (t && t.daily ? " · " + pct + "% tokens" : "");
-    $("left").title = me.left + " of " + me.daily + " repairs left today" + (t && t.daily ? "\\nAI tokens: " + tkn(t.used) + " of " + tkn(t.daily) + " used" + (t.bonus ? ", " + tkn(t.bonus) + " gift tokens left" : "") + " · resets " + resetAt(t.resetsAt) : t ? "\\nAI tokens: no limit" : "");
+    $("left").title = me.left + " of " + me.daily + " repairs left today" + (t && t.daily ? "\\nAI tokens: " + tkn(t.used) + " of " + tkn(t.daily) + " used" + (t.bonus ? ", " + tkn(t.bonus) + " gift tokens left" : "") + " · resets " + resetAt(t.resetsAt) : t ? "\\nAI tokens: no limit" : "")
+      + (t && t.session && t.session.open ? "\\nSession: " + t.session.used + " of " + t.session.minutes + " minutes used" : "") + (t && t.week ? "\\nThis week: " + tkn(t.week.used) + " of " + tkn(t.week.limit) + " tokens" : "");
+  };
+  // This session's minutes and this week's tokens (sessions work like Claude Code's: active minutes in a window of hours).
+  const limitsText = (t) => {
+    if (!t) return "";
+    const s = t.session, w = t.week; let h = "";
+    if (s) h += "<br>Session: " + (!s.open ? s.minutes + " minutes ready (starts with your next message, back " + s.windowHours + " hours after it starts)"
+      : s.left <= 0 ? "<b>all " + s.minutes + " minutes used</b>, back at " + resetAt(s.resetsAt) : s.used + " of " + s.minutes + " minutes used, <b>" + s.left + " left</b> · new session at " + resetAt(s.resetsAt));
+    if (w) h += "<br>This week: " + tkn(w.used) + " of " + tkn(w.limit) + " tokens used · resets Monday";
+    return h;
+  };
+  let sessionWarned = "";
+  const sessionWarn = () => {
+    const s = me.tokens && me.tokens.session; if (!s || !s.open) return;
+    const key = s.resetsAt + (s.left <= 5 ? ":low" : "");
+    if (s.left <= 5 && s.left > 0 && sessionWarned !== key) { sessionWarned = key; note("⏳ " + s.left + " minute" + (s.left === 1 ? "" : "s") + " left in this CodeFix session. A new session starts at " + resetAt(s.resetsAt) + ". Type <code>/usage</code> to see more."); }
   };
   const tokenWarn = () => {
+    sessionWarn();
     const t = me.tokens; if (!t || !t.daily) return;
     const pct = pctOf(t), level = t.left === 0 ? 3 : pct >= 100 ? 2 : pct >= 80 ? 1 : 0;
     if (level <= warned) return; warned = level;
@@ -854,13 +871,13 @@ function html(nonce, logo = "", csp = "") {
     { c: "run", d: "Run a command in the terminal, e.g. /run npm run dev", arg: "command", run: (a) => a ? vs.postMessage({ type: "run", cmd: a }) : note("Type the command after /run, e.g. <code>/run npm run dev</code>") },
     { c: "preview", d: "Open your app inside VS Code (default localhost:3000)", arg: "address", run: (a) => vs.postMessage({ type: "preview", url: /^\\d+$/.test(a) ? "http://localhost:" + a : a || "http://localhost:3000" }) },
     { c: "problems", d: "Fix every error VS Code shows in the Problems panel", run: () => { if (!busy) vs.postMessage({ type: "problems", mode: $("mode").value }); } },
-    { c: "usage", d: "How much you have used today and what's left", run: () => {
+    { c: "usage", d: "How much you have used today, this session and this week", run: () => {
       if (me.daily == null) return note("Usage isn't loaded yet — try again in a moment.");
       const t = me.tokens, pct = pctOf(t);
       const bar = t && t.daily ? '<div style="height:6px;border-radius:3px;background:rgba(128,128,128,.25);margin:4px 0;max-width:260px"><div style="height:6px;border-radius:3px;width:' + pct + '%;background:' + (pct >= 100 ? "#e8783c" : pct >= 80 ? "#e8a33c" : "#2e9e5b") + '"></div></div>' : "";
       note("📊 <b>" + esc(me.plan || "Your plan") + "</b><br>Repairs: " + (me.daily - me.left) + " of " + me.daily + " used today, <b>" + me.left + " left</b>"
         + (t ? "<br>AI tokens: " + (t.daily ? tkn(t.used) + " of " + tkn(t.daily) + " used (" + pct + "%)" + bar + (t.bonus ? "Gift tokens left: <b>" + tkn(t.bonus) + "</b><br>" : "") : "no limit (" + tkn(t.used) + " used today)<br>") : "<br>")
-        + "Resets at " + (t ? resetAt(t.resetsAt) : "midnight, Lagos time") + ". <a data-page=\\"/account/codefix\\">See plans</a>");
+        + "Resets at " + (t ? resetAt(t.resetsAt) : "midnight, Lagos time") + "." + limitsText(t) + " <a data-page=\\"/account/codefix\\">See plans</a>");
     } },
     { c: "plan", d: "Your plan, and upgrading to Student or Pro", run: () => vs.postMessage({ type: "page", path: "/account/codefix" }) },
     { c: "memory", d: "What CodeFix remembers about your projects", run: () => vs.postMessage({ type: "page", path: "/account/codefix" }) },

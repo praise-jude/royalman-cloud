@@ -59,11 +59,17 @@ export const AI_CHOICE = { free: "free", hosting: "free", student: "opus", pro: 
 export const CLAUDE_MODELS = { fable: "claude-fable-5-2", opus: "claude-opus-5-6" };
 // Settings saved before the two Claude levels said "best" (Claude first): that is now the plan's own Claude level.
 const level = (k, v) => (AI_LEVELS.includes(v) ? v : v === "best" ? (AI_CHOICE[k] === "free" ? "opus" : AI_CHOICE[k]) : AI_CHOICE[k]);
+// Sessions and weekly limits, like Claude Code (Admin → API services → CodeFix; 0 = no limit): within a window of
+// window_hours that opens with the first message, session_minutes of active use (paid_session_minutes on Student and
+// Pro, which answer with Claude); then CodeFix stops until the window ends. Weekly tokens reset Monday, Lagos time.
+export const SESSION_DEFAULTS = { session_minutes: 35, paid_session_minutes: 35, window_hours: 4,
+  free_weekly_tokens: 200_000, hosting_weekly_tokens: 600_000, student_weekly_tokens: 2_000_000, pro_weekly_tokens: 8_000_000 };
+const limitOf = (v) => (Number(v) > 0 ? Number(v) : null);
 export async function codefixSettings(db) {
   const { claude_key, ...saved } = (await db.query("SELECT value FROM settings WHERE key = 'codefix'")).rows[0]?.value ?? {};
   const ai = Object.fromEntries(AI_PLANS.map((k) => [k, level(k, saved.ai?.[k])]));
   return { on_sale: false, free_daily: FREE.daily, hosting_daily: 15, free_tokens: 50_000, hosting_tokens: 150_000, gift_tokens: 100_000,
-    ...saved, ai, claudeKeySaved: !!claude_key };
+    ...SESSION_DEFAULTS, ...saved, ai, claudeKeySaved: !!claude_key };
 }
 
 // What this customer may do today: their plan (Student/Pro), else free (more for hosting customers).
@@ -72,14 +78,18 @@ export async function codefixPlan(db, customerId, s = null) {
   const { rows: [c] } = await db.query("SELECT unlimited FROM customers WHERE id = $1", [customerId]);
   // model: the Claude model this plan answers with (null = free AIs only); strong: may use Claude at all.
   const use = (k) => { const m = CLAUDE_MODELS[level(k, s.ai?.[k])] ?? null; return { strong: !!m, model: m }; };
-  if (c?.unlimited) return { plan: "pro", name: "Unlimited", paidUntil: null, ...UNLIMITED, ...use("unlimited") };
+  // session: active minutes per window (null = none); windowHours: how long a window lasts; weekly: tokens a week (null = none).
+  const windowHours = Number(s.window_hours) > 0 ? Number(s.window_hours) : SESSION_DEFAULTS.window_hours;
+  if (c?.unlimited) return { plan: "pro", name: "Unlimited", paidUntil: null, ...UNLIMITED, ...use("unlimited"), session: null, windowHours, weekly: null };
   for (const [id, plan] of [["codefix_pro", "pro"], ["codefix_student", "student"]]) {
     const p = await activePlan(db, customerId, id);
-    if (p) return { plan, name: p.name, paidUntil: p.paidUntil, ...FREE, tokens: PLAN_TOKENS[plan], ...p.limits, ...use(plan) };
+    if (p) return { plan, name: p.name, paidUntil: p.paidUntil, ...FREE, tokens: PLAN_TOKENS[plan], ...p.limits, ...use(plan),
+      session: limitOf(s.paid_session_minutes), windowHours, weekly: limitOf(s[`${plan}_weekly_tokens`]) };
   }
   const { rows: [h] } = await db.query("SELECT 1 FROM hosting_services WHERE customer_id = $1 AND status = 'active' LIMIT 1", [customerId]).catch(() => ({ rows: [] }));
   const daily = h ? Math.max(Number(s.free_daily), Number(s.hosting_daily)) : Number(s.free_daily);
-  return { plan: h ? "hosting" : "free", name: h ? "Free with hosting" : "Free", paidUntil: null, ...FREE, daily, tokens: Number(h ? s.hosting_tokens : s.free_tokens), ...use(h ? "hosting" : "free") };
+  return { plan: h ? "hosting" : "free", name: h ? "Free with hosting" : "Free", paidUntil: null, ...FREE, daily, tokens: Number(h ? s.hosting_tokens : s.free_tokens), ...use(h ? "hosting" : "free"),
+    session: limitOf(s.session_minutes), windowHours, weekly: limitOf(h ? s.hosting_weekly_tokens : s.free_weekly_tokens) };
 }
 
 // ---------- secrets never leave the server ----------

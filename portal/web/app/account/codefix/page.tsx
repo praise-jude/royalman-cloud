@@ -15,10 +15,40 @@ type Chat = { id: string; title: string; mode: Mode; source: "web" | "vscode" | 
 type Mode = "fix" | "teach" | "site" | "design";
 type Product = { id: string; name: string; description: string; monthly: number; annual: number; limits: { daily: number; chars: number; files: number; tokens?: number }; onSale: boolean };
 // AI tokens, like Claude Code's usage limit: the day's allowance (null = no limit), plus what's left of the sign-up gift.
-type Tokens = { daily: number | null; used: number; bonus: number; left: number | null; resetsAt: string };
+// session: active minutes in the current window (like Claude Code's usage windows); week: tokens this week (Monday to Sunday).
+type Session = { minutes: number; used: number; left: number; open: boolean; resetsAt: string | null; windowHours: number };
+type Tokens = { daily: number | null; used: number; bonus: number; left: number | null; resetsAt: string; session?: Session | null; week?: { limit: number; used: number; resetsAt: string } | null; weekFull?: boolean };
 const tk = (n: number) => n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 const resetTime = (iso: string) => new Date(iso).toLocaleTimeString("en-NG", { hour: "numeric", minute: "2-digit", timeZone: "Africa/Lagos" });
+function Bar({ pct, label }: { pct: number; label: string }) {
+  const color = pct >= 100 ? "#d9534f" : pct >= 80 ? "#e8a33c" : "#2e9e5b";
+  return (
+    <div style={{ height: 6, borderRadius: 3, background: "rgba(128,128,128,.25)", overflow: "hidden" }} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
+      <div style={{ width: `${pct}%`, height: "100%", background: color }} />
+    </div>
+  );
+}
+// This session's minutes and this week's tokens, under today's tokens.
+function Limits({ t }: { t: Tokens }) {
+  const s = t.session, w = t.week;
+  if (!s && !w) return null;
+  const sp = s ? Math.min(100, Math.round((s.used / Math.max(1, s.minutes)) * 100)) : 0;
+  const wp = w ? Math.min(100, Math.round((w.used / Math.max(1, w.limit)) * 100)) : 0;
+  return (
+    <div className="stack" style={{ gap: 6, maxWidth: 520, marginTop: 6 }}>
+      {s && <div className="stack" style={{ gap: 3 }}><Bar pct={sp} label="Session minutes used" />
+        <span className="xs">{!s.open ? <>Session: <b>{s.minutes} minutes</b> ready. It starts with your next message and comes back {s.windowHours} hours after it starts.</>
+          : sp >= 100 ? <>Session: <b>all {s.minutes} minutes used</b> · CodeFix comes back at <b>{resetTime(s.resetsAt!)}</b></>
+          : <>Session: <b>{s.used} of {s.minutes} minutes</b> used · {s.left} left · new session at {resetTime(s.resetsAt!)}</>}</span></div>}
+      {w && <div className="stack" style={{ gap: 3 }}><Bar pct={wp} label="AI tokens used this week" />
+        <span className="xs">This week: <b>{wp}%</b> of your AI tokens used ({tk(w.used)} of {tk(w.limit)}) · resets Monday at midnight{wp >= 100 && t.bonus > 0 ? <> · using your gift tokens</> : null}</span></div>}
+    </div>
+  );
+}
 function TokenBar({ t }: { t: Tokens }) {
+  return <><DayBar t={t} /><Limits t={t} /></>;
+}
+function DayBar({ t }: { t: Tokens }) {
   if (t.daily == null) return <p className="xs muted" style={{ margin: 0 }}>AI tokens: no limit on your plan · {tk(t.used)} used today</p>;
   const pct = Math.min(100, Math.round((t.used / Math.max(1, t.daily)) * 100));
   const color = pct >= 100 ? (t.bonus > 0 ? "#e8a33c" : "#d9534f") : pct >= 80 ? "#e8a33c" : "#2e9e5b";
