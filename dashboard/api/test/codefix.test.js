@@ -47,6 +47,10 @@ test("CodeFix engine: secrets hidden and put back, answer sections, line diff of
   const a = parseAnswer("=== PROBLEM ===\nBroken.\n=== FILE: a.js ===\n```js\nlet x = 1;\n```\n=== CONFIDENCE ===\nHigh — sure.\n=== LESSON ===\nLearn.");
   assert.deepEqual([a.problem, a.files, a.confidence, a.why, a.lesson], ["Broken.", [{ path: "a.js", code: "let x = 1;" }], "high", "sure.", "Learn."]);
   assert.equal(parseAnswer("just text").problem, "just text");
+  // Big jobs go in steps: NEXT says what CodeFix does next (the editor carries on); "none" or a missing NEXT means finished.
+  assert.equal(parseAnswer("=== PROBLEM ===\nStep 1 done.\n=== NEXT ===\n- Add the login screen\n=== CONFIDENCE ===\nhigh ok").next, "Add the login screen");
+  assert.equal(parseAnswer("=== PROBLEM ===\nAll done.\n=== NEXT ===\nNone").next, "");
+  assert.equal(parseAnswer("=== PROBLEM ===\nAll done.").next, "");
   // The AI can ask for files from the project; a repeated instruction isn't shown as the reason.
   assert.deepEqual(parseAnswer("=== NEED FILES ===\n- src/App.tsx\n2. `server/index.js`\n").need, ["src/App.tsx", "server/index.js"]);
   const echo = parseAnswer("=== PROBLEM ===\nx\n=== CONFIDENCE ===\nOne word (high, medium or low), then one sentence saying why.");

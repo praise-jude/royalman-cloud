@@ -1123,6 +1123,10 @@ On **My website**, choose your website (or type its address) and say what's wron
 More in VS Code:
 - **No file open?** Just ask, like *what does this project do?* or *continue building the login page*. CodeFix sees your project's file names, opens the files it needs by itself, then answers or writes the next part.
 - **⚠ Fix all problems** appears when VS Code shows errors: one press sends every file with errors.
+- **Big jobs, step by step**: ask for something big, like *build a new version* or *add a shop with a cart*. CodeFix decides how, does one step, and carries on. With **⚡ Edit automatically** it writes the files (new files too) and keeps going by itself until the job is done (it checks with you after 10 steps). With **✋ Ask before edits** you press **Continue** for each step. Press **■** to stop.
+- **Type while it works**: your next message waits its turn and goes when CodeFix finishes (press × on it to take it back).
+- **⌨ Read the terminal**: run your command in VS Code's terminal (npm run build, pip install, php artisan…), then press **⌨**. CodeFix reads what it printed and tells you what went wrong. When a command fails, **⚠ Fix it: … failed in the terminal** appears, so one press is enough. Type a question first if you want, like *why does this fail on my laptop?*
+- **Updates**: when a new CodeFix is out, VS Code shows **Update now**; one press updates it.
 - **Manual / Auto**: Auto puts each fix in your file straight away (Ctrl+Z undoes it).
 - Choose **Design / improve the look** to build or restyle pages; a second list then lets you pick what to design (logo, flyer, social media post, invoice…). In Chrome it works the same way.
 

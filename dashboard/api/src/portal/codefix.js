@@ -154,7 +154,7 @@ export default async function codefixRoutes(app, { ctx }) {
   const memoryList = async (customerId) => (await db.query("SELECT id, note, created_at FROM codefix_memory WHERE customer_id = $1 ORDER BY created_at DESC", [customerId])).rows.map((r) => ({ id: r.id, note: r.note, at: r.created_at }));
 
   const answerText = (a = {}) => [a.problem && `=== PROBLEM ===\n${a.problem}`, a.fix && `=== FIX ===\n${a.fix}`, ...(a.files ?? []).map((f) => `=== FILE: ${f.path} ===\n${f.code}`),
-    a.steps && `=== STEPS ===\n${a.steps}`, a.test && `=== TEST ===\n${a.test}`, a.confidence && `=== CONFIDENCE ===\n${a.confidence} ${a.why ?? ""}`, a.lesson && `=== LESSON ===\n${a.lesson}`].filter(Boolean).join("\n");
+    a.steps && `=== STEPS ===\n${a.steps}`, a.test && `=== TEST ===\n${a.test}`, a.confidence && `=== CONFIDENCE ===\n${a.confidence} ${a.why ?? ""}`, a.lesson && `=== LESSON ===\n${a.lesson}`, a.next && `=== NEXT ===\n${a.next}`].filter(Boolean).join("\n");
 
   // ---------- public ----------
   app.get("/api/public/codefix", { config: { public: true } }, async () => {

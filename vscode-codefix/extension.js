@@ -11,6 +11,18 @@ const KEY = "codefix.key";
 const KEY_RE = /^cfx_[A-Za-z0-9]{40}$/;
 const EXT_ID = "royalmancloud.royalman-codefix";
 // Design kinds the server knows (each comes at the right size: flyer A5, post 1080×1080, logo SVG…).
+// Terminal: VS Code's shell integration tells extensions each command run in the terminal, its output and exit code
+// (PowerShell, Git Bash, bash, zsh). CodeFix keeps the last few in memory only, so it can read them when asked.
+const TERM_KEEP = 8, TERM_SEND = 6000;
+const terminalRuns = [];
+const cleanTerm = (t) => String(t)
+  .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, "").replace(/\x1b[@-Z\\-_]/g, "")
+  .replace(/\r\n/g, "\n").split("\n").map((l) => l.split("\r").filter(Boolean).pop() ?? "").join("\n").replace(/\n{3,}/g, "\n\n");
+const runText = (r) => {
+  const out = r.out.trim(); const cut = out.length > TERM_SEND ? "…(earlier lines left out)\n" + out.slice(-TERM_SEND) : out;
+  return `TERMINAL (${r.term}${r.cwd ? ", in " + r.cwd : ""}):\n$ ${r.cmd || "(command)"}\n${cut || "(no output)"}\n` + (r.code == null ? "(still running)" : `(exit code ${r.code}${r.code ? " — it failed" : ""})`);
+};
+const lastFailed = () => { const r = terminalRuns.at(-1); return r && r.code != null && r.code !== 0 && Date.now() - r.end < 15 * 60_000 ? r : null; };
 const KINDS = ["website", "landing", "logo", "flyer", "card", "social", "banner", "app", "email", "dashboard", "invoice", "certificate", "menu"];
 const LANG = { php: "PHP", javascript: "JavaScript", javascriptreact: "JavaScript", typescript: "TypeScript", typescriptreact: "TypeScript", python: "Python", html: "HTML/CSS", css: "HTML/CSS", scss: "HTML/CSS",
   sql: "SQL", java: "Java", csharp: "C#", c: "C/C++", cpp: "C/C++", go: "Go", dart: "Dart/Flutter", kotlin: "Kotlin", swift: "Swift", ruby: "Ruby", shellscript: "Bash" };
@@ -22,12 +34,12 @@ const MAX_FILE = 200_000;
 
 const server = () => vscode.workspace.getConfiguration("codefix").get("server") || "https://royalmancloud.com";
 
-function call(method, route, key, body) {
+function call(method, route, key, body, onReq) {
   const url = new URL(route, server());
   const lib = url.protocol === "http:" ? http : https;
   const data = body ? Buffer.from(JSON.stringify(body)) : null;
   return new Promise((resolve, reject) => {
-    const req = lib.request(url, { method, timeout: 200_000, headers: { ...(data ? { "content-type": "application/json", "content-length": data.length } : {}), authorization: `Bearer ${key}`, "user-agent": "royalman-codefix-vscode/0.2" } }, (res) => {
+    const req = lib.request(url, { method, timeout: 300_000, headers: { ...(data ? { "content-type": "application/json", "content-length": data.length } : {}), authorization: `Bearer ${key}`, "user-agent": "royalman-codefix-vscode/0.2" } }, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => {
@@ -38,7 +50,8 @@ function call(method, route, key, body) {
       });
     });
     req.on("timeout", () => req.destroy(new Error("CodeFix took too long — try again with less code")));
-    req.on("error", (e) => reject(e.status ? e : new Error(/ENOTFOUND|ECONNREFUSED|EAI_AGAIN|ETIMEDOUT/.test(e.message) ? "can't reach CodeFix — check your internet" : e.message)));
+    onReq?.(req);
+    req.on("error", (e) => reject(e.status ? e : e.stopped ? e : new Error(/ENOTFOUND|ECONNREFUSED|EAI_AGAIN|ETIMEDOUT/.test(e.message) ? "can't reach CodeFix — check your internet" : e.message)));
     req.end(data ?? undefined);
   });
 }
@@ -115,7 +128,7 @@ class Chat {
       const me = await call("GET", "/api/codefix/v1/me", key);
       this.maxFiles = me.files;
       this.post({ type: "auth", signedIn: true, name: me.name, left: Math.max(0, me.daily - me.used), daily: me.daily });
-      this.pushProblems();
+      this.pushProblems(); this.pushTerminal();
     } catch (e) {
       if (e.status === 401) { await this.ctx.secrets.delete(KEY); return this.post({ type: "auth", signedIn: false, note: "Please sign in again." }); }
       this.post({ type: "auth", signedIn: true, note: e.message });
@@ -139,11 +152,13 @@ class Chat {
     if (m.type === "newChat") return this.newChat();
     if (m.type === "attach") return this.attach();
     if (m.type === "problems") return this.fixProblems(m.mode === "teach" ? "teach" : "fix");
+    if (m.type === "terminal") return this.readTerminal(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", !!m.failed);
     if (m.type === "auto") { await this.ctx.globalState.update("codefix.auto", !!m.on); return; }
     if (m.type === "unattach") { this.attached.splice(Number(m.i), 1); return this.pushFiles(); }
     if (m.type === "toggleOpen") { this.useOpenFile = !this.useOpenFile; return this.pushContext(); }
     if (m.type === "send") this.kind = KINDS.includes(m.kind) ? m.kind : "";
-    if (m.type === "send") return this.send(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix");
+    if (m.type === "send") return this.send(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", m.cont ? { silent: true, cont: true } : {});
+    if (m.type === "stop") { this.req?.destroy(Object.assign(new Error("Stopped"), { stopped: true })); return; }
     if (m.type === "apply") return this.apply(m.id);
     if (m.type === "diff") return this.diff(m.id);
     if (m.type === "copy") { const f = this.fixes.get(m.id); if (f) { await vscode.env.clipboard.writeText(f.code); vscode.window.showInformationMessage("Fixed code copied."); } }
@@ -224,7 +239,7 @@ class Chat {
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
-      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error, question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project });
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project }, (q) => (this.req = q));
       this.chatId = r.chatId;
       // CodeFix asked to see more files: read them from the project and ask again by itself (twice at most).
       if (r.answer.need?.length && !r.answer.files?.length && (opts.round ?? 0) < 2) {
@@ -237,22 +252,25 @@ class Chat {
         } else r.answer.problem = `CodeFix needs to see: ${r.answer.need.join(", ")}. Those files weren't found in the open folder — press + to add them.`;
       }
       if (!again) {
-      const fixes = (r.answer.files ?? []).map((f, i) => {
+      const fixes = [];
+      for (const [i, f] of (r.answer.files ?? []).entries()) {
         const id = `${r.chatId}-${Date.now()}-${i}`;
-        // Matched to the file it fixes; a lone answer for a lone file is that file.
-        const t = targets.get(f.path) ?? (targets.size === 1 && r.answer.files.length === 1 ? [...targets.values()][0] : null);
-        this.fixes.set(id, { ...(t ?? {}), code: f.code, path: f.path, canApply: !!t });
-        return { id, path: t ? t.path : f.path, code: f.code, canApply: !!t };
-      });
+        // Matched to the file it fixes; a lone answer for a lone file is that file; else the same file in the project,
+        // else a new file in the project folder (created when applied).
+        const t = targets.get(f.path) ?? (targets.size === 1 && r.answer.files.length === 1 ? [...targets.values()][0] : null) ?? await this.projectTarget(f.path);
+        this.fixes.set(id, { ...(t ?? {}), code: f.code, path: t?.path ?? f.path, canApply: !!t });
+        fixes.push({ id, path: t ? t.path : f.path, code: f.code, canApply: !!t, isNew: !!t?.isNew });
+      }
       this.post({ type: "answer", answer: { ...r.answer, files: undefined }, fixes, left: r.daily != null ? Math.max(0, r.daily - r.used) : null, daily: r.daily });
       // Auto: the fixes go straight into the files (Ctrl+Z undoes each one).
       if (this.ctx.globalState.get("codefix.auto")) for (const f of fixes) if (f.canApply) await this.apply(f.id, true);
       }
     } catch (e) {
       if (e.status === 401) { await this.ctx.secrets.delete(KEY); this.post({ type: "auth", signedIn: false, note: "Please sign in again." }); }
+      else if (e.stopped) this.post({ type: "stopped" });
       else this.post({ type: "error", text: e.message });
     } finally {
-      this.busy = false;
+      this.busy = false; this.req = null;
       if (!again) this.post({ type: "thinking", on: false });
     }
     if (again) { this.attached = again.attached; this.post({ type: "thinking", on: false, keep: true }); return this.send(text, mode, again.opts); }
@@ -275,11 +293,54 @@ class Chat {
     return out;
   }
 
+  // A file CodeFix wrote that wasn't sent: the same file in the project (replaced whole), or a new file in the project
+  // folder. Only plain relative paths inside the open folder; never outside it or inside .git.
+  async projectTarget(p) {
+    const clean = String(p).replace(/\\/g, "/").replace(/^\.?\//, "");
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (!folders.length || !clean || clean === "snippet" || /^[a-z]:|^\/|(^|\/)\.\.(\/|$)|(^|\/)\.git(\/|$)|[<>:"|?*\x00-\x1f]/i.test(clean)) return null;
+    const [hit] = await this.findProjectFiles([clean]);
+    if (hit) {
+      try {
+        const doc = await vscode.workspace.openTextDocument(hit.uri); const code = doc.getText();
+        return { uri: hit.uri, start: 0, end: code.length, original: code, path: hit.path };
+      } catch { return null; }
+    }
+    const root = folders.find((w) => clean.startsWith(w.name + "/")) ?? folders[0];
+    const rel = clean.startsWith(root.name + "/") && folders.length > 1 ? clean.slice(root.name.length + 1) : clean;
+    return { uri: vscode.Uri.joinPath(root.uri, ...rel.split("/")), isNew: true, path: folders.length > 1 ? `${root.name}/${rel}` : rel };
+  }
+
   // ⚠ Fix problems: every file with errors in VS Code's Problems list, with the errors, in one go.
   problemFiles() {
     return vscode.languages.getDiagnostics()
       .filter(([u, d]) => u.scheme === "file" && !/[\\/](node_modules|dist|build|\.next|vendor)[\\/]/.test(u.fsPath) && d.some((x) => x.severity === vscode.DiagnosticSeverity.Error))
       .map(([u, d]) => ({ uri: u, path: vscode.workspace.asRelativePath(u, false), errors: d.filter((x) => x.severity === vscode.DiagnosticSeverity.Error) }));
+  }
+  pushTerminal() { const r = lastFailed(); this.post({ type: "termFail", cmd: r ? r.cmd.slice(0, 60) : "" }); }
+  // Read what the terminal shows and ask about it. The last command CodeFix saw (or the one that failed); when the
+  // terminal has no shell integration, the visible terminal text is copied (your clipboard is put back afterwards).
+  async readTerminal(text, mode, failed) {
+    const active = vscode.window.activeTerminal;
+    let run = failed ? lastFailed() : [...terminalRuns].reverse().find((r) => !active || r.terminal === active) ?? terminalRuns.at(-1);
+    let block = run && run.out.trim() ? runText(run) : "";
+    if (!block) {
+      const t = active ?? vscode.window.terminals.at(-1);
+      if (!t) return this.post({ type: "error", text: "There's no terminal open. Open one (Ctrl+`), run your command, then press ⌨ again." });
+      const saved = await vscode.env.clipboard.readText();
+      try {
+        t.show(true);
+        await vscode.commands.executeCommand("workbench.action.terminal.selectAll");
+        await vscode.commands.executeCommand("workbench.action.terminal.copySelection");
+        await vscode.commands.executeCommand("workbench.action.terminal.clearSelection");
+        const got = cleanTerm(await vscode.env.clipboard.readText());
+        if (got.trim() && got !== saved) block = `TERMINAL (${t.name}, the last lines it shows):\n` + got.trim().slice(-TERM_SEND);
+      } catch { /* copying isn't possible in this terminal */ } finally { await vscode.env.clipboard.writeText(saved); }
+      if (!block) return this.post({ type: "error", text: "Couldn't read the terminal. Run the command again in VS Code's terminal, then press ⌨." });
+    }
+    const q = text.trim() || (failed || run?.code ? "This command failed in my terminal. What's wrong and how do I fix it?" : "Here's what my terminal shows. Is anything wrong, and what should I do next?");
+    this.post({ type: "termRead", name: run ? `$ ${run.cmd.slice(0, 80)}` : "the terminal" });
+    return this.send(q, mode, { error: block });
   }
   pushProblems() { this.post({ type: "problems", n: this.problemFiles().reduce((n, f) => n + f.errors.length, 0) }); }
   async fixProblems(mode) {
@@ -303,6 +364,21 @@ class Chat {
   async apply(id, auto = false) {
     const f = this.fixes.get(id);
     if (!f?.canApply) return;
+    if (f.isNew) {
+      let exists = false;
+      try { await vscode.workspace.fs.stat(f.uri); exists = true; } catch { /* a new file */ }
+      if (exists) { const doc = await vscode.workspace.openTextDocument(f.uri); Object.assign(f, { isNew: false, start: 0, end: doc.getText().length, original: doc.getText() }); }
+      else {
+        const edit = new vscode.WorkspaceEdit();
+        edit.createFile(f.uri, { ignoreIfExists: true });
+        edit.insert(f.uri, new vscode.Position(0, 0), f.code);
+        if (!(await vscode.workspace.applyEdit(edit))) return this.post({ type: "error", text: `VS Code didn't create ${f.path}.` });
+        const doc = await vscode.workspace.openTextDocument(f.uri); await doc.save();
+        Object.assign(f, { isNew: false, start: 0, end: f.code.length, original: f.code });
+        await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
+        return this.post({ type: "applied", id, auto, created: true });
+      }
+    }
     const at = await this.locate(f);
     if (!at) return this.post({ type: "error", text: "The file changed since this fix was made, so it wasn't applied. Ask CodeFix again." });
     const edit = new vscode.WorkspaceEdit();
@@ -317,7 +393,7 @@ class Chat {
   async diff(id) {
     const f = this.fixes.get(id);
     if (!f) return;
-    if (!f.canApply) {
+    if (!f.canApply || f.isNew) {
       const doc = await vscode.workspace.openTextDocument({ content: f.code });
       return vscode.window.showTextDocument(doc, { preview: true });
     }
@@ -340,7 +416,7 @@ function html(nonce, logo = "", csp = "") {
   .msg { margin: 0 0 12px; line-height: 1.5; }
   .me { background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 8px; padding: 8px 10px; }
   .me .tag { font-size: 11px; opacity: .7; display: block; margin-bottom: 2px; }
-  .ai h4 { margin: 10px 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; opacity: .75; }
+  .ai h4 { margin: 10px 0 2px; font-size: 12.5px; font-weight: 600; opacity: .8; }
   .ai p { margin: 0; white-space: pre-wrap; }
   pre { background: var(--vscode-textCodeBlock-background); padding: 8px; border-radius: 6px; overflow-x: auto; font-family: var(--vscode-editor-font-family); font-size: 12px; white-space: pre; margin: 6px 0; }
   code { font-family: var(--vscode-editor-font-family); background: var(--vscode-textCodeBlock-background); padding: 0 3px; border-radius: 3px; }
@@ -354,15 +430,33 @@ function html(nonce, logo = "", csp = "") {
   .sure { font-size: 12px; opacity: .85; margin-top: 8px; }
   .err { color: var(--vscode-errorForeground); }
   .muted { opacity: .7; font-size: 12px; }
-  #box { border-top: 1px solid var(--vscode-panel-border, #444); padding: 8px 10px 10px; }
+  #box { padding: 6px 10px 10px; }
+  #composer { border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, #555)); border-radius: 12px; background: var(--vscode-input-background); padding: 6px 8px 4px; }
+  #composer:focus-within { border-color: var(--vscode-focusBorder, #3794ff); }
+  #bar { display: flex; align-items: center; gap: 2px; margin-top: 2px; flex-wrap: nowrap; min-width: 0; }
+  #bar .grow { flex: 1; min-width: 4px; }
+  #send { flex: none; }
+  .icon { background: transparent; color: var(--vscode-foreground); padding: 3px 7px; border-radius: 6px; opacity: .8; font-size: 14px; line-height: 1; }
+  .icon:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.2)); opacity: 1; }
+  .pill { background: transparent; border: none; color: var(--vscode-foreground); font-size: 12px; padding: 3px 2px; border-radius: 6px; opacity: .85; max-width: 150px; cursor: pointer; flex: none; }
+  .icon { flex: none; }
+  .pill:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.2)); opacity: 1; }
+  .pill option { background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
+  #send { width: 28px; height: 28px; border-radius: 50%; padding: 0; font-size: 15px; font-weight: 700; line-height: 28px; text-align: center; margin-left: 4px; }
+  #send.stop { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); font-size: 11px; }
+  #left { font-size: 11px; opacity: .6; margin-right: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .queued { opacity: .6; border-style: dashed !important; }
+  .queued .x { float: right; background: transparent; color: inherit; padding: 0 4px; }
+  .next { margin-top: 8px; font-size: 12.5px; }
+  .next button { margin-left: 6px; padding: 3px 10px; }
   #ctx { font-size: 11px; margin-bottom: 4px; min-height: 14px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--vscode-panel-border, #555); border-radius: 10px; padding: 1px 4px 1px 8px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
   .chip.off { opacity: .45; text-decoration: line-through; background: transparent; color: inherit; }
   .chip button { background: transparent; color: inherit; padding: 0 4px; font-size: 12px; }
   #plus { font-size: 16px; line-height: 1; padding: 3px 10px; }
-  textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 72px; max-height: 260px; font-family: inherit; font-size: 14px; font-weight: 600; line-height: 1.45; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 2px solid var(--vscode-focusBorder, #3794ff); border-radius: 8px; padding: 8px 10px; }
-  textarea::placeholder { font-weight: 500; opacity: .75; }
-  textarea:focus { outline: none; box-shadow: 0 0 0 2px var(--vscode-focusBorder, #3794ff); }
+  textarea { width: 100%; box-sizing: border-box; resize: none; min-height: 52px; max-height: 240px; font-family: inherit; font-size: 13.5px; font-weight: 600; line-height: 1.45; color: var(--vscode-input-foreground); background: transparent; border: none; padding: 4px 2px; }
+  textarea::placeholder { font-weight: 500; opacity: .6; }
+  textarea:focus { outline: none; }
   select { font: inherit; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border, #555); border-radius: 4px; padding: 3px; }
   #signin { padding: 18px 14px; text-align: center; }
   #signin h3 { margin: 6px 0; }
@@ -393,16 +487,21 @@ function html(nonce, logo = "", csp = "") {
   </div>
   <div id="box">
     <button id="probs" class="ghost" hidden style="width:100%;margin-bottom:6px;text-align:left"></button>
-    <div id="ctx"></div>
-    <textarea id="text" placeholder="What's wrong? e.g. the form sends nothing (Enter to send)"></textarea>
-    <div class="row" style="justify-content:space-between;margin-top:6px">
-      <button id="plus" class="ghost" title="Add files from your project or computer">+</button>
-      <select id="apply" title="Manual: you press Apply fix. Auto: fixes go into your files straight away (Ctrl+Z undoes)."><option value="manual">Manual</option><option value="auto">Auto</option></select>
-      <button id="mic" class="ghost" title="Speak instead of typing">🎤</button>
-      <select id="mode" title="Teach me also explains why"><option value="fix">Fix</option><option value="teach">Fix and teach me</option><option value="design">Design / improve the look</option></select>
-      <select id="kind" title="What to design (each comes at the right size)" hidden><option value="">Anything</option><option value="website">Website</option><option value="landing">Landing page</option><option value="logo">Logo</option><option value="flyer">Flyer / poster</option><option value="card">Business card</option><option value="social">Social post</option><option value="banner">Banner / ad</option><option value="app">App screens</option><option value="email">Email</option><option value="dashboard">Dashboard</option><option value="invoice">Invoice</option><option value="certificate">Certificate</option><option value="menu">Menu</option></select>
-      <span class="muted" id="left"></span>
-      <button id="send">Send</button>
+    <button id="termFail" class="ghost" hidden style="width:100%;margin-bottom:6px;text-align:left"></button>
+    <div id="composer">
+      <div id="ctx"></div>
+      <textarea id="text" rows="2" placeholder="Ask CodeFix to fix, build or explain… (Enter to send)"></textarea>
+      <div id="bar">
+        <button id="plus" class="icon" title="Add files from your project or computer">+</button>
+        <button id="term" class="icon" title="Read the terminal: send what it shows (with what you typed) to CodeFix">⌨</button>
+        <button id="mic" class="icon" title="Speak instead of typing">🎤</button>
+        <select id="mode" class="pill" title="Fix · Teach me also explains why · Design builds and restyles pages"><option value="fix">🔧 Fix</option><option value="teach">🎓 Teach me</option><option value="design">🎨 Design</option></select>
+        <select id="kind" class="pill" title="What to design (each comes at the right size)" hidden><option value="">Anything</option><option value="website">Website</option><option value="landing">Landing page</option><option value="logo">Logo</option><option value="flyer">Flyer / poster</option><option value="card">Business card</option><option value="social">Social post</option><option value="banner">Banner / ad</option><option value="app">App screens</option><option value="email">Email</option><option value="dashboard">Dashboard</option><option value="invoice">Invoice</option><option value="certificate">Certificate</option><option value="menu">Menu</option></select>
+        <select id="apply" class="pill" title="Ask before edits: you press Apply for each change and Continue for each step. Edit automatically: changes go into your files and CodeFix keeps going until the job is done (Ctrl+Z undoes)."><option value="manual">✋ Ask before edits</option><option value="auto">⚡ Edit automatically</option></select>
+        <span class="grow"></span>
+        <span id="left"></span>
+        <button id="send" title="Send (Enter)">↑</button>
+      </div>
     </div>
   </div>
 </div>
@@ -420,14 +519,51 @@ function html(nonce, logo = "", csp = "") {
   let verb = Math.floor(Math.random() * VERBS.length);
   const step = (text, bad) => { const d = add("step" + (bad ? " bad" : ""), esc(text)); if (thinking) log.appendChild(thinking); return d; };
   const clock = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return t < 60 ? t + "s" : Math.floor(t / 60) + "m " + String(t % 60).padStart(2, "0") + "s"; };
-  $("mode").addEventListener("change", () => { $("kind").hidden = $("mode").value !== "design"; });
-  const send = () => { if (busy) return; vs.postMessage({ type: "send", text: $("text").value, mode: $("mode").value, kind: $("mode").value === "design" ? $("kind").value : "" }); $("text").value = ""; };
-  $("send").onclick = send;
+  // Each menu is as wide as the option chosen, like Claude Code's footer.
+  const meas = document.createElement("canvas").getContext("2d");
+  const fit = (sel) => { if (sel.hidden) return; meas.font = getComputedStyle(sel).font; sel.style.width = Math.ceil(meas.measureText(sel.selectedOptions[0]?.text || "").width) + 24 + "px"; };
+  const fitAll = () => ["mode", "kind", "apply"].forEach((i) => fit($(i)));
+  ["mode", "kind", "apply"].forEach((i) => $(i).addEventListener("change", fitAll));
+  $("mode").addEventListener("change", () => { $("kind").hidden = $("mode").value !== "design"; fitAll(); });
+  // Like Claude Code: type while CodeFix works and your message waits in a queue; big jobs go step by step (NEXT),
+  // by themselves with "Edit automatically", or with a Continue button with "Ask before edits". ■ stops.
+  const MAX_STEPS = 10;
+  let queue = [], pendingNext = "", steps = 0, stopped = false;
+  const auto = () => $("apply").value === "auto";
+  const msg = (text) => ({ type: "send", text, mode: $("mode").value, kind: $("mode").value === "design" ? $("kind").value : "" });
+  const setBusyUi = () => {
+    const working = busy || !!pendingNext && auto() && !stopped;
+    $("send").textContent = busy ? "■" : "↑"; $("send").classList.toggle("stop", busy); $("send").title = busy ? "Stop" : "Send (Enter)";
+    $("text").placeholder = busy ? "CodeFix is working — type your next message and it will wait its turn" : "Ask CodeFix to fix, build or explain… (Enter to send)";
+  };
+  const showQueue = () => {
+    document.querySelectorAll(".queued").forEach((d) => d.remove());
+    queue.forEach((q, i) => { const d = add("me queued", '<button class="x" data-unqueue="' + i + '" title="Remove">×</button><span class="tag">Queued</span>' + fmt(q.text)); });
+  };
+  const send = () => {
+    const text = $("text").value; if (!text.trim() && busy) return;
+    $("text").value = "";
+    if (busy) { queue.push(msg(text)); showQueue(); return; }
+    stopped = false; steps = 0; pendingNext = "";
+    vs.postMessage(msg(text));
+  };
+  const carryOn = (next) => { steps++; pendingNext = ""; step("Step " + (steps + 1) + ": " + next); vs.postMessage({ ...msg("Carry on with the next step: " + next), cont: true }); };
+  const afterTurn = () => {
+    if (queue.length) { const q = queue.shift(); showQueue(); stopped = false; steps = 0; pendingNext = ""; vs.postMessage(q); return; }
+    if (pendingNext && !stopped && auto()) {
+      if (steps + 1 >= MAX_STEPS) { add("muted", "That's " + MAX_STEPS + " steps in a row, so CodeFix is pausing here. Say <b>continue</b> to keep going."); pendingNext = ""; return; }
+      return carryOn(pendingNext);
+    }
+  };
+  $("send").onclick = () => { if (busy) { stopped = true; pendingNext = ""; queue = []; showQueue(); vs.postMessage({ type: "stop" }); return; } send(); };
   $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
   $("signinBtn").onclick = () => vs.postMessage({ type: "signIn" });
   $("pasteKey").onclick = () => vs.postMessage({ type: "pasteKey" });
   $("plus").onclick = () => vs.postMessage({ type: "attach" });
   $("probs").onclick = () => { if (!busy) vs.postMessage({ type: "problems", mode: $("mode").value }); };
+  const termAsk = (failed) => { if (busy) return; vs.postMessage({ type: "terminal", text: $("text").value, mode: $("mode").value, failed }); $("text").value = ""; };
+  $("term").onclick = () => termAsk(false);
+  $("termFail").onclick = () => termAsk(true);
   $("apply").onchange = () => vs.postMessage({ type: "auto", on: $("apply").value === "auto" });
   $("mic").onclick = () => { $("text").focus(); add("muted", "🎤 To speak: the cursor is in the box — press <b>Windows + H</b> (on a Mac press <b>Fn</b> twice) and talk. Press <b>Send</b> when you're done."); };
   let openLabel = "", openOn = true, extra = [];
@@ -439,6 +575,8 @@ function html(nonce, logo = "", csp = "") {
   $("ctx").addEventListener("click", (e) => { const b = e.target.closest("button[data-x]"); if (!b) return; if (b.dataset.x === "open") vs.postMessage({ type: "toggleOpen" }); else vs.postMessage({ type: "unattach", i: b.dataset.x }); });
   log.addEventListener("click", (e) => {
     const l = e.target.closest("a[data-url]"); if (l) { e.preventDefault(); return vs.postMessage({ type: "openUrl", url: l.dataset.url }); }
+    const u = e.target.closest("button[data-unqueue]"); if (u) { queue.splice(Number(u.dataset.unqueue), 1); return showQueue(); }
+    const c = e.target.closest("button[data-next]"); if (c) { if (busy) return; c.closest(".next").remove(); stopped = false; return carryOn(c.dataset.next); }
     const b = e.target.closest("button[data-do]"); if (b) vs.postMessage({ type: b.dataset.do, id: b.dataset.id });
   });
   const sure = { high: "Sure of this fix", medium: "Fairly sure — test it", low: "Not sure — test carefully" };
@@ -446,18 +584,21 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "auth") {
       $("signin").hidden = m.signedIn; $("chat").hidden = !m.signedIn; $("chat").style.display = m.signedIn ? "flex" : "none";
       $("signinNote").textContent = m.waiting ? "Finish in your browser: sign in, press Connect VS Code, then allow it to open VS Code." : (m.note || "");
-      if (m.signedIn && m.daily != null) $("left").textContent = m.left + " of " + m.daily + " left today";
+      if (m.signedIn && m.daily != null) { $("left").textContent = m.left + " left today"; $("left").title = m.left + " of " + m.daily + " repairs left today"; }
+      if (m.signedIn) fitAll();
       if (m.signedIn) $("text").focus();
     }
     if (m.type === "context") { openLabel = m.label; openOn = m.on !== false; chips(); }
     if (m.type === "files") { extra = m.files; chips(); }
-    if (m.type === "auto") $("apply").value = m.on ? "auto" : "manual";
+    if (m.type === "auto") { $("apply").value = m.on ? "auto" : "manual"; fitAll(); }
+    if (m.type === "termFail") { $("termFail").hidden = !m.cmd; $("termFail").textContent = "⚠ Fix it: " + m.cmd + " failed in the terminal"; }
+    if (m.type === "termRead") add("muted", "⌨ Read " + esc(m.name) + " from the terminal");
     if (m.type === "problems") { $("probs").hidden = !m.n; $("probs").textContent = "⚠ Fix all problems (" + m.n + " error" + (m.n === 1 ? "" : "s") + " in VS Code)"; }
     if (m.type === "reading") { for (const n of m.names) step("Read " + n); for (const n of (m.missing || [])) step("Couldn't find " + n + " in the open folder", true); }
     if (m.type === "reset") { log.innerHTML = ""; add("muted", "New chat. Open the file with the problem and tell CodeFix what's wrong."); }
     if (m.type === "user") { $("hello")?.remove(); add("me", (m.label ? '<span class="tag">' + esc(m.label) + (m.mode === "teach" ? " · teach me" : m.mode === "design" ? " · design" : "") + "</span>" : "") + fmt(m.text)); }
     if (m.type === "thinking") {
-      busy = m.on; $("send").disabled = m.on;
+      busy = m.on; setBusyUi();
       if (m.keep) return; // CodeFix is asking again with the files it needed: the timer keeps going
       clearInterval(timer);
       if (m.on && thinking) return;
@@ -471,20 +612,21 @@ function html(nonce, logo = "", csp = "") {
           if (Math.round(t / 1000) % 3 === 0) thinking.querySelector(".verb").textContent = VERBS[++verb % VERBS.length] + "…";
         }, 1000);
         startedAt = t0;
-      } else { thinking?.remove(); thinking = null; }
+      } else { thinking?.remove(); thinking = null; afterTurn(); }
     }
+    if (m.type === "stopped") { add("muted", "Stopped. Tell CodeFix what to do next, or say <b>continue</b>."); pendingNext = ""; }
     if (m.type === "error") add("err", esc(m.text));
-    if (m.type === "applied") { const b = document.querySelector('button[data-do="apply"][data-id="' + m.id + '"]'); if (b) { b.textContent = (m.auto ? "Applied automatically ✓" : "Applied ✓") + "  (Ctrl+Z undoes it)"; b.disabled = true; } }
+    if (m.type === "applied") { const b = document.querySelector('button[data-do="apply"][data-id="' + m.id + '"]'); if (b) { b.textContent = m.created ? "Created ✓" : (m.auto ? "Applied automatically ✓" : "Applied ✓") + "  (Ctrl+Z undoes it)"; b.disabled = true; } }
     if (m.type === "answer") {
       const a = m.answer; let h = "";
       for (const q of (a.searched || [])) step("Searched Google: " + q.q + (q.n ? "" : " (nothing found)"), !q.n);
       if (startedAt) step("Thought for " + clock(Math.max(1000, Date.now() - startedAt)));
-      const talk = !a.fix && !(m.fixes && m.fixes.length) && !a.steps && !a.test; // conversation: just the words, like a friend would say them
-      if (a.problem) h += (talk ? "" : "<h4>The problem</h4>") + "<p>" + fmt(a.problem) + "</p>";
-      if (a.fix) h += "<h4>The fix</h4><p>" + fmt(a.fix) + "</p>";
+      if (a.problem) h += "<p>" + fmt(a.problem) + "</p>"; // said like a friend would, no heading
+      if (a.fix) h += "<h4>What I changed</h4><p>" + fmt(a.fix) + "</p>";
       if (a.steps) h += "<h4>Steps</h4><p>" + fmt(a.steps) + "</p>";
-      for (const f of m.fixes) h += '<div class="file"><b>📄 ' + esc(f.path) + "</b><div class=\\"row\\">"
-        + (f.canApply ? '<button data-do="apply" data-id="' + f.id + '">Apply fix</button><button class="ghost" data-do="diff" data-id="' + f.id + '">Show changes</button>'
+      for (const f of m.fixes) h += '<div class="file"><b>📄 ' + esc(f.path) + (f.isNew ? ' <span class="muted">(new file)</span>' : "") + "</b><div class=\\"row\\">"
+        + (f.canApply && f.isNew ? '<button data-do="apply" data-id="' + f.id + '">Create file</button><button class="ghost" data-do="diff" data-id="' + f.id + '">Open</button>'
+          : f.canApply ? '<button data-do="apply" data-id="' + f.id + '">Apply fix</button><button class="ghost" data-do="diff" data-id="' + f.id + '">Show changes</button>'
                       : '<button class="ghost" data-do="diff" data-id="' + f.id + '">Open</button>')
         + '<button class="ghost" data-do="copy" data-id="' + f.id + '">Copy</button></div><details><summary class="muted">See the fixed code</summary><pre>' + esc(f.code) + "</pre></details></div>";
       if (a.test) h += "<h4>How to test it</h4><p>" + fmt(a.test) + "</p>";
@@ -492,9 +634,11 @@ function html(nonce, logo = "", csp = "") {
       if (a.sources && a.sources.length) h += '<h4>Sources</h4><p class="sources">' + a.sources.map((x) => '<a href="#" data-url="' + esc(x.url) + '">' + esc(x.title) + '</a> <span class="muted">' + esc(x.url.split("/")[2] || "") + "</span>").join("<br>") + "</p>";
       if (a.remember && a.remember.length) h += '<div class="sure">🧠 Remembered for next time: ' + esc(a.remember.join(" · ")) + "</div>";
       if (a.confidence) h += '<div class="sure">' + sure[a.confidence] + (a.why ? " · " + fmt(a.why) : "") + "</div>";
+      pendingNext = a.next && !stopped ? a.next : "";
+      if (pendingNext && !auto()) h += '<div class="next">↻ Next: ' + fmt(pendingNext) + ' <button data-next="' + esc(pendingNext) + '">Continue</button></div>';
       if (!h && a.need && a.need.length) h = "<p>I'd like to see <b>" + a.need.map(esc).join(", ") + "</b>. Press + to add " + (a.need.length > 1 ? "them" : "it") + ", then ask again.</p>";
       add("ai", h || "<p>Sorry, I lost my words on that one. Please ask again, maybe in other words.</p>");
-      if (m.daily != null) $("left").textContent = m.left + " of " + m.daily + " left today";
+      if (m.daily != null) { $("left").textContent = m.left + " left today"; $("left").title = m.left + " of " + m.daily + " repairs left today"; }
     }
   });
   vs.postMessage({ type: "ready" });
@@ -524,6 +668,48 @@ function activate(ctx) {
     vscode.commands.registerCommand("codefix.removeKey", async () => { await ctx.secrets.delete(KEY); chat.newChat(); chat.pushAuth(); vscode.window.showInformationMessage("Signed out of CodeFix."); }));
   // First run after installing: show the panel so people find it.
   if (!ctx.globalState.get("codefix.shown")) { ctx.globalState.update("codefix.shown", true); vscode.commands.executeCommand("codefix.chat.focus"); }
+  if (vscode.window.onDidStartTerminalShellExecution) {
+    ctx.subscriptions.push(
+      vscode.window.onDidStartTerminalShellExecution(async (e) => {
+        const run = { terminal: e.terminal, term: e.terminal.name, cmd: e.execution.commandLine?.value ?? "", cwd: e.execution.cwd?.fsPath ?? "", out: "", code: null, end: 0, exec: e.execution };
+        terminalRuns.push(run); if (terminalRuns.length > TERM_KEEP) terminalRuns.shift();
+        try { for await (const d of e.execution.read()) run.out = cleanTerm(run.out + d).slice(-20_000); } catch { /* the terminal closed */ }
+      }),
+      vscode.window.onDidEndTerminalShellExecution((e) => {
+        const run = terminalRuns.find((r) => r.exec === e.execution); if (!run) return;
+        run.code = e.exitCode ?? null; run.end = Date.now(); chat.pushTerminal();
+      }),
+    );
+  }
+  const first = setTimeout(() => checkUpdate(ctx), 20_000), every = setInterval(() => checkUpdate(ctx), 6 * 3600_000);
+  ctx.subscriptions.push({ dispose: () => { clearTimeout(first); clearInterval(every); } });
+}
+
+// Updates: VS Code's Auto Update downloads a new CodeFix but only starts it after "Restart Extensions", which is easy to
+// miss. CodeFix checks the Marketplace itself (at start and every 6 hours) and offers one button that updates and restarts.
+const newer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+async function latestVersion() {
+  const r = await fetch("https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery", { method: "POST", signal: AbortSignal.timeout(15000),
+    headers: { "content-type": "application/json", accept: "application/json;api-version=3.0-preview.1" },
+    body: JSON.stringify({ filters: [{ criteria: [{ filterType: 7, value: EXT_ID }] }], flags: 1 }) });
+  if (!r.ok) return null;
+  const v = (await r.json())?.results?.[0]?.extensions?.[0]?.versions?.[0]?.version;
+  return typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v) ? v : null;
+}
+async function checkUpdate(ctx) {
+  try {
+    const mine = String(ctx.extension?.packageJSON?.version ?? vscode.extensions.getExtension(EXT_ID)?.packageJSON?.version ?? "");
+    const latest = await latestVersion();
+    if (!mine || !latest || !newer(latest, mine)) return;
+    const asked = ctx.globalState.get("codefix.updateAsked") ?? {};
+    if (asked.v === latest && Date.now() - asked.at < 86_400_000) return; // "Later" waits a day
+    const pick = await vscode.window.showInformationMessage(`A new CodeFix (${latest}) is ready. You have ${mine}.`, "Update now", "Later");
+    if (pick !== "Update now") return ctx.globalState.update("codefix.updateAsked", { v: latest, at: Date.now() });
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Updating CodeFix to ${latest}…` }, async () => {
+      try { await vscode.commands.executeCommand("workbench.extensions.installExtension", EXT_ID); } catch { /* already downloaded by Auto Update */ }
+    });
+    await vscode.commands.executeCommand("workbench.action.restartExtensionHost");
+  } catch { /* offline or the Marketplace is busy: try again later */ }
 }
 
 function deactivate() {}

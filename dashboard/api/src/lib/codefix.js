@@ -91,6 +91,7 @@ const COMMON = `Rules:
 - When a PROJECT FILE LIST is given, it is only the names of the files in their project. Use it to understand the project. When you need files that weren't sent to answer well, reply with a NEED FILES section listing up to 6 exact paths from that list, one per line, plus a PROBLEM section of one or two friendly sentences saying what you are going to look at and why (like "Let me look at Home.tsx and store.tsx to see how your screens share data."), and nothing else: their editor sends those files back to you automatically. Once files you asked for have been sent, answer with what you have; don't ask for the same files again.
 - When they describe something to build (an app, a website, a feature, a script) without saying how, recommend the best simple way for them yourself (language, framework and where to host it, in one or two lines in PROBLEM, with why), then build it completely in FILE sections. Don't ask them to choose a language or stack; ask a question only when you truly can't start, and then just one.
 - When they ask you to continue, carry on, work on or build their project, don't answer that nothing was given: use this conversation, the files, the README and the PROJECT FILE LIST to pick the next most useful concrete step (finish a half-done feature, fix a TODO or an error, add what the README promises). Say the step in PROBLEM and write the code in FILE sections (new files allowed). When you must see existing files first, ask for them with NEED FILES.
+- Work like a senior developer who finishes the job. When they ask you to build, continue, improve or make a new version of something, make sensible decisions yourself and do the work; don't end by asking what they'd like next. A big job (a new version, a whole feature, a full app, many files) goes in steps: do one solid step per answer with complete FILE sections, and put the next step in a NEXT section; their editor carries on automatically until you leave NEXT out. When everything is done, say so in PROBLEM, list what you built, and leave NEXT out. Ask instead only when you truly need something only they know (and then leave NEXT out).
 - When the question isn't about a bug (for example "explain this project" or "what does this file do"), answer it in PROBLEM and FIX in plain words and leave out the FILE sections.
 - You know every programming language, framework and tool. Find the language from the code when it isn't named, and write the fix the way that language and its framework are normally written today (its naming, error handling and safe practices), at the version their code uses.
 - You can search Google. When a good answer depends on facts you may not know or that change over time (a library or framework version newer than you know, an error message or error code you don't recognise, a service's current settings, limits or prices, a recent release or news), and no SEARCH RESULTS are given yet, reply with only a PROBLEM section of one friendly sentence saying what you are checking, plus a SEARCH section with one or two short Google searches, one per line. The searches go to Google: put only general words in them (error text, library names, versions), never their code, passwords, keys, names, e-mails, phone numbers or private details. Don't search for things you already know well. When SEARCH RESULTS are given, use them, prefer official documentation, and list the pages you used in a SOURCES section, one per line as: Title — URL.
@@ -121,6 +122,8 @@ The complete corrected file, with no markdown fences. Repeat this section for ev
 1–3 steps to check the fix works.
 === CONFIDENCE ===
 One word (high, medium or low), then one sentence saying why.
+=== NEXT ===
+Only when the job is bigger than one answer and not finished: one line saying the next step you will do now (it starts automatically). Leave it out when the job is done or you are waiting for their answer.
 === SOURCES ===
 Only when SEARCH RESULTS were given: the pages you used, one per line as Title — URL.
 (Only when you must first see files from the PROJECT FILE LIST, reply instead with just a PROBLEM sentence and:
@@ -163,8 +166,8 @@ export function requestText({ mode, language = "auto", question = "", error = ""
 
 /** The AI's answer → { problem, fix, files: [{ path, code }], test, confidence, why, lesson, steps }. */
 export function parseAnswer(text) {
-  const out = { problem: "", fix: "", files: [], test: "", confidence: null, why: "", lesson: "", steps: "", need: [], remember: [], search: [], sources: [] };
-  const re = /^===\s*(PROBLEM|FIX|TEST|CONFIDENCE|LESSON|STEPS|NEED FILES|REMEMBER|SEARCH|SOURCES|FILE:\s*(.+?))\s*===\s*$/gm;
+  const out = { problem: "", fix: "", files: [], test: "", confidence: null, why: "", lesson: "", steps: "", next: "", need: [], remember: [], search: [], sources: [] };
+  const re = /^===\s*(PROBLEM|FIX|TEST|CONFIDENCE|LESSON|STEPS|NEXT|NEED FILES|REMEMBER|SEARCH|SOURCES|FILE:\s*(.+?))\s*===\s*$/gm;
   const marks = [...String(text).matchAll(re)];
   if (!marks.length) { out.problem = String(text).trim(); return out; }
   marks.forEach((m, i) => {
@@ -173,6 +176,7 @@ export function parseAnswer(text) {
     else if (m[1] === "NEED FILES") out.need = body.split(/\r?\n/).map((l) => l.replace(/^[\s*•\-\d.)]+/, "").replace(/[`"']/g, "").trim()).filter((l) => l && l.length <= 300 && !/\s{2,}/.test(l)).slice(0, 6);
     else if (m[1] === "SEARCH") out.search = body.split(/\r?\n/).map((l) => l.replace(/^[\s*•\-\d.)]+/, "").replace(/^["'`]|["'`]$/g, "").trim()).filter((l) => l.length >= 3 && l.length <= 150).slice(0, 2);
     else if (m[1] === "SOURCES") out.sources = body.split(/\r?\n/).map((l) => { const u = /(https?:\/\/[^\s<>()"']+)/.exec(l); if (!u) return null; const title = l.replace(u[0], "").replace(/\]\(\)|\(\)/g, "").replace(/^[\s*•\-\d.)\[]+|[\s—–:|(\-\]]+$/g, "").trim(); return { title: (title || new URL(u[1]).hostname).slice(0, 150), url: u[1].replace(/[.,;]+$/, "").slice(0, 400) }; }).filter(Boolean).slice(0, 6);
+    else if (m[1] === "NEXT") { const n = body.split(/\r?\n/).map((l) => l.replace(/^[\s*•\-\d.)]+/, "").trim()).find(Boolean) ?? ""; out.next = /^(none|n\/a|nothing|done|-)\.?$|^only when the job/i.test(n) ? "" : n.slice(0, 300); }
     else if (m[1] === "REMEMBER") out.remember = body.split(/\r?\n/).map((l) => l.replace(/^[\s*•\-\d.)]+/, "").trim()).filter((l) => l.length >= 3 && l.length <= 200 && !/^optional\b|^up to 3\b/i.test(l)).slice(0, 3);
     else if (m[1] === "CONFIDENCE") {
       const c = /^\s*\**\s*(high|medium|low)\b\**[\s.:,—–-]*/i.exec(body);
