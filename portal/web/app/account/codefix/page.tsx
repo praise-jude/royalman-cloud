@@ -3,11 +3,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, date, ngn, useApi } from "@/lib/api";
 import { cart } from "@/lib/cart";
 import { useToast } from "@/components/site";
+import UsabilityTab from "./studies";
 
 type Row = { t: " " | "-" | "+" | "…"; s: string };
 type FixedFile = { path: string; code: string; isNew?: boolean; diff?: Row[] };
 type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string; remember?: string[]; missing?: string[]; searched?: { q: string; n: number }[]; sources?: { title: string; url: string }[] };
-type Msg = { role: "user"; at: string; question?: string; error?: string; files?: { path: string; code: string }[]; site?: { domain: string } }
+type Msg = { role: "user"; at: string; pictures?: number; question?: string; error?: string; files?: { path: string; code: string }[]; site?: { domain: string } }
   | { role: "assistant"; at: string; answer: Answer; by?: string; pr?: { url: string; number: number }; published?: Published };
 type Published = { repo: string; url: string; pages: string; pagesOn: boolean };
 type Chat = { id: string; title: string; mode: Mode; source: "web" | "vscode" | "github" | "chrome"; github: { repo: string; branch: string; build?: { name: string; brief: string } } | null; messages: Msg[] };
@@ -39,13 +40,13 @@ type Data = { onSale: boolean; ready: boolean; emailVerified: boolean; languages
   chats: { id: string; title: string; mode: Mode; source: string; at: string }[]; sites: { id: string; domain: string }[];
   github: { login: string } | null; tokens: { id: string; name: string; last4: string; createdAt: string; lastUsedAt: string | null }[]; products: Product[];
   memory: { id: string; note: string; project?: string | null; at: string }[] };
-type Tab = "fix" | "teach" | "design" | "site" | "github" | "vscode" | "memory" | "plans";
+type Tab = "fix" | "teach" | "design" | "site" | "github" | "vscode" | "people" | "memory" | "plans";
 type Pasted = { path: string; code: string };
 
 const MAX_UPLOAD = 200_000;
 const copyText = (t: string) => navigator.clipboard?.writeText(t).catch(() => {});
 const download = (name: string, code: string) => {
-  const url = URL.createObjectURL(new Blob([code], { type: "text/plain" }));
+  const url = URL.createObjectURL(new Blob([code], { type: /\.svg$/i.test(name) ? "image/svg+xml" : "text/plain" }));
   const a = Object.assign(document.createElement("a"), { href: url, download: name.split("/").pop() || "fixed.txt" });
   a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
@@ -97,16 +98,17 @@ export default function CodeFix() {
       {data.onSale && (
         <>
           <div className="row cfx-tabs" style={{ gap: 6, flexWrap: "wrap" }}>
-            {tabBtn("fix", "Fix my code")}{tabBtn("teach", "Teach me")}{tabBtn("design", "Design")}{tabBtn("site", "My website")}{tabBtn("github", data.github ? "GitHub ✓" : "GitHub")}{tabBtn("vscode", "VS Code")}{tabBtn("memory", `Memory${data.memory.length ? ` (${data.memory.length})` : ""}`)}{tabBtn("plans", "Plans")}
+            {tabBtn("fix", "Fix my code")}{tabBtn("teach", "Teach me")}{tabBtn("design", "Design")}{tabBtn("site", "My website")}{tabBtn("github", data.github ? "GitHub ✓" : "GitHub")}{tabBtn("vscode", "VS Code")}{tabBtn("people", "Test with people")}{tabBtn("memory", `Memory${data.memory.length ? ` (${data.memory.length})` : ""}`)}{tabBtn("plans", "Plans")}
           </div>
           {(tab === "fix" || tab === "teach" || tab === "design") && !chat && <AskForm mode={tab} data={data} onDone={(c) => { setChat(c); reload(); }} />}
           {tab === "site" && !chat && <SiteForm data={data} onDone={(c) => { setChat(c); reload(); }} />}
           {tab === "github" && !chat && <GithubTab data={data} reload={reload} onDone={(c) => { setChat(c); reload(); }} />}
           {tab === "vscode" && <VsCodeTab data={data} reload={reload} />}
+          {tab === "people" && <UsabilityTab />}
           {tab === "plans" && <Plans data={data} />}
           {tab === "memory" && <MemoryTab data={data} reload={reload} />}
-          {chat && tab !== "vscode" && tab !== "plans" && tab !== "memory" && <ChatView chat={chat} data={data} onNew={() => setChat(null)} onUpdate={(c) => { setChat(c); reload(); }} />}
-          {data.chats.length > 0 && tab !== "vscode" && tab !== "plans" && tab !== "memory" && (
+          {chat && tab !== "vscode" && tab !== "plans" && tab !== "memory" && tab !== "people" && <ChatView chat={chat} data={data} onNew={() => setChat(null)} onUpdate={(c) => { setChat(c); reload(); }} />}
+          {data.chats.length > 0 && tab !== "vscode" && tab !== "plans" && tab !== "memory" && tab !== "people" && (
             <div className="card stack" style={{ gap: 6 }}>
               <b>Your recent repairs</b>
               {data.chats.map((c) => (
@@ -125,13 +127,55 @@ export default function CodeFix() {
   );
 }
 
+// Pictures (screenshots, designs, photos of an error): made smaller in the browser first (longest side 1568 px,
+// JPEG), so they upload fast and cost fewer tokens. At most 3 a message.
+type Picture = { name: string; type: "image/jpeg"; data: string; url: string };
+const MAX_PICTURES = 3;
+function shrinkPicture(file: File): Promise<Picture> {
+  return new Promise((resolve, reject) => {
+    const src = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1568 / Math.max(img.width, img.height)), w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const g = c.getContext("2d")!; g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(src);
+      let url = c.toDataURL("image/jpeg", 0.85);
+      if (url.length > 2_700_000) url = c.toDataURL("image/jpeg", 0.6);
+      resolve({ name: (file.name || "screenshot").slice(0, 100), type: "image/jpeg", data: url.slice(url.indexOf(",") + 1), url });
+    };
+    img.onerror = () => { URL.revokeObjectURL(src); reject(new Error(`${file.name || "That picture"} couldn't be opened (use PNG, JPG, WebP or GIF)`)); };
+    img.src = src;
+  });
+}
+const isPicture = (f: File) => f.type.startsWith("image/") && !/svg/.test(f.type);
+
+function PicturesRow({ pictures, setPictures }: { pictures: Picture[]; setPictures: (p: Picture[]) => void }) {
+  if (!pictures.length) return null;
+  return (
+    <div className="row" style={{ gap: 8, flexWrap: "wrap" }} aria-label="Pictures going with this message">
+      {pictures.map((p, i) => (
+        <span key={i} className="row" style={{ gap: 6, alignItems: "center", border: "1px solid var(--border, #ccc)", borderRadius: 8, padding: "2px 6px 2px 2px" }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={p.url} alt="" width={36} height={36} style={{ objectFit: "cover", borderRadius: 6 }} />
+          <span className="xs">{p.name}</span>
+          <button type="button" className="btn sm ghost" aria-label={`Remove ${p.name}`} onClick={() => setPictures(pictures.filter((_, k) => k !== i))}>×</button>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 // Paste boxes plus file upload. Each file keeps its name so the fix comes back for the same file.
-function FilesInput({ files, setFiles, max }: { files: Pasted[]; setFiles: (f: Pasted[]) => void; max: number }) {
+function FilesInput({ files, setFiles, max, onPictures }: { files: Pasted[]; setFiles: (f: Pasted[]) => void; max: number; onPictures?: (f: File[]) => void }) {
   const toast = useToast();
   const upload = async (list: FileList | null) => {
     if (!list) return;
     const add: Pasted[] = [];
+    const pics = Array.from(list).filter(isPicture);
+    if (pics.length && onPictures) onPictures(pics);
     for (const f of Array.from(list)) {
+      if (onPictures && isPicture(f)) continue;
       if (f.size > MAX_UPLOAD) { toast(`${f.name} is too big (over 200 KB)`); continue; }
       add.push({ path: f.name, code: await f.text() });
     }
@@ -153,6 +197,7 @@ function FilesInput({ files, setFiles, max }: { files: Pasted[]; setFiles: (f: P
       ))}
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <label className="btn sm ghost" style={{ cursor: "pointer" }}>📎 Add files<input type="file" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ""; }} /></label>
+        {onPictures && <label className="btn sm ghost" style={{ cursor: "pointer" }} title="A screenshot, a design to copy, or a photo of the error">🖼 Add a picture<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={(e) => { onPictures(Array.from(e.target.files ?? [])); e.target.value = ""; }} /></label>}
         {files.length < max && <button type="button" className="btn sm ghost" onClick={() => setFiles([...files, { path: files.length ? `file${files.length + 1}` : "snippet", code: "" }])}>+ Paste code as a file</button>}
         <span className="xs muted">Up to {max} files.</span>
       </div>
@@ -165,23 +210,31 @@ function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach" | "desi
   // works out the language itself and, for something new, picks how to build it and says why.
   const toast = useToast();
   const [files, setFiles] = useState<Pasted[]>([]);
+  const [pictures, setPictures] = useState<Picture[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [kind, setKind] = useState("");
+  const addPictures = async (list: File[]) => {
+    const room = MAX_PICTURES - pictures.length;
+    if (list.length > room) toast(`Up to ${MAX_PICTURES} pictures a message`);
+    const add: Picture[] = [];
+    for (const f of list.slice(0, Math.max(0, room))) { try { add.push(await shrinkPicture(f)); } catch (x: any) { toast(x.message); } }
+    if (add.length) setPictures((p) => [...p, ...add].slice(0, MAX_PICTURES));
+  };
   const send = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const t = text.trim();
     const sendFiles = files.filter((f) => f.code.trim()).map((f) => ({ path: f.path.trim() || "snippet", code: f.code }));
-    if (!t && !sendFiles.length) return toast("Say what you need, or paste your code");
+    if (!t && !sendFiles.length && !pictures.length) return toast("Say what you need, paste your code, or add a picture");
     // Pasted code goes as a file (so it comes back fixed); a very long message goes as a file too.
     let question = t;
     if (!sendFiles.length && looksLikeCode(t)) { sendFiles.push({ path: "snippet", code: t }); question = ""; }
     else if (t.length > 4000) { sendFiles.push({ path: "message.txt", code: t }); question = "My full request is in message.txt."; }
     setBusy(true);
     try {
-      const r = await api<{ chatId: string }>("POST", "/api/account/codefix", { mode, chatId, question, files: sendFiles, ...(kind ? { kind } : {}) });
+      const r = await api<{ chatId: string }>("POST", "/api/account/codefix", { mode, chatId, question, files: sendFiles, ...(kind ? { kind } : {}), ...(pictures.length ? { images: pictures.map(({ name, type, data }) => ({ name, type, data })) } : {}) });
       onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
-      setFiles([]); setText("");
+      setFiles([]); setText(""); setPictures([]);
     } catch (x: any) { toast(x.message); } finally { setBusy(false); }
   };
   const examples = mode === "design" && KIND_HINT[kind] ? KIND_HINT[kind] : mode === "design" ? "e.g. Build a website for my restaurant in Karu with a menu and WhatsApp orders — or paste your page and say: make it look professional on phones"
@@ -200,11 +253,14 @@ function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach" | "desi
       )}
       <textarea value={text} onChange={(e) => setText(e.target.value)} rows={chatId ? 4 : 7} placeholder={examples} aria-label="What you need"
         onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); }}
+        onPaste={(e) => { const pics = Array.from(e.clipboardData.files).filter(isPicture); if (pics.length) { e.preventDefault(); addPictures(pics); } }}
+        onDrop={(e) => { const pics = Array.from(e.dataTransfer.files).filter(isPicture); if (pics.length) { e.preventDefault(); addPictures(pics); } }}
         style={{ fontSize: 15, fontWeight: 600, border: "2px solid var(--accent, #2563eb)", borderRadius: 10, padding: "10px 12px" }} />
-      <FilesInput files={files} setFiles={setFiles} max={data.plan.files} />
+      <PicturesRow pictures={pictures} setPictures={setPictures} />
+      <FilesInput files={files} setFiles={setFiles} max={data.plan.files} onPictures={addPictures} />
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <button className="btn primary" disabled={busy || !data.ready || !data.emailVerified}>{busy ? "CodeFix is working… (up to a minute)" : chatId ? "Send" : mode === "teach" ? "Fix and explain" : mode === "design" ? "Design it" : "Send"}</button>
-        <span className="xs muted">Ctrl+Enter sends. Any programming language — found automatically.</span>
+        <span className="xs muted">Ctrl+Enter sends. Any programming language — found automatically. Paste a screenshot (Ctrl+V) and CodeFix looks at it.</span>
       </div>
     </form>
   );
@@ -354,7 +410,7 @@ function AnswerView({ a }: { a: Answer }) {
               {isVisual(f.path) && <button className="btn sm ghost" onClick={() => setFull({ ...full, ["code:" + f.path]: !full["code:" + f.path] })}>{full["code:" + f.path] ? "Show design" : "Show code"}</button>}
               {f.diff && !f.isNew && (!isVisual(f.path) || full["code:" + f.path]) && <button className="btn sm ghost" onClick={() => setFull({ ...full, [f.path]: !full[f.path] })}>{full[f.path] ? "Show changes" : "Show whole file"}</button>}
               <button className="btn sm ghost" onClick={() => { copyText(f.code); toast("Copied"); }}>Copy</button>
-              <button className="btn sm ghost" onClick={() => download(f.path, f.code)}>Download</button>
+              <button className="btn sm ghost" onClick={() => download(f.path, f.code)} title={/\.svg$/i.test(f.path) ? "Drag it into Figma, or open it in Adobe XD, Illustrator or Canva: every shape and text is editable" : undefined}>{/\.svg$/i.test(f.path) ? "Download for Figma / XD" : "Download"}</button>
             </span>
           </div>
           {isVisual(f.path) && !full["code:" + f.path] ? <DesignPreview file={f} all={a.files} />
@@ -382,6 +438,14 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
     try { const r = await api<{ url: string }>("POST", `/api/account/codefix/chats/${chat.id}/pull-request`); onUpdate(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`)); window.open(r.url, "_blank", "noopener"); }
     catch (x: any) { toast(x.message); } finally { setBusy(false); }
   };
+  // A design made as a web page can also come as an SVG that Figma and Adobe XD open as editable layers.
+  const lastDesign = [...chat.messages].reverse().find((m) => m.role === "assistant") as Extract<Msg, { role: "assistant" }> | undefined;
+  const canFigma = chat.mode === "design" && chat.source !== "github" && !!lastDesign?.answer.files.some((f) => /\.html?$/i.test(f.path)) && !lastDesign.answer.files.some((f) => /\.svg$/i.test(f.path));
+  const figma = async () => {
+    setBusy(true);
+    try { await api("POST", "/api/account/codefix", { mode: "design", chatId: chat.id, question: "Make this design as an editable SVG file for Figma and Adobe XD (design.svg), the same size, layout, colours and text." }); onUpdate(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`)); }
+    catch (x: any) { toast(x.message); } finally { setBusy(false); }
+  };
   const siteDomain = chat.messages.find((m) => m.role === "user" && m.site)?.role === "user" ? (chat.messages.find((m) => m.role === "user" && m.site) as any).site.domain : undefined;
   return (
     <div id="cf-chat" className="stack" style={{ gap: 12 }}>
@@ -399,6 +463,7 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
           {m.question && <span className="small" style={{ whiteSpace: "pre-wrap" }}>{m.question}</span>}
           {m.error && <pre style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap" }}>{m.error}</pre>}
           {!!m.files?.length && <span className="xs muted">Files: {m.files.map((f) => f.path).join(", ")}</span>}
+          {!!m.pictures && <span className="xs muted">🖼 {m.pictures} picture{m.pictures > 1 ? "s" : ""}</span>}
         </div>
       ) : (
         <div key={i} className="card stack" style={{ gap: 8 }}>
@@ -408,6 +473,12 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
           {m.pr && <span className="small">Pull request opened: <a href={m.pr.url} target="_blank" rel="noopener noreferrer">#{m.pr.number}</a> — review it on GitHub, then merge it if it works.</span>}
         </div>
       ))}
+      {canFigma && (
+        <div className="card row between" style={{ gap: 8, flexWrap: "wrap" }}>
+          <span className="small">Want to edit this in <b>Figma</b> or <b>Adobe XD</b>? CodeFix makes it as an SVG file that opens there with every shape and text editable.</span>
+          <button className="btn ghost" disabled={busy} onClick={figma}>{busy ? "Making it…" : "Make a Figma / XD file"}</button>
+        </div>
+      )}
       {chat.github?.build && lastFixed && !lastFixed.published && (
         <div className="card row between" style={{ gap: 8, flexWrap: "wrap" }}>
           <span className="small">Put this website on GitHub as <b>{chat.github.build.name}</b> and switch on GitHub Pages.</span>

@@ -78,6 +78,12 @@ function call(method, route, key, body, onReq, onLine) {
 }
 
 // Two names for the same file: equal once slashes and "./" are tidied, or one is the other with folders in front.
+// Pictures from the panel: only real pictures, at most 3, each small enough for the server.
+function pictures(list) {
+  return (Array.isArray(list) ? list : []).filter((p) => p && ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(p.type) && typeof p.data === "string" && p.data.length >= 100 && p.data.length <= 2_800_000 && /^[A-Za-z0-9+/]+={0,2}$/.test(p.data))
+    .slice(0, 3).map((p) => ({ name: String(p.name ?? "picture").slice(0, 100), type: p.type, data: p.data }));
+}
+
 function sameFile(a, b) {
   const tidy = (p) => String(p ?? "").replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+/g, "/").toLowerCase();
   const x = tidy(a), y = tidy(b);
@@ -116,12 +122,23 @@ class Chat {
   }
 
   // + button: pick files from this project (searchable, tick several) or browse the computer.
-  async attach() {
-    const how = await vscode.window.showQuickPick([
+  async attach(direct = null) {
+    const how = direct ? { id: direct } : await vscode.window.showQuickPick([
       { label: "$(files) Pick files from this project", id: "project", description: "search and tick several" },
       { label: "$(folder-opened) Browse my computer…", id: "browse" },
+      { label: "$(file-media) Add a picture or screenshot…", id: "picture", description: "CodeFix looks at it (or paste one into the box)" },
     ], { placeHolder: "Add files for CodeFix to read" });
     if (!how) return;
+    if (how.id === "picture") {
+      const uris = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: "Show CodeFix", filters: { Pictures: ["png", "jpg", "jpeg", "webp", "gif"] } });
+      for (const u of (uris ?? []).slice(0, 3)) {
+        const bytes = await vscode.workspace.fs.readFile(u);
+        if (bytes.length > 25 * 1024 * 1024) { this.post({ type: "error", text: `${path.basename(u.fsPath)} is too big (over 25 MB).` }); continue; }
+        const ext = path.extname(u.fsPath).slice(1).toLowerCase();
+        this.post({ type: "picture", name: path.basename(u.fsPath), mime: ext === "jpg" ? "image/jpeg" : `image/${ext}`, data: Buffer.from(bytes).toString("base64") });
+      }
+      return;
+    }
     let picked = [];
     if (how.id === "browse") {
       const uris = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: "Add to CodeFix", defaultUri: vscode.workspace.workspaceFolders?.[0]?.uri });
@@ -182,14 +199,14 @@ class Chat {
     if (m.type === "update") return checkUpdate(this.ctx, true);
     if (m.type === "page") { const path = String(m.path ?? ""); if (/^\/account\/codefix(\?[a-z=&]*)?$/.test(path)) await vscode.env.openExternal(vscode.Uri.parse(server() + path)); return; }
     if (m.type === "signOut") return vscode.commands.executeCommand("codefix.removeKey");
-    if (m.type === "attach") return this.attach();
+    if (m.type === "attach") return this.attach(m.picture ? "picture" : null);
     if (m.type === "problems") return this.fixProblems(m.mode === "teach" ? "teach" : "fix");
     if (m.type === "terminal") return this.readTerminal(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", !!m.failed);
     if (m.type === "auto") { await this.ctx.globalState.update("codefix.auto", !!m.on); return; }
     if (m.type === "unattach") { this.attached.splice(Number(m.i), 1); return this.pushFiles(); }
     if (m.type === "toggleOpen") { this.useOpenFile = !this.useOpenFile; return this.pushContext(); }
     if (m.type === "send") this.kind = KINDS.includes(m.kind) ? m.kind : "";
-    if (m.type === "send") return this.send(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", m.cont ? { silent: true, cont: true } : {});
+    if (m.type === "send") { const images = pictures(m.images); return this.send(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", m.cont ? { silent: true, cont: true } : images.length ? { images } : {}); }
     if (m.type === "run") return this.runCommand(String(m.cmd ?? ""));
     if (m.type === "preview") return this.preview(String(m.url ?? ""));
     if (m.type === "stop") { this.req?.destroy(Object.assign(new Error("Stopped"), { stopped: true })); return; }
@@ -236,7 +253,8 @@ class Chat {
     const key = await this.key();
     if (!key) return this.post({ type: "auth", signedIn: false });
     const ed = !opts.noOpen && this.useOpenFile && this.editor && !this.editor.document.isClosed ? this.editor : null;
-    if (!ed && !this.attached.length && !text.trim()) return this.post({ type: "error", text: "Open the file with the problem, add files with +, or type your question." });
+    const images = opts.images ?? [];
+    if (!ed && !this.attached.length && !text.trim() && !images.length) return this.post({ type: "error", text: "Open the file with the problem, add files with +, or type your question." });
     let files = [], error = opts.error ?? "", where = "", target = null, fixAgain = null;
     const targets = new Map();
     if (ed) {
@@ -269,14 +287,15 @@ class Chat {
     const project = await this.project().catch(() => "");
     const names = [...targets.keys()].map((n) => path.basename(n));
     const label = names.length ? (where && names.length === 1 ? `${names[0]} · selected lines` : names.slice(0, 4).join(", ") + (names.length > 4 ? ` +${names.length - 4}` : "")) : "";
-    if (!opts.silent) this.post({ type: "user", text: text.trim() || (names.length ? (names.length > 1 ? "Fix these files" : "Fix this file") : ""), label, mode });
+    const picLabel = images.length ? `🖼 ${images.length} picture${images.length > 1 ? "s" : ""}` : "";
+    if (!opts.silent) this.post({ type: "user", text: text.trim() || (names.length ? (names.length > 1 ? "Fix these files" : "Fix this file") : images.length ? "Look at this" : ""), label: [label, picLabel].filter(Boolean).join(" · "), mode });
     const sentAttached = this.attached;
     this.attached = []; this.pushFiles();
     let again = null;
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
-      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question"] }, (q) => (this.req = q), (o) => {
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question"], ...(images.length ? { images } : {}) }, (q) => (this.req = q), (o) => {
         if (o.text) this.post({ type: "stream", text: o.text });
         else if (o.reset) this.post({ type: "streamReset" });
         else if (o.searched) for (const q of o.searched) this.post({ type: "searching", q: q.q, n: q.n });
@@ -580,7 +599,7 @@ class Chat {
 
 function html(nonce, logo = "", csp = "") {
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${csp}; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${csp} data:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
   body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 0; margin: 0; display: flex; flex-direction: column; height: 100vh; }
   #brand { display: flex; align-items: center; gap: 6px; padding: 8px 12px 0; font-size: 12px; opacity: .9; }
@@ -635,6 +654,8 @@ function html(nonce, logo = "", csp = "") {
   #ctx { font-size: 11px; margin-bottom: 4px; min-height: 14px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--vscode-panel-border, #555); border-radius: 10px; padding: 1px 4px 1px 8px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
   .chip.off { opacity: .45; text-decoration: line-through; background: transparent; color: inherit; }
+  .chip img { width: 18px; height: 18px; object-fit: cover; border-radius: 3px; }
+  #composer.drop { outline: 2px dashed var(--vscode-focusBorder); }
   .chip button { background: transparent; color: inherit; padding: 0 4px; font-size: 12px; }
   #plus { font-size: 16px; line-height: 1; padding: 3px 10px; }
   textarea { width: 100%; box-sizing: border-box; resize: none; min-height: 52px; max-height: 240px; font-family: inherit; font-size: 13.5px; font-weight: 600; line-height: 1.45; color: var(--vscode-input-foreground); background: transparent; border: none; padding: 4px 2px; }
@@ -722,6 +743,7 @@ function html(nonce, logo = "", csp = "") {
   const MAX_STEPS = 10;
   let queue = [], pendingNext = "", steps = 0, stopped = false;
   const auto = () => $("apply").value === "auto";
+  const FIGMA = "Make this design as an editable SVG file for Figma and Adobe XD (design.svg), the same size, layout, colours and text.";
   const msg = (text) => ({ type: "send", text, mode: $("mode").value, kind: $("mode").value === "design" ? $("kind").value : "" });
   const setBusyUi = () => {
     const working = busy || !!pendingNext && auto() && !stopped;
@@ -766,6 +788,8 @@ function html(nonce, logo = "", csp = "") {
     { c: "clear", d: "Same as /new: clear the chat and start fresh", run: () => vs.postMessage({ type: "newChat" }) },
     { c: "continue", d: "Carry on with the next step of the job", run: () => { const b = log.querySelector("button[data-next]"); if (b) b.click(); else if (!busy) vs.postMessage(msg("continue")); } },
     { c: "stop", d: "Stop what CodeFix is doing now", run: () => { if (busy) $("send").click(); else note("Nothing is running."); } },
+    { c: "figma", d: "Make the design as an SVG that Figma and Adobe XD open with every layer editable", run: () => { if (busy) return note("Wait for CodeFix to finish, then try again."); setSel("mode", "design"); vs.postMessage(msg(FIGMA)); } },
+    { c: "picture", d: "Add a picture or screenshot for CodeFix to look at (or paste one into the box)", run: () => vs.postMessage({ type: "attach", picture: true }) },
     { c: "files", d: "Add files from your project or computer", run: () => vs.postMessage({ type: "attach" }) },
     { c: "terminal", d: "Read the terminal and explain or fix what it shows", run: () => termAsk(false) },
     { c: "run", d: "Run a command in the terminal, e.g. /run npm run dev", arg: "command", run: (a) => a ? vs.postMessage({ type: "run", cmd: a }) : note("Type the command after /run, e.g. <code>/run npm run dev</code>") },
@@ -812,12 +836,14 @@ function html(nonce, logo = "", csp = "") {
     x.run((m[2] || "").trim()); return true;
   };
   const send = () => {
-    const text = $("text").value; if (!text.trim() && busy) return;
+    const text = $("text").value; if (!text.trim() && busy && !pics.length) return;
     if (slashRun(text)) { $("text").value = ""; closeSlash(); return; }
     $("text").value = "";
-    if (busy) { queue.push(msg(text)); showQueue(); return; }
+    const m = { ...msg(text), images: pics.map((p) => ({ name: p.name, type: p.type, data: p.data })) };
+    pics = []; chips();
+    if (busy) { queue.push(m); showQueue(); return; }
     stopped = false; steps = 0; pendingNext = "";
-    vs.postMessage(msg(text));
+    vs.postMessage(m);
   };
   const carryOn = (next) => { steps++; pendingNext = ""; step("Step " + (steps + 1) + ": " + next); vs.postMessage({ ...msg("Carry on with the next step: " + next), cont: true }); };
   const afterTurn = () => {
@@ -847,13 +873,44 @@ function html(nonce, logo = "", csp = "") {
   $("termFail").onclick = () => termAsk(true);
   $("apply").onchange = () => vs.postMessage({ type: "auto", on: $("apply").value === "auto" });
   $("mic").onclick = () => { $("text").focus(); add("muted", "🎤 To speak: the cursor is in the box — press <b>Windows + H</b> (on a Mac press <b>Fn</b> twice) and talk. Press <b>Send</b> when you're done."); };
-  let openLabel = "", openOn = true, extra = [];
+  let openLabel = "", openOn = true, extra = [], pics = [];
+  // Pictures (screenshots, designs, photos of an error): pasted, dropped or added with +. Made smaller here
+  // (longest side 1568 px, JPEG) so they send fast and cost less; at most 3 a message.
+  const addPicture = (name, src) => new Promise((done) => {
+    if (pics.length >= 3) { add("muted", "Up to 3 pictures a message."); return done(); }
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1568 / Math.max(img.width, img.height)), w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+      let url = c.toDataURL("image/jpeg", 0.85);
+      if (url.length > 2700000) url = c.toDataURL("image/jpeg", 0.6);
+      pics.push({ name: String(name || "picture").slice(0, 100), type: "image/jpeg", data: url.slice(url.indexOf(",") + 1), thumb: url });
+      chips(); done();
+    };
+    img.onerror = () => { add("muted", "That picture couldn't be opened (use PNG, JPG, WebP or GIF)."); done(); };
+    img.src = src;
+  });
+  const readPicture = (file) => new Promise((done) => { const r = new FileReader(); r.onload = () => addPicture(file.name || "screenshot", r.result).then(done); r.onerror = done; r.readAsDataURL(file); });
   const chips = () => {
     let h = openLabel ? '<span class="chip' + (openOn ? "" : " off") + '" title="The open file">📄 ' + esc(openLabel) + '<button data-x="open" title="' + (openOn ? "Leave out the open file" : "Include the open file") + '">' + (openOn ? "×" : "+") + "</button></span>" : "";
     for (const f of extra) h += '<span class="chip">📎 ' + esc(f.name.split("/").pop()) + '<button data-x="' + f.i + '" title="Remove">×</button></span>';
+    pics.forEach((p, i) => { h += '<span class="chip" title="This picture goes with your next message"><img src="' + p.thumb + '" alt="">' + esc(p.name) + '<button data-pic="' + i + '" title="Remove">×</button></span>'; });
     $("ctx").innerHTML = h || '<span class="muted">No file open — press + to add files, or type your question</span>';
   };
-  $("ctx").addEventListener("click", (e) => { const b = e.target.closest("button[data-x]"); if (!b) return; if (b.dataset.x === "open") vs.postMessage({ type: "toggleOpen" }); else vs.postMessage({ type: "unattach", i: b.dataset.x }); });
+  $("ctx").addEventListener("click", (e) => { const pb = e.target.closest("button[data-pic]"); if (pb) { pics.splice(Number(pb.dataset.pic), 1); return chips(); } const b = e.target.closest("button[data-x]"); if (!b) return; if (b.dataset.x === "open") vs.postMessage({ type: "toggleOpen" }); else vs.postMessage({ type: "unattach", i: b.dataset.x }); });
+  // Paste a screenshot (Windows + Shift + S, then Ctrl+V) or drop a picture on the box.
+  $("text").addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData?.items || [])].filter((x) => x.kind === "file" && String(x.type).startsWith("image/")).map((x) => x.getAsFile()).filter(Boolean);
+    if (!files.length) return; e.preventDefault(); files.forEach(readPicture);
+  });
+  $("composer").addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.items || [])].some((x) => x.kind === "file")) { e.preventDefault(); $("composer").classList.add("drop"); } });
+  $("composer").addEventListener("dragleave", () => $("composer").classList.remove("drop"));
+  $("composer").addEventListener("drop", (e) => {
+    $("composer").classList.remove("drop");
+    const files = [...(e.dataTransfer?.files || [])].filter((x) => String(x.type).startsWith("image/")); if (!files.length) return;
+    e.preventDefault(); files.forEach(readPicture);
+  });
   log.addEventListener("click", (e) => {
     const pg = e.target.closest("a[data-page]"); if (pg) { e.preventDefault(); return vs.postMessage({ type: "page", path: pg.dataset.page }); }
     const l = e.target.closest("a[data-url]"); if (l) { e.preventDefault(); return vs.postMessage({ type: "openUrl", url: l.dataset.url }); }
@@ -863,6 +920,7 @@ function html(nonce, logo = "", csp = "") {
     const uf = e.target.closest("button[data-undofix]"); if (uf) { uf.disabled = true; return vs.postMessage({ type: "undoFix", id: uf.dataset.undofix }); }
     const pv = e.target.closest("button[data-preview]"); if (pv) return vs.postMessage({ type: "preview", url: pv.dataset.preview });
     const u = e.target.closest("button[data-unqueue]"); if (u) { queue.splice(Number(u.dataset.unqueue), 1); return showQueue(); }
+    const fg = e.target.closest("button[data-figma]"); if (fg) { if (busy) return; fg.closest(".next").remove(); stopped = false; steps = 0; return vs.postMessage(msg(FIGMA)); }
     const c = e.target.closest("button[data-next]"); if (c) { if (busy) return; c.closest(".next").remove(); stopped = false; return carryOn(c.dataset.next); }
     const b = e.target.closest("button[data-do]"); if (b) vs.postMessage({ type: b.dataset.do, id: b.dataset.id });
   });
@@ -921,6 +979,7 @@ function html(nonce, logo = "", csp = "") {
     }
     if (m.type === "context") { openLabel = m.label; openOn = m.on !== false; chips(); }
     if (m.type === "files") { extra = m.files; chips(); }
+    if (m.type === "picture") addPicture(m.name, "data:" + m.mime + ";base64," + m.data);
     if (m.type === "auto") { $("apply").value = m.on ? "auto" : "manual"; fitAll(); }
     if (m.type === "termFail") { $("termFail").hidden = !m.cmd; $("termFail").textContent = "⚠ Fix it: " + m.cmd + (m.live ? " shows an error in the terminal" : " failed in the terminal"); }
     if (m.type === "termAuto") step("Your app showed an error after " + m.cmd + " — reading the terminal to fix it", true);
@@ -995,6 +1054,9 @@ function html(nonce, logo = "", csp = "") {
       if (a.remember && a.remember.length) h += '<div class="sure">🧠 Remembered for next time: ' + esc(a.remember.join(" · ")) + "</div>";
       if (a.confidence && m.fixes && m.fixes.length) h += '<div class="sure">' + sure[a.confidence] + (a.why ? " · " + fmt(a.why) : "") + "</div>"; // only about real changes
       pendingNext = a.next && !stopped ? a.next : "";
+      if (!pendingNext && $("mode").value === "design" && (m.fixes || []).some((f) => /\.html?$/i.test(f.path)) && !(m.fixes || []).some((f) => /\.svg$/i.test(f.path)))
+        h += '<div class="next">🎨 Edit it in Figma or Adobe XD? <button class="ghost" data-figma="1">Make a Figma / XD file</button></div>';
+      if ((m.fixes || []).some((f) => /\.svg$/i.test(f.path))) h += '<div class="sure">🎨 The .svg file opens in Figma (drag it in), Adobe XD, Illustrator or Canva with every shape and text editable.</div>';
       if (pendingNext && !auto()) h += '<div class="next">↻ Next: ' + fmt(pendingNext) + ' <button data-next="' + esc(pendingNext) + '">Continue</button></div>';
       if (!h && a.need && a.need.length) h = "<p>I'd like to see <b>" + a.need.map(esc).join(", ") + "</b>. Press + to add " + (a.need.length > 1 ? "them" : "it") + ", then ask again.</p>";
       addRunButtons(add("ai", h || "<p>Sorry, I lost my words on that one. Please ask again, maybe in other words.</p>"));

@@ -99,11 +99,17 @@ Front end (website, VS Code, Chrome, phone app):
 - [x] Weekly CodeFix report to the team every Monday from 8 am Lagos (email and Telegram): repairs, tokens, people and new people, doors, plans sold, AI cost against income, top users (emails shortened).
 - [x] /codefix page for search: new title and description, VS Code features, 8 questions people ask, FAQ and SoftwareApplication data for Google and AI assistants; added to the sitemap.
 
+## Step 5d: Pictures, Figma/XD files, tests with real people (VS Code 0.5.2)
+- [x] Pictures: up to 3 a message (paste, drop, or + → Add a picture), made smaller first (1568 px JPEG); Claude and Gemini see them, Groq is skipped; sent once, not again with every later message.
+- [x] Figma / Adobe XD: Design can write the design as an SVG with named layers that Figma, XD, Illustrator and Canva open editable (button after a design, /figma in VS Code, "Download for Figma / XD" on the website).
+- [x] Test with people (website, Account → CodeFix): tasks and an optional 5-second test on a screenshot, a share link (WhatsApp), a no-account tester page at /codefix/test/<code> (timed tasks, did it / couldn't, ease 1–5, comments), results per task, and an AI summary (what worked, problems by severity, fix first).
+- [ ] Chrome: pictures in the Chrome extension after Google approves the current review.
+
 ## Step 6: Releases
 - [ ] VS Code: package each new version; you upload it, and Update now reaches everyone.
 - [ ] Chrome: upload 0.4.0 (or newer) after Google approves the current review.
 - [ ] Optional later: Play Store app.
 
 ## Waiting on you
-- Upload `royalman-codefix-0.4.7.vsix` from the Desktop to the VS Code Marketplace.
+- Upload `royalman-codefix-0.5.2.vsix` from the Desktop to the VS Code Marketplace.
 - Install CodeFix on the phone after Step 1 is live.

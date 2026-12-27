@@ -9,16 +9,22 @@ import { DESIGN_KINDS, LANGUAGES, MODES, REPLY_LANGS, codefixAI, codefixPlan, co
 import { createGithub } from "../lib/codefix-github.js";
 import { codefixSearch, resultsText, safeQuery, searchAllowance } from "../lib/codefix-search.js";
 import { guidesFor } from "../lib/doctor/guides.js";
+import studyRoutes from "./codefix-studies.js";
 
 const DAY_START = "date_trunc('day', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'";
 const TOKEN_RE = /^cfx_[A-Za-z0-9]{40}$/;
+// Room for big files and up to 3 pictures (the site's usual limit is 256 KB).
+const BODY = 12 * 1024 * 1024;
 const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const FILE = z.object({ path: z.string().trim().min(1).max(200).regex(/^[^\0]+$/), code: z.string().max(200_000) });
 const ASK = z.object({
   mode: z.enum(MODES).default("fix"), chatId: z.string().uuid().optional(), language: z.enum(LANGUAGES).default("auto"), reply: z.enum(REPLY_LANGS).default("auto"), kind: z.enum(Object.keys(DESIGN_KINDS)).optional(),
   question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""),
   files: z.array(FILE).max(40).default([]), project: z.string().max(8000).default(""), projectName: z.string().trim().max(120).regex(/^[^\0\r\n]*$/).default(""),
-  features: z.array(z.enum(["question"])).max(5).default([]), siteId: z.string().uuid().optional(), domain: z.string().trim().max(253).optional(),
+  features: z.array(z.enum(["question"])).max(5).default([]),
+  // Screenshots, designs or photos of an error: up to 3, made smaller by the editor first (about 1,600 px).
+  images: z.array(z.object({ name: z.string().trim().max(120).default("picture"), type: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
+    data: z.string().min(100).max(2_800_000).regex(/^[A-Za-z0-9+/]+={0,2}$/) })).max(3).default([]), siteId: z.string().uuid().optional(), domain: z.string().trim().max(253).optional(),
 });
 
 // Two names for the same file: equal once slashes and "./" are tidied, or one is the other with folders in front
@@ -60,6 +66,8 @@ export default async function codefixRoutes(app, { ctx }) {
     if (over > 0) await db.query("UPDATE customers SET codefix_bonus = GREATEST(0, coalesce(codefix_bonus, 0) - $2) WHERE id = $1", [id, over]);
   }
   const num = (x) => Number(x).toLocaleString("en");
+  // Usability tests with real people (their own file).
+  await studyRoutes(app, { ctx, bad, take, tokenState, spend, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI, BODY });
   const ghOf = async (customerId) => {
     const { rows: [g] } = await db.query("SELECT * FROM codefix_github WHERE customer_id = $1", [customerId]);
     if (!g) throw Object.assign(new Error("connect GitHub first"), { statusCode: 400 });
@@ -91,6 +99,7 @@ export default async function codefixRoutes(app, { ctx }) {
 
   // The repair itself, the same for the website, VS Code and GitHub.
   async function runFix(customer, b, source, reply, github = null, onWords = null) {
+    const images = b.images ?? [];
     const s = await codefixSettings(db);
     if (!s.on_sale) return bad(reply, 503, "CodeFix isn't open yet");
     if (!customer.email_verified_at) return bad(reply, 403, "confirm your account email first");
@@ -100,7 +109,7 @@ export default async function codefixRoutes(app, { ctx }) {
     const ai = await codefixAI(ctx);
     if (!ai.configured) return bad(reply, 503, "CodeFix is resting — try again later");
     const plan = await codefixPlan(db, customer.id, s);
-    if (b.mode === "site" ? !b.question || (!b.siteId && !b.domain) : !b.files.length && !b.error && !b.question && !b.project) return bad(reply, 400, b.mode === "site" ? "choose your website and say what's wrong" : "paste your code or the error message");
+    if (b.mode === "site" ? !b.question || (!b.siteId && !b.domain) : !b.files.length && !b.error && !b.question && !b.project && !images.length) return bad(reply, 400, b.mode === "site" ? "choose your website and say what's wrong" : "paste your code or the error message");
     if (b.files.length > plan.files) return bad(reply, 402, `your plan fixes up to ${plan.files} files at a time${plan.plan === "pro" ? "" : " — CodeFix Pro takes 20"}`);
     const cap = Math.min(plan.chars, ai.maxChars || plan.chars);
     const size = b.files.reduce((n, f) => n + f.code.length, 0) + b.error.length + b.question.length; // the file list is extra (names only)
@@ -124,11 +133,11 @@ export default async function codefixRoutes(app, { ctx }) {
       const site = b.mode === "site" ? await siteContext(customer.id, b) : null;
       const projectName = b.mode === "site" ? "" : b.projectName;
       const memory = await memoryNotes(customer.id, projectName);
-      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, reply: b.reply, kind: b.kind };
+      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, reply: b.reply, kind: b.kind, pictures: images.length };
       // Earlier turns of this conversation (the last three), so "still not working" is understood.
       const history = [];
       for (const m of (chat?.messages ?? []).slice(-6)) {
-        if (m.role === "user") history.push({ role: "user", content: requestText({ ...m, question: hide(m.question ?? ""), error: hide(m.error ?? ""), files: (m.files ?? []).map((f) => ({ path: f.path, code: hide(f.code) })), mode: chat.mode, site: m.site ?? null }) });
+        if (m.role === "user") history.push({ role: "user", content: requestText({ ...m, pictures: 0, question: hide(m.question ?? "") + (m.pictures ? `\n(${m.pictures} picture${m.pictures > 1 ? "s" : ""} came with this message; you saw ${m.pictures > 1 ? "them" : "it"} then.)` : ""), error: hide(m.error ?? ""), files: (m.files ?? []).map((f) => ({ path: f.path, code: hide(f.code) })), mode: chat.mode, site: m.site ?? null }) });
         else history.push({ role: "assistant", content: hide(answerText(m.answer)) });
       }
       while (history.length && history[0].role !== "user") history.shift();
@@ -145,10 +154,12 @@ export default async function codefixRoutes(app, { ctx }) {
       const ask = async (messages) => {
         let got = null;
         const t = await ai.run(b.mode, messages, words, { strong: plan.strong !== false, onUsage: (x) => { got = x; } });
-        spent += got ?? Math.ceil((messages.reduce((k, m) => k + m.content.length, 0) + t.length) / 4);
+        spent += got ?? Math.ceil((messages.reduce((k, m) => k + m.content.length + (m.images?.length ?? 0) * 6000, 0) + t.length) / 4);
         return t;
       };
-      let text = await ask([...history, { role: "user", content: requestText(now) }]);
+      // The pictures go with this message only (not with the earlier ones, so they aren't paid for again).
+      const pics = images.map((i) => ({ type: i.type, data: i.data }));
+      let text = await ask([...history, { role: "user", content: requestText(now), images: pics }]);
       let answer = parseAnswer(restore(text, secrets));
       // CodeFix wants to look something up: Google (once per message, within the daily allowance), then it answers with the results.
       // The search words come from the answer before secrets are put back, so a hidden password can never reach Google.
@@ -159,7 +170,7 @@ export default async function codefixRoutes(app, { ctx }) {
         const n = search ? searchAllowance(customer.id, asked.length) : 0;
         for (const q of asked.slice(0, n)) { try { searched.push({ q, results: await search(q) }); } catch (e) { reply.log.warn({ err: e.message }, "codefix search failed"); } }
         onWords?.({ searched: searched.map((s) => ({ q: s.q, n: s.results.length })) });
-        text = await ask([...history, { role: "user", content: `${requestText(now)}\n\n${resultsText(searched)}` }]);
+        text = await ask([...history, { role: "user", content: `${requestText(now)}\n\n${resultsText(searched)}`, images: pics }]);
         answer = parseAnswer(restore(text, secrets));
       }
       answer.search = [];
@@ -194,7 +205,7 @@ export default async function codefixRoutes(app, { ctx }) {
       // Editors that can't show a question with answer buttons get it in the words.
       if (answer.question && !b.features.includes("question"))
         answer.problem = [answer.problem, answer.question.text, ...answer.question.options.map((o) => `- ${o}`)].filter(Boolean).join("\n");
-      const turnUser = { role: "user", at: new Date().toISOString(), question: b.question, error: b.error, language: b.language, reply: b.reply, kind: b.kind, files: b.files.map((f) => ({ path: f.path, code: f.code.slice(0, 200_000) })), ...(site ? { site: { domain: site.domain, context: site.context } } : {}) };
+      const turnUser = { role: "user", at: new Date().toISOString(), pictures: images.length || undefined, question: b.question, error: b.error, language: b.language, reply: b.reply, kind: b.kind, files: b.files.map((f) => ({ path: f.path, code: f.code.slice(0, 200_000) })), ...(site ? { site: { domain: site.domain, context: site.context } } : {}) };
       const turnAi = { role: "assistant", at: new Date().toISOString(), answer: { ...answer, files: answer.files.map(({ diff, ...f }) => f) }, by: ai.provider };
       const title = (site ? `${site.domain}: ${b.question}` : b.question || b.error.split("\n")[0] || b.files[0]?.path || "Code repair").slice(0, 80);
       if (chat) await db.query("UPDATE codefix_chats SET messages = messages || $2::jsonb, updated_at = now() WHERE id = $1", [chat.id, JSON.stringify([turnUser, turnAi])]);
@@ -276,7 +287,7 @@ export default async function codefixRoutes(app, { ctx }) {
     await db.query("DELETE FROM codefix_memory WHERE customer_id = $1", [req.customer.id]);
     return { ok: true };
   });
-  app.post("/api/account/codefix", { config: { customer: true } }, async (req, reply) => {
+  app.post("/api/account/codefix", { config: { customer: true }, bodyLimit: BODY }, async (req, reply) => {
     const b = ASK.safeParse(req.body ?? {});
     if (!b.success) return bad(reply, 400, "check what you sent: a file is too big or a field is too long");
     return runFix(req.customer, b.data, "web", reply);
@@ -337,7 +348,7 @@ export default async function codefixRoutes(app, { ctx }) {
     const ai = await codefixAI(ctx);
     return { usage: await tokenState(req.customer.id, plan, s), replyLangs: REPLY_LANGS, designKinds: Object.entries(DESIGN_KINDS).map(([id, k]) => ({ id, label: k.label })), name: req.customer.name, plan: plan.name, daily: plan.daily, used: await usedToday(req.customer.id), files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars), languages: LANGUAGES };
   });
-  app.post("/api/codefix/v1/fix", key, async (req, reply) => {
+  app.post("/api/codefix/v1/fix", { ...key, bodyLimit: BODY }, async (req, reply) => {
     const b = ASK.safeParse(req.body ?? {});
     if (!b.success) return bad(reply, 400, "check what you sent: a file is too big or a field is too long");
     const chrome = /royalman-codefix-chrome/.test(req.headers["user-agent"] ?? "") || req.headers["x-codefix-client"] === "chrome";
