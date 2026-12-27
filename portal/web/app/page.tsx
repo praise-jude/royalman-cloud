@@ -54,6 +54,7 @@ export default function Home() {
             </div>
           ))}
         </div>
+        <p className="soft small" style={{ marginTop: 14 }}><b>New for developers and students:</b> <Link href="/codefix" style={{ fontWeight: 650 }}>CodeFix, the AI coding assistant</Link> — fix code errors in any language, build features and apps, on the web, in VS Code and in Chrome. Free to start.</p>
       </section>
 
       <section className="section wrap">
