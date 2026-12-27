@@ -31,7 +31,7 @@ export default function Page() {
       <h2>Safe by design</h2>
       <ul>
         <li>Passwords, API keys and tokens in your code are replaced with placeholders before the AI sees them, and put back in the answer.</li>
-        <li>Every fix is a suggestion. Nothing is changed on your website, computer or GitHub until you choose to apply it.</li>
+        <li>You stay in control. Nothing is changed on your website or GitHub until you apply it; in VS Code, CodeFix writes into your files by itself only if you switch on Edit automatically (Ctrl+Z undoes each change).</li>
         <li>CodeFix says how sure it is of each fix, and how to test it before you use it.</li>
       </ul>
       <p>Step by step: <Link href="/blog/how-to-fix-code-errors-with-ai-codefix">how to fix code errors with CodeFix</Link>. Privacy: <Link href="/legal/codefix-privacy">CodeFix privacy policy</Link>.</p>
