@@ -94,6 +94,11 @@ Front end (website, VS Code, Chrome, phone app):
 - [x] Open preview checks the port first; the AI takes ports from the project (no more localhost:3000 for an app on 8080).
 - [x] Code that mentions passwords or tokens is no longer hidden as a secret (that lost brackets in auth.ts).
 
+## Step 5c: Terminal, weekly report, search page (VS Code 0.5.1)
+- [x] Errors in a command that keeps running (npm run dev on a TransformError, a port in use) show "⚠ Fix it" at once; after CodeFix's own ▶ Run in Edit automatically it reads and fixes them itself (once per run); a "listening"/"ready" line clears it.
+- [x] Weekly CodeFix report to the team every Monday from 8 am Lagos (email and Telegram): repairs, tokens, people and new people, doors, plans sold, AI cost against income, top users (emails shortened).
+- [x] /codefix page for search: new title and description, VS Code features, 8 questions people ask, FAQ and SoftwareApplication data for Google and AI assistants; added to the sitemap.
+
 ## Step 6: Releases
 - [ ] VS Code: package each new version; you upload it, and Update now reaches everyone.
 - [ ] Chrome: upload 0.4.0 (or newer) after Google approves the current review.

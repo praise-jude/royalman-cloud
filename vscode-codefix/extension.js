@@ -23,7 +23,12 @@ const runText = (r) => {
   const out = r.out.trim(); const cut = out.length > TERM_SEND ? "…(earlier lines left out)\n" + out.slice(-TERM_SEND) : out;
   return `TERMINAL (${r.term}${r.cwd ? ", in " + r.cwd : ""}):\n$ ${r.cmd || "(command)"}\n${cut || "(no output)"}\n` + (r.code == null ? "(still running)" : `(exit code ${r.code}${r.code ? " — it failed" : ""})`);
 };
-const lastFailed = () => { const r = terminalRuns.at(-1); return r && r.code != null && r.code !== 0 && Date.now() - r.end < 15 * 60_000 ? r : null; };
+// A command that failed (ended with an error code), or one still running that printed an error (npm run dev crashing
+// on a TransformError and waiting): the newest such run in the last 15 minutes.
+const lastFailed = () => [...terminalRuns].reverse().find((r) => (r.code != null && r.code !== 0 && Date.now() - r.end < 15 * 60_000) || (r.code == null && r.broken && Date.now() - r.broken < 15 * 60_000)) ?? null;
+// Error lines from dev servers and tools (Node, Vite, Next, TypeScript, Python, PHP, npm); and lines that say it recovered.
+const RUN_ERROR = /(?:^|\s)(?:(?:[A-Z]\w*)?Error(?::|\s\[)|ERROR:|name: '\w*Error'|Error \[ERR_|npm ERR!|Cannot find module|Module not found|Failed to compile|EADDRINUSE|Internal server error|Traceback \(most recent call last\)|error TS\d{4}|✘ \[ERROR\]|\[ERROR\]|UnhandledPromiseRejection|Uncaught \w+|PHP (?:Parse|Fatal) error|Fatal error:|app crashed - waiting)/m;
+const RUN_OK = /listening on|ready in \d|compiled successfully|server (?:is )?running|Local:\s+https?:\/\/|started server on|Watching for file changes/i;
 const KINDS = ["website", "landing", "logo", "flyer", "card", "social", "banner", "app", "email", "dashboard", "invoice", "certificate", "menu"];
 const LANG = { php: "PHP", javascript: "JavaScript", javascriptreact: "JavaScript", typescript: "TypeScript", typescriptreact: "TypeScript", python: "Python", html: "HTML/CSS", css: "HTML/CSS", scss: "HTML/CSS",
   sql: "SQL", java: "Java", csharp: "C#", c: "C/C++", cpp: "C/C++", go: "Go", dart: "Dart/Flutter", kotlin: "Kotlin", swift: "Swift", ruby: "Ruby", shellscript: "Bash" };
@@ -425,7 +430,15 @@ class Chat {
   pushTerminal() {
     // One clean line: the first command typed (a pasted block shows "+ N more"), never lines run together.
     const r = lastFailed(); const ls = r ? String(r.cmd).split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean) : [];
-    this.post({ type: "termFail", cmd: ls.length ? (ls[0].length > 60 ? ls[0].slice(0, 57) + "…" : ls[0]) + (ls.length > 1 ? " (+" + (ls.length - 1) + " more)" : "") : "" });
+    this.post({ type: "termFail", live: !!(r && r.code == null), cmd: ls.length ? (ls[0].length > 60 ? ls[0].slice(0, 57) + "…" : ls[0]) + (ls.length > 1 ? " (+" + (ls.length - 1) + " more)" : "") : "" });
+  }
+  // A command CodeFix ran (▶ Run, in a "CodeFix" terminal) shows an error: in Edit automatically, CodeFix reads it and
+  // fixes it by itself, once per run, like Claude Code reading a failed command's output.
+  autoTerm(run) {
+    if (run.autoAsked || !run.term.startsWith("CodeFix") || !this.ctx.globalState.get("codefix.auto") || this.busy) return;
+    run.autoAsked = true;
+    this.post({ type: "termAuto", cmd: String(run.cmd).split("\n")[0].slice(0, 80) });
+    return this.readTerminal("", "fix", true);
   }
   // Read what the terminal shows and ask about it. The last command CodeFix saw (or the one that failed); when the
   // terminal has no shell integration, the visible terminal text is copied (your clipboard is put back afterwards).
@@ -909,7 +922,8 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "context") { openLabel = m.label; openOn = m.on !== false; chips(); }
     if (m.type === "files") { extra = m.files; chips(); }
     if (m.type === "auto") { $("apply").value = m.on ? "auto" : "manual"; fitAll(); }
-    if (m.type === "termFail") { $("termFail").hidden = !m.cmd; $("termFail").textContent = "⚠ Fix it: " + m.cmd + " failed in the terminal"; }
+    if (m.type === "termFail") { $("termFail").hidden = !m.cmd; $("termFail").textContent = "⚠ Fix it: " + m.cmd + (m.live ? " shows an error in the terminal" : " failed in the terminal"); }
+    if (m.type === "termAuto") step("Your app showed an error after " + m.cmd + " — reading the terminal to fix it", true);
     if (m.type === "termRead") add("muted", "⌨ Read " + esc(m.name) + " from the terminal");
     if (m.type === "problems") { $("probs").hidden = !m.n; $("probs").textContent = "⚠ Fix all problems (" + m.n + " error" + (m.n === 1 ? "" : "s") + " in VS Code)"; }
     if (m.type === "reading") { for (const n of m.names) step("Read " + n); for (const n of (m.missing || [])) step("Couldn't find " + n + " in the open folder", true); }
@@ -1019,7 +1033,21 @@ function activate(ctx) {
       vscode.window.onDidStartTerminalShellExecution(async (e) => {
         const run = { terminal: e.terminal, term: e.terminal.name, cmd: e.execution.commandLine?.value ?? "", cwd: e.execution.cwd?.fsPath ?? "", out: "", code: null, end: 0, exec: e.execution };
         terminalRuns.push(run); if (terminalRuns.length > TERM_KEEP) terminalRuns.shift();
-        try { for await (const d of e.execution.read()) run.out = cleanTerm(run.out + d).slice(-20_000); } catch { /* the terminal closed */ }
+        try {
+          for await (const d of e.execution.read()) {
+            const was = run.out.length; run.out = cleanTerm(run.out + d).slice(-20_000);
+            // While it runs: an error line marks it broken (shown at once, read by itself after ▶ Run in Edit automatically);
+            // a "ready"/"listening" line after it means it recovered. Text before that point isn't looked at again.
+            const from = Math.max(0, Math.min(was, run.out.length) - 200, Math.min(run.okAt ?? 0, run.out.length));
+            const fresh = run.out.slice(from);
+            if (!run.broken) {
+              if (RUN_ERROR.test(fresh)) { run.broken = Date.now(); setTimeout(() => { chat.pushTerminal(); chat.autoTerm(run); }, 1500); }
+            } else {
+              const i = fresh.search(RUN_OK);
+              if (i >= 0 && !RUN_ERROR.test(fresh.slice(i))) { run.broken = 0; run.autoAsked = false; run.okAt = from + i; chat.pushTerminal(); }
+            }
+          }
+        } catch { /* the terminal closed */ }
       }),
       vscode.window.onDidEndTerminalShellExecution((e) => {
         const run = terminalRuns.find((r) => r.exec === e.execution); if (!run) return;

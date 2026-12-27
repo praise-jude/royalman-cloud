@@ -2,38 +2,77 @@ import Link from "next/link";
 import { Info } from "@/components/info";
 import { CodeFixOpen } from "./open";
 
+const BASE = "https://royalmancloud.com";
+const VSCODE = "https://marketplace.visualstudio.com/items?itemName=royalmancloud.royalman-codefix";
+
 export const metadata = {
-  title: "CodeFix: AI code repair for PHP, JavaScript, Python and WordPress",
-  description: "Paste your code and the error. CodeFix finds the problem, shows the fixed code line by line and how to test it. Works on the web, in VS Code, in Chrome and on GitHub, in every programming language.",
+  title: "CodeFix: free AI coding assistant to fix code errors in any language (VS Code, Chrome, web)",
+  description: "Paste your code and the error, or chat in VS Code. CodeFix finds the real cause, fixes it with every change shown, builds features and whole apps step by step, checks its own changes and reads your terminal. PHP, JavaScript, Python, WordPress and more. Free to start.",
+  alternates: { canonical: `${BASE}/codefix` },
+  openGraph: { title: "Royalman CodeFix: AI coding assistant", description: "Fix code errors, build features and whole apps, in every language. On the web, in VS Code, in Chrome and on GitHub.", url: `${BASE}/codefix`, type: "website" },
 };
+
+// Answers people search for; shown on the page and given to Google and AI assistants as an FAQ.
+const FAQ: [string, string][] = [
+  ["Is CodeFix free?", "Yes, to start. Every Royalman Cloud account gets free repairs and AI tokens each day, plus a one-time gift of extra tokens. Student and Pro plans give much more each day; the prices are on this page."],
+  ["How do I fix a code error with AI?", "Open CodeFix, paste the code and the error message (or open the file in VS Code), and press Send. CodeFix explains the real cause in plain words, gives the corrected code with only the changed lines shown, and tells you how to test it."],
+  ["Which programming languages does CodeFix know?", "Every common one: PHP, JavaScript, TypeScript, Python, HTML and CSS, SQL, Java, C#, Go, Rust, Dart and Flutter, Kotlin, Swift, and frameworks like React, Next.js, Laravel, Django, Express and WordPress. It finds the language from the code by itself."],
+  ["Does CodeFix work in VS Code?", "Yes. Install Royalman CodeFix from the VS Code Marketplace. It opens as a chat in the side bar, reads the open file and your project's file list, writes changes into your files (you choose: ask first or edit automatically), runs commands in the terminal when you press Run and opens your app's preview inside VS Code."],
+  ["Can CodeFix build a whole app or website?", "Yes. Describe what you want and it recommends a simple way to build it, shows its plan (the files it will write), writes each file and carries on step by step until the job is done. When a request is unclear it asks one short question first."],
+  ["What if CodeFix's change breaks something?", "In VS Code, CodeFix checks every change it makes: it looks at the errors VS Code reports in that file before and after. If its change added an error, it says so, fixes it by itself in Edit automatically mode or offers Fix them, and Undo my change puts the file back as it was."],
+  ["Is my code safe with CodeFix?", "Passwords, API keys and tokens in your code are replaced with placeholders before the AI sees them and put back in the answer. Nothing changes on your website or GitHub until you apply it. You can see and delete what CodeFix remembers about your projects."],
+  ["Can CodeFix fix my WordPress website?", "Yes. Say what's wrong (a blank page, a database error, a broken form) and CodeFix checks the website with our Website Doctor, then gives the exact steps for WordPress or your hosting, or the fixed code."],
+];
+const LD = [
+  { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: FAQ.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) },
+  { "@context": "https://schema.org", "@type": "SoftwareApplication", name: "Royalman CodeFix", applicationCategory: "DeveloperApplication", operatingSystem: "Web, Windows, macOS, Linux (VS Code), Chrome",
+    description: "AI coding assistant that finds and fixes code errors, builds features and whole apps, checks its own changes and reads the terminal, in every programming language.",
+    url: `${BASE}/codefix`, downloadUrl: VSCODE, offers: { "@type": "Offer", price: "0", priceCurrency: "NGN", description: "Free daily allowance with a Royalman Cloud account" },
+    publisher: { "@type": "Organization", name: "Royalman Cloud", url: BASE } },
+];
 
 export default function Page() {
   return (
-    <Info title="Royalman CodeFix" badge="New" lead="Paste your code and the error message. CodeFix finds the problem, gives you the corrected code with every change shown, and tells you how to test it. For business owners, developers and students.">
+    <Info title="Royalman CodeFix" badge="New" lead="An AI coding assistant that works next to you. Paste your code and the error, or chat in VS Code: CodeFix finds the real cause, fixes it with every change shown, builds new features and whole apps step by step, and checks its own work. For developers, students and business owners.">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(LD).replace(/</g, "\\u003c") }} />
       <CodeFixOpen />
       <h2>What it does</h2>
       <ul>
         <li><b>Fixes code in every language</b>: PHP, JavaScript, TypeScript, Python, HTML and CSS, SQL, Java, C#, Go, Rust, Dart and Flutter, Kotlin, Swift, React, Laravel, Django, WordPress and more.</li>
         <li><b>Shows every change</b>: a before and after of only the lines that changed, so you see exactly what was wrong. Copy or download the fixed file.</li>
+        <li><b>Builds with a plan</b>: describe an app, a website or a feature. CodeFix shows the files it will write, writes each one (&quot;2 of 3&quot;), then tells you honestly what it made and what is still to do, and carries on.</li>
+        <li><b>Asks when it matters</b>: when a request is unclear, one short question with answers to press, instead of guessing.</li>
         <li><b>Teach me</b>: for students and anyone learning, it also explains why the code broke and the rule to remember next time.</li>
         <li><b>Design</b>: builds new pages or makes yours look professional, in your own framework and colours, good on phones and usable by everyone.</li>
-        <li><b>Remembers your project</b>: it keeps short notes about your framework and style and uses them next time. You can see and delete them.</li>
+        <li><b>Remembers each project</b>: its folders, how it starts and its framework, so commands and paths are right next time. You can see and delete the notes.</li>
         <li><b>My website</b>: say what&apos;s wrong with your website (a blank page, a database error, a broken form). CodeFix checks the website, then gives you the exact steps for your hosting or WordPress.</li>
-        <li><b>Follow-ups</b>: still not working? Tell it what happened and it carries on from where it stopped.</li>
+        <li><b>Looks things up</b>: for new library versions and unfamiliar errors it searches Google and lists the pages it used.</li>
       </ul>
+      <h2>In VS Code: a coding partner in your editor</h2>
+      <ul>
+        <li><b>Chat in the side bar</b>, with the open file and your project&apos;s file list; it asks for the files it needs.</li>
+        <li><b>Watch it work</b>: the files it read, its plan and each file as it writes it, with the seconds and tokens counting.</li>
+        <li><b>Checks its own work</b>: after every change it looks for new errors in that file. If it broke something it says so and fixes it, and <b>Undo my change</b> puts the file back.</li>
+        <li><b>Reads your terminal</b>: when <code>npm run dev</code> or a build fails, even while it is still running, CodeFix sees the error and offers the fix.</li>
+        <li><b>Runs and previews</b>: ▶ Run sends its commands to a terminal in the right folder, and Open preview shows your app inside VS Code once it is running.</li>
+        <li><b>Type /</b> for every command: /fix, /teach, /design, /run, /preview, /problems, /usage and more.</li>
+      </ul>
+      <p><a className="btn" href={VSCODE} target="_blank" rel="noopener noreferrer">Get CodeFix for VS Code</a> <span className="small">Free, or search &quot;Royalman CodeFix&quot; in VS Code&apos;s Extensions.</span></p>
       <h2>Where it works</h2>
       <ul>
-        <li><b>On the website</b>: paste code or upload files from your phone or computer.</li>
-        <li><b>In VS Code</b>: a CodeFix chat in the side bar. Open the file, say what&apos;s wrong and apply the fix in one click. <a href="https://marketplace.visualstudio.com/items?itemName=royalmancloud.royalman-codefix" target="_blank" rel="noopener noreferrer">Get the extension</a> (free; or search Royalman CodeFix in VS Code&apos;s Extensions).</li>
-        <li><b>In Chrome</b>: a CodeFix panel beside any website. It reads the page you&apos;re on (its code, broken pictures and errors), fixes it, and lets you try the fix on the page straight away. Point at any part of the page to change it, check how it looks on phones and how fast it loads, or check several pages at once and download every fix in one zip. Right-click code on any page to fix it.</li>
+        <li><b>On the website</b>: paste code or upload files from your phone or computer. On a phone, install CodeFix as an app.</li>
+        <li><b>In VS Code</b>: everything above.</li>
+        <li><b>In Chrome</b>: a CodeFix panel beside any website. It reads the page you&apos;re on (its code, broken pictures and errors), fixes it, and lets you try the fix on the page straight away.</li>
         <li><b>On GitHub</b>: pick the files in your repository and CodeFix opens a pull request with the fix on a new branch. Your main branch isn&apos;t touched until you merge it.</li>
       </ul>
       <h2>Safe by design</h2>
       <ul>
         <li>Passwords, API keys and tokens in your code are replaced with placeholders before the AI sees them, and put back in the answer.</li>
         <li>You stay in control. Nothing is changed on your website or GitHub until you apply it; in VS Code, CodeFix writes into your files by itself only if you switch on Edit automatically (Ctrl+Z undoes each change).</li>
-        <li>CodeFix says how sure it is of each fix, and how to test it before you use it.</li>
+        <li>CodeFix says how sure it is of each fix, and never claims success when its change added errors.</li>
       </ul>
+      <h2>Questions people ask</h2>
+      {FAQ.map(([q, a]) => <details key={q}><summary><b>{q}</b></summary><p>{a}</p></details>)}
       <p>Step by step: <Link href="/blog/how-to-fix-code-errors-with-ai-codefix">how to fix code errors with CodeFix</Link>. Privacy: <Link href="/legal/codefix-privacy">CodeFix privacy policy</Link>.</p>
     </Info>
   );

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { makeApp, login } from "./helpers.js";
 import { createContext } from "../src/context.js";
 import { buildPortalApp } from "../src/portal/app.js";
+import { codefixWeekly, maskEmail, sendCodefixWeekly, weekOf } from "../src/lib/codefix-report.js";
 
 let admin, portal, owner, dev, db, lastOpts = {};
 before(async () => {
@@ -80,4 +81,31 @@ test("Admin → CodeFix: choose which AI each plan uses (best = Claude first, fr
   assert.equal(s.free_daily, 5, "the other CodeFix settings are kept");
   const { rows: [a] } = await db.query("SELECT 1 FROM audit_log WHERE action = 'codefix.ai'");
   assert.ok(a, "the change is in the audit log");
+});
+
+test("CodeFix weekly report: last week's numbers to the team on Monday from 8 am Lagos, once", async () => {
+  // Monday 8 June 2026, 09:00 Lagos (08:00 UTC): last week is Mon 1 to Sun 7 June.
+  const mon = Date.UTC(2026, 5, 8, 8, 0);
+  const w = weekOf(mon);
+  assert.equal(w.key, "2026-06-01");
+  assert.equal(w.from.toISOString(), "2026-05-31T23:00:00.000Z", "Monday midnight in Lagos");
+  assert.equal(w.to.toISOString(), "2026-06-07T23:00:00.000Z");
+  assert.equal(maskEmail("ngozi@example.ng"), "ng***@example.ng");
+  const k = await customer("weekly@example.ng");
+  await db.query("INSERT INTO codefix_uses (customer_id, tokens, repair, created_at) VALUES ($1, 4000, true, $2), ($1, 1000, false, $2), ($1, 9000, true, $3)",
+    [k.id, new Date(Date.UTC(2026, 5, 3, 10)), new Date(Date.UTC(2026, 5, 8, 10))]);
+  const r = await codefixWeekly(db, {}, mon);
+  assert.equal(r.subject, "CodeFix last week: 1 repair, 1 person, ₦0 in");
+  assert.match(r.body, /Week 2026-06-01 to 2026-06-07 \(Lagos\)/);
+  assert.match(r.body, /AI tokens: 5k/, "only last week's uses count (not Monday's)");
+  assert.match(r.body, /People: 1, of them 1 new/);
+  assert.match(r.body, /we\*\*\*@example\.ng — 1 repair, 5k tokens/);
+  assert.doesNotMatch(r.body, /weekly@example/, "emails are shortened");
+  const ctx = { db, cfg: {} };
+  assert.equal(await sendCodefixWeekly(ctx, Date.UTC(2026, 5, 8, 6, 0)), false, "not before 8 am Lagos");
+  assert.equal(await sendCodefixWeekly(ctx, Date.UTC(2026, 5, 9, 9, 0)), false, "only on Mondays");
+  assert.equal(await sendCodefixWeekly(ctx, mon), true);
+  assert.equal(await sendCodefixWeekly(ctx, mon + 3600_000), false, "once a week");
+  const { rows } = await db.query("SELECT channel, kind FROM notifications WHERE dedupe_key = 'codefix_weekly:2026-06-01'");
+  assert.deepEqual(rows, [{ channel: "staff", kind: "codefix_weekly" }], "sent as a team alert (email and Telegram)");
 });

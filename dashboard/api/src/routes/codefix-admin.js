@@ -6,6 +6,7 @@ import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { aiCaps } from "../lib/ai-usage.js";
 import { AI_PLANS, codefixAI, codefixPlan, codefixSettings } from "../lib/codefix.js";
+import { startCodefixReport } from "../lib/codefix-report.js";
 
 // Lagos has no summer time: days and months start at midnight there.
 const DAY = "date_trunc('day', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'";
@@ -14,6 +15,8 @@ const num = (x) => Number(x ?? 0);
 
 export default async function codefixAdminRoutes(app, { ctx }) {
   const { db, cfg } = ctx;
+  // Every Monday from 8 am Lagos time: last week's CodeFix numbers to the team by email and Telegram.
+  if (cfg.env !== "test") startCodefixReport(ctx);
 
   app.get("/api/codefix-admin", { config: { perm: "billing.manage" } }, async (req) => {
     const days = Math.max(7, Math.min(90, Number(req.query?.days) || 30));
