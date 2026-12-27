@@ -43,12 +43,15 @@ export const DESIGN_KINDS = {
 };
 export const REPLY_LANGS = ["auto", "English", "Nigerian Pidgin", "Yoruba", "Igbo", "Hausa", "French"];
 export const FREE = { daily: 5, chars: 12_000, files: 3 };
-const UNLIMITED = { daily: 1000, chars: 200_000, files: 40 };
+// tokens: AI tokens a day (in and out), like Claude Code's usage limit; null = no limit. strong: may use the strongest AI.
+const UNLIMITED = { daily: 1000, chars: 200_000, files: 40, tokens: null, strong: true };
+const PLAN_TOKENS = { student: 500_000, pro: 2_000_000 };
 // How much code each AI can take in one request (Groq's free plan allows few tokens a minute).
 const PROVIDER_CHARS = { anthropic: 200_000, gemini: 120_000, groq: 24_000 };
 
 export async function codefixSettings(db) {
-  return { on_sale: false, free_daily: FREE.daily, hosting_daily: 15, ...((await db.query("SELECT value FROM settings WHERE key = 'codefix'")).rows[0]?.value ?? {}) };
+  return { on_sale: false, free_daily: FREE.daily, hosting_daily: 15, free_tokens: 50_000, hosting_tokens: 150_000, gift_tokens: 100_000,
+    ...((await db.query("SELECT value FROM settings WHERE key = 'codefix'")).rows[0]?.value ?? {}) };
 }
 
 // What this customer may do today: their plan (Student/Pro), else free (more for hosting customers).
@@ -58,11 +61,11 @@ export async function codefixPlan(db, customerId, s = null) {
   if (c?.unlimited) return { plan: "pro", name: "Unlimited", paidUntil: null, ...UNLIMITED };
   for (const [id, plan] of [["codefix_pro", "pro"], ["codefix_student", "student"]]) {
     const p = await activePlan(db, customerId, id);
-    if (p) return { plan, name: p.name, paidUntil: p.paidUntil, ...FREE, ...p.limits };
+    if (p) return { plan, name: p.name, paidUntil: p.paidUntil, ...FREE, tokens: PLAN_TOKENS[plan], strong: plan === "pro", ...p.limits };
   }
   const { rows: [h] } = await db.query("SELECT 1 FROM hosting_services WHERE customer_id = $1 AND status = 'active' LIMIT 1", [customerId]).catch(() => ({ rows: [] }));
   const daily = h ? Math.max(Number(s.free_daily), Number(s.hosting_daily)) : Number(s.free_daily);
-  return { plan: h ? "hosting" : "free", name: h ? "Free with hosting" : "Free", paidUntil: null, ...FREE, daily };
+  return { plan: h ? "hosting" : "free", name: h ? "Free with hosting" : "Free", paidUntil: null, ...FREE, daily, tokens: Number(h ? s.hosting_tokens : s.free_tokens), strong: false };
 }
 
 // ---------- secrets never leave the server ----------
@@ -247,12 +250,14 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
   const claude = keys.anthropic ? new Anthropic({ apiKey: keys.anthropic, maxRetries: 1, timeout: 180_000, fetch: fetchImpl }) : null;
   const ai = cfg.supportAi ?? {};
   const busy = () => Object.assign(new Error("CodeFix is very busy right now — try again in a minute"), { statusCode: 429 });
-  async function viaClaude(system, messages, onText) {
+  // meter.used: the tokens of the answer (in + out), for the customer's allowance. One meter per answer.
+  const count = (meter, i, o) => { meter.used = (Number(i) || 0) + (Number(o) || 0); };
+  async function viaClaude(system, messages, onText, meter) {
     const model = ai.model || "claude-opus-5-5";
     const stream = claude.messages.stream({ model, max_tokens: 32_000, output_config: { effort: "medium" }, system, messages });
     if (onText) stream.on("text", (d) => onText(d));
     const r = await stream.finalMessage();
-    trackAi("codefix", "anthropic", model, r.usage);
+    trackAi("codefix", "anthropic", model, r.usage); count(meter, (r.usage?.input_tokens ?? 0) + (r.usage?.cache_read_input_tokens ?? 0) + (r.usage?.cache_creation_input_tokens ?? 0), r.usage?.output_tokens);
     if (r.stop_reason === "refusal") return "=== PROBLEM ===\nSorry, CodeFix can't help with this request.";
     return r.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
   }
@@ -260,7 +265,7 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
   const passOn = (status) => Object.assign(new Error(`busy ${status}`), { passOn: true, busy: status === 429 || status >= 500 });
   // Streamed, so a model that hangs is noticed early: no answer within 20 s, or no words within 60 s, and the next model is tried.
   // Once words are coming, the answer may take up to 150 s in all.
-  async function viaGemini(system, messages, model, onText) {
+  async function viaGemini(system, messages, model, onText, meter) {
     const stop = new AbortController();
     const all = setTimeout(() => stop.abort(), 150_000);
     let quiet = setTimeout(() => stop.abort(), waits.headers);
@@ -294,13 +299,14 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
       } else chunks.push(await res.json().catch(() => ({})));
       const u = chunks.findLast((c) => c.usageMetadata)?.usageMetadata ?? {};
       trackAi("codefix", "google", model, { input_tokens: u.promptTokenCount ?? 0, output_tokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) });
+      count(meter, u.promptTokenCount, (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0));
       return chunks.flatMap((c) => c.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? "").join("");
     } catch (e) {
       if (stop.signal.aborted) throw passOn(504);
       throw e;
     } finally { clearTimeout(all); clearTimeout(quiet); }
   }
-  async function viaGroq(system, messages) {
+  async function viaGroq(system, messages, meter) {
     const model = ai.groqModel || "openai/gpt-oss-120b";
     const res = await fetchImpl(`${ai.groqBaseURL ?? "https://api.groq.com/openai/v1"}/chat/completions`, {
       method: "POST", signal: AbortSignal.timeout(120_000), headers: { authorization: `Bearer ${keys.groq}`, "content-type": "application/json" },
@@ -308,28 +314,31 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
     const j = await res.json().catch(() => ({}));
     if (res.status === 429 || res.status === 413 || res.status >= 500) throw passOn(res.status);
     if (!res.ok) throw new Error(`Groq ${res.status}`);
-    trackAi("codefix", "groq", model, j.usage);
+    trackAi("codefix", "groq", model, j.usage); count(meter, j.usage?.prompt_tokens, j.usage?.completion_tokens);
     return String(j.choices?.[0]?.message?.content ?? "");
   }
   return {
     provider, configured: !!provider, maxChars: PROVIDER_CHARS[provider] ?? 0,
     // onText (optional) gets the answer's words as they are written; null means "start again" (the next model is answering).
-    async run(mode, messages, onText = null) {
+    // opts.strong === false (free plans) leaves out the strongest AI (Claude) when a free one is set up.
+    // opts.onUsage(tokens) gets the answer's real token count (input + output), or an estimate if the AI gave none.
+    async run(mode, messages, onText = null, opts = {}) {
       if (!provider) throw Object.assign(new Error("CodeFix is resting — try again later"), { statusCode: 503 });
       await assertAiAllowed("codefix");
       const system = SYSTEMS[mode] ?? SYSTEMS.fix;
       const size = system.length + messages.reduce((n, m) => n + m.content.length, 0);
       // Claude, then each free Gemini model, then free Groq (only if the code fits its smaller limit).
-      const steps = [];
-      if (keys.anthropic) steps.push(() => viaClaude(system, messages, onText));
-      if (keys.gemini) for (const m of [...new Set([cfg.aiVisibility?.geminiModel || "gemini-flash-latest", ...GEMINI_FALLBACKS])]) steps.push(() => viaGemini(system, messages, m, onText));
-      if (keys.groq && size <= PROVIDER_CHARS.groq + 8000) steps.push(async () => { const t = await viaGroq(system, messages); onText?.(t); return t; });
+      const steps = [], meter = { used: null };
+      const free = !!(keys.gemini || keys.groq);
+      if (keys.anthropic && (opts.strong !== false || !free)) steps.push(() => viaClaude(system, messages, onText, meter));
+      if (keys.gemini) for (const m of [...new Set([cfg.aiVisibility?.geminiModel || "gemini-flash-latest", ...GEMINI_FALLBACKS])]) steps.push(() => viaGemini(system, messages, m, onText, meter));
+      if (keys.groq && size <= PROVIDER_CHARS.groq + 8000) steps.push(async () => { const t = await viaGroq(system, messages, meter); onText?.(t); return t; });
       let wasBusy = false;
       for (const step of steps) {
         try {
-          onText?.(null);
+          onText?.(null); meter.used = null;
           const text = await step();
-          if (text.trim()) return text;
+          if (text.trim()) { opts.onUsage?.(meter.used ?? Math.ceil((size + text.length) / 4)); return text; }
         } catch (e) {
           if (!e.passOn && !(e.name === "TimeoutError" || e.name === "AbortError") && !(e.status === 429 || e.status >= 500)) throw e; // Claude overloaded counts too
           wasBusy ||= e.busy !== false;

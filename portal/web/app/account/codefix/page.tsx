@@ -12,9 +12,30 @@ type Msg = { role: "user"; at: string; question?: string; error?: string; files?
 type Published = { repo: string; url: string; pages: string; pagesOn: boolean };
 type Chat = { id: string; title: string; mode: Mode; source: "web" | "vscode" | "github" | "chrome"; github: { repo: string; branch: string; build?: { name: string; brief: string } } | null; messages: Msg[] };
 type Mode = "fix" | "teach" | "site" | "design";
-type Product = { id: string; name: string; description: string; monthly: number; annual: number; limits: { daily: number; chars: number; files: number }; onSale: boolean };
+type Product = { id: string; name: string; description: string; monthly: number; annual: number; limits: { daily: number; chars: number; files: number; tokens?: number }; onSale: boolean };
+// AI tokens, like Claude Code's usage limit: the day's allowance (null = no limit), plus what's left of the sign-up gift.
+type Tokens = { daily: number | null; used: number; bonus: number; left: number | null; resetsAt: string };
+const tk = (n: number) => n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+const resetTime = (iso: string) => new Date(iso).toLocaleTimeString("en-NG", { hour: "numeric", minute: "2-digit", timeZone: "Africa/Lagos" });
+function TokenBar({ t }: { t: Tokens }) {
+  if (t.daily == null) return <p className="xs muted" style={{ margin: 0 }}>AI tokens: no limit on your plan · {tk(t.used)} used today</p>;
+  const pct = Math.min(100, Math.round((t.used / Math.max(1, t.daily)) * 100));
+  const color = pct >= 100 ? (t.bonus > 0 ? "#e8a33c" : "#d9534f") : pct >= 80 ? "#e8a33c" : "#2e9e5b";
+  return (
+    <div className="stack" style={{ gap: 3, maxWidth: 520 }}>
+      <div style={{ height: 6, borderRadius: 3, background: "rgba(128,128,128,.25)", overflow: "hidden" }} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="AI tokens used today">
+        <div style={{ width: `${pct}%`, height: "100%", background: color }} />
+      </div>
+      <span className="xs">
+        <b>{pct}%</b> of today&apos;s AI tokens used ({tk(t.used)} of {tk(t.daily)}) · resets {resetTime(t.resetsAt)}
+        {t.bonus > 0 ? <> · <b>{tk(t.bonus)}</b> gift tokens left</> : null}
+        {pct >= 100 && !t.bonus ? <> · <b>used up</b> — upgrade in Plans for more</> : pct >= 80 ? <> · running low</> : null}
+      </span>
+    </div>
+  );
+}
 type Data = { onSale: boolean; ready: boolean; emailVerified: boolean; languages: string[]; designKinds?: { id: string; label: string }[];
-  plan: { current: "free" | "hosting" | "student" | "pro"; name: string; paidUntil: string | null; daily: number; files: number; chars: number }; used: number;
+  plan: { current: "free" | "hosting" | "student" | "pro"; name: string; paidUntil: string | null; daily: number; files: number; chars: number }; used: number; usage?: Tokens;
   chats: { id: string; title: string; mode: Mode; source: string; at: string }[]; sites: { id: string; domain: string }[];
   github: { login: string } | null; tokens: { id: string; name: string; last4: string; createdAt: string; lastUsedAt: string | null }[]; products: Product[];
   memory: { id: string; note: string; at: string }[] };
@@ -69,7 +90,7 @@ export default function CodeFix() {
         <h1 style={{ fontSize: 30 }}>CodeFix</h1>
         <p className="soft small cfx-intro">Paste your code and the error. CodeFix finds the problem, gives you the corrected code with every change shown, and tells you how to test it. <b>Teach me</b> also explains why, so you learn as you fix. <b>Design</b> builds or improves how a page looks. CodeFix knows every programming language and remembers your project as it works. Works here, in VS Code, in Chrome and on GitHub. Passwords and keys in your code are hidden before the AI sees it.</p>
         {!data.onSale ? <p className="muted small" style={{ margin: 0 }}>CodeFix opens soon.</p>
-          : <p className="small" style={{ margin: 0 }}><b>{left}</b> of {data.plan.daily} repairs left today · {data.plan.name} · up to {data.plan.files} files and {data.plan.chars.toLocaleString("en")} characters at a time.</p>}
+          : <><p className="small" style={{ margin: 0 }}><b>{left}</b> of {data.plan.daily} repairs left today · {data.plan.name} · up to {data.plan.files} files and {data.plan.chars.toLocaleString("en")} characters at a time.</p>{data.usage && <TokenBar t={data.usage} />}</>}
         {data.onSale && !data.emailVerified && <div className="banner warn small">Confirm your account email first (check your inbox), then come back.</div>}
         {data.onSale && !data.ready && <div className="banner warn small">CodeFix is resting right now. Please try again later.</div>}
       </div>
@@ -556,7 +577,7 @@ function Plans({ data }: { data: Data }) {
     <div className="card stack" style={{ gap: 10 }}>
       <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
         <span><b>Your plan: {data.plan.name}</b>{data.plan.paidUntil ? <span className="xs muted"> · until {date(data.plan.paidUntil)}</span> : null}</span>
-        <span className="small">{data.plan.daily} repairs a day · {data.plan.files} files · {data.plan.chars.toLocaleString("en")} characters at a time</span>
+        <span className="small">{data.plan.daily} repairs a day{data.usage?.daily != null ? ` · ${tk(data.usage.daily)} AI tokens a day` : data.usage ? " · no token limit" : ""} · {data.plan.files} files · {data.plan.chars.toLocaleString("en")} characters at a time</span>
       </div>
       {data.plan.current !== "pro" && (
         <>
@@ -570,14 +591,15 @@ function Plans({ data }: { data: Data }) {
                 <b>{x.name}</b>
                 <span style={{ fontSize: 22 }}>{ngn(cycle === "annual" ? x.annual : x.monthly)}<span className="small muted">/{cycle === "annual" ? "year" : "month"}</span></span>
                 <span className="small soft">{x.description}</span>
-                <span className="small">{x.limits.daily} repairs a day · {x.limits.files} files · {x.limits.chars.toLocaleString("en")} characters at a time</span>
+                <span className="small">{x.limits.daily} repairs a day{x.limits.tokens ? ` · ${tk(x.limits.tokens)} AI tokens a day` : ""} · {x.limits.files} files · {x.limits.chars.toLocaleString("en")} characters at a time</span>
                 <button className="btn primary" onClick={() => buy(x)}>Choose {x.name.replace(/^CodeFix\s*/i, "")}</button>
               </div>
             ))}
           </div>
         </>
       )}
-      <span className="xs muted">Every account gets free repairs each day; customers with active hosting get more.</span>
+      {data.usage && <TokenBar t={data.usage} />}
+      <span className="xs muted">Every account gets free repairs and AI tokens each day, plus a one-time gift of extra tokens; customers with active hosting get more. A token is about 4 letters of code or text, in and out. Use resets at midnight (Lagos time).</span>
     </div>
   );
 }

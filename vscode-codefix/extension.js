@@ -142,7 +142,7 @@ class Chat {
     try {
       const me = await call("GET", "/api/codefix/v1/me", key);
       this.maxFiles = me.files;
-      this.post({ type: "auth", signedIn: true, name: me.name, plan: me.plan, left: Math.max(0, me.daily - me.used), daily: me.daily, version: String(this.ctx.extension?.packageJSON?.version ?? "") });
+      this.post({ type: "auth", signedIn: true, name: me.name, plan: me.plan, tokens: me.usage ?? null, left: Math.max(0, me.daily - me.used), daily: me.daily, version: String(this.ctx.extension?.packageJSON?.version ?? "") });
       this.pushProblems(); this.pushTerminal();
     } catch (e) {
       if (e.status === 401) { await this.ctx.secrets.delete(KEY); return this.post({ type: "auth", signedIn: false, note: "Please sign in again." }); }
@@ -285,7 +285,7 @@ class Chat {
         this.fixes.set(id, { ...(t ?? {}), code: f.code, path: t?.path ?? f.path, canApply: !!t });
         fixes.push({ id, path: t ? t.path : f.path, code: f.code, canApply: !!t, isNew: !!t?.isNew });
       }
-      this.post({ type: "answer", answer: { ...r.answer, files: undefined }, fixes, left: r.daily != null ? Math.max(0, r.daily - r.used) : null, daily: r.daily });
+      this.post({ type: "answer", answer: { ...r.answer, files: undefined }, fixes, left: r.daily != null ? Math.max(0, r.daily - r.used) : null, daily: r.daily, tokens: r.usage ?? null });
       // Auto: the fixes go straight into the files (Ctrl+Z undoes each one).
       if (this.ctx.globalState.get("codefix.auto")) for (const f of fixes) if (f.canApply) await this.apply(f.id, true);
       }
@@ -628,7 +628,26 @@ function html(nonce, logo = "", csp = "") {
   };
   // "/" commands, like Claude Code: type / and a menu shows every command with what it does. Arrow keys or a click
   // picks one, Enter runs it, Esc closes. Commands that need more (like /run) wait for the rest of the line.
-  let me = { plan: "", left: null, daily: null, version: "" };
+  let me = { plan: "", left: null, daily: null, version: "", tokens: null };
+  // AI tokens, like Claude Code's usage: the box shows what's left; a note at 80% and when they run out.
+  const tkn = (n) => n >= 1e6 ? (+(n / 1e6).toFixed(1)) + "M" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n);
+  const resetAt = (iso) => { try { return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); } catch { return "midnight"; } };
+  const pctOf = (t) => t && t.daily ? Math.min(100, Math.round(t.used / t.daily * 100)) : 0;
+  let warned = 0;
+  const showLeft = () => {
+    if (me.daily == null) return;
+    const t = me.tokens, pct = pctOf(t);
+    $("left").textContent = me.left + " left" + (t && t.daily ? " · " + pct + "% tokens" : "");
+    $("left").title = me.left + " of " + me.daily + " repairs left today" + (t && t.daily ? "\\nAI tokens: " + tkn(t.used) + " of " + tkn(t.daily) + " used" + (t.bonus ? ", " + tkn(t.bonus) + " gift tokens left" : "") + " · resets " + resetAt(t.resetsAt) : t ? "\\nAI tokens: no limit" : "");
+  };
+  const tokenWarn = () => {
+    const t = me.tokens; if (!t || !t.daily) return;
+    const pct = pctOf(t), level = t.left === 0 ? 3 : pct >= 100 ? 2 : pct >= 80 ? 1 : 0;
+    if (level <= warned) return; warned = level;
+    if (level === 3) note("⛔ You've used today's AI tokens. They come back at " + resetAt(t.resetsAt) + ". <a data-page=\\"/account/codefix\\">Upgrade for more</a>");
+    else if (level === 2) note("Today's AI tokens are used up — CodeFix is now using your " + tkn(t.bonus) + " gift tokens. They come back at " + resetAt(t.resetsAt) + ".");
+    else note("You've used " + pct + "% of today's AI tokens. They reset at " + resetAt(t.resetsAt) + ". Type <code>/usage</code> to see more.");
+  };
   const setSel = (id, v) => { $(id).value = v; $(id).dispatchEvent(new Event("change")); };
   const note = (h) => add("muted", h);
   const SLASH = [
@@ -646,7 +665,14 @@ function html(nonce, logo = "", csp = "") {
     { c: "run", d: "Run a command in the terminal, e.g. /run npm run dev", arg: "command", run: (a) => a ? vs.postMessage({ type: "run", cmd: a }) : note("Type the command after /run, e.g. <code>/run npm run dev</code>") },
     { c: "preview", d: "Open your app inside VS Code (default localhost:3000)", arg: "address", run: (a) => vs.postMessage({ type: "preview", url: /^\\d+$/.test(a) ? "http://localhost:" + a : a || "http://localhost:3000" }) },
     { c: "problems", d: "Fix every error VS Code shows in the Problems panel", run: () => { if (!busy) vs.postMessage({ type: "problems", mode: $("mode").value }); } },
-    { c: "usage", d: "How much you have used today and what's left", run: () => note(me.daily == null ? "Usage isn't loaded yet — try again in a moment." : "📊 <b>" + esc(me.plan || "Your plan") + "</b>: " + (me.daily - me.left) + " of " + me.daily + " used today, <b>" + me.left + " left</b>. It resets at midnight (Lagos time). <a data-page=\\"/account/codefix\\">See plans</a>") },
+    { c: "usage", d: "How much you have used today and what's left", run: () => {
+      if (me.daily == null) return note("Usage isn't loaded yet — try again in a moment.");
+      const t = me.tokens, pct = pctOf(t);
+      const bar = t && t.daily ? '<div style="height:6px;border-radius:3px;background:rgba(128,128,128,.25);margin:4px 0;max-width:260px"><div style="height:6px;border-radius:3px;width:' + pct + '%;background:' + (pct >= 100 ? "#e8783c" : pct >= 80 ? "#e8a33c" : "#2e9e5b") + '"></div></div>' : "";
+      note("📊 <b>" + esc(me.plan || "Your plan") + "</b><br>Repairs: " + (me.daily - me.left) + " of " + me.daily + " used today, <b>" + me.left + " left</b>"
+        + (t ? "<br>AI tokens: " + (t.daily ? tkn(t.used) + " of " + tkn(t.daily) + " used (" + pct + "%)" + bar + (t.bonus ? "Gift tokens left: <b>" + tkn(t.bonus) + "</b><br>" : "") : "no limit (" + tkn(t.used) + " used today)<br>") : "<br>")
+        + "Resets at " + (t ? resetAt(t.resetsAt) : "midnight, Lagos time") + ". <a data-page=\\"/account/codefix\\">See plans</a>");
+    } },
     { c: "plan", d: "Your plan, and upgrading to Student or Pro", run: () => vs.postMessage({ type: "page", path: "/account/codefix" }) },
     { c: "memory", d: "What CodeFix remembers about your projects", run: () => vs.postMessage({ type: "page", path: "/account/codefix" }) },
     { c: "update", d: "Check for a new CodeFix version and install it", run: () => vs.postMessage({ type: "update" }) },
@@ -772,8 +798,8 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "auth") {
       $("signin").hidden = m.signedIn; $("chat").hidden = !m.signedIn; $("chat").style.display = m.signedIn ? "flex" : "none";
       $("signinNote").textContent = m.waiting ? "Finish in your browser: sign in, press Connect VS Code, then allow it to open VS Code." : (m.note || "");
-      if (m.signedIn) me = { plan: m.plan || me.plan, left: m.left ?? me.left, daily: m.daily ?? me.daily, version: m.version || me.version };
-      if (m.signedIn && m.daily != null) { $("left").textContent = m.left + " left today"; $("left").title = m.left + " of " + m.daily + " repairs left today"; }
+      if (m.signedIn) { me = { plan: m.plan || me.plan, left: m.left ?? me.left, daily: m.daily ?? me.daily, version: m.version || me.version, tokens: m.tokens ?? me.tokens }; warned = pctOf(me.tokens) >= 80 ? 1 : 0; }
+      if (m.signedIn) showLeft();
       if (m.signedIn) fitAll();
       if (m.signedIn) $("text").focus();
     }
@@ -836,7 +862,7 @@ function html(nonce, logo = "", csp = "") {
       if (pendingNext && !auto()) h += '<div class="next">↻ Next: ' + fmt(pendingNext) + ' <button data-next="' + esc(pendingNext) + '">Continue</button></div>';
       if (!h && a.need && a.need.length) h = "<p>I'd like to see <b>" + a.need.map(esc).join(", ") + "</b>. Press + to add " + (a.need.length > 1 ? "them" : "it") + ", then ask again.</p>";
       addRunButtons(add("ai", h || "<p>Sorry, I lost my words on that one. Please ask again, maybe in other words.</p>"));
-      if (m.daily != null) { $("left").textContent = m.left + " left today"; $("left").title = m.left + " of " + m.daily + " repairs left today"; }
+      if (m.daily != null) { me.left = m.left; me.daily = m.daily; if (m.tokens) me.tokens = m.tokens; showLeft(); tokenWarn(); }
     }
   });
   vs.postMessage({ type: "ready" });

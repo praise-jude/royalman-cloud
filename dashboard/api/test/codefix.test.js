@@ -299,3 +299,44 @@ test("CodeFix phone app: a one-time link signs the customer in on the app's own 
   const post = await portal.inject({ method: "POST", url: "/api/account/codefix/app-link", payload: {}, headers: { cookie: `rc_customer=${token}`, origin: "http://codefix.portal.test" } });
   assert.equal(post.statusCode, 200, "the app's address may send requests");
 });
+
+test("CodeFix tokens, like Claude Code: each answer's tokens count against the day's allowance, then the sign-up gift; out of tokens says when it comes back", async () => {
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 20, \"hosting_daily\": 20, \"free_tokens\": 300, \"gift_tokens\": 400}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const t = await customer("tokens@example.ng");
+  const start = (await t.me("GET", "/api/account/codefix")).json().usage;
+  assert.deepEqual([start.daily, start.used, start.bonus, start.left], [300, 0, 400, 700], "the gift is given once, on the first visit");
+  assert.ok(new Date(start.resetsAt) > new Date() && new Date(start.resetsAt) - new Date() <= 86_400_000, "resets within a day");
+  assert.equal(new Date(start.resetsAt).getUTCHours(), 23, "midnight in Lagos is 23:00 UTC");
+  const one = await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }], error: "syntax error" });
+  assert.equal(one.statusCode, 200, one.body);
+  const k = one.json().usage;
+  assert.ok(k.used > 0, "the answer's tokens are counted");
+  assert.equal(k.left, Math.max(0, 300 - k.used) + k.bonus);
+  assert.equal(k.bonus, 400 - Math.max(0, k.used - 300), "only what goes past the day's tokens comes off the gift");
+  // Use it all up: the next repair is refused with the reset time and the upgrade.
+  await db.query("UPDATE customers SET codefix_bonus = 0 WHERE email = 'tokens@example.ng'");
+  await db.query("UPDATE codefix_uses SET tokens = 300 WHERE customer_id = $1", [t.id]);
+  const out = await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }] });
+  assert.equal(out.statusCode, 429);
+  assert.match(out.json().error, /today's CodeFix allowance \(300 tokens\).*midnight, Lagos time.*Student gives 500,000 tokens a day and Pro 2,000,000/);
+  assert.equal((await t.me("GET", "/api/account/codefix")).json().used, 1, "a refused request isn't counted");
+  // Unlimited accounts have no token limit and no gift.
+  await db.query("UPDATE customers SET unlimited = true WHERE id = $1", [t.id]);
+  const u = (await t.me("GET", "/api/account/codefix")).json().usage;
+  assert.equal(u.daily, null); assert.equal(u.left, null);
+  assert.equal((await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }] })).statusCode, 200);
+});
+
+test("CodeFix AI: free plans skip the strongest AI when a free one is set up, and each answer reports its tokens", async () => {
+  const urls = [];
+  const fetchImpl = async (url) => { urls.push(String(url)); return String(url).includes("anthropic") ? new Response("{}", { status: 500 })
+    : new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "=== PROBLEM ===\nok" }] } }], usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 30, thoughtsTokenCount: 5 } })}\n\n`, { headers: { "content-type": "text/event-stream" } }); };
+  const ai = createCodeFixAI({ anthropic: "a", gemini: "g" }, {}, { fetchImpl });
+  let tokens = null;
+  assert.match(await ai.run("fix", [{ role: "user", content: "x" }], null, { strong: false, onUsage: (n) => { tokens = n; } }), /ok/);
+  assert.ok(urls.every((u) => !u.includes("anthropic")), "Claude is not asked on a free plan");
+  assert.equal(tokens, 155, "Gemini's own count: prompt + answer + thinking");
+  const only = createCodeFixAI({ groq: "q" }, {}, { fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: "=== PROBLEM ===\nhi" } }], usage: { prompt_tokens: 40, completion_tokens: 2 } }), { status: 200 }) });
+  await only.run("fix", [{ role: "user", content: "x" }], null, { onUsage: (n) => { tokens = n; } });
+  assert.equal(tokens, 42);
+});

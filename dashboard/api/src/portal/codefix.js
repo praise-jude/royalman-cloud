@@ -23,11 +23,33 @@ const ASK = z.object({
 export default async function codefixRoutes(app, { ctx }) {
   const { db, cfg, limiter, sealer } = ctx;
   const bad = (reply, code, error) => reply.code(code).send({ error });
-  const usedToday = async (id) => (await db.query(`SELECT count(*)::int AS n FROM codefix_uses WHERE customer_id = $1 AND created_at >= ${DAY_START}`, [id])).rows[0].n;
+  const usedToday = async (id) => (await db.query(`SELECT count(*)::int AS n FROM codefix_uses WHERE customer_id = $1 AND repair AND created_at >= ${DAY_START}`, [id])).rows[0].n;
   // One use of today's allowance, inserted first so many clicks at once can't pass the limit; given back if the AI fails.
   const take = async (id, limit) => (await db.query(`INSERT INTO codefix_uses (customer_id) SELECT $1
-    WHERE (SELECT count(*) FROM codefix_uses WHERE customer_id = $1 AND created_at >= ${DAY_START}) < $2 RETURNING id`, [id, Number(limit)])).rows[0]?.id ?? null;
+    WHERE (SELECT count(*) FROM codefix_uses WHERE customer_id = $1 AND repair AND created_at >= ${DAY_START}) < $2 RETURNING id`, [id, Number(limit)])).rows[0]?.id ?? null;
   const giveBack = (useId) => db.query("DELETE FROM codefix_uses WHERE id = $1", [useId]).catch(() => {});
+  // Asking for files isn't a repair, but the AI tokens it used still count.
+  const notARepair = (useId) => db.query("UPDATE codefix_uses SET repair = false WHERE id = $1", [useId]).catch(() => {});
+
+  // Tokens, like Claude Code's usage limit: each plan has AI tokens a day (in and out); the sign-up gift is used once
+  // the day's tokens run out. Everything resets at midnight, Lagos time (no summer time, so UTC+1 all year).
+  const tokensToday = async (id) => Number((await db.query(`SELECT coalesce(sum(tokens), 0)::bigint AS n FROM codefix_uses WHERE customer_id = $1 AND created_at >= ${DAY_START}`, [id])).rows[0].n);
+  const resetsAt = () => { const h = 3600_000, d = 24 * h; return new Date(Math.floor((Date.now() + h) / d) * d + d - h).toISOString(); };
+  async function tokenState(id, plan, s) {
+    if (plan.tokens == null) return { daily: null, used: await tokensToday(id), bonus: 0, left: null, resetsAt: resetsAt() };
+    await db.query("UPDATE customers SET codefix_bonus = $2 WHERE id = $1 AND codefix_bonus IS NULL", [id, Math.max(0, Number(s.gift_tokens) || 0)]);
+    const { rows: [c] } = await db.query("SELECT codefix_bonus FROM customers WHERE id = $1", [id]);
+    const used = await tokensToday(id), bonus = Number(c?.codefix_bonus ?? 0), daily = Number(plan.tokens);
+    return { daily, used, bonus, left: Math.max(0, daily - used) + bonus, resetsAt: resetsAt() };
+  }
+  // After an answer: its tokens are recorded; whatever goes past the day's allowance comes off the gift.
+  async function spend(id, useId, tokens, plan) {
+    await db.query("UPDATE codefix_uses SET tokens = $2 WHERE id = $1", [useId, tokens]);
+    if (plan.tokens == null) return;
+    const over = Math.min(tokens, Math.max(0, (await tokensToday(id)) - Number(plan.tokens)));
+    if (over > 0) await db.query("UPDATE customers SET codefix_bonus = GREATEST(0, coalesce(codefix_bonus, 0) - $2) WHERE id = $1", [id, over]);
+  }
+  const num = (x) => Number(x).toLocaleString("en");
   const ghOf = async (customerId) => {
     const { rows: [g] } = await db.query("SELECT * FROM codefix_github WHERE customer_id = $1", [customerId]);
     if (!g) throw Object.assign(new Error("connect GitHub first"), { statusCode: 400 });
@@ -80,6 +102,11 @@ export default async function codefixRoutes(app, { ctx }) {
     }
     const useId = await take(customer.id, plan.daily);
     if (!useId) return bad(reply, 429, `you've used today's ${plan.daily} repairs${plan.plan === "pro" ? "" : " — CodeFix Student gives 40 a day and Pro 150"}. More tomorrow`);
+    const tk = await tokenState(customer.id, plan, s);
+    if (tk.left !== null && tk.left <= 0) {
+      await giveBack(useId);
+      return bad(reply, 429, `you've used today's CodeFix allowance (${num(tk.daily)} tokens). It comes back at midnight, Lagos time${plan.plan === "pro" ? "" : ` — or upgrade: Student gives ${num(500_000)} tokens a day and Pro ${num(2_000_000)}`}`);
+    }
     try {
       const secrets = new Map();
       const hide = (t) => redact(t, secrets).text;
@@ -101,7 +128,15 @@ export default async function codefixRoutes(app, { ctx }) {
         const tail = /_[_A-Z0-9]*$/.exec(raw.slice(-40)); const cut = tail ? raw.length - tail[0].length : raw.length;
         if (cut > sentTo) { onWords({ text: restore(raw.slice(sentTo, cut), secrets) }); sentTo = cut; }
       });
-      let text = await ai.run(b.mode, [...history, { role: "user", content: requestText(now) }], words);
+      // Each AI call adds its tokens (the AI's own count, or about 4 characters a token if it gave none).
+      let spent = 0;
+      const ask = async (messages) => {
+        let got = null;
+        const t = await ai.run(b.mode, messages, words, { strong: plan.strong !== false, onUsage: (x) => { got = x; } });
+        spent += got ?? Math.ceil((messages.reduce((k, m) => k + m.content.length, 0) + t.length) / 4);
+        return t;
+      };
+      let text = await ask([...history, { role: "user", content: requestText(now) }]);
       let answer = parseAnswer(restore(text, secrets));
       // CodeFix wants to look something up: Google (once per message, within the daily allowance), then it answers with the results.
       // The search words come from the answer before secrets are put back, so a hidden password can never reach Google.
@@ -112,7 +147,7 @@ export default async function codefixRoutes(app, { ctx }) {
         const n = search ? searchAllowance(customer.id, asked.length) : 0;
         for (const q of asked.slice(0, n)) { try { searched.push({ q, results: await search(q) }); } catch (e) { reply.log.warn({ err: e.message }, "codefix search failed"); } }
         onWords?.({ searched: searched.map((s) => ({ q: s.q, n: s.results.length })) });
-        text = await ai.run(b.mode, [...history, { role: "user", content: `${requestText(now)}\n\n${resultsText(searched)}` }], words);
+        text = await ask([...history, { role: "user", content: `${requestText(now)}\n\n${resultsText(searched)}` }]);
         answer = parseAnswer(restore(text, secrets));
       }
       answer.search = [];
@@ -125,7 +160,8 @@ export default async function codefixRoutes(app, { ctx }) {
           : "Sorry, I lost my words on that one. Please ask again, maybe in other words.";
       }
       // Asking for files isn't a repair: that use is given back (the editor sends the files and asks again).
-      if (answer.need.length && !answer.files.length) await giveBack(useId);
+      if (answer.need.length && !answer.files.length) await notARepair(useId);
+      await spend(customer.id, useId, spent, plan);
       // Each corrected file next to what was sent: a before/after of only the changed lines.
       const sent = new Map(b.files.map((f) => [f.path, f.code]));
       const lone = b.files.length === 1 ? b.files[0] : null;
@@ -141,7 +177,7 @@ export default async function codefixRoutes(app, { ctx }) {
       if (chat) await db.query("UPDATE codefix_chats SET messages = messages || $2::jsonb, updated_at = now() WHERE id = $1", [chat.id, JSON.stringify([turnUser, turnAi])]);
       else chat = (await db.query("INSERT INTO codefix_chats (customer_id, mode, source, title, messages, github) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *",
         [customer.id, b.mode, source, title, JSON.stringify([turnUser, turnAi]), github ? JSON.stringify(github) : null])).rows[0];
-      return { chatId: chat.id, answer, by: ai.provider, used: await usedToday(customer.id), daily: plan.daily };
+      return { chatId: chat.id, answer, by: ai.provider, used: await usedToday(customer.id), daily: plan.daily, usage: await tokenState(customer.id, plan, s) };
     } catch (e) {
       await giveBack(useId);
       if (e.statusCode) return bad(reply, e.statusCode, e.message);
@@ -169,7 +205,7 @@ export default async function codefixRoutes(app, { ctx }) {
   app.get("/api/public/codefix", { config: { public: true } }, async () => {
     const s = await codefixSettings(db);
     const { rows } = await db.query("SELECT id, name, description, price_monthly, price_annual, limits FROM dev_products WHERE id IN ('codefix_student','codefix_pro') AND on_sale ORDER BY sort");
-    return { onSale: !!s.on_sale, free: { daily: Number(s.free_daily), hostingDaily: Number(s.hosting_daily) },
+    return { onSale: !!s.on_sale, free: { daily: Number(s.free_daily), hostingDaily: Number(s.hosting_daily), tokens: Number(s.free_tokens), hostingTokens: Number(s.hosting_tokens), gift: Number(s.gift_tokens) },
       plans: rows.map((x) => ({ id: x.id, name: x.name, description: x.description, monthly: Number(x.price_monthly), annual: Number(x.price_annual), limits: x.limits })) };
   });
 
@@ -184,7 +220,7 @@ export default async function codefixRoutes(app, { ctx }) {
     const { rows: [gh] } = await db.query("SELECT login FROM codefix_github WHERE customer_id = $1", [id]);
     const { rows: products } = await db.query("SELECT id, name, description, price_monthly, price_annual, limits, on_sale FROM dev_products WHERE id IN ('codefix_student','codefix_pro') ORDER BY sort");
     return { onSale: !!s.on_sale, ready: ai.configured, emailVerified: !!req.customer.email_verified_at, languages: LANGUAGES, designKinds: Object.entries(DESIGN_KINDS).map(([id, k]) => ({ id, label: k.label })),
-      plan: { current: plan.plan, name: plan.name, paidUntil: plan.paidUntil, daily: plan.daily, files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars) }, used: await usedToday(id),
+      plan: { current: plan.plan, name: plan.name, paidUntil: plan.paidUntil, daily: plan.daily, files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars) }, used: await usedToday(id), usage: await tokenState(id, plan, s),
       chats: await chatList(id), sites, github: gh ? { login: gh.login } : null, memory: await memoryList(id),
       tokens: tokens.map((t) => ({ id: t.id, name: t.name, last4: t.last4, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
       products: products.map((x) => ({ id: x.id, name: x.name, description: x.description, monthly: Number(x.price_monthly), annual: Number(x.price_annual), limits: x.limits, onSale: x.on_sale })) };
@@ -268,9 +304,10 @@ export default async function codefixRoutes(app, { ctx }) {
   });
   const key = { config: { public: true, codefixKey: true } };
   app.get("/api/codefix/v1/me", key, async (req) => {
-    const plan = await codefixPlan(db, req.customer.id);
+    const s = await codefixSettings(db);
+    const plan = await codefixPlan(db, req.customer.id, s);
     const ai = await codefixAI(ctx);
-    return { replyLangs: REPLY_LANGS, designKinds: Object.entries(DESIGN_KINDS).map(([id, k]) => ({ id, label: k.label })), name: req.customer.name, plan: plan.name, daily: plan.daily, used: await usedToday(req.customer.id), files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars), languages: LANGUAGES };
+    return { usage: await tokenState(req.customer.id, plan, s), replyLangs: REPLY_LANGS, designKinds: Object.entries(DESIGN_KINDS).map(([id, k]) => ({ id, label: k.label })), name: req.customer.name, plan: plan.name, daily: plan.daily, used: await usedToday(req.customer.id), files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars), languages: LANGUAGES };
   });
   app.post("/api/codefix/v1/fix", key, async (req, reply) => {
     const b = ASK.safeParse(req.body ?? {});

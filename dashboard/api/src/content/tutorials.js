@@ -1182,6 +1182,15 @@ Before your code goes to the AI, CodeFix replaces passwords, API keys, tokens an
 ## How many repairs?
 Every account gets free repairs each day, and customers with active hosting get more. **CodeFix Student** gives 40 a day with up to 10 files at a time; **CodeFix Pro** gives 150 a day with up to 20 files. A repair that fails doesn't count. The number left today is at the top of the page.
 
+CodeFix also counts **AI tokens**, like Claude Code. A token is about 4 letters of code or text, counting what you send and what CodeFix writes back. Each plan has tokens for the day:
+
+- **Free**: 5 repairs and 50,000 tokens a day.
+- **Free with hosting**: 15 repairs and 150,000 tokens a day.
+- **CodeFix Student**: 40 repairs and 500,000 tokens a day.
+- **CodeFix Pro**: 150 repairs and 2,000,000 tokens a day, with the strongest AI.
+
+Every account also gets a one-time **gift of 100,000 tokens**, used only after the day's tokens run out. A bar at the top of the CodeFix page shows how much you've used. In VS Code the box shows it, and **/usage** gives the details. CodeFix tells you at 80% and when the tokens run out. Everything resets at midnight, Lagos time.
+
 ## Tips
 - Copy the whole error message, not a summary of it.
 - Send the file the error names, and the files it uses.

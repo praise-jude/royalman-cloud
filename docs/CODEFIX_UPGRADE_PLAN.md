@@ -40,25 +40,26 @@ Front end (VS Code extension, then the website and Chrome):
 - [x] Each command shows a one-line explanation in the menu, the way Claude Code does.
 - [x] The "⚠ Fix it" line shows the failed command cleanly, without joined-up text like "npm run devcd …".
 
-## Step 3: Plans and token allowances, like Claude Code
+## Step 3: Plans and token allowances, like Claude Code (built, tested; VS Code part is in 0.4.7)
 Backend:
-- [ ] Count **tokens** used by every answer (in and out), stored per customer per day.
-- [ ] Each plan gets a token allowance as well as a repair count:
-  - Free: small daily allowance.
-  - Free with hosting: more.
-  - Student: monthly allowance plus a daily cap.
-  - Pro: large allowance.
-  - Unlimited: no cap.
-- [ ] "Usage resets at …" time, like Claude Code's 5-hour or daily limit message.
-- [ ] When the allowance runs out: a friendly message with the reset time and an Upgrade button, never a raw error.
-- [ ] Bigger, stronger AI only on paid plans (when switched on); free uses the fast AI.
-- [ ] Sign-up gift: new accounts get a starting token bonus once (amount set in Admin).
+- [x] Count **tokens** used by every answer (in and out), stored per customer per day.
+- [x] Each plan gets a token allowance as well as a repair count:
+  - Free: 5 repairs and 50,000 tokens a day.
+  - Free with hosting: 15 repairs and 150,000 tokens a day.
+  - Student: 40 repairs and 500,000 tokens a day.
+  - Pro: 150 repairs and 2,000,000 tokens a day, with the strongest AI.
+  - Unlimited: no token limit.
+  - Sign-up gift: 100,000 tokens once. Free, hosting and gift numbers can be changed in Admin → API services → CodeFix.
+- [x] "Usage resets at …" time, like Claude Code's 5-hour or daily limit message.
+- [x] When the allowance runs out: a friendly message with the reset time and an Upgrade button, never a raw error.
+- [x] Bigger, stronger AI only on paid plans (when switched on); free uses the fast AI.
+- [x] Sign-up gift: new accounts get a starting token bonus once (amount set in Admin).
 
 Front end (website, VS Code, Chrome, phone app):
-- [ ] A usage bar: "62% of today's tokens used · resets 11:00 pm".
-- [ ] A warning at 80% and 100%.
-- [ ] `/usage` and the Plans tab show tokens, repairs and the reset time.
-- [ ] Upgrade to Student or Pro from inside VS Code (opens the payment page).
+- [x] A usage bar: "62% of today's tokens used · resets 11:00 pm".
+- [x] A warning at 80% and 100%.
+- [x] `/usage` and the Plans tab show tokens, repairs and the reset time.
+- [x] Upgrade to Student or Pro from inside VS Code (`/plan` and the links open the Plans page).
 
 ## Step 4: Admin control centre for CodeFix
 - [ ] One CodeFix page in Admin:
@@ -92,4 +93,3 @@ Front end (website, VS Code, Chrome, phone app):
 ## Waiting on you
 - Upload `royalman-codefix-0.4.7.vsix` from the Desktop to the VS Code Marketplace.
 - Install CodeFix on the phone after Step 1 is live.
-- Tell me the prices and allowances you want for Step 3. I'll suggest numbers first.
