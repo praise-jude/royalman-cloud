@@ -7,6 +7,7 @@ import { burnPasswordCheck, hashPassword, newTotpSecret, otpauthUrl, randomToken
 import { isDomainItem, parseDomain, promoActive } from "../lib/billing.js";
 import { receiptData, receiptPdf } from "../lib/receipts.js";
 import { sendWelcome } from "../lib/customer-emails.js";
+import { sendConfirmationLink } from "../lib/confirm-email.js";
 import { balance as walletBalance, payOrderFromWallet } from "../lib/wallet.js";
 
 const email = z.string().email().max(200).transform((s) => s.toLowerCase());
@@ -144,6 +145,16 @@ export default async function portalRoutes(app, { ctx }) {
     if (!t) return reply.code(400).send({ error: "link expired or already used" });
     await db.query("UPDATE customers SET email_verified_at = now() WHERE id = $1", [t.customer_id]);
     await sendWelcome(ctx, t.customer_id).catch(() => {});
+    return { ok: true };
+  });
+
+  // "Send me a new link" on My account, for a customer whose email isn't confirmed yet.
+  app.post("/api/account/resend-confirmation", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limit(req, reply, "resend-confirm", 5))) return;
+    const r = await sendConfirmationLink(ctx, req.customer.id);
+    if (r === "confirmed") return reply.code(400).send({ error: "your email is already confirmed" });
+    if (r === "recent") return reply.code(429).send({ error: "we sent a link less than an hour ago. Check your inbox and spam folder" });
+    if (r !== "sent") return reply.code(400).send({ error: "couldn't send a link for this account. Please contact support" });
     return { ok: true };
   });
 

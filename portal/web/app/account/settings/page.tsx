@@ -5,6 +5,7 @@ import { api, useApi } from "@/lib/api";
 import { ContactForm } from "@/components/contact-form";
 import { useToast } from "@/components/site";
 import { PasswordInput } from "@/components/password-input";
+import { ResendConfirmationButton } from "@/components/confirm-email";
 
 export default function Settings() {
   const { data: me, reload } = useApi<any>("/api/account/me");
@@ -33,7 +34,7 @@ export default function Settings() {
           <label className="field">Phone<input className="input" defaultValue={c.phone ?? ""} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} /></label>
           <label className="field">Company<input className="input" defaultValue={c.company ?? ""} onChange={(e) => setProfile({ ...profile, company: e.target.value })} /></label>
         </div>
-        <div className="small muted">Email: {c.email} {c.emailVerified ? "· confirmed" : "· not confirmed yet"}</div>
+        <div className="small muted" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>Email: {c.email} {c.emailVerified ? "· confirmed" : "· not confirmed yet"}{!c.emailVerified && <ResendConfirmationButton />}</div>
         <div><button className="btn primary sm">Save profile</button></div>
       </form>
 

@@ -8,6 +8,7 @@ import { startSalesAlerts } from "../lib/sales-alerts.js";
 import { startCustomerEmails } from "../lib/customer-emails.js";
 import { startEmailFixes } from "../lib/email-fix.js";
 import { startAlertSender } from "../lib/alert-sender.js";
+import { sendConfirmationLink, sendConfirmationLinksToAll } from "../lib/confirm-email.js";
 
 const kobo = z.number().int().min(0).max(1e11);
 
@@ -239,6 +240,10 @@ export default async function billingAdminRoutes(app, { ctx }) {
   });
 
   // ---------- customers & tickets ----------
+  app.get("/api/billing/customers/unconfirmed", { config: { perm: "read" } }, async () => {
+    const { rows: [r] } = await db.query("SELECT count(*)::int AS n FROM customers WHERE email_verified_at IS NULL AND (status IS NULL OR status = 'active')");
+    return { count: r.n };
+  });
   app.get("/api/billing/customers", { config: { perm: "read" } }, async (req) => {
     const q = `%${String(req.query.q || "").toLowerCase()}%`;
     const { rows } = await db.query(`SELECT c.id, c.email, c.name, c.status, c.created_at, c.email_verified_at IS NOT NULL AS verified,
@@ -246,6 +251,22 @@ export default async function billingAdminRoutes(app, { ctx }) {
       (SELECT COALESCE(sum(amount_kobo),0) FROM invoices i WHERE i.customer_id = c.id AND i.status = 'paid')::bigint AS paid
       FROM customers c WHERE lower(c.email) LIKE $1 OR lower(c.name) LIKE $1 ORDER BY c.created_at DESC LIMIT 100`, [q]);
     return rows;
+  });
+
+  // A new "confirm your email" link: to one customer, or to every customer who hasn't confirmed yet (at most one an hour each).
+  app.post("/api/billing/customers/:id/resend-confirmation", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    const r = await sendConfirmationLink(ctx, req.params.id);
+    if (r === "missing") return reply.code(404).send({ error: "customer not found" });
+    if (r === "confirmed") return reply.code(400).send({ error: "this email is already confirmed" });
+    if (r === "closed") return reply.code(400).send({ error: "this account isn't active" });
+    if (r === "recent") return reply.code(429).send({ error: "a link was sent less than an hour ago" });
+    await audit(db, req, "billing.resend_confirmation", req.params.id, {});
+    return { ok: true };
+  });
+  app.post("/api/billing/customers/resend-confirmations", { config: { perm: "billing.manage" } }, async (req) => {
+    const r = await sendConfirmationLinksToAll(ctx);
+    await audit(db, req, "billing.resend_confirmations", null, r);
+    return r;
   });
 
   // A message from the team: shows in the customer's inbox (bell in My account) and, by default, is emailed too.
