@@ -23,7 +23,8 @@ Chat with AI that fixes your code, right inside VS Code.
 - **Reads your terminal**: press **⌨** and CodeFix reads what your last command printed (npm, pip, git, flutter, php…) and tells you what went wrong. When a command fails, a **⚠ Fix it** button appears. Passwords and keys in the output are hidden before the AI sees them.
 - **Updates itself**: when a new CodeFix is out, a message offers **Update now**, which updates and restarts CodeFix in one press.
 - **Design / improve the look** builds new pages and components or makes yours look professional, in your own framework and colours. Pick what to design (website, logo, flyer, social media post, business card, invoice, menu and more) and it comes at the right size.
-- CodeFix knows every programming language and framework, and **remembers your project** (framework, style, what you're building) as it works. See or delete what it remembers at royalmancloud.com/account/codefix → Memory.
+- CodeFix shows what it is doing as it works: the files it read, its plan ("📋 Plan: 3 files") and each file as it writes it ("✍ Writing Shop.tsx (2 of 3)"), then what it really did. When a request is unclear it asks one short question with answers to press.
+- CodeFix knows every programming language and framework, and **remembers each project on its own** (its folders, how it starts, its stack) plus how you like to work, as it works. See or delete what it remembers at royalmancloud.com/account/codefix → Memory.
 - Select some lines first to fix only those. The editor's own error messages are sent along for you.
 - Still not working? Type what happened in the same chat. The **+** at the top starts a new chat.
 - You can also right-click in a file and choose **CodeFix: Fix this**.

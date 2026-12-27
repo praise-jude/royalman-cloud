@@ -26,6 +26,8 @@ before(async () => {
       : /SEARCH RESULTS: the search couldn't run/.test(last) ? "=== PROBLEM ===\nI couldn't check online, but from what I know: use Node 22."
       : "=== PROBLEM ===\nLet me check what's new in Expo SDK 99.\n=== SEARCH ===\n- expo sdk 99 node version\n- __SECRET_1__ deploy key help";
     if (/say nothing/.test(last)) return "=== REMEMBER ===\n- nothing";
+    if (/plan two files/.test(last)) return "=== PROBLEM ===\nI'll build it in two files.\n=== PLAN ===\n- app/src/api.ts — the API calls\n- app/src/screens/Shop.tsx — the shop screen\n=== FILE: app/src/api.ts ===\nexport const api = 1;\n=== REMEMBER ===\n- The app lives in app/ and starts with npm run dev\n- General: prefers TypeScript";
+    if (/a vague marketplace/.test(last)) return "=== PROBLEM ===\nQuick question first.\n=== QUESTION ===\nWho sells on it?\n- Many sellers\n- Only you";
     if (/build the marketplace/.test(last)) return "=== PROBLEM ===\nHere is the marketplace screen.\n=== FILE: app/src/screens/Marketplace.tsx ===\nexport default function Marketplace() { return null; }\n";
     if (/tidy the schema/.test(last)) return "=== PROBLEM ===\nTidied.\n=== FILE: prisma/schema.prisma ===\nmodel User { id Int @id }\n";
     if (mode === "site") return "=== PROBLEM ===\nYour contact form page is missing.\n=== STEPS ===\n1. Bring the page back.\n=== CONFIDENCE ===\nmedium the scan shows a broken link";
@@ -359,4 +361,32 @@ test("CodeFix: a new file in the answer is a new file, never written into the on
   const same = (await c.me("POST", "/api/account/codefix", { question: "tidy the schema", files: [{ path: "server/prisma/schema.prisma", code: schema }] })).json();
   assert.equal(same.answer.files[0].path, "server/prisma/schema.prisma", "the same file with fewer folders is still that file");
   assert.equal(same.answer.files[0].isNew, false);
+});
+
+test("CodeFix step 5: a plan with files still to write, one question with answers, and memory kept per project", async () => {
+  const c = await customer("step5@shop.ng");
+  await db.query("UPDATE customers SET codefix_bonus = 1000000 WHERE id = $1", [c.id]);
+  const r = (await c.me("POST", "/api/account/codefix", { question: "plan two files please", projectName: "vidora - web", features: ["question"] })).json();
+  assert.deepEqual(r.answer.plan.map((p) => p.path), ["app/src/api.ts", "app/src/screens/Shop.tsx"]);
+  assert.deepEqual(r.answer.missing, ["app/src/screens/Shop.tsx"], "the planned file that wasn't written is named");
+  assert.match(r.answer.next, /Shop\.tsx/, "and CodeFix carries on with it by itself");
+  const mem = (await c.me("GET", "/api/account/codefix")).json().memory;
+  assert.equal(mem.find((m) => /npm run dev/.test(m.note)).project, "vidora - web", "a fact about the project is kept for that project");
+  assert.equal(mem.find((m) => /TypeScript/.test(m.note)).project, null, "General: is about the customer");
+  assert.equal(mem.find((m) => /TypeScript/.test(m.note)).note, "prefers TypeScript");
+  // The notes reach the AI next time: this project's under its name, and not in another project.
+  seen.length = 0;
+  await c.me("POST", "/api/account/codefix", { question: "tidy the schema", files: [{ path: "prisma/schema.prisma", code: "x" }], projectName: "vidora - web" });
+  assert.match(seen.at(-1).messages.at(-1).content, /ABOUT THIS PROJECT \(vidora - web\):\n- The app lives in app\//);
+  seen.length = 0;
+  await c.me("POST", "/api/account/codefix", { question: "tidy the schema", files: [{ path: "prisma/schema.prisma", code: "x" }], projectName: "other shop" });
+  assert.doesNotMatch(seen.at(-1).messages.at(-1).content, /npm run dev/);
+  assert.match(seen.at(-1).messages.at(-1).content, /prefers TypeScript/);
+  // A question: editors with answer buttons get it apart; others get it in the words. Asking isn't a repair.
+  const before = (await c.me("GET", "/api/account/codefix")).json().used;
+  const q = (await c.me("POST", "/api/account/codefix", { question: "make a vague marketplace", features: ["question"] })).json();
+  assert.deepEqual(q.answer.question, { text: "Who sells on it?", options: ["Many sellers", "Only you"] });
+  assert.equal((await c.me("GET", "/api/account/codefix")).json().used, before, "a question doesn't use a repair");
+  const old = (await c.me("POST", "/api/account/codefix", { question: "make a vague marketplace" })).json();
+  assert.match(old.answer.problem, /Who sells on it\?\n- Many sellers\n- Only you/);
 });

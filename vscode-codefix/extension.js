@@ -267,7 +267,7 @@ class Chat {
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
-      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project }, (q) => (this.req = q), (o) => {
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question"] }, (q) => (this.req = q), (o) => {
         if (o.text) this.post({ type: "stream", text: o.text });
         else if (o.reset) this.post({ type: "streamReset" });
         else if (o.searched) for (const q of o.searched) this.post({ type: "searching", q: q.q, n: q.n });
@@ -520,6 +520,8 @@ function html(nonce, logo = "", csp = "") {
   button:disabled { opacity: .5; cursor: default; }
   .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .sure { font-size: 12px; opacity: .85; margin-top: 8px; }
+  .ask { margin-top: 8px; padding: 8px; border: 1px solid var(--vscode-focusBorder); border-radius: 6px; }
+  .ask button { margin: 2px 4px 2px 0; }
   .err { color: var(--vscode-errorForeground); }
   .muted { opacity: .7; font-size: 12px; }
   #box { padding: 6px 10px 10px; }
@@ -774,6 +776,7 @@ function html(nonce, logo = "", csp = "") {
     const pg = e.target.closest("a[data-page]"); if (pg) { e.preventDefault(); return vs.postMessage({ type: "page", path: pg.dataset.page }); }
     const l = e.target.closest("a[data-url]"); if (l) { e.preventDefault(); return vs.postMessage({ type: "openUrl", url: l.dataset.url }); }
     const rn = e.target.closest("button[data-run]"); if (rn) return vs.postMessage({ type: "run", cmd: rn.dataset.run });
+    const an = e.target.closest("button[data-answer]"); if (an) { an.closest(".ask").querySelectorAll("button").forEach((x) => (x.disabled = true)); $("text").value = an.dataset.answer; return send(); }
     const pv = e.target.closest("button[data-preview]"); if (pv) return vs.postMessage({ type: "preview", url: pv.dataset.preview });
     const u = e.target.closest("button[data-unqueue]"); if (u) { queue.splice(Number(u.dataset.unqueue), 1); return showQueue(); }
     const c = e.target.closest("button[data-next]"); if (c) { if (busy) return; c.closest(".next").remove(); stopped = false; return carryOn(c.dataset.next); }
@@ -783,12 +786,16 @@ function html(nonce, logo = "", csp = "") {
   // Live answer: the words appear as CodeFix writes them, a little at a time like typing; a file being written shows as one line.
   let liveRaw = "", liveShown = 0, liveEl = null, liveTimer = null;
   const tokens = (n) => n < 1000 ? n + " tokens" : (n / 1000).toFixed(1) + "k tokens";
-  const LABEL = { PROBLEM: "", FIX: "What I changed", STEPS: "Steps", TEST: "How to test it", LESSON: "Lesson" };
+  const LABEL = { PROBLEM: "", FIX: "What I changed", STEPS: "Steps", TEST: "How to test it", LESSON: "Lesson", QUESTION: "" };
+  const planOf = (body) => body.split("\\n").map((l) => l.replace(/^[\\s*•\\-\\d.)]+/, "").trim()).filter(Boolean);
   const liveHtml = (t) => {
     const parts = t.split(/^===\\s*(.+?)\\s*===\\s*$/m); let h = parts[0].trim() ? "<p>" + fmt(parts[0].trim()) + "</p>" : "";
+    let planned = 0, written = 0;
     for (let i = 1; i < parts.length; i += 2) {
       const head = parts[i], body = (parts[i + 1] ?? "").replace(/^\\r?\\n/, "");
-      if (/^FILE:/.test(head)) { h += '<div class="writing">✍ Writing ' + esc(head.slice(5).trim()) + " (" + body.split("\\n").length + " lines)</div>"; continue; }
+      // Like Claude Code: the plan first, then each file as it is written ("2 of 5").
+      if (head === "PLAN") { const ls = planOf(body); planned = ls.length; if (ls.length) h += '<div class="writing">📋 Plan: ' + ls.length + " file" + (ls.length > 1 ? "s" : "") + "<br>" + ls.map((l) => "· " + esc(l)).join("<br>") + "</div>"; continue; }
+      if (/^FILE:/.test(head)) { written++; h += '<div class="writing">✍ Writing ' + esc(head.slice(5).trim()) + (planned > 1 ? " (" + written + " of " + Math.max(planned, written) + ")" : "") + " · " + body.split("\\n").length + " lines</div>"; continue; }
       if (!(head in LABEL) || !body.trim()) continue;
       h += (LABEL[head] ? "<h4>" + LABEL[head] + "</h4>" : "") + "<p>" + fmt(body.trim()) + "</p>";
     }
@@ -873,6 +880,8 @@ function html(nonce, logo = "", csp = "") {
       if (a.problem) h += "<p>" + fmt(a.problem) + "</p>"; // said like a friend would, no heading
       if (a.fix) h += "<h4>" + ((m.fixes || []).length ? "What I changed" : "What I found") + "</h4><p>" + fmt(a.fix) + "</p>";
       if (a.steps) h += "<h4>Steps</h4><p>" + fmt(a.steps) + "</p>";
+      // One short question when the request was unclear: press an answer, or type your own.
+      if (a.question) h += '<div class="ask"><p><b>' + fmt(a.question.text) + "</b></p>" + (a.question.options || []).map((o) => '<button class="ghost" data-answer="' + esc(o) + '">' + esc(o) + "</button>").join(" ") + '<div class="muted" style="margin-top:4px">…or type your own answer below.</div></div>';
       for (const f of m.fixes) h += '<div class="file"><b>📄 ' + esc(f.path) + (f.isNew ? ' <span class="muted">(new file)</span>' : "") + "</b><div class=\\"row\\">"
         + (f.canApply && f.isNew ? '<button data-do="apply" data-id="' + f.id + '">Create file</button><button class="ghost" data-do="diff" data-id="' + f.id + '">Open</button>'
           : f.canApply ? '<button data-do="apply" data-id="' + f.id + '">Apply fix</button><button class="ghost" data-do="diff" data-id="' + f.id + '">Show changes</button>'
@@ -881,6 +890,9 @@ function html(nonce, logo = "", csp = "") {
       if (a.test) h += "<h4>How to test it</h4><p>" + fmt(a.test) + "</p>";
       if (a.lesson) h += "<h4>Lesson</h4><p>" + fmt(a.lesson) + "</p>";
       if (a.sources && a.sources.length) h += '<h4>Sources</h4><p class="sources">' + a.sources.map((x) => '<a href="#" data-url="' + esc(x.url) + '">' + esc(x.title) + '</a> <span class="muted">' + esc(x.url.split("/")[2] || "") + "</span>").join("<br>") + "</p>";
+      // What was really done this time, from the files themselves (never from the AI's words).
+      if (m.fixes && m.fixes.length > 1) { const made = m.fixes.filter((f) => f.isNew).length, changed = m.fixes.length - made; h += '<div class="sure">✅ This step: ' + [made ? made + " new file" + (made > 1 ? "s" : "") : "", changed ? changed + " file" + (changed > 1 ? "s" : "") + " changed" : ""].filter(Boolean).join(", ") + (auto() ? "" : " — press Apply / Create on each") + "</div>"; }
+      if (a.missing && a.missing.length) h += '<div class="sure">⏳ Not written yet: ' + a.missing.map(esc).join(", ") + (a.next ? " — I'll do " + (a.missing.length > 1 ? "them" : "it") + " next" : "") + "</div>";
       if (a.remember && a.remember.length) h += '<div class="sure">🧠 Remembered for next time: ' + esc(a.remember.join(" · ")) + "</div>";
       if (a.confidence && m.fixes && m.fixes.length) h += '<div class="sure">' + sure[a.confidence] + (a.why ? " · " + fmt(a.why) : "") + "</div>"; // only about real changes
       pendingNext = a.next && !stopped ? a.next : "";

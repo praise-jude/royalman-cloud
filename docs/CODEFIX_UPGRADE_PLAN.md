@@ -82,10 +82,11 @@ Front end (website, VS Code, Chrome, phone app):
 - [x] Alerts when AI cost passes a limit: already there in AI services (monthly cap for CodeFix, a Telegram alert at 80% and at the cap).
 - [ ] Later: choose which AI each plan uses from Admin (today Pro and Unlimited get Claude when a Claude key is set up).
 
-## Step 5: Think and talk like a person (keeps improving)
-- [ ] Shows short "Thinking…", "Reading cart.php…", "Writing…" lines while it works, like Claude Code.
-- [ ] Asks one short question when the request is unclear, instead of guessing.
-- [ ] Remembers the conversation and the project between sessions (memory per project).
+## Step 5: Think and talk like a person (built, tested — VS Code 0.4.9)
+- [x] Progress lines like Claude Code: "Read cart.php", "📋 Plan: 3 files", "✍ Writing Shop.tsx (2 of 3)".
+- [x] One short question with answer buttons when the request is unclear (website and Chrome show it in the words).
+- [x] Memory per project (by folder name) next to notes about you; "General:" notes apply to every project. Memory tab shows the project.
+- [x] Honest wrap-up from the files themselves: "This step: 2 new files, 1 changed"; planned files not written are named and CodeFix carries on with them.
 
 ## Step 6: Releases
 - [ ] VS Code: package each new version; you upload it, and Update now reaches everyone.

@@ -17,7 +17,8 @@ const FILE = z.object({ path: z.string().trim().min(1).max(200).regex(/^[^\0]+$/
 const ASK = z.object({
   mode: z.enum(MODES).default("fix"), chatId: z.string().uuid().optional(), language: z.enum(LANGUAGES).default("auto"), reply: z.enum(REPLY_LANGS).default("auto"), kind: z.enum(Object.keys(DESIGN_KINDS)).optional(),
   question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""),
-  files: z.array(FILE).max(40).default([]), project: z.string().max(8000).default(""), siteId: z.string().uuid().optional(), domain: z.string().trim().max(253).optional(),
+  files: z.array(FILE).max(40).default([]), project: z.string().max(8000).default(""), projectName: z.string().trim().max(120).regex(/^[^\0\r\n]*$/).default(""),
+  features: z.array(z.enum(["question"])).max(5).default([]), siteId: z.string().uuid().optional(), domain: z.string().trim().max(253).optional(),
 });
 
 // Two names for the same file: equal once slashes and "./" are tidied, or one is the other with folders in front
@@ -121,8 +122,9 @@ export default async function codefixRoutes(app, { ctx }) {
       const secrets = new Map();
       const hide = (t) => redact(t, secrets).text;
       const site = b.mode === "site" ? await siteContext(customer.id, b) : null;
-      const memory = await memoryNotes(customer.id);
-      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, site, memory, reply: b.reply, kind: b.kind };
+      const projectName = b.mode === "site" ? "" : b.projectName;
+      const memory = await memoryNotes(customer.id, projectName);
+      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, reply: b.reply, kind: b.kind };
       // Earlier turns of this conversation (the last three), so "still not working" is understood.
       const history = [];
       for (const m of (chat?.messages ?? []).slice(-6)) {
@@ -162,15 +164,16 @@ export default async function codefixRoutes(app, { ctx }) {
       }
       answer.search = [];
       answer.searched = searched.map((s) => ({ q: s.q, n: s.results.length }));
-      answer.remember = await remember(customer.id, answer.remember, memory);
+      answer.remember = await remember(customer.id, answer.remember, memory, projectName);
       // Never a silent answer: asking for files still says what CodeFix is doing, and an empty reply says so.
+      if (!answer.problem && answer.question) answer.problem = "Quick question before I start:";
       if (!answer.problem && !answer.fix && !answer.steps && !answer.files.length) {
         const names = answer.need.map((p) => p.split("/").pop());
         answer.problem = names.length ? `Let me look at ${names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0]} first, so my answer fits your code.`
           : "Sorry, I lost my words on that one. Please ask again, maybe in other words.";
       }
       // Asking for files isn't a repair: that use is given back (the editor sends the files and asks again).
-      if (answer.need.length && !answer.files.length) await notARepair(useId);
+      if ((answer.need.length || answer.question) && !answer.files.length) await notARepair(useId);
       await spend(customer.id, useId, spent, plan);
       // Each corrected file next to what was sent: a before/after of only the changed lines.
       const sent = new Map(b.files.map((f) => [f.path, f.code]));
@@ -184,6 +187,13 @@ export default async function codefixRoutes(app, { ctx }) {
         const code = before != null && /\r?\n$/.test(before) && !/\n$/.test(f.code) ? f.code + (before.endsWith("\r\n") ? "\r\n" : "\n") : f.code; // keep their final newline
         return { path, code, isNew: before == null && !github?.shas?.[path], diff: diffHunks(lineDiff(before ?? "", code)) };
       });
+      // Honest about the work: files it planned but didn't write are named, and CodeFix carries on with them by itself.
+      answer.missing = answer.plan.filter((p) => !answer.files.some((f) => sameFile(f.path, p.path) || f.path === p.path)).map((p) => p.path);
+      if (answer.missing.length && !answer.next && !answer.need.length && !answer.question && answer.files.length)
+        answer.next = `Write the files still missing: ${answer.missing.slice(0, 8).join(", ")}`.slice(0, 300);
+      // Editors that can't show a question with answer buttons get it in the words.
+      if (answer.question && !b.features.includes("question"))
+        answer.problem = [answer.problem, answer.question.text, ...answer.question.options.map((o) => `- ${o}`)].filter(Boolean).join("\n");
       const turnUser = { role: "user", at: new Date().toISOString(), question: b.question, error: b.error, language: b.language, reply: b.reply, kind: b.kind, files: b.files.map((f) => ({ path: f.path, code: f.code.slice(0, 200_000) })), ...(site ? { site: { domain: site.domain, context: site.context } } : {}) };
       const turnAi = { role: "assistant", at: new Date().toISOString(), answer: { ...answer, files: answer.files.map(({ diff, ...f }) => f) }, by: ai.provider };
       const title = (site ? `${site.domain}: ${b.question}` : b.question || b.error.split("\n")[0] || b.files[0]?.path || "Code repair").slice(0, 80);
@@ -199,17 +209,22 @@ export default async function codefixRoutes(app, { ctx }) {
     }
   }
   // ---------- memory: short notes CodeFix keeps about each customer's project ----------
-  const MEMORY_MAX = 40;
-  const memoryNotes = async (customerId) => (await db.query("SELECT note FROM codefix_memory WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 30", [customerId])).rows.map((r) => r.note);
-  async function remember(customerId, notes = [], known = []) {
-    const have = new Set(known.map((n) => n.toLowerCase()));
+  const MEMORY_MAX = 120;
+  // Notes about the customer in general, plus those about the project being worked on (by its folder name).
+  const memoryNotes = async (customerId, project = "") => (await db.query(
+    "SELECT note, project FROM codefix_memory WHERE customer_id = $1 AND (project IS NULL OR project = $2) ORDER BY (project IS NULL), created_at DESC LIMIT 40",
+    [customerId, project || null])).rows.map((r) => ({ note: r.note, project: r.project }));
+  async function remember(customerId, notes = [], known = [], project = "") {
+    const have = new Set(known.map((n) => n.note.toLowerCase()));
+    // "General: …" is about the customer in every project; the rest is about this project (when there is one).
+    const parsed = notes.map((n) => { const g = /^general\s*:\s*/i.exec(n); return { note: g ? n.slice(g[0].length).trim() : n, project: g || !project ? null : project }; }).filter((n) => n.note.length >= 3);
     // Nothing that looks like a secret, an email or a phone number is kept.
-    const fresh = notes.filter((n) => !have.has(n.toLowerCase()) && redact(n).secrets.size === 0 && !/__SECRET_|@\S+\.|\+?\d[\d\s-]{8,}\d/.test(n));
-    for (const n of fresh) await db.query("INSERT INTO codefix_memory (customer_id, note) VALUES ($1,$2) ON CONFLICT DO NOTHING", [customerId, n]).catch(() => {});
+    const fresh = parsed.filter((n) => !have.has(n.note.toLowerCase()) && redact(n.note).secrets.size === 0 && !/__SECRET_|@\S+\.|\+?\d[\d\s-]{8,}\d/.test(n.note));
+    for (const n of fresh) await db.query("INSERT INTO codefix_memory (customer_id, note, project) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING", [customerId, n.note, n.project]).catch(() => {});
     if (fresh.length) await db.query("DELETE FROM codefix_memory WHERE customer_id = $1 AND id NOT IN (SELECT id FROM codefix_memory WHERE customer_id = $1 ORDER BY created_at DESC LIMIT $2)", [customerId, MEMORY_MAX]);
-    return fresh;
+    return fresh.map((n) => n.note);
   }
-  const memoryList = async (customerId) => (await db.query("SELECT id, note, created_at FROM codefix_memory WHERE customer_id = $1 ORDER BY created_at DESC", [customerId])).rows.map((r) => ({ id: r.id, note: r.note, at: r.created_at }));
+  const memoryList = async (customerId) => (await db.query("SELECT id, note, project, created_at FROM codefix_memory WHERE customer_id = $1 ORDER BY project NULLS FIRST, created_at DESC", [customerId])).rows.map((r) => ({ id: r.id, note: r.note, project: r.project, at: r.created_at }));
 
   const answerText = (a = {}) => [a.problem && `=== PROBLEM ===\n${a.problem}`, a.fix && `=== FIX ===\n${a.fix}`, ...(a.files ?? []).map((f) => `=== FILE: ${f.path} ===\n${f.code}`),
     a.steps && `=== STEPS ===\n${a.steps}`, a.test && `=== TEST ===\n${a.test}`, a.confidence && `=== CONFIDENCE ===\n${a.confidence} ${a.why ?? ""}`, a.lesson && `=== LESSON ===\n${a.lesson}`, a.next && `=== NEXT ===\n${a.next}`].filter(Boolean).join("\n");

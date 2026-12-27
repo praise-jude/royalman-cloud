@@ -6,7 +6,7 @@ import { useToast } from "@/components/site";
 
 type Row = { t: " " | "-" | "+" | "…"; s: string };
 type FixedFile = { path: string; code: string; isNew?: boolean; diff?: Row[] };
-type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string; remember?: string[]; searched?: { q: string; n: number }[]; sources?: { title: string; url: string }[] };
+type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string; remember?: string[]; missing?: string[]; searched?: { q: string; n: number }[]; sources?: { title: string; url: string }[] };
 type Msg = { role: "user"; at: string; question?: string; error?: string; files?: { path: string; code: string }[]; site?: { domain: string } }
   | { role: "assistant"; at: string; answer: Answer; by?: string; pr?: { url: string; number: number }; published?: Published };
 type Published = { repo: string; url: string; pages: string; pagesOn: boolean };
@@ -38,7 +38,7 @@ type Data = { onSale: boolean; ready: boolean; emailVerified: boolean; languages
   plan: { current: "free" | "hosting" | "student" | "pro"; name: string; paidUntil: string | null; daily: number; files: number; chars: number }; used: number; usage?: Tokens;
   chats: { id: string; title: string; mode: Mode; source: string; at: string }[]; sites: { id: string; domain: string }[];
   github: { login: string } | null; tokens: { id: string; name: string; last4: string; createdAt: string; lastUsedAt: string | null }[]; products: Product[];
-  memory: { id: string; note: string; at: string }[] };
+  memory: { id: string; note: string; project?: string | null; at: string }[] };
 type Tab = "fix" | "teach" | "design" | "site" | "github" | "vscode" | "memory" | "plans";
 type Pasted = { path: string; code: string };
 
@@ -362,6 +362,7 @@ function AnswerView({ a }: { a: Answer }) {
             : <pre style={{ margin: 0, maxHeight: 520, overflow: "auto", fontSize: 12.5, border: "1px solid var(--border)", borderRadius: 8, padding: 10 }}>{f.code}</pre>}
         </div>
       ))}
+      {!!a.missing?.length && <span className="small"><span className="tag warn">Not written yet</span> {a.missing.join(", ")} <span className="soft">— say “continue” and CodeFix writes them.</span></span>}
       {a.test && <div><b>How to test it</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.test}</p></div>}
       {a.lesson && <div className="banner" style={{ margin: 0 }}><b>Lesson</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.lesson}</p></div>}
       {!!a.sources?.length && <div><b>Sources</b><ul className="small" style={{ margin: "4px 0 0", paddingLeft: 18 }}>{a.sources.filter((x) => /^https?:\/\//.test(x.url)).map((x) => <li key={x.url}><a href={x.url} target="_blank" rel="noopener noreferrer nofollow">{x.title}</a> <span className="xs muted">{new URL(x.url).hostname}</span></li>)}</ul></div>}
@@ -613,10 +614,10 @@ function MemoryTab({ data, reload }: { data: Data; reload: () => void }) {
   return (
     <div className="card stack" style={{ gap: 8 }}>
       <b>What CodeFix remembers</b>
-      <span className="small soft">As it works, CodeFix keeps short notes about your projects (framework, language, your coding style, what you&apos;re building) and uses them next time, here, in VS Code and in Chrome. It never keeps passwords, keys, emails, phone numbers or your code.</span>
+      <span className="small soft">As it works, CodeFix keeps short notes about you (your coding style) and about each project on its own (its folders, how it starts, its framework, what you&apos;re building) and uses them next time, here, in VS Code and in Chrome. It never keeps passwords, keys, emails, phone numbers or your code.</span>
       {!data.memory.length ? <span className="small muted">Nothing yet. Notes appear here after your next repairs.</span> : data.memory.map((m) => (
         <div key={m.id} className="row between" style={{ gap: 8, borderTop: "1px solid var(--border)", paddingTop: 6 }}>
-          <span className="small">{m.note} <span className="xs muted">· {date(m.at)}</span></span>
+          <span className="small">{m.project ? <span className="tag" style={{ marginRight: 6 }}>{m.project}</span> : null}{m.note} <span className="xs muted">· {date(m.at)}</span></span>
           <button className="btn sm ghost" onClick={() => forget(m.id)}>Forget</button>
         </div>
       ))}
