@@ -1,0 +1,65 @@
+{
+  "name": "royalman-codefix-desktop",
+  "productName": "Royalman CodeFix",
+  "version": "0.1.0",
+  "description": "CodeFix by Royalman Cloud for Windows: chat about your code, and on Student and Pro let CodeFix work your computer while you watch.",
+  "author": "Royalman Cloud",
+  "homepage": "https://royalmancloud.com/codefix",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/actions.test.js",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.royalmancloud.codefix",
+    "productName": "Royalman CodeFix",
+    "copyright": "Royalman Cloud",
+    "files": [
+      "src/**/*",
+      "build/icon.png",
+      "package.json",
+      "!src/input.ps1"
+    ],
+    "extraResources": [
+      {
+        "from": "src/input.ps1",
+        "to": "input.ps1"
+      }
+    ],
+    "protocols": [
+      {
+        "name": "Royalman CodeFix sign-in",
+        "schemes": [
+          "royalman-codefix"
+        ]
+      }
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "Royalman-CodeFix-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Royalman CodeFix"
+    },
+    "electronDist": "node_modules/electron/dist",
+    "electronVersion": "45.8.2"
+  }
+}

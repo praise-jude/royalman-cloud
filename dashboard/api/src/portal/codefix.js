@@ -11,6 +11,7 @@ import { codefixSearch, resultsText, safeQuery, searchAllowance } from "../lib/c
 import { guidesFor } from "../lib/doctor/guides.js";
 import studyRoutes from "./codefix-studies.js";
 import browseRoutes from "./codefix-browse.js";
+import computerRoutes from "./codefix-computer.js";
 
 const DAY_START = "date_trunc('day', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'";
 const WEEK_START = "date_trunc('week', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'"; // Monday
@@ -493,11 +494,13 @@ export default async function codefixRoutes(app, { ctx }) {
   const key = { config: { public: true, codefixKey: true } };
   // CodeFix works the browser for the customer (Chrome), one step at a time.
   await browseRoutes(app, { ctx, key, bad, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI });
+  // CodeFix works the customer's computer (the Windows desktop app), Student and Pro only.
+  await computerRoutes(app, { ctx, key, bad, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI });
   app.get("/api/codefix/v1/me", key, async (req) => {
     const s = await codefixSettings(db);
     const plan = await codefixPlan(db, req.customer.id, s);
     const ai = await codefixAI(ctx);
-    return { usage: await tokenState(req.customer.id, plan, s), replyLangs: REPLY_LANGS, designKinds: Object.entries(DESIGN_KINDS).map(([id, k]) => ({ id, label: k.label })), name: req.customer.name, plan: plan.name, daily: plan.daily, used: await usedToday(req.customer.id), files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars), languages: LANGUAGES };
+    return { usage: await tokenState(req.customer.id, plan, s), replyLangs: REPLY_LANGS, designKinds: Object.entries(DESIGN_KINDS).map(([id, k]) => ({ id, label: k.label })), name: req.customer.name, plan: plan.name, computer: !!(plan.strong && plan.model && ai.has?.claude), daily: plan.daily, used: await usedToday(req.customer.id), files: plan.files, chars: Math.min(plan.chars, ai.maxChars || plan.chars), languages: LANGUAGES };
   });
   app.post("/api/codefix/v1/chats/:id/worked", key, markWorked);
   // Recent conversations for the editor's history button, and one conversation to carry on (its turns as sent and answered).

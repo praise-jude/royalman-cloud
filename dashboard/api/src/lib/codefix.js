@@ -555,6 +555,20 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
   return {
     provider, configured: !!provider, maxChars: PROVIDER_CHARS[provider] ?? 0,
     has: { claude: !!keys.anthropic, gemini: !!keys.gemini, groq: !!keys.groq },
+    // The desktop app: Claude works the customer's computer (Claude's computer-use toolset: screenshots in, clicks and
+    // keys out). Only Claude can do this. messages are Claude's own content blocks, sent back unchanged (its thinking
+    // blocks too); the answer is Claude's raw reply: { content, stop_reason, model, used }.
+    async computer(system, messages, { model, effort = "medium" } = {}) {
+      if (!claude) throw Object.assign(new Error("CodeFix can't work computers yet — please try again later"), { statusCode: 503 });
+      await assertAiAllowed("codefix");
+      model ||= CLAUDE_MODELS.opus;
+      const r = await claude.beta.messages.create({ model, max_tokens: 8000, output_config: { effort },
+        betas: ["server-side-fallback-2026-07-01"], fallbacks: "default", system, tools: [{ type: "computer_toolset_20260801" }], messages });
+      const u = r.usage ?? {};
+      trackAi("codefix", "anthropic", r.model || model, u);
+      return { content: r.content, stop_reason: r.stop_reason, model: r.model || model,
+        used: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.output_tokens ?? 0) };
+    },
     // onText (optional) gets the answer's words as they are written; null means "start again" (the next model is answering).
     // opts.strong === false (free plans) leaves out the strongest AI (Claude) when a free one is set up.
     // opts.model: the Claude model for this customer's plan (Fable 5.2 or Opus 5.6).

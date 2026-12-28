@@ -5,6 +5,8 @@ import { CodeFixOpen } from "./open";
 const BASE = "https://royalmancloud.com";
 const VSCODE = "https://marketplace.visualstudio.com/items?itemName=royalmancloud.royalman-codefix";
 const CHROME = "https://chromewebstore.google.com/detail/royalman-codefix/bomhjlgchmmhhnegglglohmijgepoaih";
+// The Windows app installer (empty until it is uploaded: the page then says it opens soon).
+const WINDOWS = "";
 
 export const metadata = {
   title: "CodeFix: free AI coding assistant to fix code errors in any language (VS Code, Chrome, web)",
@@ -67,10 +69,23 @@ export default function Page() {
       </ul>
       <p><a className="btn" href={VSCODE} target="_blank" rel="noopener noreferrer">Get CodeFix for VS Code</a> <span className="small">Free, or search &quot;Royalman CodeFix&quot; in VS Code&apos;s Extensions.</span></p>
       <p><a className="btn" href={CHROME} target="_blank" rel="noopener noreferrer">Add CodeFix to Chrome</a> <span className="small">Free from the Chrome Web Store. Works in Chrome, Edge and Brave.</span></p>
+      <h2>On Windows: CodeFix works your computer for you</h2>
+      <ul>
+        <li><b>The CodeFix chat in its own window</b>, signed in with your Royalman Cloud account in one click.</li>
+        <li><b>Do it on my computer</b> (CodeFix Student and Pro): say what you want done, like &quot;open my project in VS Code and run it&quot; or &quot;make a folder called Invoices on the Desktop&quot;. CodeFix looks at your screen and uses the mouse and keyboard one step at a time, while you watch each step in a timeline.</li>
+        <li><b>You stay in charge</b>: you allow each job first, an orange frame shows while CodeFix works, and <b>Esc</b> or <b>Stop</b> ends it at once. It never types passwords, PINs, codes, card or bank numbers, and it asks before deleting, sending, paying, installing or changing settings.</li>
+      </ul>
+      {WINDOWS ? (
+        <>
+          <p><a className="btn" href={WINDOWS}>Download CodeFix for Windows</a> <span className="small">Windows 10 and 11, free to install.</span></p>
+          <p className="small">Windows may show &quot;Windows protected your PC&quot; the first time, because the app is new. Press <b>More info</b>, then <b>Run anyway</b>. The app only talks to royalmancloud.com.</p>
+        </>
+      ) : <p className="small">The Windows app download opens soon.</p>}
       <h2>Where it works</h2>
       <ul>
         <li><b>On the website</b>: paste code or upload files from your phone or computer. On a phone, install CodeFix as an app.</li>
         <li><b>In VS Code</b>: everything above.</li>
+        <li><b>On Windows</b>: the CodeFix app, which can also work your computer for you on Student and Pro.</li>
         <li><b>In Chrome</b>: a CodeFix panel beside any website. It reads the page you&apos;re on (its code, broken pictures and errors), fixes it, and lets you try the fix on the page straight away. Ask it in plain words to mute a tab, open a site or find a Chrome setting and it does it.</li>
         <li><b>On GitHub</b>: pick the files in your repository and CodeFix opens a pull request with the fix on a new branch. Your main branch isn&apos;t touched until you merge it.</li>
       </ul>

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:">
+<title>Royalman CodeFix</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <b>Royalman CodeFix</b>
+  <span class="grow"></span>
+  <span id="left" class="muted small"></span>
+  <button id="newBtn" class="icon" title="New chat" hidden>＋</button>
+  <button id="outBtn" class="icon" title="Sign out" hidden>⎋</button>
+</header>
+
+<section id="signin" class="center" hidden>
+  <div class="logo">CF</div>
+  <h1>CodeFix on your computer</h1>
+  <p class="muted">Chat with CodeFix about your code, and on Student and Pro let it work your computer for you: open apps, click, type and set things up, while you watch.</p>
+  <button id="signinBtn" class="primary">Sign in with Royalman Cloud</button>
+  <p id="signinNote" class="muted small"></p>
+</section>
+
+<section id="chat" hidden>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-mode="chat" aria-selected="true">💬 Chat</button>
+    <button role="tab" data-mode="computer" aria-selected="false">🖥 Do it on my computer</button>
+  </div>
+  <div id="log">
+    <div id="hello" class="hello">
+      <p><b>Hi! What are we working on?</b></p>
+      <p class="muted">Paste code or an error and press Send. Or choose <b>Do it on my computer</b> and say what you'd like done, for example “open my project in VS Code and run it” or “make a folder called Invoices on the Desktop”.</p>
+    </div>
+  </div>
+  <div id="upgrade" class="upgrade" hidden>
+    <b>Working your computer is part of CodeFix Student and Pro.</b>
+    <p class="muted small">CodeFix uses Claude to see your screen and use the mouse and keyboard, step by step. You can keep chatting for free.</p>
+    <button id="plansBtn" class="primary sm">See the plans</button>
+  </div>
+  <form id="ask">
+    <textarea id="text" rows="3" placeholder="Paste code or an error, or ask anything…"></textarea>
+    <div class="row">
+      <span id="hint" class="muted small"></span>
+      <span class="grow"></span>
+      <button type="button" id="stopBtn" class="ghost" hidden>Stop</button>
+      <button type="submit" id="sendBtn" class="primary">Send</button>
+    </div>
+  </form>
+</section>
+
+<div id="allow" class="modal" hidden>
+  <div class="box">
+    <h2>Let CodeFix use your computer for this job?</h2>
+    <p id="allowGoal" class="goal"></p>
+    <ul>
+      <li>CodeFix sees your main screen and uses the mouse and keyboard, one step at a time. An orange frame shows while it works.</li>
+      <li>It never types passwords, PINs, codes, card or bank numbers: it stops and asks you to type them.</li>
+      <li>It asks you first before deleting, sending, paying, installing or changing settings.</li>
+      <li>Press <kbd>Esc</kbd> or <b>Stop</b> at any time and it stops at once.</li>
+    </ul>
+    <p class="muted small">Close anything private you don't want CodeFix to see first.</p>
+    <div class="row"><span class="grow"></span><button id="allowNo" class="ghost">Cancel</button><button id="allowYes" class="primary">Allow for this job</button></div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
