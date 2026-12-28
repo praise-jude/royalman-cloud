@@ -267,7 +267,7 @@ ${REMEMBER}`,
 };
 
 /** The customer's request as one message. files: [{ path, code }]. */
-export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "", projectName = "", memory = [], lessons = [], reply = "auto", kind = "", pictures = 0, runs = false, running = "" }) {
+export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "", projectName = "", memory = [], lessons = [], reply = "auto", kind = "", pictures = 0, runs = false, running = "", client = "" }) {
   // Notes are about the customer in general, or about one project (by its folder name).
   const notes = memory.map((n) => (typeof n === "string" ? { note: n, project: null } : n));
   const general = notes.filter((n) => !n.project), here = notes.filter((n) => n.project);
@@ -280,6 +280,12 @@ export function requestText({ mode, language = "auto", question = "", error = ""
   const parts = remembered ? [remembered.trim()] : [];
   if (language && language !== "auto") parts.push(`LANGUAGE: ${language}`);
   if (DESIGN_KINDS[kind]) parts.push(`DESIGN TYPE: ${DESIGN_KINDS[kind].label}. ${DESIGN_KINDS[kind].spec}`);
+  // In Chrome, beside the website they have open: a job on a website is never refused as "I only work with code".
+  if (client.startsWith("chrome") && mode !== "site") parts.push(`WHERE YOU ARE: the CodeFix extension in their Chrome browser, beside the website they have open. You help with code AND with using websites.
+- When they ask for something done on a website (sign up, log in, fill a form, create, post, book, apply, change a setting…), never say you only work with code, can't use websites, or can't help. ${client === "chrome-agent"
+    ? `CodeFix can do it in the page for them: say in one line that it's starting (or that they can press 🧭 Do it for me), that it fills the form and clicks for them, and that it stops for passwords, codes and payments, which they type themselves.`
+    : `This CodeFix can't click in the page yet (the newest version can), so walk them through it.`} Then give the exact steps on that website, short and numbered (where to click, what to type in each box, what to expect), so they can also do it themselves.
+- Answer about the website and the job asked; don't bring up a code project unless they asked about code.`);
   // An editor that runs commands by itself, like Claude Code: the answer says what it will run, never "type this".
   if (runs && mode !== "site") parts.push(`HOW COMMANDS RUN HERE: their editor runs every command you put in a code block by itself, in order, in the project's folder, and shows each one with its output, like Claude Code. The person doesn't type anything, so:
 - Put each command in its own code block, in the order to run them. Say what you're doing ("I'll install the packages", "Starting the app"); never "open a terminal", "type", "run this command" or "press Run".

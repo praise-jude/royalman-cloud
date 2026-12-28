@@ -940,3 +940,28 @@ test("CodeFix runs commands itself like Claude Code: the AI is told so, and what
     assert.match(seen, /HOW COMMANDS RUN HERE/); assert.match(seen, /RUNNING NOW IN THEIR TERMINALS:\nnpm run dev at http:\/\/localhost:5174\//);
   } finally { pctx.codefixAI = fake; }
 });
+
+test("CodeFix in Chrome never refuses a job on a website: it starts Do it for me, or walks the old version through it", async () => {
+  const q = "help me sign up to this facebook page to get my account";
+  const agent = requestText({ mode: "fix", question: q, client: "chrome-agent" });
+  assert.match(agent, /WHERE YOU ARE: the CodeFix extension in their Chrome browser/);
+  assert.match(agent, /never say you only work with code, can't use websites, or can't help/);
+  assert.match(agent, /Do it for me/); assert.match(agent, /stops for passwords, codes and payments/);
+  const old = requestText({ mode: "fix", question: q, client: "chrome-old" });
+  assert.match(old, /can't click in the page yet \(the newest version can\), so walk them through it/);
+  assert.doesNotMatch(old, /press 🧭 Do it for me/);
+  assert.doesNotMatch(requestText({ mode: "fix", question: q, client: "vscode" }), /WHERE YOU ARE/);
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 50, \"session_minutes\": 0, \"free_weekly_tokens\": 0}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const v = await customer("chromejob@shop.ng");
+  await db.query("UPDATE customers SET codefix_bonus = 1000000 WHERE id = $1", [v.id]);
+  const token = (await v.me("POST", "/api/account/codefix/tokens", { name: "Chrome" })).json().token;
+  const fake = pctx.codefixAI; let seen = "";
+  pctx.codefixAI = { ...fake, run: async (_m, messages) => { seen = messages.at(-1).content; return "=== PROBLEM ===\nHere's how to sign up.\n"; } };
+  try {
+    const h = { authorization: `Bearer ${token}`, "x-codefix-client": "chrome" };
+    assert.equal((await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: q }, headers: h })).statusCode, 200);
+    assert.match(seen, /can't click in the page yet/, "Chrome 0.3.0 sends no features");
+    assert.equal((await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: q, features: ["tasks", "recommend"] }, headers: h })).statusCode, 200);
+    assert.match(seen, /CodeFix can do it in the page for them/, "0.4.3 and newer have Do it for me");
+  } finally { pctx.codefixAI = fake; }
+});

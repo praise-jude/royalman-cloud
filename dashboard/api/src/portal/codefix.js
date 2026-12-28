@@ -190,7 +190,7 @@ export default async function codefixRoutes(app, { ctx }) {
       const projectName = b.mode === "site" ? "" : b.projectName;
       const memory = await memoryNotes(customer.id, projectName);
       const lessons = b.mode === "fix" || b.mode === "teach" ? await lessonsFor(`${b.error}\n${b.question}`, b.language) : [];
-      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, lessons, reply: b.reply, kind: b.kind, pictures: images.length, runs: (b.features ?? []).includes("runs"), running: b.running ?? "" };
+      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, lessons, reply: b.reply, kind: b.kind, pictures: images.length, runs: (b.features ?? []).includes("runs"), running: b.running ?? "", client: source === "chrome" ? ((b.features ?? []).includes("tasks") ? "chrome-agent" : "chrome-old") : source };
       // Earlier turns of this conversation (the last three), so "still not working" is understood.
       const history = [];
       for (const m of (chat?.messages ?? carried).slice(-6)) {
