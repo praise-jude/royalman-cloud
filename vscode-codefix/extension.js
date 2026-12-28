@@ -453,6 +453,20 @@ class Chat {
   async runCommand(cmd, opts = {}) {
     let c = cmd.split("\n").map((l) => l.replace(/^\s*[$>]\s+/, "").trim()).filter((l) => l && !l.startsWith("#")).join(" && ");
     if (!c || c.length > 1000) return;
+    // Git in a folder that isn't a repository yet: set one up first (git init -b main). A push with no remote can't
+    // work, so it isn't run: CodeFix says how to put the project on GitHub instead. Works for ▶ Run and Run all alike.
+    if (/(?:^|&&\s*)git\s+(?!init\b|clone\b|--version\b|config\b)/.test(c) && !opts.gitSetup) {
+      let g = this.gitState();
+      if (!g.repo) {
+        this.post({ type: "gitInit" });
+        const r0 = await this.runCommand("git init -b main", { auto: true, gitSetup: true });
+        if (!r0 || r0.cancelled || r0.stopped || r0.code) return r0 ?? { cancelled: true };
+        g = this.gitState();
+      }
+      // Before the first git add: a Node project's packages (node_modules), build output and .env files stay out of git.
+      if (/(?:^|&&\s*)git\s+add\b/.test(c)) this.ensureGitignore();
+      if (/(?:^|&&\s*)git\s+push\b/.test(c) && g.repo && !g.remote && !/git\s+remote\s+add\b/.test(c)) { this.post({ type: "noRemote" }); return { cancelled: true }; }
+    }
     const DANGER = /\brm\s+-[a-z]*(rf|fr)|\brm\s+-[a-z]*r\b|\bdel\s+\/[sq]|\brmdir\s+\/s|\bformat\s+[a-z]:|\bmkfs|\bdd\s+if=|git\s+push\b.*(--force|\s-f\b)|git\s+reset\s+--hard|git\s+clean\s+-[a-z]*f|drop\s+(database|table|schema)|\bshutdown\b|Remove-Item\b.*-Recurse|chmod\s+-R\s+777|(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b|\biwr\b[^|]*\|\s*iex|prisma\s+migrate\s+reset|--accept-data-loss/i;
     if (DANGER.test(c)) {
       const ok = await vscode.window.showWarningMessage(`This command can delete or overwrite things:\n\n${c}\n\nRun it only if you're sure.`, { modal: true }, "Run anyway");
@@ -551,25 +565,14 @@ class Chat {
   // Edit automatically: the answer's commands run by themselves, one after another, like Claude Code. Each waits for the
   // one before; a failure stops the rest and CodeFix reads the error to fix it. When the app is ready its preview opens.
   async runAll(cmds, { report = true } = {}) {
+    // One run at a time: a second Run all while commands are still going would run them twice (git then fails with
+    // "another git process is running").
+    if (this.allRunning) { this.post({ type: "busyRunning" }); return false; }
     let ok = true; this.stopRuns = false; this.allRunning = true;
     // The answer's files go in first (Edit automatically writes them right after the answer shows).
     for (let i = 0; this.busy && i < 600; i++) await new Promise((r) => setTimeout(r, 200));
-    let gitReady = false;
     for (const cmd of cmds.slice(0, 8)) {
       if (this.stopRuns) { ok = false; break; }
-      // Git in a folder that isn't a repository yet: set one up first (git init), once. A push with no remote can't
-      // work, so it isn't run: CodeFix says how to put the project on GitHub instead.
-      if (/(?:^|&&\s*)git\s+(?!init\b|clone\b|--version\b|config\b)/.test(cmd)) {
-        let g = this.gitState();
-        if (!g.repo && !gitReady && !/(?:^|&&\s*)git\s+init\b/.test(cmds.join("\n"))) {
-          this.post({ type: "gitInit" });
-          const r0 = await this.runCommand("git init -b main", { auto: true });
-          if (!r0 || r0.cancelled || r0.code) { ok = false; break; }
-          g = this.gitState();
-        }
-        gitReady = true;
-        if (/(?:^|&&\s*)git\s+push\b/.test(cmd) && g.repo && !g.remote && !/git\s+remote\s+add\b/.test(cmds.join("\n"))) { this.post({ type: "noRemote" }); ok = false; break; }
-      }
       const r = await this.runCommand(String(cmd), { auto: true });
       if (!r || r.cancelled || r.stopped || this.stopRuns) { ok = false; break; }
       if (r.code || r.broken) { ok = false; if (r.run) setTimeout(() => this.autoTerm(r.run), 400); break; }
@@ -672,6 +675,21 @@ class Chat {
       const remotes = [...cfg.matchAll(/\[remote "([^"]+)"\][^[]*?url\s*=\s*(\S+)/g)].map((m) => `${m[1]} = ${m[2].replace(/\/\/[^@/]+@/, "//")}`);
       return { repo: true, remote: remotes.length > 0, text: `a git repository on branch ${branch}; ${remotes.length ? "remote " + remotes.join(", ") : "no remote yet (not on GitHub)"}`.slice(0, 300) };
     } catch { return { repo: true, remote: true, text: "a git repository" }; }
+  }
+
+  ensureGitignore() {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!root || !fs.existsSync(path.join(root, "node_modules"))) return;
+    const file = path.join(root, ".gitignore");
+    try {
+      if (!fs.existsSync(file)) {
+        fs.writeFileSync(file, "node_modules/\ndist/\nbuild/\n.next/\n.env\n.env.*\n!.env.example\n*.log\n");
+        this.post({ type: "gitignore", made: true });
+      } else if (!/^\/?node_modules\/?\s*$/m.test(fs.readFileSync(file, "utf8"))) {
+        fs.appendFileSync(file, "\nnode_modules/\n");
+        this.post({ type: "gitignore", made: false });
+      }
+    } catch { /* read-only folder: git add still runs */ }
   }
 
   // What is running in the terminals now, for CodeFix to know (so it doesn't start the app a second time).
@@ -1366,7 +1384,10 @@ function html(nonce, logo = "", csp = "") {
     if (!cmds.length) return;
     // Installing and starting the app change no files, so they run by themselves in Ask before edits too.
     const startOnly = cmds.every((c) => /^(?:cd "[^"]*" && )?(?:(?:npm|pnpm|yarn|bun)(?: run)? (?:install|i|ci|dev|start|serve|preview)|npx (?:vite|next dev|serve)|yarn)(?:\\s|$)/.test(c.trim()));
-    if ((!auto() && !startOnly) || a.question || stopped) {
+    // Ask before edits is about files: an answer with no changes waiting for Apply runs its commands by itself too
+    // (anything unusual, like git push, still asks first).
+    const waiting = !!el.querySelector('button[data-do="apply"]:not([disabled])');
+    if ((!auto() && !startOnly && waiting) || a.question || stopped) {
       if (cmds.length > 1) { const bar = Object.assign(document.createElement("div"), { className: "runbar" }); const b = document.createElement("button"); b.dataset.runall = JSON.stringify(cmds); b.textContent = "▶ Run all " + cmds.length + " in order"; b.title = "Runs them one after another; stops if one fails"; bar.appendChild(b); el.appendChild(bar); }
       return;
     }
@@ -1585,6 +1606,8 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "selfFixing") step("Fixing the " + m.n + " error" + (m.n === 1 ? "" : "s") + " my change added in " + m.path);
     if (m.type === "undone") { step("Put " + m.path + " back as it was before my change"); document.querySelectorAll('[data-check="' + m.id + '"] button').forEach((b) => (b.disabled = true)); }
     if (m.type === "movedPort") step("Your app is running at " + m.to.replace(/^https?:\\/\\//, "") + " (its terminal says so), not " + m.from.replace(/^https?:\\/\\//, "") + ", which another program is using. Opening " + m.to.replace(/^https?:\\/\\//, "") + ".", true);
+    if (m.type === "busyRunning") step("Commands are still running from before, so I didn't start them again. Wait for them to finish, or press ■ Stop first.", true);
+    if (m.type === "gitignore") step(m.made ? "Added a .gitignore so your packages (node_modules), build files and .env stay out of git — git add is much faster and your secrets aren't uploaded." : "Added node_modules to your .gitignore so the packages stay out of git.");
     if (m.type === "gitInit") step("This folder wasn't set up for git yet, so I'm doing that first (git init).");
     if (m.type === "noRemote") step("I didn't push: this project isn't on GitHub yet. Create an empty repository at github.com/new (no README), then paste its address here and I'll connect it and push.", true);
     if (m.type === "starting") step("Nothing was running at " + m.url.replace(/^https?:\\/\\//, "") + ", so I'm starting your app. The preview opens when it's ready.");

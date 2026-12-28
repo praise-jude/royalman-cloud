@@ -1002,5 +1002,6 @@ test("CodeFix and git: the AI is told the real git state, never to invent a remo
   assert.match(t, /git init -b main/);
   assert.match(t, /Never invent a remote address/);
   assert.match(t, /never that it's done \("Pushed"/);
+  assert.match(t, /REMEMBER only what you have seen/); assert.match(t, /FIX says what you found in the project as it is now/);
   assert.doesNotMatch(requestText({ mode: "fix", question: "x", runs: false, git: "a git repository" }), /GIT:/, "only editors that run commands");
 });
