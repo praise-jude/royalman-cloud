@@ -295,6 +295,7 @@ export function requestText({ mode, language = "auto", question = "", error = ""
 - Only what is needed now: an install command only when packages were added or were never installed; the start command (npm run dev and the like) only when the app isn't already running (see RUNNING NOW): a running Vite or Next app reloads by itself after file changes. The start command goes last.
 - Never put commands that delete or overwrite things (rm -rf, git reset --hard, dropping a database) unless they asked for exactly that.`);
   if (running && mode !== "site") parts.push(`RUNNING NOW IN THEIR TERMINALS:\n${running}`);
+  else if (runs && mode !== "site") parts.push(`RUNNING NOW IN THEIR TERMINALS: nothing. The app is not running, so never say it is "already running"; when they want to see it, put its start command (install first if packages were never installed).`);
   if (pictures) parts.push(`PICTURES: ${pictures} attached to this message (look at ${pictures > 1 ? "them" : "it"}).`);
   if (question) parts.push(`WHAT SHOULD HAPPEN / THE QUESTION:\n${question}`);
   if (error) parts.push(`ERROR MESSAGE:\n${error}`);

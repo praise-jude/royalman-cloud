@@ -268,6 +268,7 @@ class Chat {
     if (m.type === "send") { const images = pictures(m.images); return this.send(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", m.cont ? { silent: true, cont: true } : images.length ? { images } : {}); }
     if (m.type === "run") { this.runCommand(String(m.cmd ?? "")); return; }
     if (m.type === "showApp") return this.finishJob();
+    if (m.type === "startApp") return this.startApp();
     if (m.type === "undoJob") return this.undoJob(String(m.job ?? ""));
     if (m.type === "stopRun") return this.stopRun(m.id ? String(m.id) : null);
     if (m.type === "runAll") return this.runAll((Array.isArray(m.cmds) ? m.cmds : []).map(String).filter(Boolean));
@@ -559,7 +560,7 @@ class Chat {
       if (r.code || r.broken) { ok = false; if (r.run) setTimeout(() => this.autoTerm(r.run), 400); break; }
       if (r.ready || r.skipped) {
         const own = this.ownAddress(); const u = own?.url ?? r.url;
-        if (u) await this.preview(u);
+        if (u) await this.preview(u, { start: false });
       }
     }
     this.allRunning = false;
@@ -628,6 +629,13 @@ class Chat {
     cmds.push(cd + (script === "start" ? (pm === "npm" ? "npm start" : pm + " start") : (pm === "npm" ? "npm run dev" : pm + " dev")));
     return this.runAll(cmds);
   }
+  // They asked to see the app ("run it so I can see it", "open localhost"), in either mode: CodeFix starts it itself
+  // (installing first when needed) and opens the preview, or opens the preview when it's already running.
+  async startApp() {
+    const app = await this.findApp();
+    if (!app) { this.post({ type: "noApp" }); return this.post({ type: "ranAll", ok: true }); }
+    return this.showApp(app);
+  }
   async exists(u) { return vscode.workspace.fs.stat(u).then(() => true, () => false); }
 
   // What is running in the terminals now, for CodeFix to know (so it doesn't start the app a second time).
@@ -638,7 +646,7 @@ class Chat {
     }).join("\n").slice(0, 600);
   }
   // 🌐 Open preview: a local address (like http://localhost:5173) opens inside VS Code, next to your code.
-  async preview(url) {
+  async preview(url, { start = true } = {}) {
     let u = url.replace("0.0.0.0", "localhost");
     if (!/^https?:\/\/[^\s"'<>]+$/i.test(u)) return;
     // The app in this project may be on another port than the answer said (Vite: "Port 5173 is in use, trying another
@@ -655,7 +663,11 @@ class Chat {
     if (m) {
       const port = Number(m[2] || (u.startsWith("https") ? 443 : 80));
       const open = (host) => new Promise((ok) => { const s = net.connect({ host, port }); const t = setTimeout(() => { s.destroy(); ok(false); }, 900); s.on("connect", () => { clearTimeout(t); s.destroy(); ok(true); }); s.on("error", () => { clearTimeout(t); ok(false); }); });
-      if (!(await open("127.0.0.1")) && !(await open("::1"))) return this.post({ type: "notRunning", url: u, port });
+      if (!(await open("127.0.0.1")) && !(await open("::1"))) {
+        // Nothing there yet: start this project's app (its own start script) and open the preview when it's ready.
+        if (start && !this.allRunning && (await this.findApp())) { this.post({ type: "starting", url: u }); return this.startApp(); }
+        return this.post({ type: "notRunning", url: u, port });
+      }
     }
     try { await vscode.commands.executeCommand("simpleBrowser.show", u); }
     catch { await vscode.env.openExternal(vscode.Uri.parse(u)); }
@@ -1289,9 +1301,19 @@ function html(nonce, logo = "", csp = "") {
     const x = SLASH.find((y) => y.c === m[1].toLowerCase()); if (!x) return false;
     x.run((m[2] || "").trim()); return true;
   };
+  // "let run so i can see it", "run the app", "open localhost", "show me the site": a request to see the app, not a job.
+  const wantsApp = (t) => {
+    const x = t.trim().toLowerCase();
+    if (!x || x.length > 90 || /\\b(?:fix|error|bug|add|change|remove|delete|build|create|make|why|how|what|explain|install|deploy|test)\\b/.test(x)) return false;
+    return /\\blocalhost\\b/.test(x) || (/\\b(?:run|start|launch|open|show|see|view|preview|serve)\\b/.test(x) && /\\b(?:it|app|site|website|store|shop|project|preview|server|page|this|result)\\b/.test(x));
+  };
   const send = () => {
     const text = $("text").value; if (!text.trim() && busy && !pics.length) return;
     if (slashRun(text)) { $("text").value = ""; closeSlash(); return; }
+    if (!busy && !runningAll && !pics.length && wantsApp(text)) {
+      $("text").value = ""; $("hello")?.remove(); add("me", fmt(text)); step("Starting your app and opening the preview…");
+      runningAll = true; setBusyUi(); vs.postMessage({ type: "startApp" }); return;
+    }
     $("text").value = "";
     const m = { ...msg(text), images: pics.map((p) => ({ name: p.name, type: p.type, data: p.data })) };
     pics = []; chips();
@@ -1306,7 +1328,9 @@ function html(nonce, logo = "", csp = "") {
     const bs = [...el.querySelectorAll("button[data-run]")];
     const cmds = [...new Set(bs.map((b) => b.dataset.run.trim()).filter(Boolean))];
     if (!cmds.length) return;
-    if (!auto() || a.question || stopped) {
+    // Installing and starting the app change no files, so they run by themselves in Ask before edits too.
+    const startOnly = cmds.every((c) => /^(?:cd "[^"]*" && )?(?:(?:npm|pnpm|yarn|bun)(?: run)? (?:install|i|ci|dev|start|serve|preview)|npx (?:vite|next dev|serve)|yarn)(?:\\s|$)/.test(c.trim()));
+    if ((!auto() && !startOnly) || a.question || stopped) {
       if (cmds.length > 1) { const bar = Object.assign(document.createElement("div"), { className: "runbar" }); const b = document.createElement("button"); b.dataset.runall = JSON.stringify(cmds); b.textContent = "▶ Run all " + cmds.length + " in order"; b.title = "Runs them one after another; stops if one fails"; bar.appendChild(b); el.appendChild(bar); }
       return;
     }
@@ -1525,6 +1549,8 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "selfFixing") step("Fixing the " + m.n + " error" + (m.n === 1 ? "" : "s") + " my change added in " + m.path);
     if (m.type === "undone") { step("Put " + m.path + " back as it was before my change"); document.querySelectorAll('[data-check="' + m.id + '"] button').forEach((b) => (b.disabled = true)); }
     if (m.type === "movedPort") step("Your app is running at " + m.to.replace(/^https?:\\/\\//, "") + " (its terminal says so), not " + m.from.replace(/^https?:\\/\\//, "") + ", which another program is using. Opening " + m.to.replace(/^https?:\\/\\//, "") + ".", true);
+    if (m.type === "starting") step("Nothing was running at " + m.url.replace(/^https?:\\/\\//, "") + ", so I'm starting your app. The preview opens when it's ready.");
+    if (m.type === "noApp") step("I couldn't find an app to start here: there's no package.json with a dev or start script. Ask me to set the project up first.", true);
     if (m.type === "notRunning") step("Nothing is running at " + m.url + " yet — start the app first (press ▶ Run on its start command), then open the preview again.", true);
     if (m.type === "stopped") { liveEnd(); }
     if (m.type === "stopped") { add("muted", "Stopped. Tell CodeFix what to do next, or say <b>continue</b>."); pendingNext = ""; }
