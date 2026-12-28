@@ -315,6 +315,61 @@ export function brokenImports(files, known) {
   return out;
 }
 
+// What a JS/TS file exports: { names: Set, def: bool, star: bool } (star: "export * from", so names can't be known),
+// or null when it isn't a module CodeFix can read (CommonJS, Vue/Svelte).
+export function exportsOf(code) {
+  const src = String(code).replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+  if (!/\bexport\b/.test(src)) return /module\.exports|exports\.\w+\s*=/.test(src) ? null : { names: new Set(), def: false, star: false };
+  const names = new Set();
+  let def = /\bexport\s+default\b/.test(src), star = /\bexport\s*\*\s*from\b/.test(src);
+  for (const m of src.matchAll(/\bexport\s+(?:declare\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|enum|interface|type|namespace|abstract\s+class)\s+([A-Za-z_$][\w$]*)/g)) names.add(m[1]);
+  for (const m of src.matchAll(/\bexport\s+(?:type\s+)?\{([^}]*)\}/g))
+    for (const part of m[1].split(",")) {
+      const [own, as] = part.replace(/^\s*type\s+/, "").trim().split(/\s+as\s+/);
+      const name = (as || own || "").trim();
+      if (name === "default") def = true; else if (name) names.add(name);
+    }
+  for (const m of src.matchAll(/\bexport\s+(?:const|let|var)\s*\{([^}]*)\}/g))
+    for (const part of m[1].split(",")) { const n = part.split(":").pop().split("=")[0].trim(); if (n) names.add(n); }
+  return { names, def, star };
+}
+
+// Imports that ask a file for something it doesn't export: `import { App } from './App'` when App.tsx only has
+// `export default function App`, or the other way round. files: every file whose content CodeFix knows ({ path, code },
+// the newest version of each). touched: the paths CodeFix just wrote; only a mismatch with one of them on either side
+// (the importer or the imported file) is reported, so old problems elsewhere aren't blamed on this answer.
+// Returns [{ from, spec, target, name, hint }] (name "default" for a default import).
+export function wrongImports(files, touched) {
+  const norm = (p) => String(p).replace(/\\/g, "/").replace(/^\.\//, "").trim();
+  const byPath = new Map(files.filter((f) => CODE_FILE.test(f.path)).map((f) => [norm(f.path), f]));
+  const find = (t) => { for (const e of RESOLVE) { const f = byPath.get(t + e); if (f) return f; } return null; };
+  const mine = new Set(touched.map(norm));
+  const out = [];
+  for (const f of byPath.values()) {
+    if (/\.(vue|svelte|astro)$/i.test(f.path)) continue;
+    const dir = norm(f.path).split("/").slice(0, -1);
+    const src = String(f.code).replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const m of src.matchAll(/(?:^|\n)\s*import\s+(?!type\s)([^'";]*?)\s+from\s*['"](\.{1,2}\/[^'"\n?#]+)['"]/g)) {
+      const clause = m[1].trim(), spec = m[2];
+      if (/^\*\s+as\s/.test(clause)) continue;
+      const parts = [...dir];
+      for (const seg of spec.split("/")) { if (seg === "..") parts.pop(); else if (seg && seg !== ".") parts.push(seg); }
+      const target = find(parts.join("/"));
+      if (!target || norm(target.path) === norm(f.path) || !(mine.has(norm(f.path)) || mine.has(norm(target.path)))) continue;
+      const ex = exportsOf(target.code);
+      if (!ex || ex.star) continue;
+      const defName = clause.split(/[{,]/)[0].trim();
+      const named = (clause.match(/\{([^}]*)\}/)?.[1] || "").split(",").map((x) => x.replace(/^\s*type\s+/, "").trim().split(/\s+as\s+/)[0].trim()).filter(Boolean);
+      const add = (name, hint) => { if (!out.some((o) => o.from === f.path && o.target === target.path && o.name === name)) out.push({ from: f.path, spec, target: target.path, name, hint }); };
+      if (defName && !defName.startsWith("{") && !/^type\b/.test(defName) && !ex.def)
+        add("default", ex.names.has(defName) ? `use import { ${defName} } from '${spec}'` : "");
+      for (const n of named) if (n !== "default" && !ex.names.has(n))
+        add(n, ex.def && named.length === 1 && !defName ? `use import ${n} from '${spec}'` : "");
+    }
+  }
+  return out.slice(0, 8);
+}
+
 /** The AI's answer → { problem, fix, files: [{ path, code }], test, confidence, why, lesson, steps }. */
 export function parseAnswer(text) {
   const out = { problem: "", fix: "", files: [], edits: [], tasks: [], recommend: [], test: "", confidence: null, why: "", lesson: "", steps: "", next: "", need: [], remember: [], search: [], sources: [], plan: [], question: null };

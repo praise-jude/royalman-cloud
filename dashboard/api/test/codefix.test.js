@@ -6,7 +6,7 @@ import { createContext } from "../src/context.js";
 import { sameFile } from "../src/portal/codefix.js";
 import { browseText, parseBrowse } from "../src/portal/codefix-browse.js";
 import { COMPUTER_SYSTEM, NOT_EXECUTED, resultBlocks } from "../src/portal/codefix-computer.js";
-import { SYSTEMS, applyEdits, brokenImports, createCodeFixAI, looksCutOff, diffHunks, lineDiff, parseAnswer, redact, restore } from "../src/lib/codefix.js";
+import { SYSTEMS, applyEdits, brokenImports, wrongImports, exportsOf, createCodeFixAI, looksCutOff, diffHunks, lineDiff, parseAnswer, redact, restore } from "../src/lib/codefix.js";
 
 let admin, portal, pctx, db;
 const seen = [];
@@ -890,5 +890,33 @@ test("CodeFix checks its imports before saying done: one that leads nowhere is n
     assert.deepEqual(a.imports.map((x) => x.spec), ["./data/products"], "Cart exists, products doesn't");
     assert.match(a.problem, /src\/App.tsx imports .\/data\/products, which isn't in your project yet/);
     assert.match(a.next, /src\/data\/products/, "it writes it next by itself");
+  } finally { pctx.codefixAI = fake; }
+});
+
+test("CodeFix checks each import asks for what the file really exports (default or named)", async () => {
+  const app = { path: "src/App.tsx", code: "import { PRODUCTS } from './data/products';\nexport default function App() { return null; }" };
+  const index = { path: "src/index.tsx", code: "import React from 'react'\nimport { App } from './App'\nimport './index.css'" };
+  const products = { path: "src/data/products.ts", code: "export const PRODUCTS = [];\nexport type Product = { id: string };" };
+  const w = wrongImports([app, index, products], ["src/App.tsx"]);
+  assert.deepEqual(w.map((x) => [x.from, x.name, x.hint]), [["src/index.tsx", "App", "use import App from './App'"]], "the customer's blank page");
+  assert.equal(wrongImports([app, { ...index, code: "import App from './App'" }, products], ["src/App.tsx"]).length, 0, "fixed import passes");
+  assert.deepEqual(wrongImports([{ path: "src/App.tsx", code: "export function App() {}" }, { ...index, code: "import App from './App'" }], ["src/index.tsx"]).map((x) => x.name), ["default"], "and the other way round");
+  assert.equal(wrongImports([app, index], ["src/types.ts"]).length, 0, "an old mismatch between files it didn't touch isn't blamed on this answer");
+  assert.equal(wrongImports([{ path: "src/a.ts", code: "export * from './b'" }, { path: "src/c.ts", code: "import { x } from './a'" }], ["src/c.ts"]).length, 0, "export * can't be checked, so it isn't");
+  const e = exportsOf("export { a as b, c, d as default }; export type T = 1; export interface I {}");
+  assert.deepEqual([...e.names].sort(), ["I", "T", "b", "c"]); assert.equal(e.def, true);
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 50, \"session_minutes\": 0, \"free_weekly_tokens\": 0}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const v = await customer("exports@shop.ng");
+  await db.query("UPDATE customers SET codefix_bonus = 1000000 WHERE id = $1", [v.id]);
+  const token = (await v.me("POST", "/api/account/codefix/tokens", { name: "VS Code" })).json().token;
+  const fake = pctx.codefixAI;
+  pctx.codefixAI = { ...fake, run: async () => "=== PROBLEM ===\nI rebuilt the shop page.\n=== FILE: src/App.tsx ===\nexport default function App() { return null; }\n" };
+  try {
+    const r = await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: "make the shop better", files: [{ path: "src/index.tsx", code: index.code }, { path: "src/App.tsx", code: "export function App() { return null; }" }] }, headers: { authorization: `Bearer ${token}` } });
+    assert.equal(r.statusCode, 200, r.body);
+    const a = r.json().answer;
+    assert.deepEqual(a.exportsWrong.map((x) => x.from), ["src/index.tsx"]);
+    assert.match(a.problem, /src\/index.tsx imports \{ App \} from .\/App, but src\/App.tsx doesn't export App \(use import App from '.\/App'\)/);
+    assert.match(a.next, /Fix these imports/, "it fixes it next by itself");
   } finally { pctx.codefixAI = fake; }
 });

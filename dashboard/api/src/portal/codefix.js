@@ -5,7 +5,7 @@
 import crypto from "node:crypto";
 import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
-import { DESIGN_KINDS, LANGUAGES, MODES, REPLY_LANGS, applyEdits, brokenImports, cleanLesson, lessonWords, looksCutOff, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
+import { DESIGN_KINDS, LANGUAGES, MODES, REPLY_LANGS, applyEdits, brokenImports, wrongImports, cleanLesson, lessonWords, looksCutOff, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
 import { createGithub } from "../lib/codefix-github.js";
 import { codefixSearch, resultsText, safeQuery, searchAllowance } from "../lib/codefix-search.js";
 import { guidesFor } from "../lib/doctor/guides.js";
@@ -291,6 +291,20 @@ export default async function codefixRoutes(app, { ctx }) {
           answer.imports = broken;
           answer.problem = [answer.problem, `Before you run it: ${broken.map((x) => `${x.from} imports ${x.spec}, which isn't in your project yet`).join("; ")}. I'll write ${broken.length > 1 ? "them" : "it"} next.`].filter(Boolean).join("\n\n");
           for (const x of broken) if (!answer.missing.includes(x.target)) answer.missing.push(x.target);
+        }
+      }
+      // …and must ask each file only for what it really exports (default or named), both in the files it wrote and in
+      // the sent files that import a file it rewrote. A mismatch is a blank page in the browser ("does not provide an
+      // export named 'App'"), so it is said plainly and fixed next, before the customer runs it.
+      if (answer.files.length) {
+        const latest = [...b.files.filter((f) => !answer.files.some((a) => sameFile(a.path, f.path) || a.path === f.path)), ...answer.files];
+        const wrong = wrongImports(latest, answer.files.map((f) => f.path));
+        if (wrong.length) {
+          answer.exportsWrong = wrong;
+          const say = (x) => x.name === "default" ? `${x.from} imports ${x.spec} as a default import, but ${x.target} has no default export${x.hint ? ` (${x.hint})` : ""}` : `${x.from} imports { ${x.name} } from ${x.spec}, but ${x.target} doesn't export ${x.name}${x.hint ? ` (${x.hint})` : ""}`;
+          answer.problem = [answer.problem, `Before you run it: ${wrong.map(say).join("; ")}. The page would stay blank, so I'll fix ${wrong.length > 1 ? "these imports" : "that import"} next.`].filter(Boolean).join("\n\n");
+          if (!answer.next && !answer.need.length && !answer.question)
+            answer.next = `Fix these imports so each matches what the file really exports (default or named): ${wrong.map((x) => `${x.from} → ${x.target} ${x.name === "default" ? "default" : `{ ${x.name} }`}${x.hint ? ` (${x.hint})` : ""}`).join("; ")}`.slice(0, 300);
         }
       }
       if (answer.missing.length && !answer.next && !answer.need.length && !answer.question && answer.files.length)
