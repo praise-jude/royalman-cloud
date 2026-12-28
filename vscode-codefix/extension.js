@@ -29,6 +29,42 @@ const runTitle = (c) => {
   return x ? "Run " + x.split(/\s+/)[0] : "Open the folder";
 };
 const terminalRuns = [];
+// Files that can hold passwords and keys are never sent to CodeFix (only their names are in the project list):
+// .env files (not .env.example), private keys and certificates, cloud credentials, npm/pip login files.
+const SECRET_FILE = /(^|[\\/])(\.env(?!\.(?:example|sample|template|dist)$)(?:\.[\w.-]+)?|[^\\/]*\.(?:pem|key|p12|pfx|jks|keystore|ppk|asc)|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|credentials(?:\.json)?|secrets?\.(?:json|ya?ml|toml)|[^\\/]*service[-_]?account[^\\/]*\.json|\.npmrc|\.pypirc|\.netrc|\.git-credentials)$/i;
+// Everyday commands CodeFix may run by itself in Edit automatically (like Claude Code's allowed commands); anything
+// else asks first. Each part between && or ; must be on the list, and nothing that writes or chains through the shell
+// (>, <, |, backticks, $( )) is allowed without asking.
+const SAFE_PART = {
+  cd: /^(?:"[^"]+"|'[^']+'|[^\s;&|]+)$/,
+  npm: /^(?:install|i|ci|add|update|run\s+[\w:.-]+|test|start|build|init(?:\s+-y)?|create\s+[@\w./-]+|ls|list|outdated|audit|-v|--version)(?:\s+[@\w./:=^~-]+)*$/,
+  pnpm: /^(?:install|i|add|update|run\s+[\w:.-]+|[\w:.-]+|test|start|build|dev|create\s+[@\w./-]+|-v|--version)(?:\s+[@\w./:=^~-]+)*$/,
+  yarn: /^(?:install|add|upgrade|run\s+[\w:.-]+|[\w:.-]+|create\s+[@\w./-]+|-v|--version)?(?:\s+[@\w./:=^~-]+)*$/,
+  bun: /^(?:install|i|add|run\s+[\w:.-]+|test|dev|build|create\s+[@\w./-]+|-v|--version)(?:\s+[@\w./:=^~-]+)*$/,
+  npx: /^(?:-y\s+|--yes\s+)?(?:tsc|vite|eslint|prettier|next|expo|jest|vitest|playwright|tailwindcss|create-[\w-]+(?:@[\w.-]+)?|@?[\w-]+\/create-[\w-]+(?:@[\w.-]+)?|prisma\s+(?:generate|validate|format))(?:\s+[@\w./:=^~-]+)*$/,
+  node: /^(?:-v|--version|--test(?:\s+[\w./-]+)*|[\w./-]+\.[cm]?js)$/,
+  tsc: /^(?:[\w./=-]+\s*)*$/, vite: /^(?:build|preview|dev)?(?:\s+[\w./=-]+)*$/, eslint: /^[\w./=\s-]*$/, pytest: /^[\w./:=\s-]*$/,
+  python: /^(?:-m\s+(?:pip\s+(?:install|list|freeze)|pytest|venv|unittest|http\.server|flask\s+run|uvicorn)|manage\.py\s+(?:runserver|check|test|makemigrations)|[\w./-]+\.py|--version|-V)(?:\s+[@\w./:=<>~-]+)*$/,
+  pip: /^(?:install|list|freeze|show)(?:\s+[@\w./:=<>~\[\]-]+)*$/,
+  git: /^(?:status|diff|log|show|init|add|commit|branch|remote\s+-v|stash\s+list|rev-parse)(?:\s+(?:"[^"]*"|'[^']*'|[\w./:=@~^-]+))*$/,
+  go: /^(?:build|run|test|vet|mod\s+(?:tidy|download)|get|version)(?:\s+[\w./@=-]+)*$/,
+  cargo: /^(?:build|run|test|check|fmt|clippy|add)(?:\s+[\w./@=-]+)*$/,
+  dotnet: /^(?:build|run|test|restore|watch\s+run|--version)(?:\s+[\w./=-]+)*$/,
+  flutter: /^(?:pub\s+get|run|doctor|test|analyze|build\s+\w+|--version)(?:\s+[\w./=-]+)*$/,
+  dart: /^(?:pub\s+get|run|test|analyze|format)(?:\s+[\w./=-]+)*$/,
+  composer: /^(?:install|require|dump-autoload|update)(?:\s+[\w./:=^~-]+)*$/,
+  php: /^(?:artisan\s+(?:serve|test|route:list|key:generate)|-S\s+[\w.:]+|-v|--version|[\w./-]+\.php)(?:\s+[\w./:=-]+)*$/,
+  mkdir: /^(?:-p\s+)?(?:"[^"]+"|[\w./-]+)(?:\s+(?:"[^"]+"|[\w./-]+))*$/, ls: /^[\w./\s-]*$/, dir: /^[\w./\s-]*$/, pwd: /^$/,
+};
+SAFE_PART.python3 = SAFE_PART.py = SAFE_PART.python; SAFE_PART.pip3 = SAFE_PART.pip;
+const everyday = (cmd) => {
+  if (/[<>|`]|\$\(/.test(cmd.replace(/"[^"]*"|'[^']*'/g, ""))) return false;
+  return cmd.split(/\s*(?:&&|;)\s*/).filter(Boolean).every((part) => {
+    const m = part.trim().match(/^([\w.-]+)(?:\s+([\s\S]*))?$/);
+    const re = m && SAFE_PART[m[1].toLowerCase().replace(/\.(?:exe|cmd)$/, "")];
+    return !!re && re.test((m[2] ?? "").trim());
+  });
+};
 const cleanTerm = (t) => String(t)
   .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, "").replace(/\x1b[@-Z\\-_]/g, "")
   .replace(/\r\n/g, "\n").split("\n").map((l) => l.split("\r").filter(Boolean).pop() ?? "").join("\n").replace(/\n{3,}/g, "\n\n");
@@ -231,7 +267,9 @@ class Chat {
     if (m.type === "send") this.kind = KINDS.includes(m.kind) ? m.kind : "";
     if (m.type === "send") { const images = pictures(m.images); return this.send(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", m.cont ? { silent: true, cont: true } : images.length ? { images } : {}); }
     if (m.type === "run") { this.runCommand(String(m.cmd ?? "")); return; }
-    if (m.type === "showApp") return this.showApp();
+    if (m.type === "showApp") return this.finishJob();
+    if (m.type === "undoJob") return this.undoJob(String(m.job ?? ""));
+    if (m.type === "stopRun") return this.stopRun(m.id ? String(m.id) : null);
     if (m.type === "runAll") return this.runAll((Array.isArray(m.cmds) ? m.cmds : []).map(String).filter(Boolean));
     if (m.type === "preview") return this.preview(String(m.url ?? ""));
     if (m.type === "stop") { if (this.stopWait) return this.stopWait(); this.req?.destroy(Object.assign(new Error("Stopped"), { stopped: true })); return; }
@@ -274,7 +312,10 @@ class Chat {
   // opts: round (files CodeFix asked for), silent (no new bubble), noOpen (leave out the open file), error (extra error text).
   async send(text, mode, opts = {}) {
     if (this.busy) return;
-    if (!opts.selfCheck && !opts.round && !opts.silent && !opts.busyTries) { this.selfRounds = 0; this.setupShown = new Set(); } // a new message from them
+    if (!opts.selfCheck && !opts.round && !opts.silent && !opts.busyTries && !opts.inJob) { // a new message from them: a new job
+      this.selfRounds = 0; this.setupShown = new Set(); this.verifyRounds = 0;
+      this.jobs ??= []; this.job = { id: "job" + Date.now().toString(36), files: new Map() }; this.jobs.push(this.job); if (this.jobs.length > 5) this.jobs.shift();
+    }
     const key = await this.key();
     const attachedAtStart = [...(this.attached ?? [])];
     let retry = 0;
@@ -290,7 +331,8 @@ class Chat {
       const range = whole ? new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)) : new vscode.Range(ed.selection.start, ed.selection.end);
       const code = doc.getText(range);
       const name = vscode.workspace.asRelativePath(doc.uri, false) || path.basename(doc.fileName) || "snippet";
-      if (code.trim()) {
+      if (SECRET_FILE.test(name)) this.post({ type: "secretSkipped", path: name });
+      else if (code.trim()) {
         files = [{ path: name, code }];
         target = { uri: doc.uri, start: doc.offsetAt(range.start), end: doc.offsetAt(range.end), original: code, path: name };
         if (!whole) where = `This is lines ${range.start.line + 1}–${range.end.line + 1} of ${name}; return only these lines, corrected. `;
@@ -303,6 +345,7 @@ class Chat {
     // Files added with +: read in full (an open, unsaved file is read as it is on screen).
     for (const a of this.attached) {
       if (targets.has(a.path)) continue;
+      if (SECRET_FILE.test(a.path)) { this.post({ type: "secretSkipped", path: a.path }); continue; }
       try {
         const doc = await vscode.workspace.openTextDocument(a.uri);
         const code = doc.getText();
@@ -412,6 +455,10 @@ class Chat {
     if (DANGER.test(c)) {
       const ok = await vscode.window.showWarningMessage(`This command can delete or overwrite things:\n\n${c}\n\nRun it only if you're sure.`, { modal: true }, "Run anyway");
       if (ok !== "Run anyway") return { cancelled: true };
+    } else if (opts.auto && !everyday(c)) {
+      // Not an everyday command (install, build, test, start, git status…): CodeFix asks before running it by itself.
+      const ok = await vscode.window.showInformationMessage(`CodeFix wants to run this command:\n\n${c}\n\nIt isn't on CodeFix's list of everyday commands, so it asks first.`, { modal: true }, "Run it");
+      if (ok !== "Run it") { this.post({ type: "cmdSkipped", cmd: c }); return { cancelled: true }; }
     }
     const folders = vscode.workspace.workspaceFolders ?? [];
     let cwd = folders[0]?.uri;
@@ -501,42 +548,81 @@ class Chat {
 
   // Edit automatically: the answer's commands run by themselves, one after another, like Claude Code. Each waits for the
   // one before; a failure stops the rest and CodeFix reads the error to fix it. When the app is ready its preview opens.
-  async runAll(cmds) {
-    let ok = true;
+  async runAll(cmds, { report = true } = {}) {
+    let ok = true; this.stopRuns = false; this.allRunning = true;
     // The answer's files go in first (Edit automatically writes them right after the answer shows).
     for (let i = 0; this.busy && i < 600; i++) await new Promise((r) => setTimeout(r, 200));
     for (const cmd of cmds.slice(0, 8)) {
+      if (this.stopRuns) { ok = false; break; }
       const r = await this.runCommand(String(cmd), { auto: true });
-      if (!r || r.cancelled) { ok = false; break; }
+      if (!r || r.cancelled || r.stopped || this.stopRuns) { ok = false; break; }
       if (r.code || r.broken) { ok = false; if (r.run) setTimeout(() => this.autoTerm(r.run), 400); break; }
       if (r.ready || r.skipped) {
         const own = this.ownAddress(); const u = own?.url ?? r.url;
         if (u) await this.preview(u);
       }
     }
-    this.post({ type: "ranAll", ok });
+    this.allRunning = false;
+    if (report) this.post({ type: "ranAll", ok });
+    return ok;
+  }
+  // ■ Stop on a command's card, or while commands run: Ctrl+C in its terminal, and the commands after it don't start.
+  stopRun(id) {
+    const cards = (this.runCards ?? []).filter((c) => !c.over && (!id || c.id === id));
+    for (const c of cards) { try { c.terminal.sendText("\x03", false); } catch { /* closed */ } c.resolve?.({ stopped: true }); this.post({ type: "runStopped", id: c.id }); }
+    if (!id) this.stopRuns = true;
   }
 
   // The job is done (Edit automatically, files changed): show what was built, like a developer would. The app's own
   // start script (dev, else start) runs if the app isn't running yet (npm install first when its packages are missing),
   // and the preview opens when it's ready. Nothing happens in a project without one.
-  async showApp() {
+  async finishJob() {
+    const app = await this.findApp();
+    if (app && (this.verifyRounds ?? 0) < 2) {
+      this.verifyRounds = (this.verifyRounds ?? 0) + 1;
+      const cmds = await this.verifyCommands(app);
+      if (cmds.length) {
+        this.post({ type: "verifying", what: cmds.map((c) => c.replace(/^cd "[^"]*" && /, "")).join(", then ") });
+        const ok = await this.runAll(cmds, { report: false });
+        if (!ok) { this.post({ type: "verified", ok: false }); return this.post({ type: "ranAll", ok: false }); } // CodeFix reads the failure and fixes it
+        this.post({ type: "verified", ok: true });
+      }
+    }
+    return this.showApp(app);
+  }
+  // The checks a developer runs before saying done: the project's type check or build, then its tests (never watch mode).
+  async verifyCommands(app) {
+    const { j, cd, pm } = app, sc = j.scripts ?? {}, run = (n) => cd + (pm === "npm" ? `npm run ${n}` : `${pm} ${n}`);
+    const out = [];
+    if (!(await this.exists(vscode.Uri.joinPath(app.u, "..", "node_modules")))) out.push(cd + (pm === "yarn" ? "yarn" : pm + " install"));
+    const check = ["typecheck", "type-check", "check-types", "tsc"].find((n) => sc[n]);
+    if (check) out.push(run(check));
+    else if (sc.build && !/\b(?:serve|start|dev|watch)\b/.test(sc.build)) out.push(run("build"));
+    else if (await this.exists(vscode.Uri.joinPath(app.u, "..", "tsconfig.json"))) out.push(cd + "npx tsc --noEmit");
+    const t = sc.test ?? "";
+    if (t && !/no test specified/i.test(t) && !/--watch\b/.test(t)) out.push(/\bvitest\b/.test(t) && !/\brun\b/.test(t) ? cd + "npx vitest run" : run("test"));
+    return out;
+  }
+  // The project's app: the package.json with a dev or start script nearest the top, with how to reach its folder.
+  async findApp() {
     const found = await vscode.workspace.findFiles("**/package.json", "**/node_modules/**", 20).catch(() => []);
     const apps = [];
     for (const u of found) {
-      try {
-        const j = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(u)).toString("utf8"));
-        const script = j.scripts?.dev ? "dev" : j.scripts?.start ? "start" : null;
-        if (script) apps.push({ u, script });
-      } catch { /* not readable */ }
+      try { const j = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(u)).toString("utf8")); if (j.scripts?.dev || j.scripts?.start) apps.push({ u, j }); } catch { /* not readable */ }
     }
-    if (!apps.length) return;
+    if (!apps.length) return null;
     apps.sort((a, b) => a.u.path.length - b.u.path.length);
-    const { u, script } = apps[0];
-    const w = vscode.workspace.getWorkspaceFolder(u);
+    const { u, j } = apps[0];
+    const w = vscode.workspace.getWorkspaceFolder(u), multi = (vscode.workspace.workspaceFolders?.length ?? 0) > 1;
     const rel = w ? path.posix.dirname(path.posix.relative(w.uri.path, u.path)) : ".";
+    const sub = [multi && w ? w.name : "", rel && rel !== "." ? rel : ""].filter(Boolean).join("/");
     const pm = (await this.exists(vscode.Uri.joinPath(u, "..", "pnpm-lock.yaml"))) ? "pnpm" : (await this.exists(vscode.Uri.joinPath(u, "..", "yarn.lock"))) ? "yarn" : "npm";
-    const cd = rel && rel !== "." ? `cd "${(vscode.workspace.workspaceFolders?.length ?? 0) > 1 && w ? w.name + "/" : ""}${rel}" && ` : ((vscode.workspace.workspaceFolders?.length ?? 0) > 1 && w ? `cd "${w.name}" && ` : "");
+    return { u, j, pm, cd: sub ? `cd "${sub}" && ` : "" };
+  }
+  async showApp(app) {
+    app ??= await this.findApp();
+    if (!app) return this.post({ type: "ranAll", ok: true });
+    const { u, j, pm, cd } = app, script = j.scripts?.dev ? "dev" : "start";
     const cmds = [];
     if (!(await this.exists(vscode.Uri.joinPath(u, "..", "node_modules")))) cmds.push(cd + (pm === "yarn" ? "yarn" : pm + " install"));
     cmds.push(cd + (script === "start" ? (pm === "npm" ? "npm start" : pm + " start") : (pm === "npm" ? "npm run dev" : pm + " dev")));
@@ -630,11 +716,11 @@ class Chat {
     if (run.autoAsked || !run.term.startsWith("CodeFix") || !this.ctx.globalState.get("codefix.auto") || this.busy) return;
     run.autoAsked = true;
     this.post({ type: "termAuto", cmd: String(run.cmd).split("\n")[0].slice(0, 80) });
-    return this.readTerminal("", "fix", true);
+    return this.readTerminal("", "fix", true, true);
   }
   // Read what the terminal shows and ask about it. The last command CodeFix saw (or the one that failed); when the
   // terminal has no shell integration, the visible terminal text is copied (your clipboard is put back afterwards).
-  async readTerminal(text, mode, failed) {
+  async readTerminal(text, mode, failed, inJob = false) {
     const active = vscode.window.activeTerminal;
     let run = failed ? lastFailed() : [...terminalRuns].reverse().find((r) => !active || r.terminal === active) ?? terminalRuns.at(-1);
     let block = run && run.out.trim() ? runText(run) : "";
@@ -654,7 +740,7 @@ class Chat {
     }
     const q = text.trim() || (failed || run?.code ? "This command failed in my terminal. What's wrong and how do I fix it?" : "Here's what my terminal shows. Is anything wrong, and what should I do next?");
     this.post({ type: "termRead", name: run ? `$ ${run.cmd.slice(0, 80)}` : "the terminal" });
-    return this.send(q, mode, { error: block });
+    return this.send(q, mode, { error: block, inJob });
   }
   pushProblems() { this.post({ type: "problems", n: this.problemFiles().reduce((n, f) => n + f.errors.length, 0) }); }
   async fixProblems(mode) {
@@ -786,6 +872,34 @@ class Chat {
     this.post({ type: "undone", id, path: f.path });
   }
 
+  // Checkpoint: each file as it was before CodeFix first touched it in this job (null: CodeFix created it).
+  remember(uri, pathName, before) {
+    const job = this.job; if (!job) return;
+    const k = uri.toString();
+    if (!job.files.has(k)) job.files.set(k, { uri, path: pathName, before });
+    this.post({ type: "checkpoint", job: job.id, n: job.files.size, files: [...job.files.values()].map((x) => x.path).slice(0, 12) });
+  }
+  // "↶ Undo this whole job": every file CodeFix changed goes back as it was, and files it created are removed (asks first).
+  async undoJob(id) {
+    const job = (this.jobs ?? []).find((j) => j.id === id);
+    if (!job || !job.files.size) return;
+    const list = [...job.files.values()];
+    const made = list.filter((x) => x.before == null).length;
+    const ok = await vscode.window.showWarningMessage(`Put back ${list.length - made} file${list.length - made === 1 ? "" : "s"} as they were before this job${made ? ` and remove the ${made} file${made === 1 ? "" : "s"} CodeFix created` : ""}?\n\n${list.map((x) => x.path).slice(0, 15).join("\n")}`, { modal: true }, "Undo the whole job");
+    if (ok !== "Undo the whole job") return;
+    let done = 0;
+    for (const x of list) {
+      try {
+        const edit = new vscode.WorkspaceEdit();
+        if (x.before == null) edit.deleteFile(x.uri, { ignoreIfNotExists: true, recursive: false });
+        else { const doc = await vscode.workspace.openTextDocument(x.uri); edit.replace(x.uri, new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), x.before); }
+        if (await vscode.workspace.applyEdit(edit)) { done++; if (x.before != null) await (await vscode.workspace.openTextDocument(x.uri)).save(); }
+      } catch { /* that file couldn't be put back */ }
+    }
+    job.files.clear();
+    this.post({ type: "jobUndone", job: id, n: done, of: list.length });
+  }
+
   async apply(id, auto = false) {
     const f = this.fixes.get(id);
     if (!f?.canApply) return;
@@ -796,6 +910,7 @@ class Chat {
       else {
         const edit = new vscode.WorkspaceEdit();
         edit.createFile(f.uri, { ignoreIfExists: true });
+        this.remember(f.uri, f.path, null);
         edit.insert(f.uri, new vscode.Position(0, 0), f.code);
         if (!(await vscode.workspace.applyEdit(edit))) return this.post({ type: "error", text: `VS Code didn't create ${f.path}.` });
         const doc = await vscode.workspace.openTextDocument(f.uri); await doc.save();
@@ -807,7 +922,22 @@ class Chat {
     }
     const at = await this.locate(f);
     if (!at) return this.post({ type: "error", text: "The file changed since this fix was made, so it wasn't applied. Ask CodeFix again." });
+    // A change that removes most of an existing file asks first, even in Edit automatically: working code isn't thrown away.
+    if (auto) {
+      const old = at.doc.getText().slice(at.start, at.end).split("\n"), kept = new Set(f.code.split("\n").map((l) => l.trim()).filter(Boolean));
+      const real = old.filter((l) => l.trim());
+      const gone = real.filter((l) => !kept.has(l.trim())).length;
+      if (real.length >= 30 && gone / real.length > 0.5) {
+        for (;;) {
+          const pick = await vscode.window.showWarningMessage(`CodeFix's change to ${f.path} removes or rewrites ${gone} of its ${real.length} lines. Apply it?`, { modal: true }, "Apply", "Show changes first", "Skip");
+          if (pick === "Show changes first") { await this.diff(id); continue; }
+          if (pick !== "Apply") { this.post({ type: "skippedFix", id, path: f.path }); return { ok: true, skipped: true }; }
+          break;
+        }
+      }
+    }
     const before = this.errorsIn(at.doc.uri); f.uri ??= at.doc.uri;
+    this.remember(at.doc.uri, f.path, at.doc.getText());
     // Undo goes back to the file as it was before CodeFix's first change, even after its own repairs of that change.
     const earlier = [...this.fixes.values()].find((x) => x !== f && x.added?.length && x.prev != null && x.uri?.toString() === at.doc.uri.toString());
     f.prev = earlier ? earlier.prev : at.doc.getText();
@@ -931,6 +1061,8 @@ function html(nonce, logo = "", csp = "") {
   .runhead .where { opacity: .65; flex: none; }
   .runhead b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .run .dot { position: absolute; left: 0; top: 5px; width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: 2px solid #d97757; }
+  .stoprun { margin: 0 8px; font-size: 11px; opacity: .8; }
+  .ckpt button { margin-left: 6px; padding: 1px 8px; font-size: 12px; }
   .run[data-state="running"] .dot { animation: cfx-pulse 1.2s infinite; }
   .run[data-state="done"] .dot, .run[data-state="ready"] .dot { background: #2e9e5b; border-color: #2e9e5b; }
   .run[data-state="failed"] .dot, .run[data-state="error"] .dot { background: #e5534b; border-color: #e5534b; }
@@ -1003,11 +1135,11 @@ function html(nonce, logo = "", csp = "") {
   let verb = Math.floor(Math.random() * VERBS.length);
   // A command CodeFix ran, as a card: title, the command, a badge (Running, Ready, Done, Failed), the time and its output.
   const runCards = new Map();
-  const BADGE = { sent: "Sent", running: "Running", ready: "Ready", error: "Error", done: "Done", failed: "Failed", ended: "Ended" };
+  const BADGE = { stopped: "Stopped", sent: "Sent", running: "Running", ready: "Ready", error: "Error", done: "Done", failed: "Failed", ended: "Ended" };
   function runCard(m) {
     // One row on the timeline, like Claude Code's: ● Terminal  Run the tests ……… 12 lines ›  Finished · 3s
     const d = add("run", '<div class="runhead" title="Started ' + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + '"><span class="dot"></span><span class="where">Terminal</span><b>' + esc(m.title || "Run") + '</b><span class="grow"></span>'
-      + '<a href="#" class="showout" hidden></a><span class="badge">' + (m.tracked ? "Running…" : "Sent") + '</span></div>'
+      + '<a href="#" class="showout" hidden></a><a href="#" class="stoprun" data-stoprun="' + esc(m.id) + '" title="Stop this command (Ctrl+C)">■ Stop</a><span class="badge">' + (m.tracked ? "Running…" : "Sent") + '</span></div>'
       + '<div class="runcmd">$ ' + esc(m.cmd) + '</div><pre class="runout" hidden></pre>');
     d.dataset.state = m.tracked ? "running" : "sent";
     runCards.set(m.id, { el: d, t0: Date.now() });
@@ -1016,6 +1148,7 @@ function html(nonce, logo = "", csp = "") {
   function runState(id, state, code, ms) {
     const c = runCards.get(id); if (!c || !state) return;
     c.el.dataset.state = state;
+    if (/^(?:done|failed|ended|stopped)$/.test(state)) c.el.querySelector(".stoprun")?.remove();
     c.el.querySelector(".badge").textContent = BADGE[state] + (state === "failed" && code != null ? " (exit " + code + ")" : "");
     if (ms != null) c.el.querySelector(".badge").textContent = (state === "done" ? "Finished" : c.el.querySelector(".badge").textContent) + " · " + clock(ms);
   }
@@ -1027,6 +1160,8 @@ function html(nonce, logo = "", csp = "") {
     if (!pre.hidden) pre.scrollTop = pre.scrollHeight;
   }
   log.addEventListener("click", (e) => {
+    const sr = e.target.closest("a.stoprun"); if (sr) { e.preventDefault(); return vs.postMessage({ type: "stopRun", id: sr.dataset.stoprun }); }
+    const uj = e.target.closest("button[data-undojob]"); if (uj) return vs.postMessage({ type: "undoJob", job: uj.dataset.undojob });
     const a = e.target.closest("a.showout"); if (!a) return;
     e.preventDefault(); const pre = a.closest(".msg").querySelector(".runout"); pre.hidden = !pre.hidden; a.textContent = a.textContent.slice(0, -1) + (pre.hidden ? "›" : "⌄");
     if (!pre.hidden) pre.scrollTop = pre.scrollHeight;
@@ -1048,7 +1183,8 @@ function html(nonce, logo = "", csp = "") {
   const msg = (text) => ({ type: "send", text, mode: $("mode").value, kind: $("mode").value === "design" ? $("kind").value : "" });
   const setBusyUi = () => {
     const working = busy || !!pendingNext && auto() && !stopped;
-    $("send").textContent = busy ? "■" : "↑"; $("send").classList.toggle("stop", busy); $("send").title = busy ? "Stop" : "Send (Enter)";
+    const st = busy || runningAll;
+    $("send").textContent = st ? "■" : "↑"; $("send").classList.toggle("stop", st); $("send").title = busy ? "Stop" : runningAll ? "Stop the commands" : "Send (Enter)";
     $("text").placeholder = busy ? "CodeFix is working — type your next message and it will wait its turn" : "Ask CodeFix to fix, build or explain… (Enter to send, / for commands)";
   };
   const showQueue = () => {
@@ -1175,19 +1311,19 @@ function html(nonce, logo = "", csp = "") {
       return;
     }
     bs.forEach((b) => { b.disabled = true; b.textContent = "⚡ Runs by itself"; });
-    runningAll = true; vs.postMessage({ type: "runAll", cmds });
+    runningAll = true; setBusyUi(); vs.postMessage({ type: "runAll", cmds });
   };
   const afterTurn = () => {
     if (runningAll) { waitAfter = true; return; }
     // The whole job is done and files changed: CodeFix shows the app (starts it if needed, opens the preview).
-    if (!queue.length && !(pendingNext && !stopped && auto()) && auto() && jobChanged && !stopped) { jobChanged = false; runningAll = true; vs.postMessage({ type: "showApp" }); return; }
+    if (!queue.length && !(pendingNext && !stopped && auto()) && auto() && jobChanged && !stopped) { jobChanged = false; runningAll = true; setBusyUi(); vs.postMessage({ type: "showApp" }); return; }
     if (queue.length) { const q = queue.shift(); showQueue(); stopped = false; steps = 0; pendingNext = ""; vs.postMessage(q); return; }
     if (pendingNext && !stopped && auto()) {
       if (steps + 1 >= MAX_STEPS) { add("muted", "That's " + MAX_STEPS + " steps in a row, so CodeFix is pausing here. Say <b>continue</b> to keep going."); pendingNext = ""; return; }
       return carryOn(pendingNext);
     }
   };
-  $("send").onclick = () => { if (busy) { stopped = true; pendingNext = ""; queue = []; showQueue(); vs.postMessage({ type: "stop" }); return; } send(); };
+  $("send").onclick = () => { if (!busy && runningAll) { stopped = true; pendingNext = ""; return vs.postMessage({ type: "stopRun" }); } if (busy) { stopped = true; pendingNext = ""; queue = []; showQueue(); vs.postMessage({ type: "stop" }); return; } send(); };
   $("text").addEventListener("keydown", (e) => {
     if (slashItems.length) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); slashOn = (slashOn + (e.key === "ArrowDown" ? 1 : slashItems.length - 1)) % slashItems.length; return drawSlash(); }
@@ -1348,9 +1484,22 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "streamReset") { liveRaw = ""; liveShown = 0; if (liveEl) liveEl.innerHTML = ""; }
     if (m.type === "searching") step("Searched Google: " + m.q + (m.n ? "" : " (nothing found)"), !m.n);
     if (m.type === "ran") runCard(m);
+    if (m.type === "runStopped") runState(m.id, "stopped");
+    if (m.type === "secretSkipped") step("🔒 " + m.path + " wasn't sent: it can hold passwords or keys, so CodeFix only knows its name.", true);
+    if (m.type === "skippedFix") step("Skipped the change to " + m.path + " (you chose Skip) — the file stays as it was.", true);
+    if (m.type === "cmdSkipped") step("Didn't run " + m.cmd + " (you chose not to).", true);
+    if (m.type === "verifying") step("Checking the job like a developer before saying it's done: " + m.what);
+    if (m.type === "verified") step(m.ok ? "✓ The check passed: it builds" : "The check found a problem — reading it to fix it", !m.ok);
+    if (m.type === "checkpoint") {
+      let el = document.querySelector('.ckpt[data-job="' + m.job + '"]');
+      if (!el) { el = add("sure ckpt", ""); el.dataset.job = m.job; }
+      el.innerHTML = "💾 Checkpoint: " + m.n + " file" + (m.n === 1 ? "" : "s") + " saved before CodeFix changed " + (m.n === 1 ? "it" : "them") + ' in this job <button class="ghost" data-undojob="' + esc(m.job) + '">↶ Undo this whole job</button>';
+      el.title = m.files.join("\\n"); log.appendChild(el); if (thinking) log.appendChild(thinking);
+    }
+    if (m.type === "jobUndone") { const el = document.querySelector('.ckpt[data-job="' + m.job + '"]'); if (el) el.textContent = "↶ Undone: " + m.n + " of " + m.of + " file" + (m.of === 1 ? "" : "s") + " put back as they were before this job."; }
     if (m.type === "busyWait") step("CodeFix's AI is busy this minute — asking again by itself in " + m.secs + "s (try " + m.n + " of 3). Press ■ to stop.", true);
     if (m.type === "already") step("Your app is already running" + (m.url ? " at " + m.url.replace(/^https?:\\/\\//, "") : "") + ", so I didn't start it again: it reloads by itself when files change" + (m.url ? ". Opening the preview." : "."));
-    if (m.type === "ranAll") { runningAll = false; if (!m.ok) pendingNext = ""; if (waitAfter) { waitAfter = false; afterTurn(); } }
+    if (m.type === "ranAll") { runningAll = false; setBusyUi(); if (!m.ok) pendingNext = ""; if (waitAfter) { waitAfter = false; afterTurn(); } }
     if (m.type === "runStart") runState(m.id, "running");
     if (m.type === "runOut") { runOutput(m.id, m.out); runState(m.id, m.state); }
     if (m.type === "runEnd") { runOutput(m.id, m.out); runState(m.id, m.code == null ? "ended" : m.code === 0 ? "done" : "failed", m.code, m.ms); }

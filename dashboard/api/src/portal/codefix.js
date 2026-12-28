@@ -5,7 +5,7 @@
 import crypto from "node:crypto";
 import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
-import { DESIGN_KINDS, LANGUAGES, MODES, REPLY_LANGS, applyEdits, brokenImports, wrongImports, cleanLesson, lessonWords, looksCutOff, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
+import { DESIGN_KINDS, LANGUAGES, MODES, REPLY_LANGS, applyEdits, brokenImports, wrongImports, SECRET_FILE, cleanLesson, lessonWords, looksCutOff, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
 import { createGithub } from "../lib/codefix-github.js";
 import { codefixSearch, resultsText, safeQuery, searchAllowance } from "../lib/codefix-search.js";
 import { guidesFor } from "../lib/doctor/guides.js";
@@ -190,6 +190,9 @@ export default async function codefixRoutes(app, { ctx }) {
       const projectName = b.mode === "site" ? "" : b.projectName;
       const memory = await memoryNotes(customer.id, projectName);
       const lessons = b.mode === "fix" || b.mode === "teach" ? await lessonsFor(`${b.error}\n${b.question}`, b.language) : [];
+      // Secret files never reach the AI, even from an editor that didn't leave them out.
+      const secretsLeft = b.files.filter((f) => SECRET_FILE.test(f.path)).map((f) => f.path);
+      if (secretsLeft.length) b.files = b.files.filter((f) => !SECRET_FILE.test(f.path));
       const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, lessons, reply: b.reply, kind: b.kind, pictures: images.length, runs: (b.features ?? []).includes("runs"), running: b.running ?? "", client: source === "chrome" ? ((b.features ?? []).includes("tasks") ? "chrome-agent" : "chrome-old") : source };
       // Earlier turns of this conversation (the last three), so "still not working" is understood.
       const history = [];
@@ -218,6 +221,7 @@ export default async function codefixRoutes(app, { ctx }) {
       const pics = images.map((i) => ({ type: i.type, data: i.data }));
       let text = await ask([...history, { role: "user", content: requestText(now), images: pics }]);
       let answer = parseAnswer(restore(text, secrets));
+      if (secretsLeft.length) answer.problem = [`🔒 I didn't read ${secretsLeft.join(", ")}: ${secretsLeft.length > 1 ? "they hold" : "it holds"} passwords or keys, so ${secretsLeft.length > 1 ? "they stay" : "it stays"} on your computer.`, answer.problem].filter(Boolean).join("\n\n");
       // CodeFix wants to look something up: Google (once per message, within the daily allowance), then it answers with the results.
       // The search words come from the answer before secrets are put back, so a hidden password can never reach Google.
       const searched = [];

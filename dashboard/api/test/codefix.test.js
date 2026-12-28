@@ -6,7 +6,7 @@ import { createContext } from "../src/context.js";
 import { sameFile } from "../src/portal/codefix.js";
 import { browseText, parseBrowse } from "../src/portal/codefix-browse.js";
 import { COMPUTER_SYSTEM, NOT_EXECUTED, resultBlocks } from "../src/portal/codefix-computer.js";
-import { SYSTEMS, applyEdits, brokenImports, wrongImports, requestText, exportsOf, createCodeFixAI, looksCutOff, diffHunks, lineDiff, parseAnswer, redact, restore } from "../src/lib/codefix.js";
+import { SYSTEMS, applyEdits, brokenImports, wrongImports, requestText, SECRET_FILE, exportsOf, createCodeFixAI, looksCutOff, diffHunks, lineDiff, parseAnswer, redact, restore } from "../src/lib/codefix.js";
 
 let admin, portal, pctx, db;
 const seen = [];
@@ -963,5 +963,28 @@ test("CodeFix in Chrome never refuses a job on a website: it starts Do it for me
     assert.match(seen, /can't click in the page yet/, "Chrome 0.3.0 sends no features");
     assert.equal((await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: q, features: ["tasks", "recommend"] }, headers: h })).statusCode, 200);
     assert.match(seen, /CodeFix can do it in the page for them/, "0.4.3 and newer have Do it for me");
+  } finally { pctx.codefixAI = fake; }
+});
+
+test("CodeFix works like a careful developer: secret files never reach the AI, working code is kept, failures come with a way back", async () => {
+  for (const f of [".env", "web/.env.local", ".env.production", "keys/server.key", "id_rsa", "credentials.json", "google-service-account.json", ".npmrc"]) assert.ok(SECRET_FILE.test(f), f);
+  for (const f of [".env.example", "src/App.tsx", "src/keyboard.ts", "src/account.json", "docs/env.md"]) assert.ok(!SECRET_FILE.test(f), f);
+  assert.match(SYSTEMS.fix, /keep every feature that already works, change only what the job needs, and never delete a file or most of a file unless they asked/);
+  assert.match(SYSTEMS.fix, /Never ask for or repeat passwords, API keys or the contents of .env files/);
+  assert.match(SYSTEMS.fix, /When something fails[\s\S]*the safe way forward: the fix, or going back/);
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 50, \"session_minutes\": 0, \"free_weekly_tokens\": 0}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const v = await customer("secrets@shop.ng");
+  await db.query("UPDATE customers SET codefix_bonus = 1000000 WHERE id = $1", [v.id]);
+  const token = (await v.me("POST", "/api/account/codefix/tokens", { name: "VS Code" })).json().token;
+  const fake = pctx.codefixAI; let seen = "";
+  pctx.codefixAI = { ...fake, run: async (_m, messages) => { seen = messages.map((m) => m.content).join("\n"); return "=== PROBLEM ===\nThe key is read from process.env.PAYSTACK_SECRET_KEY.\n"; } };
+  try {
+    const r = await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: "why does payment fail", files: [{ path: ".env", code: "PAYSTACK_SECRET_KEY=fake-paystack-secret-for-test-only-42" }, { path: "src/pay.ts", code: "export const key = process.env.PAYSTACK_SECRET_KEY;" }] }, headers: { authorization: `Bearer ${token}` } });
+    assert.equal(r.statusCode, 200, r.body);
+    assert.doesNotMatch(seen, /fake-paystack-secret-for-test|=== FILE: \.env ===/, "the .env file never reached the AI");
+    assert.match(seen, /=== FILE: src\/pay.ts ===/);
+    assert.match(r.json().answer.problem, /🔒 I didn't read \.env: it holds passwords or keys, so it stays on your computer/);
+    const { rows: [c] } = await db.query("SELECT messages FROM codefix_chats WHERE id = $1", [r.json().chatId]);
+    assert.doesNotMatch(JSON.stringify(c.messages), /fake-paystack-secret-for-test/, "nor was it saved in the chat");
   } finally { pctx.codefixAI = fake; }
 });
