@@ -328,11 +328,11 @@ function allowSite(host) {
     });
   });
 }
-async function startAgent(goal) {
+async function startAgent(goal, again = false) {
   if (!key) return showAuth();
-  add("me", `<span class="tag">🧭 Do it for me</span>${esc(goal)}`);
+  if (!again) add("me", `<span class="tag">🧭 Do it for me</span>${esc(goal)}`);
   $("text").placeholder = "Paste code or the error, or say what's wrong (Enter to send, Shift+Enter for a new line)";
-  const tab = await openSite(); if (!tab) return;
+  const tab = await openSite(() => startAgent(goal, true)); if (!tab) return;
   agent = { goal, steps: [], tabId: tab.id, running: false, stop: false, asked: false };
   runAgent();
 }
@@ -444,10 +444,24 @@ async function inPage(tabId, func, args = [], world = "MAIN") {
   return result;
 }
 // Access + the open tab, or null (with the reason shown).
-async function openSite() {
+async function openSite(retry = null) {
   if (busy) return null;
-  if (!(await pageAccess())) { add("err", "CodeFix needs your OK to read pages. Press the button again and choose Allow."); return null; }
+  if (!(await pageAccess())) { askAccess(retry); return null; }
   return activeTab();
+}
+// Chrome's "allow" box shows at the top of the window and is easy to miss or close. Then the panel asks with its own
+// button: one press asks Chrome again, and once allowed the job that needed it carries on by itself.
+function askAccess(retry) {
+  document.querySelectorAll(".msg.access").forEach((x) => x.remove());
+  const d = add("agentask access", `<p>🔓 CodeFix needs Chrome's OK to work on websites. Press the button below. Chrome then asks at the top of the window, <b>“Read and change all your data on all websites”</b>: press <b>Allow</b>. CodeFix only uses it when you ask it to do something, and you watch every step.</p><div class="row"><button data-grant="1">🔓 Let CodeFix work on websites</button></div>`);
+  d.querySelector("button[data-grant]").onclick = () => {
+    // Asked straight from the press (no waiting first), so Chrome shows its box.
+    chrome.permissions.request(ALL_SITES).then((ok) => {
+      if (!ok) { d.querySelector("p").insertAdjacentHTML("beforeend", "<br><span class=\"muted\">Chrome wasn't allowed yet. Press the button again and choose <b>Allow</b> in Chrome's box at the top.</span>"); return; }
+      d.innerHTML = `<p class="muted">✓ CodeFix can work on websites now.</p>`;
+      if (retry) retry();
+    }).catch((e) => d.querySelector("p").insertAdjacentHTML("beforeend", `<br><span class="muted">Chrome said: ${esc(e.message)}</span>`));
+  };
 }
 const pathOf = (url) => {
   const u = new URL(url);
@@ -467,7 +481,7 @@ const room = (extra = 0) => Math.max(2000, charsMax - 3500 - extra);
 $("read").onclick = () => readAndAsk();
 async function readAndAsk(quiet = false) {
   if (busy) return false;
-  if (!(await pageAccess())) { if (!quiet) add("err", "CodeFix needs your OK to read pages. Press 📄 again and choose Allow."); return false; }
+  if (!(await pageAccess())) { if (!quiet) askAccess(() => readAndAsk()); return false; }
   const tab = quiet ? (await chrome.tabs.query({ active: true, currentWindow: true }))[0] : await activeTab();
   if (!tab?.id || !/^https?:/.test(tab.url ?? "")) return false;
   let r; const t0 = Date.now();
@@ -486,7 +500,7 @@ async function readAndAsk(quiet = false) {
 
 // 🎯 Point & fix: the customer clicks a part of the page, then says what to do with it (or just presses Send).
 $("pick").onclick = async () => {
-  const tab = await openSite(); if (!tab) return;
+  const tab = await openSite(() => $("pick").click()); if (!tab) return;
   $("pick").disabled = true;
   const note = add("muted", "🎯 Now click the part of the page you want fixed (a button, picture, menu, any section). Press Esc on the page to cancel.");
   let r = null;
@@ -524,7 +538,7 @@ async function loaded(tabId, ms = 20_000) {
   return true; // still loading after 20 s: measure what's there
 }
 $("phone").onclick = async () => {
-  const tab = await openSite(); if (!tab) return;
+  const tab = await openSite(() => $("phone").click()); if (!tab) return;
   working(true, "Opening a phone screen");
   let win, phoneTab, r, notes, shot = "";
   const job = card("Open it on a phone screen", { cmd: tab.url + "  ·  400 × 860" });
@@ -557,7 +571,7 @@ $("phone").onclick = async () => {
 
 // ⚡ Speed: how the page loaded (sizes, timings, heavy pictures, blocking scripts) + the page, so the fixes are real code.
 $("speed").onclick = async () => {
-  const tab = await openSite(); if (!tab) return;
+  const tab = await openSite(() => $("speed").click()); if (!tab) return;
   let r, speed; const t0 = Date.now();
   try { speed = await inPage(tab.id, speedRead); r = await inPage(tab.id, readThePage, [room(speed.length + 8)]); }
   catch (e) { return card("Measure how the page loads", { cmd: tab.url, since: t0 }).fail("Chrome didn't let CodeFix read this page: " + e.message); }
@@ -609,7 +623,7 @@ function tidy(html) {
 }
 async function eachLimit(items, n, f) { let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; await f(items[k], k); } })); }
 $("whole").onclick = async () => {
-  const tab = await openSite(); if (!tab) return;
+  const tab = await openSite(() => $("whole").click()); if (!tab) return;
   let first;
   try { first = await inPage(tab.id, readThePage, [room()]); } catch (e) { return card("Read the website", { cmd: tab.url }).fail("Chrome didn't let CodeFix read this page: " + e.message); }
   const origin = new URL(first.url).origin, host = new URL(first.url).host;
