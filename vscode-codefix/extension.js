@@ -3,6 +3,7 @@
 // royalmancloud.com, which hands a CodeFix key back to VS Code; the key lives in VS Code's secret storage.
 const vscode = require("vscode");
 const path = require("path");
+const fs = require("fs");
 const https = require("https");
 const http = require("http");
 const crypto = require("crypto");
@@ -366,7 +367,7 @@ class Chat {
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
-      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question", "tasks", "recommend", "runs"], running: this.runningNow(), ...(images.length ? { images } : {}) }, (q) => (this.req = q), (o) => {
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question", "tasks", "recommend", "runs"], running: this.runningNow(), git: this.gitState().text, ...(images.length ? { images } : {}) }, (q) => (this.req = q), (o) => {
         if (o.text) this.post({ type: "stream", text: o.text });
         else if (o.reset) this.post({ type: "streamReset" });
         else if (o.searched) for (const q of o.searched) this.post({ type: "searching", q: q.q, n: q.n });
@@ -553,8 +554,22 @@ class Chat {
     let ok = true; this.stopRuns = false; this.allRunning = true;
     // The answer's files go in first (Edit automatically writes them right after the answer shows).
     for (let i = 0; this.busy && i < 600; i++) await new Promise((r) => setTimeout(r, 200));
+    let gitReady = false;
     for (const cmd of cmds.slice(0, 8)) {
       if (this.stopRuns) { ok = false; break; }
+      // Git in a folder that isn't a repository yet: set one up first (git init), once. A push with no remote can't
+      // work, so it isn't run: CodeFix says how to put the project on GitHub instead.
+      if (/(?:^|&&\s*)git\s+(?!init\b|clone\b|--version\b|config\b)/.test(cmd)) {
+        let g = this.gitState();
+        if (!g.repo && !gitReady && !/(?:^|&&\s*)git\s+init\b/.test(cmds.join("\n"))) {
+          this.post({ type: "gitInit" });
+          const r0 = await this.runCommand("git init -b main", { auto: true });
+          if (!r0 || r0.cancelled || r0.code) { ok = false; break; }
+          g = this.gitState();
+        }
+        gitReady = true;
+        if (/(?:^|&&\s*)git\s+push\b/.test(cmd) && g.repo && !g.remote && !/git\s+remote\s+add\b/.test(cmds.join("\n"))) { this.post({ type: "noRemote" }); ok = false; break; }
+      }
       const r = await this.runCommand(String(cmd), { auto: true });
       if (!r || r.cancelled || r.stopped || this.stopRuns) { ok = false; break; }
       if (r.code || r.broken) { ok = false; if (r.run) setTimeout(() => this.autoTerm(r.run), 400); break; }
@@ -637,6 +652,27 @@ class Chat {
     return this.showApp(app);
   }
   async exists(u) { return vscode.workspace.fs.stat(u).then(() => true, () => false); }
+
+  // The project's git state, read from its .git folder (no command): is it a repository, which branch, which remote.
+  // A remote address never carries a password or token (user:token@ is taken out).
+  gitState() {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!root) return { repo: false, text: "" };
+    let dir = root, git = null;
+    for (let i = 0; i < 30; i++) {
+      const g = path.join(dir, ".git");
+      if (fs.existsSync(g)) { git = g; break; }
+      const up = path.dirname(dir); if (up === dir) break; dir = up;
+    }
+    if (!git) return { repo: false, remote: false, text: "not a git repository yet (no .git folder in this project or above it)" };
+    try {
+      if (fs.statSync(git).isFile()) { const m = /gitdir:\s*(.+)/.exec(fs.readFileSync(git, "utf8")); if (m) git = path.resolve(dir, m[1].trim()); }
+      const head = fs.readFileSync(path.join(git, "HEAD"), "utf8").trim(), branch = /^ref: refs\/heads\/(.+)$/.exec(head)?.[1] ?? "(detached)";
+      const cfg = fs.existsSync(path.join(git, "config")) ? fs.readFileSync(path.join(git, "config"), "utf8") : "";
+      const remotes = [...cfg.matchAll(/\[remote "([^"]+)"\][^[]*?url\s*=\s*(\S+)/g)].map((m) => `${m[1]} = ${m[2].replace(/\/\/[^@/]+@/, "//")}`);
+      return { repo: true, remote: remotes.length > 0, text: `a git repository on branch ${branch}; ${remotes.length ? "remote " + remotes.join(", ") : "no remote yet (not on GitHub)"}`.slice(0, 300) };
+    } catch { return { repo: true, remote: true, text: "a git repository" }; }
+  }
 
   // What is running in the terminals now, for CodeFix to know (so it doesn't start the app a second time).
   runningNow() {
@@ -1549,6 +1585,8 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "selfFixing") step("Fixing the " + m.n + " error" + (m.n === 1 ? "" : "s") + " my change added in " + m.path);
     if (m.type === "undone") { step("Put " + m.path + " back as it was before my change"); document.querySelectorAll('[data-check="' + m.id + '"] button').forEach((b) => (b.disabled = true)); }
     if (m.type === "movedPort") step("Your app is running at " + m.to.replace(/^https?:\\/\\//, "") + " (its terminal says so), not " + m.from.replace(/^https?:\\/\\//, "") + ", which another program is using. Opening " + m.to.replace(/^https?:\\/\\//, "") + ".", true);
+    if (m.type === "gitInit") step("This folder wasn't set up for git yet, so I'm doing that first (git init).");
+    if (m.type === "noRemote") step("I didn't push: this project isn't on GitHub yet. Create an empty repository at github.com/new (no README), then paste its address here and I'll connect it and push.", true);
     if (m.type === "starting") step("Nothing was running at " + m.url.replace(/^https?:\\/\\//, "") + ", so I'm starting your app. The preview opens when it's ready.");
     if (m.type === "noApp") step("I couldn't find an app to start here: there's no package.json with a dev or start script. Ask me to set the project up first.", true);
     if (m.type === "notRunning") step("Nothing is running at " + m.url + " yet — start the app first (press ▶ Run on its start command), then open the preview again.", true);

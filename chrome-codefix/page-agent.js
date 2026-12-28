@@ -48,6 +48,7 @@ async function agentDo(action) {
   const flash = (e) => { const o = e.style.outline, oo = e.style.outlineOffset; e.style.outline = "3px solid #d97757"; e.style.outlineOffset = "2px"; setTimeout(() => { e.style.outline = o; e.style.outlineOffset = oo; }, 1200); };
   const name = (e) => (e.getAttribute("aria-label") || (e.tagName !== "SELECT" && e.innerText) || (e.id && document.querySelector(`label[for="${CSS.escape(e.id)}"]`)?.innerText) || e.closest("label")?.innerText
     || e.getAttribute("placeholder") || e.getAttribute("name") || e.tagName.toLowerCase()).replace(/\s+/g, " ").trim().slice(0, 60);
+  window.__cfxLook = 0; // the look-around sweep stops: CodeFix knows what to use now
   if (action.id != null && !el) return { ok: false, why: "that part isn't on the page any more" };
   // A visible cursor that glides to each part before CodeFix uses it, with the part's name beside it, so a learner can follow along.
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -67,13 +68,20 @@ async function agentDo(action) {
     document.documentElement.append(c);
     return c;
   };
+  const say = (c, label) => { c.lastChild.textContent = label || ""; c.lastChild.style.display = label ? "" : "none"; };
+  // Step by step, like a person: "Found: Sign up" while it goes there, then "Clicking: Sign up" when it arrives.
   const moveTo = async (e, label) => {
+    const c = cursor();
+    c.style.transition = "left .7s cubic-bezier(.4,0,.2,1),top .7s cubic-bezier(.4,0,.2,1)";
+    const off = (() => { const r = e.getBoundingClientRect(); return r.bottom < 0 || r.top > innerHeight; })();
+    if (off) { say(c, `Scrolling to: ${name(e)}`); await wait(300); }
     e.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
-    await wait(450);
-    const r = e.getBoundingClientRect(), c = cursor();
-    c.lastChild.textContent = label || ""; c.lastChild.style.display = label ? "" : "none";
+    await wait(off ? 650 : 300);
+    const r = e.getBoundingClientRect();
+    say(c, `Found: ${name(e)}`);
     c.style.left = `${Math.round(r.left + Math.min(r.width / 2, 40))}px`; c.style.top = `${Math.round(r.top + r.height / 2)}px`;
     await wait(750);
+    say(c, label); await wait(350);
   };
   const ripple = () => {
     const c = document.getElementById("cfx-cursor"); if (!c) return;
@@ -153,20 +161,68 @@ async function agentDo(action) {
       return { ok: true };
     }
     case "scroll": {
-      const h = document.scrollingElement || document.documentElement;
+      const h = document.scrollingElement || document.documentElement, c = cursor();
+      c.style.transition = "left .5s ease,top .5s ease";
+      c.style.left = `${Math.round(innerWidth / 2)}px`; c.style.top = `${Math.round(action.where === "up" || action.where === "top" ? innerHeight * 0.2 : innerHeight * 0.8)}px`;
+      say(c, action.where === "up" || action.where === "top" ? "Scrolling up to look" : "Scrolling down to look further"); await wait(600);
       if (action.where === "top") scrollTo({ top: 0 }); else if (action.where === "bottom") scrollTo({ top: h.scrollHeight });
-      else scrollBy({ top: (action.where === "up" ? -0.8 : 0.8) * innerHeight });
+      else scrollBy({ top: (action.where === "up" ? -0.8 : 0.8) * innerHeight, behavior: "smooth" });
+      await wait(700);
       return { ok: true };
     }
     default: return { ok: false, why: "unknown step" };
   }
 }
 
+// While CodeFix decides what to do, the cursor looks around the screen step by step, like a person searching: it goes
+// over the buttons, links and boxes in view, top to bottom, with "Looking: …" beside it and a light outline on each.
+// It stops as soon as CodeFix acts (agentDo), the job stops, or after a while. Runs after the screenshot is taken.
+async function agentLook() {
+  const id = Date.now(); window.__cfxLook = id;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const going = () => window.__cfxLook === id && document.getElementById("cfx-agent-bar");
+  if (!going()) return false;
+  let c = document.getElementById("cfx-cursor");
+  if (!c) {
+    c = document.createElement("div"); c.id = "cfx-cursor"; c.setAttribute("aria-hidden", "true");
+    c.style.cssText = `position:fixed;left:${innerWidth / 2}px;top:${innerHeight / 2}px;z-index:2147483647;pointer-events:none`;
+    const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), path = document.createElementNS(NS, "path");
+    for (const [k, v] of Object.entries({ width: 26, height: 30, viewBox: "0 0 26 30" })) svg.setAttribute(k, v);
+    svg.style.cssText = "display:block;filter:drop-shadow(0 2px 3px rgba(0,0,0,.45))";
+    for (const [k, v] of Object.entries({ d: "M2 2 L2 24 L8 18.5 L12.5 28 L16.5 26.2 L12 17 L20 17 Z", fill: "#d97757", stroke: "#fff", "stroke-width": 2, "stroke-linejoin": "round" })) path.setAttribute(k, v);
+    svg.append(path);
+    const tag = document.createElement("span");
+    tag.style.cssText = "position:absolute;left:24px;top:22px;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis;background:#1f1e1c;color:#fff;padding:4px 9px;border-radius:7px;font:600 13px/1.2 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.3)";
+    c.append(svg, tag); document.documentElement.append(c);
+  }
+  const say = (t) => { c.lastChild.textContent = t; c.lastChild.style.display = ""; };
+  c.style.transition = "left .45s cubic-bezier(.4,0,.2,1),top .45s cubic-bezier(.4,0,.2,1)";
+  say("Looking at the page…"); await wait(500);
+  // The parts in view, top to bottom, at most 10, spread over the screen.
+  const inView = [...document.querySelectorAll("[data-cfx-id]")].filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.width > 2; })
+    .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top || a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+  const step = Math.max(1, Math.ceil(inView.length / 10)), pick = inView.filter((_, i) => i % step === 0).slice(0, 10);
+  const name = (e) => (e.getAttribute("aria-label") || (e.tagName !== "SELECT" && e.innerText) || e.getAttribute("placeholder") || e.getAttribute("name") || e.getAttribute("title") || "").replace(/\s+/g, " ").trim().slice(0, 50);
+  for (let round = 0; round < 3 && going(); round++) {
+    for (const e of pick) {
+      if (!going()) return true;
+      const r = e.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) continue;
+      c.style.left = `${Math.round(r.left + Math.min(r.width / 2, 40))}px`; c.style.top = `${Math.round(r.top + r.height / 2)}px`;
+      say(`Looking: ${name(e) || "this part"}`);
+      const o = e.style.outline, oo = e.style.outlineOffset; e.style.outline = "2px dashed rgba(217,119,87,.8)"; e.style.outlineOffset = "2px";
+      for (let t = 0; t < 11 && going(); t++) await wait(50); // stops at once when CodeFix acts, so no outline is left behind
+      e.style.outline = o; e.style.outlineOffset = oo;
+    }
+    if (going()) { say("Thinking about the next step…"); await wait(900); }
+  }
+  return true;
+}
+
 // The orange "CodeFix is working here · Stop" bar and a glow around the page while CodeFix works (on = false removes it).
 // Stop tells the side panel through the extension (chrome.runtime works in the isolated world).
 function agentOverlay(on, label) {
   document.getElementById("cfx-agent-bar")?.remove(); document.getElementById("cfx-agent-glow")?.remove();
-  if (!on) { document.getElementById("cfx-cursor")?.remove(); return true; }
+  if (!on) { window.__cfxLook = 0; document.getElementById("cfx-cursor")?.remove(); return true; }
   const glow = document.createElement("div"); glow.id = "cfx-agent-glow";
   glow.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483646;box-shadow:inset 0 0 0 3px #d97757,inset 0 0 22px rgba(217,119,87,.55);border-radius:2px";
   const bar = document.createElement("div"); bar.id = "cfx-agent-bar";

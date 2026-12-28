@@ -372,6 +372,8 @@ async function runAgent() {
       catch (e) { add("err", "Chrome didn't let CodeFix read this page: " + esc(e.message)); break; }
       const shot = tab.active ? await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 45 }).catch(() => "") : "";
       if (A.stop) break;
+      // While the AI decides, the cursor looks around the page step by step (after the screenshot, so it isn't in it).
+      chrome.scripting.executeScript({ target: { tabId }, func: agentLook }).catch(() => {});
       let r;
       try { r = await api("POST", "/api/codefix/v1/browse", { goal: A.goal, ...page, steps: A.steps.slice(-15), reply: $("reply").value, ...(shot ? { screenshot: shot.split(",")[1] } : {}) }); }
       catch (e) { if (e.status === 401) { await chrome.storage.local.remove("key"); showAuth("Please sign in again."); } else add("err", esc(e.message)); break; }

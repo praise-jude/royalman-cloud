@@ -28,6 +28,8 @@ const ASK = z.object({
   // What is running now in the customer's terminals (an editor that runs commands itself sends it), so CodeFix doesn't
   // start the app a second time: "npm run dev (in E-commerce) at http://localhost:5174/".
   running: z.string().max(600).regex(/^[^\0]*$/).default(""),
+  // The project's git state (an editor that runs commands sends it): not a repository yet, its branch, its remote.
+  git: z.string().max(300).regex(/^[^\0]*$/).default(""),
   // Screenshots, designs or photos of an error: up to 3, made smaller by the editor first (about 1,600 px).
   images: z.array(z.object({ name: z.string().trim().max(120).default("picture"), type: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
     data: z.string().min(100).max(2_800_000).regex(/^[A-Za-z0-9+/]+={0,2}$/) })).max(3).default([]), siteId: z.string().uuid().optional(), domain: z.string().trim().max(253).optional(),
@@ -195,7 +197,7 @@ export default async function codefixRoutes(app, { ctx }) {
       // Secret files never reach the AI, even from an editor that didn't leave them out.
       const secretsLeft = b.files.filter((f) => SECRET_FILE.test(f.path)).map((f) => f.path);
       if (secretsLeft.length) b.files = b.files.filter((f) => !SECRET_FILE.test(f.path));
-      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, lessons, reply: b.reply, kind: b.kind, pictures: images.length, runs: (b.features ?? []).includes("runs"), running: b.running ?? "", client: source === "chrome" ? ((b.features ?? []).includes("tasks") ? "chrome-agent" : "chrome-old") : source };
+      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, lessons, reply: b.reply, kind: b.kind, pictures: images.length, runs: (b.features ?? []).includes("runs"), running: b.running ?? "", git: b.git ?? "", client: source === "chrome" ? ((b.features ?? []).includes("tasks") ? "chrome-agent" : "chrome-old") : source };
       // Earlier turns of this conversation (the last three), so "still not working" is understood.
       const history = [];
       for (const m of (chat?.messages ?? carried).slice(-6)) {

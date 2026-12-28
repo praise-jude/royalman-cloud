@@ -269,7 +269,7 @@ ${REMEMBER}`,
 };
 
 /** The customer's request as one message. files: [{ path, code }]. */
-export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "", projectName = "", memory = [], lessons = [], reply = "auto", kind = "", pictures = 0, runs = false, running = "", client = "" }) {
+export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "", projectName = "", memory = [], lessons = [], reply = "auto", kind = "", pictures = 0, runs = false, running = "", git = "", client = "" }) {
   // Notes are about the customer in general, or about one project (by its folder name).
   const notes = memory.map((n) => (typeof n === "string" ? { note: n, project: null } : n));
   const general = notes.filter((n) => !n.project), here = notes.filter((n) => n.project);
@@ -293,7 +293,10 @@ export function requestText({ mode, language = "auto", question = "", error = ""
 - Put each command in its own code block, in the order to run them. Say what you're doing ("I'll install the packages", "Starting the app"); never "open a terminal", "type", "run this command" or "press Run".
 - Give each command once; don't repeat it in TEST. In TEST say what to look at in the preview: it opens by itself when the app is ready.
 - Only what is needed now: an install command only when packages were added or were never installed; the start command (npm run dev and the like) only when the app isn't already running (see RUNNING NOW): a running Vite or Next app reloads by itself after file changes. The start command goes last.
-- Never put commands that delete or overwrite things (rm -rf, git reset --hard, dropping a database) unless they asked for exactly that.`);
+- Never put commands that delete or overwrite things (rm -rf, git reset --hard, dropping a database) unless they asked for exactly that.
+- The commands haven't run when they read your answer: say what you're going to do ("I'll commit and push"), never that it's done ("Pushed", "Committed", "Staged") — they see each command's real result as it runs.
+- Git (see GIT below): in a folder that isn't a git repository yet, start with git init -b main. git commit needs git add first, then git commit -m "…" (a short message saying what changed). Never invent a remote address: when there's no remote, don't put git push; say in one line that the project isn't on GitHub yet and ask them to create an empty repository at https://github.com/new and paste its address here (then: git remote add origin <address>, git push -u origin main). Push to the branch GIT names, not always main.`);
+  if (git && runs && mode !== "site") parts.push(`GIT: ${git}`);
   if (running && mode !== "site") parts.push(`RUNNING NOW IN THEIR TERMINALS:\n${running}`);
   else if (runs && mode !== "site") parts.push(`RUNNING NOW IN THEIR TERMINALS: nothing. The app is not running, so never say it is "already running"; when they want to see it, put its start command (install first if packages were never installed).`);
   if (pictures) parts.push(`PICTURES: ${pictures} attached to this message (look at ${pictures > 1 ? "them" : "it"}).`);

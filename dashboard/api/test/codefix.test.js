@@ -994,3 +994,13 @@ test("CodeFix works like a careful developer: secret files never reach the AI, w
     assert.doesNotMatch(JSON.stringify(c.messages), /fake-paystack-secret-for-test/, "nor was it saved in the chat");
   } finally { pctx.codefixAI = fake; }
 });
+
+test("CodeFix and git: the AI is told the real git state, never to invent a remote or say it pushed before it ran", async () => {
+  const { requestText } = await import("../src/lib/codefix.js");
+  const t = requestText({ mode: "fix", question: "commit and push", runs: true, git: "not a git repository yet (no .git folder in this project or above it)" });
+  assert.match(t, /GIT: not a git repository yet/);
+  assert.match(t, /git init -b main/);
+  assert.match(t, /Never invent a remote address/);
+  assert.match(t, /never that it's done \("Pushed"/);
+  assert.doesNotMatch(requestText({ mode: "fix", question: "x", runs: false, git: "a git repository" }), /GIT:/, "only editors that run commands");
+});
