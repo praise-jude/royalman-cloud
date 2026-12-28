@@ -1583,7 +1583,7 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "ranAll") { runningAll = false; setBusyUi(); if (!m.ok) pendingNext = ""; if (waitAfter) { waitAfter = false; afterTurn(); } }
     if (m.type === "runStart") runState(m.id, "running");
     if (m.type === "runOut") { runOutput(m.id, m.out); runState(m.id, m.state); }
-    if (m.type === "runEnd") { runOutput(m.id, m.out); runState(m.id, m.code == null ? "ended" : m.code === 0 ? "done" : "failed", m.code, m.ms); }
+    if (m.type === "runEnd") { runOutput(m.id, m.out); runState(m.id, m.code == null ? "ended" : m.code === 0 ? "done" : "failed", m.code, m.ms); if (m.note) step(m.note + "."); }
     // CodeFix checks its own change, like a developer: VS Code's errors in that file before and after.
     if (m.type === "check") {
       if (m.ok) step("Checked " + m.path + " — no new errors");
@@ -1714,10 +1714,13 @@ function activate(ctx) {
       }),
       vscode.window.onDidEndTerminalShellExecution((e) => {
         const run = terminalRuns.find((r) => r.exec === e.execution); if (!run) return;
-        run.code = e.exitCode ?? null; run.end = Date.now(); chat.pushTerminal();
+        run.code = e.exitCode ?? null; run.end = Date.now();
+        // "git commit" with nothing new to save exits with 1, but nothing went wrong: everything is already committed.
+        if (run.code === 1 && /(?:^|&&\s*)git\s+commit\b/.test(run.cmd) && /nothing to commit|nothing added to commit|no changes added to commit/i.test(run.out)) { run.code = 0; run.calm = "Nothing new to commit: everything is already saved in git"; }
+        chat.pushTerminal();
         run.card?.resolve?.({ code: run.code ?? 0, run });
         if (chat.appTerms?.has(e.terminal)) chat.appTerms.delete(e.terminal);
-        if (run.cardId) chat.post({ type: "runEnd", id: run.cardId, code: run.code, ms: run.end - run.start, out: run.out.slice(-4000) });
+        if (run.cardId) chat.post({ type: "runEnd", id: run.cardId, code: run.code, ms: run.end - run.start, out: run.out.slice(-4000), note: run.calm });
       }),
     );
   }
