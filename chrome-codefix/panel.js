@@ -9,7 +9,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const fmt = (s) => esc(s).replace(/```[\w+-]*\n?([\s\S]*?)```/g, (_m, c) => "<pre>" + c + "</pre>").replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
 const clock = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return t < 60 ? t + "s" : Math.floor(t / 60) + "m " + String(t % 60).padStart(2, "0") + "s"; };
 const sure = { high: "✓ I'm confident in this fix", medium: "Fairly confident — give it a quick test", low: "Not fully sure — test it carefully" };
-const TOOLS = ["read", "pick", "phone", "speed", "whole", "site"];
+const TOOLS = ["read", "pick", "phone", "speed", "whole", "site", "act"];
 const ADD_CSS = "When the change is only styling, answer with a new file named codefix.css holding just the CSS to add, so it can be tried on the page.";
 
 let account = null, askedToRead = false, key = null, chatId = null, chatMode = "fix", siteDomain = null, busy = false, attached = [], fixes = new Map(), fileMax = 3, charsMax = 12_000, page = null, picked = null;
@@ -81,7 +81,7 @@ function working(on, what = "") {
   if (on) {
     startedAt = Date.now();
     let k = Math.floor(Math.random() * VERBS.length);
-    thinking = add("working", `<span class="dots3" aria-hidden="true"><i></i><i></i><i></i></span> <b class="verb">${esc(what || VERBS[k])}…</b> <span class="secs">0s</span>`);
+    thinking = add("working", `<span class="dots3" aria-hidden="true"><i></i><i></i><i></i></span> <b class="verb">${esc(what || VERBS[k])}…</b> <span class="secs">0s</span><span class="muted">· thinking</span>`);
     timer = setInterval(() => {
       if (!thinking) return;
       const t = Date.now() - startedAt;
@@ -95,22 +95,31 @@ const step = (text, ok = true) => { const d = add("step" + (ok ? "" : " bad"), e
 // Failed, the time it took, what it found and (Show output) the details. `since` backdates the start of jobs already done.
 const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 function card(title, { where = "Page", cmd = "", since = Date.now() } = {}) {
-  const d = add("run", `<div class="runhead"><span class="dot"></span><span class="muted">${esc(where)}</span> <b>${esc(title)}</b><span class="grow"></span><span class="badge">Running</span></div>`
-    + (cmd ? `<div class="runcmd">${esc(cmd)}</div>` : "") + `<div class="runnote" hidden></div>`
-    + `<div class="runfoot"><span class="muted when">Started ${hhmm(since)}</span><span class="grow"></span><a href="#" class="showout" hidden>Show output</a></div><pre class="runout" hidden></pre>`);
+  // One row on the timeline, like Claude Code's: ● Page  Read the page ……… 12 lines ›   (the result underneath).
+  const d = add("run", `<div class="runhead" title="${esc(cmd)}"><span class="dot"></span><span class="where">${esc(where)}</span><b>${esc(title)}</b><span class="grow"></span>`
+    + `<a href="#" class="showout" hidden></a><span class="badge">Running…</span></div><div class="runnote" hidden></div><pre class="runout" hidden></pre>`);
   d.dataset.state = "running";
   if (thinking) log.appendChild(thinking);
-  const out = (text) => { if (!text) return; d.querySelector(".runout").textContent = text; d.querySelector(".showout").hidden = false; };
+  const out = (text) => {
+    if (!text) return;
+    const full = (cmd ? `${cmd}\n\n` : "") + text, n = full.split("\n").length;
+    d.querySelector(".runout").textContent = full;
+    const a = d.querySelector(".showout"); a.hidden = false; a.textContent = `${n} line${n === 1 ? "" : "s"} ›`;
+  };
   const end = (state, note, details) => {
     if (d.dataset.state !== "running") return;
     d.dataset.state = state;
-    d.querySelector(".badge").textContent = { done: "Done", warn: "Problems found", failed: "Failed" }[state];
-    d.querySelector(".when").textContent = (state === "failed" ? "Failed after " : "Finished in ") + clock(Math.max(1000, Date.now() - since));
+    const took = clock(Math.max(1000, Date.now() - since));
+    d.querySelector(".badge").textContent = { done: "Finished", warn: "Problems found", failed: "Failed" }[state];
+    d.querySelector(".runhead").title = `${cmd ? cmd + " · " : ""}${state === "failed" ? "failed after" : "took"} ${took} · started ${hhmm(since)}`;
     if (note) { const n = d.querySelector(".runnote"); n.textContent = note; n.hidden = false; }
     out(details);
+    if (!d.querySelector(".showout").hidden && state === "done") d.querySelector(".badge").hidden = true; // "12 lines ›" says it
   };
   return { el: d, out, done: (n, x) => end("done", n, x), warn: (n, x) => end("warn", n, x), fail: (n, x) => end("failed", n, x), drop: () => d.remove() };
 }
+// A grey line on the timeline: what CodeFix is doing, in its own words ("Opening your profile.").
+const say = (text) => { const d = add("say", esc(text)); if (thinking) log.appendChild(thinking); return d; };
 
 async function ask(body, label, shown) {
   if (!key) return showAuth();
@@ -170,7 +179,7 @@ function zipAll({ zip, notes }) {
 }
 log.addEventListener("click", async (e) => {
   const so = e.target.closest("a.showout");
-  if (so) { e.preventDefault(); const pre = so.closest(".msg").querySelector(".runout"); pre.hidden = !pre.hidden; so.textContent = pre.hidden ? "Show output" : "Hide output"; return; }
+  if (so) { e.preventDefault(); const pre = so.closest(".msg").querySelector(".runout"); pre.hidden = !pre.hidden; so.textContent = so.textContent.replace(/[›⌄]$/, pre.hidden ? "›" : "⌄"); return; }
   const w = e.target.closest("button[data-worked]");
   if (w) {
     w.disabled = true;
@@ -188,8 +197,12 @@ log.addEventListener("click", async (e) => {
 });
 
 async function sendTyped() {
+  if (agent?.running) { agent.stop = true; return; } // the send button is Stop while CodeFix works the page
   if (busy) return;
   const text = $("text").value.trim();
+  // CodeFix asked something while working the page: the answer carries the same job on.
+  if (agent?.asked && text) { $("text").value = ""; add("me", esc(text)); agent.steps.push({ did: "Asked the customer", result: `They answered: ${text.slice(0, 300)}` }); agent.asked = false; return runAgent(); }
+  if (text && (agentNext || (!attached.length && !picked && !page && chatMode !== "site" && !looksLikeCode(text) && TASK_RE.test(text) && !parseBrowserCommands(text)))) { agentNext = false; $("text").value = ""; return startAgent(text); }
   // Browser jobs in plain words ("mute this tab", "open facebook then search for hosting") are done straight away, free.
   const acts = !attached.length && !picked ? parseBrowserCommands(text) : null;
   if (acts) {
@@ -245,6 +258,115 @@ async function checkSite(url) {
 $("site").onclick = async () => { if (busy) return; const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); checkSite(tab?.url ?? ""); };
 
 function newChat() { chatId = null; chatMode = "fix"; siteDomain = null; page = null; picked = null; fixes.clear(); log.innerHTML = ""; chips(); }
+
+// ---------- CodeFix works the browser (like Claude in Chrome) ----------
+// The customer says what to do; CodeFix reads the page, the AI picks one step, the panel does it (each step a card),
+// reads the page again, and so on until the AI says it's done or asks something. Each website is allowed first; it never
+// types passwords or pays, sends or deletes without asking; Stop (in the panel or on the page) ends it at once.
+const TASK_RE = /^(?:please\s+|pls\s+|kindly\s+|can you\s+|could you\s+|help me\s+)*(?:take me|go to|go back to|navigate|find (?:me|the|my)|click|press|tap|fill|sign ?up|register|log ?in|sign ?in|book|order|buy|look up|show me|set up|setup|turn (?:on|off)|subscribe|check out|apply|change my|update my|open my|open the)\b/i;
+const MAX_STEPS = 25;
+let agent = null, agentNext = false;
+chrome.runtime.onMessage.addListener((m) => { if (m?.type === "codefix-agent-stop" && agent?.running) agent.stop = true; });
+$("act").onclick = () => {
+  if (busy) return;
+  const t = $("text").value.trim();
+  if (t) { $("text").value = ""; return startAgent(t); }
+  agentNext = true;
+  $("text").placeholder = "What should CodeFix do in the browser? (like: take me to my profile, or fill this form with my business details)";
+  $("text").focus();
+};
+const agentSites = async () => (await chrome.storage.session.get("agentSites")).agentSites ?? [];
+// "May CodeFix use this website?" asked in the chat, once per website while Chrome is open.
+function allowSite(host) {
+  return new Promise((done) => {
+    const d = add("agentask", `<p>🧭 May CodeFix click and type on <b>${esc(host)}</b> for you? You watch every step, it asks before paying, sending or deleting anything, it never types passwords, and you can press <b>Stop</b> any time.</p><div class="row"><button data-a="yes">Allow on ${esc(host)}</button><button class="ghost" data-a="no">Not now</button></div>`);
+    d.addEventListener("click", async (e) => {
+      const b = e.target.closest("button[data-a]"); if (!b) return;
+      const ok = b.dataset.a === "yes";
+      d.innerHTML = `<p class="muted">${ok ? `✓ CodeFix may use ${esc(host)} until Chrome closes.` : "OK, CodeFix won't touch this website."}</p>`;
+      if (ok) await chrome.storage.session.set({ agentSites: [...new Set([...(await agentSites()), host])] });
+      done(ok);
+    });
+  });
+}
+async function startAgent(goal) {
+  if (!key) return showAuth();
+  add("me", `<span class="tag">🧭 Do it for me</span>${esc(goal)}`);
+  $("text").placeholder = "Paste code or the error, or say what's wrong (Enter to send, Shift+Enter for a new line)";
+  const tab = await openSite(); if (!tab) return;
+  agent = { goal, steps: [], tabId: tab.id, running: false, stop: false, asked: false };
+  runAgent();
+}
+const settleTab = (tabId, ms = 15000) => new Promise((res) => {
+  let t = null;
+  const end = () => { clearTimeout(t); chrome.tabs.onUpdated.removeListener(on); setTimeout(res, 500); };
+  function on(id, info) { if (id === tabId && info.status === "complete") end(); }
+  t = setTimeout(end, ms);
+  chrome.tabs.onUpdated.addListener(on);
+  chrome.tabs.get(tabId).then((x) => { if (x?.status === "complete") setTimeout(() => { if (t) end(); }, 900); }).catch(end);
+});
+const actionTitle = (a, els) => {
+  const el = els.find((e) => e.id === a.id), what = el ? `“${(el.label || el.kind).slice(0, 50)}”` : "";
+  if (a.do === "fill") return `Fill in ${a.fields?.length ?? 0} field${a.fields?.length === 1 ? "" : "s"} of the form`;
+  return { click: `Click ${what}`, type: `Type “${String(a.text ?? "").slice(0, 40)}”${what ? ` into ${what}` : ""}`, select: `Choose “${a.text}”${what ? ` in ${what}` : ""}`, enter: "Press Enter",
+    scroll: `Scroll ${a.where}`, open: `Open ${String(a.url ?? "").replace(/^https?:\/\/(www\.)?/, "").slice(0, 60)}`, back: "Go back", wait: "Wait for the page" }[a.do] ?? "Next step";
+};
+async function runAgent() {
+  const A = agent; if (!A) return;
+  A.running = true; A.stop = false;
+  working(true, "Working on the page");
+  $("send").disabled = false; $("send").title = "Stop";
+  let tabId = A.tabId;
+  const overlay = (on) => chrome.scripting.executeScript({ target: { tabId }, func: agentOverlay, args: [on, "CodeFix is working here"] }).catch(() => {});
+  try {
+    for (let n = 0; n < MAX_STEPS; n++) {
+      if (A.stop) break;
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (!tab) { add("err", "The tab CodeFix was working in was closed."); break; }
+      if (!/^https?:/.test(tab.url ?? "")) { add("err", "CodeFix can only work on websites (Chrome's own pages can't be used)."); break; }
+      const host = new URL(tab.url).host;
+      if (!(await agentSites()).includes(host)) { working(false); if (!(await allowSite(host))) break; working(true, "Working on the page"); $("send").disabled = false; }
+      await overlay(true);
+      let page;
+      try { [{ result: page }] = await chrome.scripting.executeScript({ target: { tabId }, func: agentRead }); }
+      catch (e) { add("err", "Chrome didn't let CodeFix read this page: " + esc(e.message)); break; }
+      const shot = tab.active ? await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 45 }).catch(() => "") : "";
+      if (A.stop) break;
+      let r;
+      try { r = await api("POST", "/api/codefix/v1/browse", { goal: A.goal, ...page, steps: A.steps.slice(-15), reply: $("reply").value, ...(shot ? { screenshot: shot.split(",")[1] } : {}) }); }
+      catch (e) { if (e.status === 401) { await chrome.storage.local.remove("key"); showAuth("Please sign in again."); } else add("err", esc(e.message)); break; }
+      if (A.stop) break;
+      const a = r.action;
+      if (a.do === "done") { add("ai", `<p>${fmt(a.text || r.say)}</p>`); agent = null; break; }
+      if (a.do === "ask") { add("ai", `<p>${fmt(a.text)}</p><p class="muted">Answer in the box and press Send, and CodeFix carries on.</p>`); A.asked = true; break; }
+      if (r.say) say(r.say);
+      const c = card(actionTitle(a, page.elements), { where: "Chrome", cmd: page.url });
+      let res;
+      try {
+        if (a.do === "open") { if (!/^https?:\/\//i.test(a.url)) throw new Error("not a website address"); await chrome.tabs.update(tabId, { url: a.url }); await settleTab(tabId); res = { ok: true }; }
+        else if (a.do === "back") { await chrome.tabs.goBack(tabId); await settleTab(tabId); res = { ok: true }; }
+        else if (a.do === "wait") { await new Promise((x) => setTimeout(x, 1500)); res = { ok: true }; }
+        else {
+          const before = tab.url;
+          [{ result: res }] = await chrome.scripting.executeScript({ target: { tabId }, func: agentDo, args: [a] });
+          await new Promise((x) => setTimeout(x, 900));
+          const now = await chrome.tabs.get(tabId).catch(() => null);
+          if (now && (now.status === "loading" || now.url !== before)) await settleTab(tabId);
+        }
+      } catch (e) { res = { ok: false, why: e.message }; }
+      if (res?.ok) c.done(res.what ? (a.do === "fill" ? res.what[0].toUpperCase() + res.what.slice(1) : `Done: ${res.what}`) : "Done");
+      else c.fail(res?.why || "That didn't work");
+      A.steps.push({ did: actionTitle(a, page.elements), result: res?.ok ? (res.what && a.do === "fill" ? res.what : "done") : `didn't work: ${res?.why || "unknown"}` });
+      if (n === MAX_STEPS - 1) add("ai", `<p>I've done ${MAX_STEPS} steps on this and stopped so it doesn't run on forever. Tell me to carry on if you want me to keep going.</p>`), A.asked = true;
+    }
+    if (A.stop) add("muted", "■ Stopped. Nothing else was done.");
+  } finally {
+    A.running = false;
+    await overlay(false);
+    working(false); $("send").title = "";
+    if (agent === A && (A.stop || !A.asked)) agent = null; // kept only while CodeFix waits for their answer
+  }
+}
 
 // ---------- reading and changing the open page (only when the customer presses a button) ----------
 const ALL_SITES = { origins: ["http://*/*", "https://*/*"] };

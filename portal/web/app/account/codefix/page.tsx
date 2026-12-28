@@ -7,7 +7,8 @@ import UsabilityTab from "./studies";
 
 type Row = { t: " " | "-" | "+" | "…"; s: string };
 type FixedFile = { path: string; code: string; isNew?: boolean; diff?: Row[] };
-type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string; remember?: string[]; missing?: string[]; searched?: { q: string; n: number }[]; sources?: { title: string; url: string }[] };
+type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string; remember?: string[]; missing?: string[]; searched?: { q: string; n: number }[]; sources?: { title: string; url: string }[];
+  tasks?: { done: boolean; text: string }[]; edited?: { path: string; changes: number }[]; next?: string; recommend?: string[] };
 type Msg = { role: "user"; at: string; pictures?: number; question?: string; error?: string; files?: { path: string; code: string }[]; site?: { domain: string } }
   | { role: "assistant"; at: string; answer: Answer; by?: string; pr?: { url: string; number: number }; published?: Published; worked?: boolean };
 type Published = { repo: string; url: string; pages: string; pagesOn: boolean };
@@ -262,7 +263,7 @@ function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach" | "desi
     else if (t.length > 4000) { sendFiles.push({ path: "message.txt", code: t }); question = "My full request is in message.txt."; }
     setBusy(true);
     try {
-      const r = await api<{ chatId: string; continued?: boolean }>("POST", "/api/account/codefix", { mode, chatId, question, files: sendFiles, ...(kind ? { kind } : {}), ...(pictures.length ? { images: pictures.map(({ name, type, data }) => ({ name, type, data })) } : {}) });
+      const r = await api<{ chatId: string; continued?: boolean }>("POST", "/api/account/codefix", { mode, chatId, question, files: sendFiles, features: ["tasks", "recommend"], ...(kind ? { kind } : {}), ...(pictures.length ? { images: pictures.map(({ name, type, data }) => ({ name, type, data })) } : {}) });
       if (r.continued) toast("That conversation was full, so CodeFix carried on in a new one");
       onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
       setFiles([]); setText(""); setPictures([]);
@@ -422,7 +423,23 @@ function DesignPreview({ file, all }: { file: FixedFile; all: FixedFile[] }) {
   );
 }
 
-function AnswerView({ a }: { a: Answer }) {
+// A big job's checklist, like Claude Code's: what's done (✓) and what's still to do, with how far the job has come.
+function Tasks({ tasks }: { tasks: { done: boolean; text: string }[] }) {
+  const done = tasks.filter((t) => t.done).length;
+  return (
+    <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "8px 12px" }}>
+      <div className="row between" style={{ gap: 8 }}><b className="small">Tasks</b><span className="xs muted">{done} of {tasks.length} done</span></div>
+      <div style={{ height: 4, borderRadius: 4, background: "var(--border)", margin: "6px 0 8px", overflow: "hidden" }}><div style={{ width: `${Math.round((done / tasks.length) * 100)}%`, height: "100%", background: "var(--accent, #2e9e5b)" }} /></div>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0 }} className="small">
+        {tasks.map((t, i) => <li key={i} style={{ display: "flex", gap: 8, padding: "2px 0", color: t.done ? "var(--muted)" : undefined }}>
+          <span aria-hidden="true" style={{ color: t.done ? "#2e9e5b" : "var(--muted)", width: 14 }}>{t.done ? "✓" : "○"}</span>
+          <span style={{ textDecoration: t.done ? "line-through" : undefined }}>{t.text}</span><span className="sr-only">{t.done ? " (done)" : " (to do)"}</span></li>)}
+      </ul>
+    </div>
+  );
+}
+
+function AnswerView({ a, onAsk }: { a: Answer; onAsk?: (text: string) => void }) {
   const toast = useToast();
   const [full, setFull] = useState<Record<string, boolean>>({});
   // How sure CodeFix is about the change it made (shown only when it changed code, so it never reads like a question).
@@ -431,12 +448,13 @@ function AnswerView({ a }: { a: Answer }) {
     <div className="stack" style={{ gap: 10 }}>
       {!!a.searched?.length && <span className="xs muted">{a.searched.map((q) => `🔎 Searched Google: ${q.q}${q.n ? "" : " (nothing found)"}`).join(" · ")}</span>}
       {a.problem && <div>{(a.fix || a.files.length || a.steps || a.test) ? <b>The problem</b> : null}<p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.problem}</p></div>}
+      {!!a.tasks?.length && <Tasks tasks={a.tasks} />}
       {a.fix && <div><b>The fix</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.fix}</p></div>}
       {a.steps && <div><b>Steps</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.steps}</p></div>}
       {a.files.map((f) => (
         <div key={f.path} className="stack" style={{ gap: 6 }}>
           <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
-            <span className="small"><b>{f.path}</b>{f.isNew ? <span className="tag" style={{ marginLeft: 6 }}>new file</span> : null}</span>
+            <span className="small"><b>{f.path}</b>{f.isNew ? <span className="tag" style={{ marginLeft: 6 }}>new file</span> : null}{(() => { const e = a.edited?.find((x) => x.path === f.path); return e ? <span className="xs muted" style={{ marginLeft: 6 }}>edited in {e.changes} place{e.changes === 1 ? "" : "s"}</span> : null; })()}</span>
             <span className="row" style={{ gap: 6 }}>
               {isVisual(f.path) && <button className="btn sm ghost" onClick={() => setFull({ ...full, ["code:" + f.path]: !full["code:" + f.path] })}>{full["code:" + f.path] ? "Show design" : "Show code"}</button>}
               {f.diff && !f.isNew && (!isVisual(f.path) || full["code:" + f.path]) && <button className="btn sm ghost" onClick={() => setFull({ ...full, [f.path]: !full[f.path] })}>{full[f.path] ? "Show changes" : "Show whole file"}</button>}
@@ -450,6 +468,10 @@ function AnswerView({ a }: { a: Answer }) {
         </div>
       ))}
       {!!a.missing?.length && <span className="small"><span className="tag warn">Not written yet</span> {a.missing.join(", ")} <span className="soft">— say “continue” and CodeFix writes them.</span></span>}
+      {!!a.recommend?.length && <div style={{ borderLeft: "3px solid #d97757", paddingLeft: 10 }}>
+        <b className="small">CodeFix recommends</b>
+        <ul className="small" style={{ margin: "4px 0 0", paddingLeft: 18 }}>{a.recommend.map((x) => <li key={x} style={{ margin: "2px 0" }}>{x}{onAsk && <> <button className="btn sm ghost" style={{ marginLeft: 4 }} onClick={() => onAsk(`Please do this: ${x}`)}>Do this</button></>}</li>)}</ul>
+      </div>}
       {a.test && <div><b>How to test it</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.test}</p></div>}
       {a.lesson && <div className="banner" style={{ margin: 0 }}><b>Lesson</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.lesson}</p></div>}
       {!!a.sources?.length && <div><b>Sources</b><ul className="small" style={{ margin: "4px 0 0", paddingLeft: 18 }}>{a.sources.filter((x) => /^https?:\/\//.test(x.url)).map((x) => <li key={x.url}><a href={x.url} target="_blank" rel="noopener noreferrer nofollow">{x.title}</a> <span className="xs muted">{new URL(x.url).hostname}</span></li>)}</ul></div>}
@@ -477,6 +499,14 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
     try { await api("POST", "/api/account/codefix", { mode: "design", chatId: chat.id, question: "Make this design as an editable SVG file for Figma and Adobe XD (design.svg), the same size, layout, colours and text." }); onUpdate(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`)); }
     catch (x: any) { toast(x.message); } finally { setBusy(false); }
   };
+  // "Do this" on one of CodeFix's recommendations asks for it in this chat.
+  const doThis = async (question: string) => {
+    if (busy) return;
+    setBusy(true);
+    try { await api("POST", "/api/account/codefix", { mode: chat.mode, chatId: chat.id, question, features: ["tasks", "recommend"] }); onUpdate(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`)); }
+    catch (x: any) { toast(x.message); } finally { setBusy(false); }
+  };
+  const lastAt = chat.messages.length - 1;
   const siteDomain = chat.messages.find((m) => m.role === "user" && m.site)?.role === "user" ? (chat.messages.find((m) => m.role === "user" && m.site) as any).site.domain : undefined;
   return (
     <div id="cf-chat" className="stack" style={{ gap: 12 }}>
@@ -499,7 +529,7 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
       ) : (
         <div key={i} className="card stack" style={{ gap: 8 }}>
           <span className="xs muted">CodeFix · {date(m.at)}</span>
-          <AnswerView a={m.answer} />
+          <AnswerView a={m.answer} onAsk={i === lastAt && chat.source !== "github" && chat.mode !== "site" && !busy ? doThis : undefined} />
           {m.published && <PublishedView p={m.published} />}
           <WorkedButton chatId={chat.id} at={i} worked={!!m.worked} share={data.share !== false} onDone={async () => onUpdate(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`))} />
           {m.pr && <span className="small">Pull request opened: <a href={m.pr.url} target="_blank" rel="noopener noreferrer">#{m.pr.number}</a> — review it on GitHub, then merge it if it works.</span>}

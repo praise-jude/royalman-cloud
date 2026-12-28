@@ -121,6 +121,9 @@ test("bookings: set up a page and services; clients book free times; deposits go
   await createBookingWorker(admin.ctx)(); await createBookingWorker(admin.ctx)();
   assert.equal(mails.filter((m) => m.to === "tc@example.com").length, 1);
   assert.match(mails.find((m) => m.to === "tc@example.com").subject, /^Reminder: Braids at Amaka Salon/);
+  // That booking sits 22 hours from now, which can be tomorrow's 10:00 when the tests run in the morning: it goes, so
+  // the capacity check below doesn't depend on the time of day.
+  await db.query("DELETE FROM bookings WHERE code = 'aaaaaaaaaaaa'");
 
   // Capacity 2: two clients can take the same time.
   await me("PUT", "/api/account/bookings/page", { businessName: "Amaka Salon", slug: "amaka-salon", hours: ALL_WEEK, capacity: 2 });

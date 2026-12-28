@@ -687,22 +687,27 @@ function html(nonce, logo = "", csp = "") {
   .working .verb { color: #e8783c; font-weight: 600; }
   .star { display: inline-block; color: #e8783c; animation: spin 2.4s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .msg.run { border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); border-radius: 10px; padding: 8px 10px; }
-  .runhead, .runfoot { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
-  .runhead .grow, .runfoot .grow { flex: 1; }
-  .run .dot { width: 9px; height: 9px; border-radius: 50%; border: 2px solid #d97757; flex: none; }
+  /* The timeline, like Claude Code's: a thin line down the left, a dot per step, one compact row each. */
+  .msg.run, .msg.step { position: relative; padding-left: 22px; margin: 0 0 10px; }
+  .msg.run::after, .msg.step::after { content: ""; position: absolute; left: 4px; top: 16px; bottom: -12px; width: 1px; background: var(--vscode-panel-border, rgba(128,128,128,.35)); }
+  .msg.run:last-child::after, .msg.step:last-child::after, .msg.run:has(+ .msg:not(.run, .step, .working))::after, .msg.step:has(+ .msg:not(.run, .step, .working))::after { display: none; }
+  .runhead { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
+  .runhead .grow { flex: 1; }
+  .runhead .where { opacity: .65; flex: none; }
+  .runhead b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .run .dot { position: absolute; left: 0; top: 5px; width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: 2px solid #d97757; }
   .run[data-state="running"] .dot { animation: cfx-pulse 1.2s infinite; }
   .run[data-state="done"] .dot, .run[data-state="ready"] .dot { background: #2e9e5b; border-color: #2e9e5b; }
   .run[data-state="failed"] .dot, .run[data-state="error"] .dot { background: #e5534b; border-color: #e5534b; }
-  .run .badge { font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--vscode-badge-background, rgba(128,128,128,.25)); color: var(--vscode-badge-foreground, inherit); }
-  .run[data-state="done"] .badge, .run[data-state="ready"] .badge { background: rgba(46,158,91,.18); color: #3fb96f; }
-  .run[data-state="failed"] .badge, .run[data-state="error"] .badge { background: rgba(229,83,75,.18); color: #f0716a; }
-  .runcmd { margin: 6px 0; white-space: pre-wrap; word-break: break-word; }
+  .run .badge { flex: none; font-size: 12px; opacity: .7; }
+  .run[data-state="failed"] .badge, .run[data-state="error"] .badge { color: #f0716a; opacity: 1; }
+  .run .showout { flex: none; font-size: 12px; opacity: .7; text-decoration: none; color: inherit; }
+  .run .showout:hover { opacity: 1; }
+  .runcmd { margin: 3px 0 0; font: 11.5px/1.45 var(--vscode-editor-font-family, monospace); opacity: .65; white-space: pre-wrap; word-break: break-word; }
   .runout { max-height: 220px; overflow: auto; margin: 6px 0 0; font-size: 11.5px; }
-  .runfoot a { font-size: 12px; }
   @keyframes cfx-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-  .step { position: relative; margin: 0 0 6px; padding-left: 16px; font-size: 12.5px; opacity: .75; }
-  .step::before { content: ""; position: absolute; left: 2px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: #2e9e5b; }
+  .step { font-size: 13px; opacity: .8; }
+  .step::before { content: ""; position: absolute; left: 0; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: #2e9e5b; }
   .step.bad::before { background: #e8783c; }
   #slash { position: relative; }
   #slash .menu { position: absolute; left: 0; right: 0; bottom: 4px; max-height: 260px; overflow-y: auto; background: var(--vscode-editorWidget-background, var(--vscode-dropdown-background)); border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border, #555)); border-radius: 8px; padding: 4px; box-shadow: 0 4px 14px rgba(0,0,0,.35); z-index: 5; }
@@ -765,9 +770,10 @@ function html(nonce, logo = "", csp = "") {
   const runCards = new Map();
   const BADGE = { sent: "Sent", running: "Running", ready: "Ready", error: "Error", done: "Done", failed: "Failed", ended: "Ended" };
   function runCard(m) {
-    const d = add("run", '<div class="runhead"><span class="dot"></span><span class="muted">Terminal</span> <b>' + esc(m.title || "Run") + '</b><span class="grow"></span><span class="badge">' + (m.tracked ? "Running" : "Sent") + '</span></div>'
-      + '<pre class="runcmd">$ ' + esc(m.cmd) + '</pre><div class="runfoot"><span class="muted when">Started ' + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + '</span><span class="grow"></span>'
-      + '<a href="#" class="showout" hidden>Show output</a></div><pre class="runout" hidden></pre>');
+    // One row on the timeline, like Claude Code's: ● Terminal  Run the tests ……… 12 lines ›  Finished · 3s
+    const d = add("run", '<div class="runhead" title="Started ' + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + '"><span class="dot"></span><span class="where">Terminal</span><b>' + esc(m.title || "Run") + '</b><span class="grow"></span>'
+      + '<a href="#" class="showout" hidden></a><span class="badge">' + (m.tracked ? "Running…" : "Sent") + '</span></div>'
+      + '<div class="runcmd">$ ' + esc(m.cmd) + '</div><pre class="runout" hidden></pre>');
     d.dataset.state = m.tracked ? "running" : "sent";
     runCards.set(m.id, { el: d, t0: Date.now() });
     if (thinking) log.appendChild(thinking);
@@ -776,17 +782,18 @@ function html(nonce, logo = "", csp = "") {
     const c = runCards.get(id); if (!c || !state) return;
     c.el.dataset.state = state;
     c.el.querySelector(".badge").textContent = BADGE[state] + (state === "failed" && code != null ? " (exit " + code + ")" : "");
-    if (ms != null) c.el.querySelector(".when").textContent = (state === "failed" ? "Failed after " : "Finished in ") + clock(ms);
+    if (ms != null) c.el.querySelector(".badge").textContent = (state === "done" ? "Finished" : c.el.querySelector(".badge").textContent) + " · " + clock(ms);
   }
   function runOutput(id, out) {
     const c = runCards.get(id); if (!c || out == null) return;
     const pre = c.el.querySelector(".runout"); pre.textContent = out || "(no output)";
-    c.el.querySelector(".showout").hidden = false;
+    const a = c.el.querySelector(".showout"), n = (out || "(no output)").split("\\n").length;
+    a.hidden = false; a.textContent = n + (n === 1 ? " line " : " lines ") + (pre.hidden ? "›" : "⌄");
     if (!pre.hidden) pre.scrollTop = pre.scrollHeight;
   }
   log.addEventListener("click", (e) => {
     const a = e.target.closest("a.showout"); if (!a) return;
-    e.preventDefault(); const pre = a.closest(".msg").querySelector(".runout"); pre.hidden = !pre.hidden; a.textContent = pre.hidden ? "Show output" : "Hide output";
+    e.preventDefault(); const pre = a.closest(".msg").querySelector(".runout"); pre.hidden = !pre.hidden; a.textContent = a.textContent.slice(0, -1) + (pre.hidden ? "›" : "⌄");
     if (!pre.hidden) pre.scrollTop = pre.scrollHeight;
   });
   const step = (text, bad) => { const d = add("step" + (bad ? " bad" : ""), esc(text)); if (thinking) log.appendChild(thinking); return d; };

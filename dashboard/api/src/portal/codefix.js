@@ -5,11 +5,12 @@
 import crypto from "node:crypto";
 import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
-import { DESIGN_KINDS, LANGUAGES, MODES, REPLY_LANGS, cleanLesson, lessonWords, looksCutOff, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
+import { DESIGN_KINDS, LANGUAGES, MODES, REPLY_LANGS, applyEdits, cleanLesson, lessonWords, looksCutOff, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
 import { createGithub } from "../lib/codefix-github.js";
 import { codefixSearch, resultsText, safeQuery, searchAllowance } from "../lib/codefix-search.js";
 import { guidesFor } from "../lib/doctor/guides.js";
 import studyRoutes from "./codefix-studies.js";
+import browseRoutes from "./codefix-browse.js";
 
 const DAY_START = "date_trunc('day', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'";
 const WEEK_START = "date_trunc('week', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'"; // Monday
@@ -22,7 +23,7 @@ const ASK = z.object({
   mode: z.enum(MODES).default("fix"), chatId: z.string().uuid().optional(), language: z.enum(LANGUAGES).default("auto"), reply: z.enum(REPLY_LANGS).default("auto"), kind: z.enum(Object.keys(DESIGN_KINDS)).optional(),
   question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""),
   files: z.array(FILE).max(40).default([]), project: z.string().max(8000).default(""), projectName: z.string().trim().max(120).regex(/^[^\0\r\n]*$/).default(""),
-  features: z.array(z.enum(["question"])).max(5).default([]),
+  features: z.array(z.enum(["question", "tasks", "recommend"])).max(5).default([]),
   // Screenshots, designs or photos of an error: up to 3, made smaller by the editor first (about 1,600 px).
   images: z.array(z.object({ name: z.string().trim().max(120).default("picture"), type: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
     data: z.string().min(100).max(2_800_000).regex(/^[A-Za-z0-9+/]+={0,2}$/) })).max(3).default([]), siteId: z.string().uuid().optional(), domain: z.string().trim().max(253).optional(),
@@ -241,6 +242,22 @@ export default async function codefixRoutes(app, { ctx }) {
       // Each corrected file next to what was sent: a before/after of only the changed lines.
       const sent = new Map(b.files.map((f) => [f.path, f.code]));
       const lone = b.files.length === 1 ? b.files[0] : null;
+      // EDIT sections change part of a long file: they are applied here, to the file sent now or, failing that, the
+      // latest version CodeFix wrote earlier in this conversation, and handed out as the whole file like any other.
+      const earlier = new Map();
+      for (const m of chat?.messages ?? carried) for (const f of m.role === "assistant" ? m.answer?.files ?? [] : m.files ?? []) earlier.set(f.path, f.code);
+      const unapplied = [];
+      for (const e of answer.edits ?? []) {
+        if (answer.files.some((f) => f.path === e.path)) continue; // a whole file wins
+        const path = sent.has(e.path) ? e.path : b.files.find((x) => sameFile(x.path, e.path))?.path ?? (earlier.has(e.path) ? e.path : [...earlier.keys()].find((k) => sameFile(k, e.path)));
+        const base = path == null ? null : sent.get(path) ?? earlier.get(path);
+        const r = base == null ? { error: "the file wasn't sent" } : applyEdits(base, e.blocks);
+        if (r.error) { unapplied.push(e.path); reply.log.info({ path: e.path, why: r.error }, "codefix edit not applied"); continue; }
+        answer.files.push({ path, code: r.code });
+        if (!sent.has(path)) sent.set(path, base);
+      }
+      answer.edited = (answer.edits ?? []).filter((e) => !unapplied.includes(e.path)).map((e) => ({ path: e.path, changes: e.blocks.length }));
+      delete answer.edits;
       answer.files = answer.files.slice(0, 40).map((f) => {
         // A file named like one that was sent is that file; for one pasted snippet, the one answer is that snippet. Any
         // other name is a new file, never poured into the open one (that overwrote schema.prisma with a React screen).
@@ -251,17 +268,26 @@ export default async function codefixRoutes(app, { ctx }) {
         return { path, code, before, isNew: before == null && !github?.shas?.[path], diff: diffHunks(lineDiff(before ?? "", code)) };
       });
       // A file the AI stopped writing halfway is never handed out to be written: CodeFix writes it again in full next.
-      const cut = answer.files.filter((f) => looksCutOff(f.code, f.path, f.before)).map((f) => f.path);
+      const cut = [...answer.files.filter((f) => looksCutOff(f.code, f.path, f.before)).map((f) => f.path), ...unapplied];
       answer.files = answer.files.filter((f) => !cut.includes(f.path)).map(({ before, ...f }) => f);
       if (cut.length) {
         answer.cut = cut;
-        answer.problem = [answer.problem, `My answer for ${cut.join(", ")} was cut off before the end, so I didn't change ${cut.length > 1 ? "those files" : "that file"}. I'll write ${cut.length > 1 ? "them" : "it"} again in full.`].filter(Boolean).join("\n\n");
-        if (!answer.next) answer.next = `Write ${cut.join(", ")} again in full (the last answer was cut off before the end)`.slice(0, 300);
+        const short = cut.filter((p) => !unapplied.includes(p));
+        answer.problem = [answer.problem,
+          short.length && `My answer for ${short.join(", ")} was cut off before the end, so I didn't change ${short.length > 1 ? "those files" : "that file"}. I'll write ${short.length > 1 ? "them" : "it"} again in full.`,
+          unapplied.length && `My changes to ${unapplied.join(", ")} didn't match the file exactly, so I left ${unapplied.length > 1 ? "those files" : "it"} as ${unapplied.length > 1 ? "they were" : "it was"}. That was my mistake: I'll write ${unapplied.length > 1 ? "them" : "it"} again in full.`].filter(Boolean).join("\n\n");
+        if (!answer.next) answer.next = `Write ${cut.join(", ")} again in full as FILE sections (${unapplied.length ? "the last changes didn't match the file" : "the last answer was cut off before the end"})`.slice(0, 300);
       }
       // Honest about the work: files it planned but didn't write are named, and CodeFix carries on with them by itself.
       answer.missing = answer.plan.filter((p) => !answer.files.some((f) => sameFile(f.path, p.path) || f.path === p.path)).map((p) => p.path);
       if (answer.missing.length && !answer.next && !answer.need.length && !answer.question && answer.files.length)
         answer.next = `Write the files still missing: ${answer.missing.slice(0, 8).join(", ")}`.slice(0, 300);
+      // Editors that don't draw recommendations get them in the words.
+      if (answer.recommend.length && !b.features.includes("recommend"))
+        answer.problem = [answer.problem, `I'd also recommend:\n${answer.recommend.map((x) => `• ${x}`).join("\n")}`].filter(Boolean).join("\n\n");
+      // Editors that don't draw the task list get it in the words.
+      if (answer.tasks.length && !b.features.includes("tasks"))
+        answer.problem = [answer.problem, `Progress (${answer.tasks.filter((t) => t.done).length} of ${answer.tasks.length} done):\n${answer.tasks.map((t) => `${t.done ? "✓" : "○"} ${t.text}`).join("\n")}`].filter(Boolean).join("\n\n");
       // Editors that can't show a question with answer buttons get it in the words.
       if (answer.question && !b.features.includes("question"))
         answer.problem = [answer.problem, answer.question.text, ...answer.question.options.map((o) => `- ${o}`)].filter(Boolean).join("\n");
@@ -349,7 +375,8 @@ export default async function codefixRoutes(app, { ctx }) {
   const memoryList = async (customerId) => (await db.query("SELECT id, note, project, created_at FROM codefix_memory WHERE customer_id = $1 ORDER BY project NULLS FIRST, created_at DESC", [customerId])).rows.map((r) => ({ id: r.id, note: r.note, project: r.project, at: r.created_at }));
 
   const answerText = (a = {}) => [a.problem && `=== PROBLEM ===\n${a.problem}`, a.fix && `=== FIX ===\n${a.fix}`, ...(a.files ?? []).map((f) => `=== FILE: ${f.path} ===\n${f.code}`),
-    a.steps && `=== STEPS ===\n${a.steps}`, a.test && `=== TEST ===\n${a.test}`, a.confidence && `=== CONFIDENCE ===\n${a.confidence} ${a.why ?? ""}`, a.lesson && `=== LESSON ===\n${a.lesson}`, a.next && `=== NEXT ===\n${a.next}`].filter(Boolean).join("\n");
+    a.steps && `=== STEPS ===\n${a.steps}`, a.test && `=== TEST ===\n${a.test}`, a.confidence && `=== CONFIDENCE ===\n${a.confidence} ${a.why ?? ""}`, a.lesson && `=== LESSON ===\n${a.lesson}`,
+    a.recommend?.length && `=== RECOMMEND ===\n${a.recommend.join("\n")}`, a.tasks?.length && `=== TASKS ===\n${a.tasks.map((t) => `[${t.done ? "x" : " "}] ${t.text}`).join("\n")}`, a.next && `=== NEXT ===\n${a.next}`].filter(Boolean).join("\n");
 
   // ---------- public ----------
   app.get("/api/public/codefix", { config: { public: true } }, async () => {
@@ -464,6 +491,8 @@ export default async function codefixRoutes(app, { ctx }) {
     db.query("UPDATE codefix_tokens SET last_used_at = now() WHERE id = $1", [k.token_id]).catch(() => {});
   });
   const key = { config: { public: true, codefixKey: true } };
+  // CodeFix works the browser for the customer (Chrome), one step at a time.
+  await browseRoutes(app, { ctx, key, bad, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI });
   app.get("/api/codefix/v1/me", key, async (req) => {
     const s = await codefixSettings(db);
     const plan = await codefixPlan(db, req.customer.id, s);
