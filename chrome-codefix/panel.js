@@ -131,6 +131,10 @@ async function ask(body, label, shown) {
     for (const q of r.answer.searched ?? []) step(`Searched Google: ${q.q}${q.n ? "" : " (nothing found)"}`, !!q.n);
     step(`Thought for ${clock(Math.max(1000, Date.now() - startedAt))}`);
     render(r.answer, r.at);
+    // It answered an action with words ("I don't have access…"): offer to do it in the browser instead.
+    const said = `${r.answer.problem ?? ""} ${r.answer.fix ?? ""}`;
+    if (body.mode !== "site" && shown && ACTION_RE.test(shown) && (SITE_WORDS_RE.test(shown) || NO_ACCESS_RE.test(said)))
+      add("cf", `<button class="tool act" data-agent="${esc(shown)}">🧭 Do it for me in the browser</button>`);
     showLeft(Math.max(0, r.daily - r.used), r.daily);
   } catch (e) {
     if (e.status === 401) { await chrome.storage.local.remove("key"); return showAuth("Please sign in again."); }
@@ -185,6 +189,8 @@ function zipAll({ zip, notes }) {
 log.addEventListener("click", async (e) => {
   const dt = e.target.closest("button[data-dothis]");
   if (dt) { if (busy) return; $("text").value = `Please do this: ${dt.dataset.dothis}`; return sendTyped(); }
+  const ag = e.target.closest("button[data-agent]");
+  if (ag) { if (busy || agent?.running) return; ag.disabled = true; return startAgent(ag.dataset.agent); }
   const so = e.target.closest("a.showout");
   if (so) { e.preventDefault(); const pre = so.closest(".msg").querySelector(".runout"); pre.hidden = !pre.hidden; so.textContent = so.textContent.replace(/[›⌄]$/, pre.hidden ? "›" : "⌄"); return; }
   const w = e.target.closest("button[data-worked]");
@@ -209,7 +215,7 @@ async function sendTyped() {
   const text = $("text").value.trim();
   // CodeFix asked something while working the page: the answer carries the same job on.
   if (agent?.asked && text) { $("text").value = ""; add("me", esc(text)); agent.steps.push({ did: "Asked the customer", result: `They answered: ${text.slice(0, 300)}` }); agent.asked = false; return runAgent(); }
-  if (text && (agentNext || (!attached.length && !picked && !page && chatMode !== "site" && !looksLikeCode(text) && TASK_RE.test(text) && !parseBrowserCommands(text)))) { agentNext = false; $("text").value = ""; return startAgent(text); }
+  if (text && (agentNext || (!attached.length && !picked && !looksLikeCode(text) && wantsAgent(text) && !parseBrowserCommands(text)))) { agentNext = false; $("text").value = ""; return startAgent(text); }
   // Browser jobs in plain words ("mute this tab", "open facebook then search for hosting") are done straight away, free.
   const acts = !attached.length && !picked ? parseBrowserCommands(text) : null;
   if (acts) {
@@ -271,6 +277,14 @@ function newChat() { chatId = null; chatMode = "fix"; siteDomain = null; page = 
 // reads the page again, and so on until the AI says it's done or asks something. Each website is allowed first; it never
 // types passwords or pays, sends or deletes without asking; Stop (in the panel or on the page) ends it at once.
 const TASK_RE = /^(?:please\s+|pls\s+|kindly\s+|can you\s+|could you\s+|help me\s+)*(?:take me|go to|go back to|navigate|find (?:me|the|my)|click|press|tap|fill|sign ?up|register|log ?in|sign ?in|book|order|buy|look up|show me|set up|setup|turn (?:on|off)|subscribe|check out|apply|change my|update my|open my|open the)\b/i;
+// Verbs that could be coding ("create a login page") start the browser agent only when the words name a website or
+// something done on one ("create a repository on GitHub", "schedule a meeting", "send an email to Ada").
+const SITE_TASK_RE = /^(?:please\s+|pls\s+|kindly\s+|can you\s+|could you\s+|help me\s+|i want (?:you )?to\s+|go ahead and\s+)*(?:create|make|add|new|start|schedule|send|reply|invite|post|share|upload|delete|remove|star|fork|follow|join|accept|rename|edit|write|search|download)\b/i;
+const SITE_WORDS_RE = /\b(?:on|in|at|to|into|from)\s+(?:this|the|my)\s+(?:page|site|website|tab|account|profile|dashboard)\b|\b(?:on|in|at)\s+(?:github|gitlab|gmail|google|facebook|instagram|twitter|x\.com|linkedin|youtube|whatsapp|slack|notion|trello|jira|canva|figma|vercel|netlify|cloudflare|stripe|paystack|shopify|wordpress|calendar|zoom|meet|teams)\b|\b(?:repo|repository|pull request|issue on|meeting|calendar|invite|inbox|email to|e-mail to|reply to|tweet|post on)\b/i;
+const wantsAgent = (t) => TASK_RE.test(t) || (SITE_TASK_RE.test(t) && SITE_WORDS_RE.test(t));
+// An action CodeFix answered with words: the answer gets a "Do it for me in the browser" button.
+const ACTION_RE = new RegExp(TASK_RE.source.replace(/\)\\b\/?$/, "") + "|create|make|add|schedule|send|reply|invite|post|upload|delete|star|fork|search)\\b", "i");
+const NO_ACCESS_RE = /\b(?:don['’]?t|do not|can['’]?t|cannot|unable to)\s+(?:have\s+)?(?:direct\s+)?(?:access|see|reach|check|click|open|log ?in|do that|do this)\b/i;
 const MAX_STEPS = 25;
 let agent = null, agentNext = false;
 chrome.runtime.onMessage.addListener((m) => { if (m?.type === "codefix-agent-stop" && agent?.running) agent.stop = true; });

@@ -5,8 +5,8 @@ import { CodeFixOpen } from "./open";
 const BASE = "https://royalmancloud.com";
 const VSCODE = "https://marketplace.visualstudio.com/items?itemName=royalmancloud.royalman-codefix";
 const CHROME = "https://chromewebstore.google.com/detail/royalman-codefix/bomhjlgchmmhhnegglglohmijgepoaih";
-// The Windows app installer (empty until it is uploaded: the page then says it opens soon).
-const WINDOWS = "";
+// The Windows app installer, a GitHub Release (downloaded from GitHub, so it costs our server nothing). Empty = "opens soon".
+const WINDOWS = "https://github.com/praise-jude/royalman-cloud/releases/download/codefix-desktop-v0.1.0/Royalman-CodeFix-Setup-0.1.0.exe";
 
 export const metadata = {
   title: "CodeFix: free AI coding assistant to fix code errors in any language (VS Code, Chrome, web)",
@@ -31,7 +31,7 @@ const LD = [
   { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: FAQ.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) },
   { "@context": "https://schema.org", "@type": "SoftwareApplication", name: "Royalman CodeFix", applicationCategory: "DeveloperApplication", operatingSystem: "Web, Windows, macOS, Linux (VS Code), Chrome",
     description: "AI coding assistant that finds and fixes code errors, builds features and whole apps, checks its own changes and reads the terminal, in every programming language.",
-    url: `${BASE}/codefix`, downloadUrl: [VSCODE, CHROME], offers: { "@type": "Offer", price: "0", priceCurrency: "NGN", description: "Free daily allowance with a Royalman Cloud account" },
+    url: `${BASE}/codefix`, downloadUrl: [VSCODE, CHROME, WINDOWS], offers: { "@type": "Offer", price: "0", priceCurrency: "NGN", description: "Free daily allowance with a Royalman Cloud account" },
     publisher: { "@type": "Organization", name: "Royalman Cloud", url: BASE } },
 ];
 
