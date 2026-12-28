@@ -188,7 +188,9 @@ export default async function codefixRoutes(app, { ctx }) {
       const hide = (t) => redact(t, secrets).text;
       const site = b.mode === "site" ? await siteContext(customer.id, b) : null;
       const projectName = b.mode === "site" ? "" : b.projectName;
-      const memory = await memoryNotes(customer.id, projectName);
+      // In Chrome they're on a website, not in one of their code projects: notes about their projects ("Vidora Forex AI")
+      // made the AI talk about the wrong thing, so Chrome answers go without them.
+      const memory = source === "chrome" ? [] : await memoryNotes(customer.id, projectName);
       const lessons = b.mode === "fix" || b.mode === "teach" ? await lessonsFor(`${b.error}\n${b.question}`, b.language) : [];
       // Secret files never reach the AI, even from an editor that didn't leave them out.
       const secretsLeft = b.files.filter((f) => SECRET_FILE.test(f.path)).map((f) => f.path);

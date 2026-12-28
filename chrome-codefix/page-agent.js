@@ -43,12 +43,47 @@ function agentRead() {
 }
 
 // One step on the page. → { ok, what } or { ok: false, why }.
-function agentDo(action) {
+async function agentDo(action) {
   const el = action.id != null ? document.querySelector(`[data-cfx-id="${action.id}"]`) : null;
   const flash = (e) => { const o = e.style.outline, oo = e.style.outlineOffset; e.style.outline = "3px solid #d97757"; e.style.outlineOffset = "2px"; setTimeout(() => { e.style.outline = o; e.style.outlineOffset = oo; }, 1200); };
   const name = (e) => (e.getAttribute("aria-label") || (e.tagName !== "SELECT" && e.innerText) || (e.id && document.querySelector(`label[for="${CSS.escape(e.id)}"]`)?.innerText) || e.closest("label")?.innerText
     || e.getAttribute("placeholder") || e.getAttribute("name") || e.tagName.toLowerCase()).replace(/\s+/g, " ").trim().slice(0, 60);
   if (action.id != null && !el) return { ok: false, why: "that part isn't on the page any more" };
+  // A visible cursor that glides to each part before CodeFix uses it, with the part's name beside it, so a learner can follow along.
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const cursor = () => {
+    let c = document.getElementById("cfx-cursor");
+    if (c) return c;
+    c = document.createElement("div"); c.id = "cfx-cursor"; c.setAttribute("aria-hidden", "true");
+    c.style.cssText = `position:fixed;left:${innerWidth / 2}px;top:${innerHeight / 2}px;z-index:2147483647;pointer-events:none;transition:left .7s cubic-bezier(.4,0,.2,1),top .7s cubic-bezier(.4,0,.2,1)`;
+    const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), path = document.createElementNS(NS, "path");
+    for (const [k, v] of Object.entries({ width: 26, height: 30, viewBox: "0 0 26 30" })) svg.setAttribute(k, v);
+    svg.style.cssText = "display:block;filter:drop-shadow(0 2px 3px rgba(0,0,0,.45))";
+    for (const [k, v] of Object.entries({ d: "M2 2 L2 24 L8 18.5 L12.5 28 L16.5 26.2 L12 17 L20 17 Z", fill: "#d97757", stroke: "#fff", "stroke-width": 2, "stroke-linejoin": "round" })) path.setAttribute(k, v);
+    svg.append(path);
+    const tag = document.createElement("span");
+    tag.style.cssText = "position:absolute;left:24px;top:22px;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis;background:#1f1e1c;color:#fff;padding:4px 9px;border-radius:7px;font:600 13px/1.2 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.3)";
+    c.append(svg, tag);
+    document.documentElement.append(c);
+    return c;
+  };
+  const moveTo = async (e, label) => {
+    e.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
+    await wait(450);
+    const r = e.getBoundingClientRect(), c = cursor();
+    c.lastChild.textContent = label || ""; c.lastChild.style.display = label ? "" : "none";
+    c.style.left = `${Math.round(r.left + Math.min(r.width / 2, 40))}px`; c.style.top = `${Math.round(r.top + r.height / 2)}px`;
+    await wait(750);
+  };
+  const ripple = () => {
+    const c = document.getElementById("cfx-cursor"); if (!c) return;
+    const d = document.createElement("div");
+    d.style.cssText = "position:fixed;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:3px solid #d97757;pointer-events:none;z-index:2147483646;transition:transform .5s ease-out,opacity .5s ease-out";
+    d.style.left = c.style.left; d.style.top = c.style.top;
+    document.documentElement.append(d);
+    requestAnimationFrame(() => { d.style.transform = "scale(4)"; d.style.opacity = "0"; });
+    setTimeout(() => d.remove(), 600);
+  };
   // Boxes CodeFix never fills, whatever it was told: passwords, PINs, one-time codes, card and bank numbers, ID numbers.
   const PRIVATE = /pass(word)?|pwd|\bpin\b|otp|one.?time|verification code|security code|cvv|cvc|card.?(number|no)|cc-|iban|account.?(number|no)|routing|sort.?code|\bbvn\b|\bnin\b|\bssn\b|national.?id|tax.?id/i;
   const isPrivate = (e) => e.type === "password" || /^cc-|one-time-code|new-password|current-password/.test(e.autocomplete || "")
@@ -72,32 +107,36 @@ function agentDo(action) {
         const e = document.querySelector(`[data-cfx-id="${f.id}"]`);
         if (!e) { failed.push(`#${f.id} isn't on the page`); continue; }
         if (isPrivate(e)) { skipped.push(name(e)); continue; }
+        await moveTo(e, `Filling: ${name(e)}`); ripple();
         const err = setValue(e, f.text);
         if (err) failed.push(`${name(e)}: ${err}`); else { filled.push(name(e)); flash(e); }
       }
-      document.querySelector(`[data-cfx-id="${action.fields?.[0]?.id}"]`)?.scrollIntoView({ block: "center" });
       const parts = [filled.length && `filled ${filled.length} (${filled.join(", ").slice(0, 160)})`, skipped.length && `left for you to type: ${skipped.join(", ")}`, failed.length && `couldn't fill ${failed.join("; ")}`].filter(Boolean);
       return filled.length ? { ok: true, what: parts.join(" · ") } : { ok: false, why: parts.join(" · ") || "nothing to fill" };
     }
     case "click": {
-      el.scrollIntoView({ block: "center", inline: "nearest" }); flash(el);
+      await moveTo(el, `Clicking: ${name(el)}`); ripple(); flash(el); await wait(250);
       for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup"]) el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window }));
       el.click();
       return { ok: true, what: name(el) };
     }
     case "type": {
       if (isPrivate(el)) return { ok: false, why: "CodeFix never types passwords, PINs, codes or card numbers — please type that part yourself" };
-      el.scrollIntoView({ block: "center" }); el.focus(); flash(el);
+      await moveTo(el, `Typing: ${name(el)}`); ripple(); el.focus(); flash(el);
       if (el.isContentEditable) { el.textContent = action.text; }
       else {
         const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? null : HTMLInputElement.prototype;
         if (!proto) return { ok: false, why: "that is a dropdown, not a box to type in" };
-        Object.getOwnPropertyDescriptor(proto, "value").set.call(el, action.text);
+        const set = Object.getOwnPropertyDescriptor(proto, "value").set, text = String(action.text ?? "");
+        // Short text appears letter by letter so it can be followed; long text goes in at once.
+        if (text.length <= 60) for (let i = 1; i < text.length; i++) { set.call(el, text.slice(0, i)); el.dispatchEvent(new Event("input", { bubbles: true })); await wait(35); }
+        set.call(el, text);
       }
       el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true }));
       return { ok: true, what: name(el) };
     }
     case "select": {
+      await moveTo(el, `Choosing: ${name(el)}`); ripple();
       if (el.tagName !== "SELECT") { el.click(); return { ok: true, what: name(el) }; }
       const want = String(action.text).toLowerCase().trim();
       const o = [...el.options].find((x) => x.text.trim().toLowerCase() === want || x.value.toLowerCase() === want) || [...el.options].find((x) => x.text.toLowerCase().includes(want));
@@ -127,7 +166,7 @@ function agentDo(action) {
 // Stop tells the side panel through the extension (chrome.runtime works in the isolated world).
 function agentOverlay(on, label) {
   document.getElementById("cfx-agent-bar")?.remove(); document.getElementById("cfx-agent-glow")?.remove();
-  if (!on) return true;
+  if (!on) { document.getElementById("cfx-cursor")?.remove(); return true; }
   const glow = document.createElement("div"); glow.id = "cfx-agent-glow";
   glow.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483646;box-shadow:inset 0 0 0 3px #d97757,inset 0 0 22px rgba(217,119,87,.55);border-radius:2px";
   const bar = document.createElement("div"); bar.id = "cfx-agent-bar";

@@ -948,7 +948,7 @@ test("CodeFix in Chrome never refuses a job on a website: it starts Do it for me
   assert.match(agent, /never say you only work with code, can't use websites, or can't help/);
   assert.match(agent, /Do it for me/); assert.match(agent, /stops for passwords, codes and payments/);
   const old = requestText({ mode: "fix", question: q, client: "chrome-old" });
-  assert.match(old, /can't click in the page yet \(the newest version can\), so walk them through it/);
+  assert.match(old, /an old version that can't click in the page[\s\S]*chrome:\/\/extensions[\s\S]*Then walk them through it/);
   assert.doesNotMatch(old, /press 🧭 Do it for me/);
   assert.doesNotMatch(requestText({ mode: "fix", question: q, client: "vscode" }), /WHERE YOU ARE/);
   await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 50, \"session_minutes\": 0, \"free_weekly_tokens\": 0}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
@@ -960,9 +960,15 @@ test("CodeFix in Chrome never refuses a job on a website: it starts Do it for me
   try {
     const h = { authorization: `Bearer ${token}`, "x-codefix-client": "chrome" };
     assert.equal((await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: q }, headers: h })).statusCode, 200);
-    assert.match(seen, /can't click in the page yet/, "Chrome 0.3.0 sends no features");
+    assert.match(seen, /an old version that can't click in the page/, "Chrome 0.3.0 sends no features");
     assert.equal((await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: q, features: ["tasks", "recommend"] }, headers: h })).statusCode, 200);
     assert.match(seen, /CodeFix can do it in the page for them/, "0.4.3 and newer have Do it for me");
+    // Notes about their code projects stay out of Chrome answers (they made it talk about "Vidora Forex AI" on Facebook).
+    await db.query("INSERT INTO codefix_memory (customer_id, note, project) VALUES ($1, 'Works on the Vidora Forex AI project', NULL)", [v.id]);
+    assert.equal((await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: q, features: ["tasks"] }, headers: h })).statusCode, 200);
+    assert.doesNotMatch(seen, /Vidora Forex AI|WHAT YOU REMEMBER/);
+    assert.equal((await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: "fix my login" }, headers: { authorization: `Bearer ${token}` } })).statusCode, 200);
+    assert.match(seen, /WHAT YOU REMEMBER ABOUT THIS CUSTOMER:\n- Works on the Vidora Forex AI project/, "VS Code still gets them");
   } finally { pctx.codefixAI = fake; }
 });
 
