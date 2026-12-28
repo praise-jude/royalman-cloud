@@ -126,7 +126,7 @@ async function ask(body, label, shown) {
   add("me", (label ? `<span class="tag">${esc(label)}</span>` : "") + esc(shown));
   working(true);
   try {
-    const r = await api("POST", "/api/codefix/v1/fix", { ...body, reply: $("reply").value, ...(body.mode === "design" && $("kind").value ? { kind: $("kind").value } : {}), chatId: chatId ?? undefined });
+    const r = await api("POST", "/api/codefix/v1/fix", { ...body, features: ["tasks", "recommend"], reply: $("reply").value, ...(body.mode === "design" && $("kind").value ? { kind: $("kind").value } : {}), chatId: chatId ?? undefined });
     chatId = r.chatId; lastAt = r.at;
     for (const q of r.answer.searched ?? []) step(`Searched Google: ${q.q}${q.n ? "" : " (nothing found)"}`, !!q.n);
     step(`Thought for ${clock(Math.max(1000, Date.now() - startedAt))}`);
@@ -144,6 +144,10 @@ function render(a, at = null, worked = false) {
   let h = "";
   const talk = !a.fix && !a.files?.length && !a.steps && !a.test; // conversation: just the words, like a friend would say them
   if (a.problem) h += (talk ? "" : `<h4>${chatMode === "site" ? "What's wrong" : "The problem"}</h4>`) + `<p>${fmt(a.problem)}</p>`;
+  // A big job's checklist, like Claude Code's: what's done (✓) and what's still to do, with how far it has come.
+  if (a.tasks?.length) { const n = a.tasks.filter((t) => t.done).length;
+    h += `<div class="tasks"><div class="row"><b>Tasks</b><span class="grow"></span><span class="muted">${n} of ${a.tasks.length} done</span></div><div class="bar"><i style="width:${Math.round((n / a.tasks.length) * 100)}%"></i></div>`
+      + a.tasks.map((t) => `<div class="task${t.done ? " done" : ""}"><span class="ck">${t.done ? "✓" : "○"}</span><span class="tx">${esc(t.text)}</span></div>`).join("") + "</div>"; }
   if (a.fix) h += `<h4>The fix</h4><p>${fmt(a.fix)}</p>`;
   if (a.steps) h += `<h4>Steps</h4><p>${fmt(a.steps)}</p>`;
   if (a.need?.length && !a.files?.length) h += `<p>CodeFix needs to see: <b>${a.need.map(esc).join(", ")}</b>. Press 📎 to add ${a.need.length > 1 ? "them" : "it"}, then Send.</p>`;
@@ -155,6 +159,7 @@ function render(a, at = null, worked = false) {
     h += `<div class="file"><b>📄 ${esc(f.path === "snippet" ? "Your code, fixed" : f.path)}</b><div class="row">${tryable ? `<button data-do="try" data-id="${id}">▶ Try it on the page</button>` : ""}<button ${tryable ? 'class="ghost" ' : ""}data-do="copy" data-id="${id}">Copy fixed code</button><button class="ghost" data-do="download" data-id="${id}">Download</button></div>`
       + `<details><summary class="muted">See the fixed code</summary><pre>${esc(f.code)}</pre></details></div>`;
   }
+  if (a.recommend?.length) h += `<div class="recommend"><b>CodeFix recommends</b>${a.recommend.map((x) => `<div class="rec"><span>${esc(x)}</span><button class="ghost sm" data-dothis="${esc(x)}">Do this</button></div>`).join("")}</div>`;
   if (a.test) h += `<h4>How to test it</h4><p>${fmt(a.test)}</p>`;
   if (a.lesson) h += `<h4>Lesson</h4><p>${fmt(a.lesson)}</p>`;
   if (a.sources?.length) h += `<h4>Sources</h4><p>${a.sources.filter((x) => /^https?:\/\//.test(x.url)).map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a> <span class="muted">${esc(new URL(x.url).hostname)}</span>`).join("<br>")}</p>`;
@@ -178,6 +183,8 @@ function zipAll({ zip, notes }) {
   save(makeZip([...zip.map((f) => ({ name: fileName(f), text: f.code })), { name: "CODEFIX-NOTES.txt", text: where + text + "\n" }]), `codefix-${host}-${new Date().toISOString().slice(0, 10)}.zip`);
 }
 log.addEventListener("click", async (e) => {
+  const dt = e.target.closest("button[data-dothis]");
+  if (dt) { if (busy) return; $("text").value = `Please do this: ${dt.dataset.dothis}`; return sendTyped(); }
   const so = e.target.closest("a.showout");
   if (so) { e.preventDefault(); const pre = so.closest(".msg").querySelector(".runout"); pre.hidden = !pre.hidden; so.textContent = so.textContent.replace(/[›⌄]$/, pre.hidden ? "›" : "⌄"); return; }
   const w = e.target.closest("button[data-worked]");
@@ -275,16 +282,34 @@ $("act").onclick = () => {
   $("text").placeholder = "What should CodeFix do in the browser? (like: take me to my profile, or fill this form with my business details)";
   $("text").focus();
 };
-const agentSites = async () => (await chrome.storage.session.get("agentSites")).agentSites ?? [];
+// Websites CodeFix may work on: for this time (until Chrome closes) or always (kept, listed in Extension settings).
+const agentSites = async () => [...((await chrome.storage.session.get("agentSites")).agentSites ?? []), ...((await chrome.storage.local.get("agentAlways")).agentAlways ?? [])];
+async function paintAgentSites() {
+  const { agentAlways = [] } = await chrome.storage.local.get("agentAlways");
+  const { agentSites: now = [] } = await chrome.storage.session.get("agentSites");
+  const list = [...agentAlways.map((h) => [h, "always"]), ...now.filter((h) => !agentAlways.includes(h)).map((h) => [h, "until Chrome closes"])];
+  $("agentList").innerHTML = list.length ? list.map(([h, w]) => `<div class="line"><span><b>${esc(h)}</b> <span class="muted">${w}</span></span><button class="ghost sm" data-unsite="${esc(h)}">Remove</button></div>`).join("")
+    : `<p class="muted">None yet. CodeFix asks the first time it works on a website.</p>`;
+}
+$("agentList").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-unsite]"); if (!b) return;
+  const h = b.dataset.unsite;
+  const { agentAlways = [] } = await chrome.storage.local.get("agentAlways");
+  const { agentSites: now = [] } = await chrome.storage.session.get("agentSites");
+  await chrome.storage.local.set({ agentAlways: agentAlways.filter((x) => x !== h) });
+  await chrome.storage.session.set({ agentSites: now.filter((x) => x !== h) });
+  paintAgentSites();
+});
 // "May CodeFix use this website?" asked in the chat, once per website while Chrome is open.
 function allowSite(host) {
   return new Promise((done) => {
-    const d = add("agentask", `<p>🧭 May CodeFix click and type on <b>${esc(host)}</b> for you? You watch every step, it asks before paying, sending or deleting anything, it never types passwords, and you can press <b>Stop</b> any time.</p><div class="row"><button data-a="yes">Allow on ${esc(host)}</button><button class="ghost" data-a="no">Not now</button></div>`);
+    const d = add("agentask", `<p>🧭 May CodeFix click and type on <b>${esc(host)}</b> for you? You watch every step, it asks before paying, sending or deleting anything, it never types passwords, and you can press <b>Stop</b> any time.</p><div class="row"><button data-a="yes">Allow this time</button><button class="ghost" data-a="always">Always allow on ${esc(host)}</button><button class="ghost" data-a="no">Not now</button></div>`);
     d.addEventListener("click", async (e) => {
       const b = e.target.closest("button[data-a]"); if (!b) return;
-      const ok = b.dataset.a === "yes";
-      d.innerHTML = `<p class="muted">${ok ? `✓ CodeFix may use ${esc(host)} until Chrome closes.` : "OK, CodeFix won't touch this website."}</p>`;
-      if (ok) await chrome.storage.session.set({ agentSites: [...new Set([...(await agentSites()), host])] });
+      const ok = b.dataset.a !== "no", always = b.dataset.a === "always";
+      d.innerHTML = `<p class="muted">${!ok ? "OK, CodeFix won't touch this website." : always ? `✓ CodeFix may always use ${esc(host)} (remove it any time in ⋯ → Extension settings).` : `✓ CodeFix may use ${esc(host)} until Chrome closes.`}</p>`;
+      if (always) { const { agentAlways = [] } = await chrome.storage.local.get("agentAlways"); await chrome.storage.local.set({ agentAlways: [...new Set([...agentAlways, host])] }); }
+      else if (ok) { const { agentSites: now = [] } = await chrome.storage.session.get("agentSites"); await chrome.storage.session.set({ agentSites: [...new Set([...now, host])] }); }
       done(ok);
     });
   });
@@ -317,6 +342,7 @@ async function runAgent() {
   working(true, "Working on the page");
   $("send").disabled = false; $("send").title = "Stop";
   let tabId = A.tabId;
+  const t0 = Date.now(), did0 = A.steps.length;
   const overlay = (on) => chrome.scripting.executeScript({ target: { tabId }, func: agentOverlay, args: [on, "CodeFix is working here"] }).catch(() => {});
   try {
     for (let n = 0; n < MAX_STEPS; n++) {
@@ -337,7 +363,13 @@ async function runAgent() {
       catch (e) { if (e.status === 401) { await chrome.storage.local.remove("key"); showAuth("Please sign in again."); } else add("err", esc(e.message)); break; }
       if (A.stop) break;
       const a = r.action;
-      if (a.do === "done") { add("ai", `<p>${fmt(a.text || r.say)}</p>`); agent = null; break; }
+      // A longer job starts with CodeFix's plan, like Claude: what it is going to do, in order.
+      if (r.plan?.length && !A.planned) { A.planned = true; say(`Here's my plan: ${r.plan.map((p, k) => `${k + 1}. ${p}`).join("  ")}`); }
+      if (a.do === "done") {
+        const n = A.steps.length - did0;
+        add("ai", `<p>${fmt(a.text || r.say)}</p>` + (n ? `<p class="muted">✓ Done in ${n} step${n === 1 ? "" : "s"} · ${clock(Date.now() - t0)}</p>` : ""));
+        agent = null; break;
+      }
       if (a.do === "ask") { add("ai", `<p>${fmt(a.text)}</p><p class="muted">Answer in the box and press Send, and CodeFix carries on.</p>`); A.asked = true; break; }
       if (r.say) say(r.say);
       const c = card(actionTitle(a, page.elements), { where: "Chrome", cmd: page.url });
@@ -348,10 +380,23 @@ async function runAgent() {
         else if (a.do === "wait") { await new Promise((x) => setTimeout(x, 1500)); res = { ok: true }; }
         else {
           const before = tab.url;
-          [{ result: res }] = await chrome.scripting.executeScript({ target: { tabId }, func: agentDo, args: [a] });
-          await new Promise((x) => setTimeout(x, 900));
-          const now = await chrome.tabs.get(tabId).catch(() => null);
-          if (now && (now.status === "loading" || now.url !== before)) await settleTab(tabId);
+          // A click that opens a new tab: CodeFix follows it there.
+          const opened = []; const onNew = (t) => { if (t.openerTabId === tabId) opened.push(t.id); };
+          chrome.tabs.onCreated.addListener(onNew);
+          try {
+            [{ result: res }] = await chrome.scripting.executeScript({ target: { tabId }, func: agentDo, args: [a] });
+            await new Promise((x) => setTimeout(x, 900));
+          } finally { chrome.tabs.onCreated.removeListener(onNew); }
+          if (opened.length && res?.ok) {
+            await overlay(false);
+            tabId = A.tabId = opened.at(-1);
+            await chrome.tabs.update(tabId, { active: true }).catch(() => {});
+            await settleTab(tabId);
+            res.what = `${res.what ? res.what + " · " : ""}it opened a new tab, so I carried on there`;
+          } else {
+            const now = await chrome.tabs.get(tabId).catch(() => null);
+            if (now && (now.status === "loading" || now.url !== before)) await settleTab(tabId);
+          }
         }
       } catch (e) { res = { ok: false, why: e.message }; }
       if (res?.ok) c.done(res.what ? (a.do === "fill" ? res.what[0].toUpperCase() + res.what.slice(1) : `Done: ${res.what}`) : "Done");
@@ -764,7 +809,7 @@ function openSettings() {
   showPage("settings");
   $("whoami").textContent = account ? `${account.name ? account.name + " · " : ""}${account.plan} · ${Math.max(0, account.daily - account.used)} of ${account.daily} repairs left today` : "Signed in";
   $("setReply").value = $("reply").value;
-  paintAccess(); paintChrome();
+  paintAccess(); paintChrome(); paintAgentSites();
 }
 
 // Voice: Chrome's speech recognition when it's allowed here, otherwise the computer's own dictation.

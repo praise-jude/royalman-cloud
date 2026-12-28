@@ -308,7 +308,7 @@ class Chat {
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
-      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question"], ...(images.length ? { images } : {}) }, (q) => (this.req = q), (o) => {
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question", "tasks", "recommend"], ...(images.length ? { images } : {}) }, (q) => (this.req = q), (o) => {
         if (o.text) this.post({ type: "stream", text: o.text });
         else if (o.reset) this.post({ type: "streamReset" });
         else if (o.searched) for (const q of o.searched) this.post({ type: "searching", q: q.q, n: q.n });
@@ -636,6 +636,17 @@ function html(nonce, logo = "", csp = "") {
   button:disabled { opacity: .5; cursor: default; }
   .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .sure { font-size: 12px; opacity: .85; margin-top: 8px; }
+  .tasks { border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+  .tasks .grow { flex: 1; }
+  .tasks .bar { height: 4px; border-radius: 4px; background: rgba(128,128,128,.25); margin: 6px 0 8px; overflow: hidden; }
+  .tasks .bar i { display: block; height: 100%; background: #2e9e5b; }
+  .task { display: flex; gap: 8px; padding: 1px 0; }
+  .task .ck { width: 14px; flex: none; opacity: .7; }
+  .task.done .tx { opacity: .65; text-decoration: line-through; }
+  .task.done .ck { color: #2e9e5b; opacity: 1; font-weight: 700; }
+  .recommend { border-left: 3px solid #d97757; padding: 2px 0 2px 10px; margin: 10px 0; }
+  .rec { display: flex; align-items: flex-start; gap: 8px; margin-top: 6px; }
+  .rec span { flex: 1; }
   .ask { margin-top: 8px; padding: 8px; border: 1px solid var(--vscode-focusBorder); border-radius: 6px; }
   .ask button { margin: 2px 4px 2px 0; }
   .err { color: var(--vscode-errorForeground); }
@@ -998,6 +1009,7 @@ function html(nonce, logo = "", csp = "") {
     const pg = e.target.closest("a[data-page]"); if (pg) { e.preventDefault(); return vs.postMessage({ type: "page", path: pg.dataset.page }); }
     const l = e.target.closest("a[data-url]"); if (l) { e.preventDefault(); return vs.postMessage({ type: "openUrl", url: l.dataset.url }); }
     const rn = e.target.closest("button[data-run]"); if (rn) return vs.postMessage({ type: "run", cmd: rn.dataset.run });
+    const dt = e.target.closest("button[data-dothis]"); if (dt) { if (busy) return; dt.disabled = true; $("text").value = "Please do this: " + dt.dataset.dothis; return send(); }
     const an = e.target.closest("button[data-answer]"); if (an) { an.closest(".ask").querySelectorAll("button").forEach((x) => (x.disabled = true)); $("text").value = an.dataset.answer; return send(); }
     const sf = e.target.closest("button[data-selffix]"); if (sf) { if (busy) return; sf.closest(".msg").querySelectorAll("button").forEach((b) => (b.disabled = true)); return vs.postMessage({ type: "selfFix", id: sf.dataset.selffix }); }
     const uf = e.target.closest("button[data-undofix]"); if (uf) { uf.disabled = true; return vs.postMessage({ type: "undoFix", id: uf.dataset.undofix }); }
@@ -1124,6 +1136,10 @@ function html(nonce, logo = "", csp = "") {
       if (a.problem) h += "<p>" + fmt(a.problem) + "</p>"; // said like a friend would, no heading
       if (a.fix) h += "<h4>" + ((m.fixes || []).length ? "What I changed" : "What I found") + "</h4><p>" + fmt(a.fix) + "</p>";
       if (a.steps) h += "<h4>Steps</h4><p>" + fmt(a.steps) + "</p>";
+      // A big job's checklist, like Claude Code's: done (✓) and still to do, with how far it has come.
+      if (a.tasks && a.tasks.length) { const n = a.tasks.filter((t) => t.done).length;
+        h += '<div class="tasks"><div class="row"><b>Tasks</b><span class="grow"></span><span class="muted">' + n + " of " + a.tasks.length + ' done</span></div><div class="bar"><i style="width:' + Math.round((n / a.tasks.length) * 100) + '%"></i></div>'
+          + a.tasks.map((t) => '<div class="task' + (t.done ? " done" : "") + '"><span class="ck">' + (t.done ? "✓" : "○") + '</span><span class="tx">' + esc(t.text) + "</span></div>").join("") + "</div>"; }
       // One short question when the request was unclear: press an answer, or type your own.
       if (a.question) h += '<div class="ask"><p><b>' + fmt(a.question.text) + "</b></p>" + (a.question.options || []).map((o) => '<button class="ghost" data-answer="' + esc(o) + '">' + esc(o) + "</button>").join(" ") + '<div class="muted" style="margin-top:4px">…or type your own answer below.</div></div>';
       for (const f of m.fixes) h += '<div class="file"><b>📄 ' + esc(f.path) + (f.isNew ? ' <span class="muted">(new file)</span>' : "") + "</b><div class=\\"row\\">"
@@ -1131,6 +1147,7 @@ function html(nonce, logo = "", csp = "") {
           : f.canApply ? '<button data-do="apply" data-id="' + f.id + '">Apply fix</button><button class="ghost" data-do="diff" data-id="' + f.id + '">Show changes</button>'
                       : '<button class="ghost" data-do="diff" data-id="' + f.id + '">Open</button>')
         + '<button class="ghost" data-do="copy" data-id="' + f.id + '">Copy</button></div><details><summary class="muted">See the fixed code</summary><pre>' + esc(f.code) + "</pre></details></div>";
+      if (a.recommend && a.recommend.length) h += '<div class="recommend"><b>CodeFix recommends</b>' + a.recommend.map((x) => '<div class="rec"><span>' + esc(x) + '</span><button class="ghost" data-dothis="' + esc(x) + '">Do this</button></div>').join("") + "</div>";
       if (a.test) h += "<h4>How to test it</h4><p>" + fmt(a.test) + "</p>";
       if (a.lesson) h += "<h4>Lesson</h4><p>" + fmt(a.lesson) + "</p>";
       if (a.sources && a.sources.length) h += '<h4>Sources</h4><p class="sources">' + a.sources.map((x) => '<a href="#" data-url="' + esc(x.url) + '">' + esc(x.title) + '</a> <span class="muted">' + esc(x.url.split("/")[2] || "") + "</span>").join("<br>") + "</p>";

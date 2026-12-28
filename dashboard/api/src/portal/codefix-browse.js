@@ -32,28 +32,29 @@ export function browseText(b) {
 export function parseBrowse(text) {
   const t = String(text);
   const say = (/===\s*SAY\s*===\s*\n([\s\S]*?)(?:\n===|$)/.exec(t)?.[1] ?? "").trim().split("\n")[0].slice(0, 300);
-  const line = ((/===\s*ACTION\s*===\s*\n([\s\S]*)$/.exec(t)?.[1] ?? "").trim().split("\n").find((l) => l.trim()) ?? "").trim().replace(/^[-*`\s]+|`+$/g, "");
+  const plan = (/===\s*PLAN\s*===\s*\n([\s\S]*?)(?:\n===|$)/.exec(t)?.[1] ?? "").split("\n").map((l) => l.replace(/^[\s*•\-\d.)]+/, "").trim()).filter((l) => l.length >= 3 && l.length <= 120 && !/^only on the first/i.test(l)).slice(0, 6);
+  const line = ((/===\s*ACTION\s*===\s*\n([\s\S]*?)(?:\n===|$)/.exec(t)?.[1] ?? "").trim().split("\n").find((l) => l.trim()) ?? "").trim().replace(/^[-*`\s]+|`+$/g, "");
   const [head, ...rest] = line.split("|"); const arg = rest.join("|").trim();
   const fill = /^fill\b\s*(.*)$/i.exec(line.trim());
   if (fill) {
     const fields = fill[1].split(";;").map((x) => /^\s*\[?(\d+)\]?\s*[=:|]\s*(.*?)\s*$/.exec(x)).filter((x) => x && x[2]).map((x) => ({ id: Number(x[1]), text: x[2].slice(0, 500) })).slice(0, 40);
-    return fields.length ? { say, action: { do: "fill", fields } } : { say, action: { do: "wait" } };
+    return fields.length ? { say, plan, action: { do: "fill", fields } } : { say, plan, action: { do: "wait" } };
   }
   const m = /^(click|type|select|press|scroll|open|back|wait|ask|done)\b\s*(.*)$/i.exec(head.trim());
-  if (!m) return { say, action: { do: "done", text: say || "I wasn't sure what to do next on this page. Could you tell me a bit more?" } };
+  if (!m) return { say, plan, action: { do: "done", text: say || "I wasn't sure what to do next on this page. Could you tell me a bit more?" } };
   const verb = m[1].toLowerCase(), rest1 = m[2].trim();
   const num = Number(/^\[?(\d+)\]?/.exec(rest1)?.[1]);
   switch (verb) {
-    case "click": return Number.isInteger(num) ? { say, action: { do: "click", id: num } } : { say, action: { do: "done", text: "I couldn't find the right thing to click." } };
-    case "type": return Number.isInteger(num) && arg ? { say, action: { do: "type", id: num, text: arg.slice(0, 500) } } : { say, action: { do: "wait" } };
-    case "select": return Number.isInteger(num) && arg ? { say, action: { do: "select", id: num, text: arg.slice(0, 200) } } : { say, action: { do: "wait" } };
-    case "press": return { say, action: { do: "enter" } };
-    case "scroll": { const w = /top|bottom|up|down/i.exec(rest1)?.[0]?.toLowerCase() ?? "down"; return { say, action: { do: "scroll", where: w } }; }
-    case "open": { const u = /https?:\/\/[^\s"'<>]+/.exec(rest1 + " " + arg)?.[0]; return u ? { say, action: { do: "open", url: u.slice(0, 1000) } } : { say, action: { do: "wait" } }; }
-    case "back": return { say, action: { do: "back" } };
-    case "wait": return { say, action: { do: "wait" } };
-    case "ask": return { say, action: { do: "ask", text: (arg || rest1 || say).slice(0, 600) } };
-    default: return { say, action: { do: "done", text: (arg || rest1 || say).slice(0, 800) } };
+    case "click": return Number.isInteger(num) ? { say, plan, action: { do: "click", id: num } } : { say, plan, action: { do: "done", text: "I couldn't find the right thing to click." } };
+    case "type": return Number.isInteger(num) && arg ? { say, plan, action: { do: "type", id: num, text: arg.slice(0, 500) } } : { say, plan, action: { do: "wait" } };
+    case "select": return Number.isInteger(num) && arg ? { say, plan, action: { do: "select", id: num, text: arg.slice(0, 200) } } : { say, plan, action: { do: "wait" } };
+    case "press": return { say, plan, action: { do: "enter" } };
+    case "scroll": { const w = /top|bottom|up|down/i.exec(rest1)?.[0]?.toLowerCase() ?? "down"; return { say, plan, action: { do: "scroll", where: w } }; }
+    case "open": { const u = /https?:\/\/[^\s"'<>]+/.exec(rest1 + " " + arg)?.[0]; return u ? { say, plan, action: { do: "open", url: u.slice(0, 1000) } } : { say, plan, action: { do: "wait" } }; }
+    case "back": return { say, plan, action: { do: "back" } };
+    case "wait": return { say, plan, action: { do: "wait" } };
+    case "ask": return { say, plan, action: { do: "ask", text: (arg || rest1 || say).slice(0, 600) } };
+    default: return { say, plan, action: { do: "done", text: (arg || rest1 || say).slice(0, 800) } };
   }
 }
 

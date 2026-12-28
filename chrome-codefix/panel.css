@@ -128,3 +128,14 @@ a { color: var(--accent); cursor: pointer; }
 .tool.act { grid-column: 1 / -1; }
 .agentask { border: 1px solid var(--accent); border-radius: 10px; padding: 10px; background: var(--box); }
 .agentask p { margin: 0 0 8px; }
+.tasks { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 8px 0; font-size: 13px; }
+.tasks .bar { height: 4px; border-radius: 4px; background: var(--line); margin: 6px 0 8px; overflow: hidden; }
+.tasks .bar i { display: block; height: 100%; background: #2e9e5b; }
+.task { display: flex; gap: 8px; padding: 1px 0; }
+.task .ck { width: 14px; color: var(--muted); flex: none; }
+.task.done .tx { color: var(--muted); text-decoration: line-through; }
+.task.done .ck { color: #2e9e5b; font-weight: 700; }
+.recommend { border-left: 3px solid var(--accent); padding: 2px 0 2px 10px; margin: 10px 0; font-size: 13px; }
+.rec { display: flex; align-items: flex-start; gap: 8px; margin-top: 6px; }
+.rec span { flex: 1; }
+.rec button { flex: none; }
