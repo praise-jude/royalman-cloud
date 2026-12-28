@@ -231,9 +231,10 @@ class Chat {
     if (m.type === "send") this.kind = KINDS.includes(m.kind) ? m.kind : "";
     if (m.type === "send") { const images = pictures(m.images); return this.send(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", m.cont ? { silent: true, cont: true } : images.length ? { images } : {}); }
     if (m.type === "run") { this.runCommand(String(m.cmd ?? "")); return; }
+    if (m.type === "showApp") return this.showApp();
     if (m.type === "runAll") return this.runAll((Array.isArray(m.cmds) ? m.cmds : []).map(String).filter(Boolean));
     if (m.type === "preview") return this.preview(String(m.url ?? ""));
-    if (m.type === "stop") { this.req?.destroy(Object.assign(new Error("Stopped"), { stopped: true })); return; }
+    if (m.type === "stop") { if (this.stopWait) return this.stopWait(); this.req?.destroy(Object.assign(new Error("Stopped"), { stopped: true })); return; }
     if (m.type === "apply") return this.apply(m.id);
     if (m.type === "selfFix") return this.selfFix(m.id);
     if (m.type === "undoFix") return this.undoFix(m.id);
@@ -273,8 +274,10 @@ class Chat {
   // opts: round (files CodeFix asked for), silent (no new bubble), noOpen (leave out the open file), error (extra error text).
   async send(text, mode, opts = {}) {
     if (this.busy) return;
-    if (!opts.selfCheck && !opts.round && !opts.silent) { this.selfRounds = 0; this.setupShown = new Set(); } // a new message from them
+    if (!opts.selfCheck && !opts.round && !opts.silent && !opts.busyTries) { this.selfRounds = 0; this.setupShown = new Set(); } // a new message from them
     const key = await this.key();
+    const attachedAtStart = [...(this.attached ?? [])];
+    let retry = 0;
     if (!key) return this.post({ type: "auth", signedIn: false });
     const ed = !opts.noOpen && this.useOpenFile && this.editor && !this.editor.document.isClosed ? this.editor : null;
     const images = opts.images ?? [];
@@ -359,10 +362,23 @@ class Chat {
     } catch (e) {
       if (e.status === 401) { await this.ctx.secrets.delete(KEY); this.post({ type: "auth", signedIn: false, note: "Please sign in again." }); }
       else if (e.stopped) this.post({ type: "stopped" });
-      else this.post({ type: "error", text: e.message });
+      // The AI is at its limit for the minute (429): like Claude Code, CodeFix waits and asks again by itself (3 times).
+      else if (e.status === 429 && (opts.busyTries ?? 0) < 3) retry = (opts.busyTries ?? 0) + 1;
+      else this.post({ type: "error", text: e.message + (e.status === 429 ? " (I tried again 3 times over 2 minutes. Try again in a few minutes, or send fewer files at a time.)" : "") });
     } finally {
       this.busy = false; this.req = null;
-      if (!again) this.post({ type: "thinking", on: false });
+      if (!again && !retry) this.post({ type: "thinking", on: false });
+    }
+    if (retry) {
+      const secs = [20, 40, 60][retry - 1];
+      this.post({ type: "busyWait", secs, n: retry });
+      let stop = false; this.stopWait = () => { stop = true; };
+      for (let i = 0; i < secs * 5 && !stop; i++) await new Promise((r) => setTimeout(r, 200));
+      this.stopWait = null;
+      if (stop) { this.post({ type: "thinking", on: false }); return this.post({ type: "stopped" }); }
+      this.attached = attachedAtStart;
+      this.post({ type: "thinking", on: false, keep: true });
+      return this.send(text, mode, { ...opts, busyTries: retry });
     }
     if (again) { this.attached = again.attached; this.post({ type: "thinking", on: false, keep: true }); return this.send(text, mode, again.opts); }
     if (fixAgain) return this.selfFix(fixAgain, mode);
@@ -500,6 +516,33 @@ class Chat {
     }
     this.post({ type: "ranAll", ok });
   }
+
+  // The job is done (Edit automatically, files changed): show what was built, like a developer would. The app's own
+  // start script (dev, else start) runs if the app isn't running yet (npm install first when its packages are missing),
+  // and the preview opens when it's ready. Nothing happens in a project without one.
+  async showApp() {
+    const found = await vscode.workspace.findFiles("**/package.json", "**/node_modules/**", 20).catch(() => []);
+    const apps = [];
+    for (const u of found) {
+      try {
+        const j = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(u)).toString("utf8"));
+        const script = j.scripts?.dev ? "dev" : j.scripts?.start ? "start" : null;
+        if (script) apps.push({ u, script });
+      } catch { /* not readable */ }
+    }
+    if (!apps.length) return;
+    apps.sort((a, b) => a.u.path.length - b.u.path.length);
+    const { u, script } = apps[0];
+    const w = vscode.workspace.getWorkspaceFolder(u);
+    const rel = w ? path.posix.dirname(path.posix.relative(w.uri.path, u.path)) : ".";
+    const pm = (await this.exists(vscode.Uri.joinPath(u, "..", "pnpm-lock.yaml"))) ? "pnpm" : (await this.exists(vscode.Uri.joinPath(u, "..", "yarn.lock"))) ? "yarn" : "npm";
+    const cd = rel && rel !== "." ? `cd "${(vscode.workspace.workspaceFolders?.length ?? 0) > 1 && w ? w.name + "/" : ""}${rel}" && ` : ((vscode.workspace.workspaceFolders?.length ?? 0) > 1 && w ? `cd "${w.name}" && ` : "");
+    const cmds = [];
+    if (!(await this.exists(vscode.Uri.joinPath(u, "..", "node_modules")))) cmds.push(cd + (pm === "yarn" ? "yarn" : pm + " install"));
+    cmds.push(cd + (script === "start" ? (pm === "npm" ? "npm start" : pm + " start") : (pm === "npm" ? "npm run dev" : pm + " dev")));
+    return this.runAll(cmds);
+  }
+  async exists(u) { return vscode.workspace.fs.stat(u).then(() => true, () => false); }
 
   // What is running in the terminals now, for CodeFix to know (so it doesn't start the app a second time).
   runningNow() {
@@ -1117,12 +1160,12 @@ function html(nonce, logo = "", csp = "") {
     const m = { ...msg(text), images: pics.map((p) => ({ name: p.name, type: p.type, data: p.data })) };
     pics = []; chips();
     if (busy) { queue.push(m); showQueue(); return; }
-    stopped = false; steps = 0; pendingNext = "";
+    stopped = false; steps = 0; pendingNext = ""; jobChanged = false;
     vs.postMessage(m);
   };
   const carryOn = (next) => { steps++; pendingNext = ""; step("Step " + (steps + 1) + ": " + next); vs.postMessage({ ...msg("Carry on with the next step: " + next), cont: true }); };
   // Edit automatically runs the answer's commands by itself; the next step waits until they're finished.
-  let runningAll = false, waitAfter = false;
+  let runningAll = false, waitAfter = false, jobChanged = false;
   const autoRun = (el, a) => {
     const bs = [...el.querySelectorAll("button[data-run]")];
     const cmds = [...new Set(bs.map((b) => b.dataset.run.trim()).filter(Boolean))];
@@ -1136,6 +1179,8 @@ function html(nonce, logo = "", csp = "") {
   };
   const afterTurn = () => {
     if (runningAll) { waitAfter = true; return; }
+    // The whole job is done and files changed: CodeFix shows the app (starts it if needed, opens the preview).
+    if (!queue.length && !(pendingNext && !stopped && auto()) && auto() && jobChanged && !stopped) { jobChanged = false; runningAll = true; vs.postMessage({ type: "showApp" }); return; }
     if (queue.length) { const q = queue.shift(); showQueue(); stopped = false; steps = 0; pendingNext = ""; vs.postMessage(q); return; }
     if (pendingNext && !stopped && auto()) {
       if (steps + 1 >= MAX_STEPS) { add("muted", "That's " + MAX_STEPS + " steps in a row, so CodeFix is pausing here. Say <b>continue</b> to keep going."); pendingNext = ""; return; }
@@ -1303,6 +1348,7 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "streamReset") { liveRaw = ""; liveShown = 0; if (liveEl) liveEl.innerHTML = ""; }
     if (m.type === "searching") step("Searched Google: " + m.q + (m.n ? "" : " (nothing found)"), !m.n);
     if (m.type === "ran") runCard(m);
+    if (m.type === "busyWait") step("CodeFix's AI is busy this minute — asking again by itself in " + m.secs + "s (try " + m.n + " of 3). Press ■ to stop.", true);
     if (m.type === "already") step("Your app is already running" + (m.url ? " at " + m.url.replace(/^https?:\\/\\//, "") : "") + ", so I didn't start it again: it reloads by itself when files change" + (m.url ? ". Opening the preview." : "."));
     if (m.type === "ranAll") { runningAll = false; if (!m.ok) pendingNext = ""; if (waitAfter) { waitAfter = false; afterTurn(); } }
     if (m.type === "runStart") runState(m.id, "running");
@@ -1369,6 +1415,7 @@ function html(nonce, logo = "", csp = "") {
       if ((m.fixes || []).some((f) => /\.svg$/i.test(f.path))) h += '<div class="sure">🎨 The .svg file opens in Figma (drag it in), Adobe XD, Illustrator or Canva with every shape and text editable.</div>';
       if (pendingNext && !auto()) h += '<div class="next">↻ Next: ' + fmt(pendingNext) + ' <button data-next="' + esc(pendingNext) + '">Continue</button></div>';
       if (!h && a.need && a.need.length) h = "<p>I'd like to see <b>" + a.need.map(esc).join(", ") + "</b>. Press + to add " + (a.need.length > 1 ? "them" : "it") + ", then ask again.</p>";
+      if ((m.fixes || []).some((f) => f.canApply)) jobChanged = true;
       const said = add("ai", h || "<p>Sorry, I lost my words on that one. Please ask again, maybe in other words.</p>");
       addRunButtons(said); autoRun(said, a);
       if (m.daily != null) { me.left = m.left; me.daily = m.daily; if (m.tokens) me.tokens = m.tokens; showLeft(); tokenWarn(); }
