@@ -24,7 +24,10 @@ const ASK = z.object({
   mode: z.enum(MODES).default("fix"), chatId: z.string().uuid().optional(), language: z.enum(LANGUAGES).default("auto"), reply: z.enum(REPLY_LANGS).default("auto"), kind: z.enum(Object.keys(DESIGN_KINDS)).optional(),
   question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""),
   files: z.array(FILE).max(40).default([]), project: z.string().max(8000).default(""), projectName: z.string().trim().max(120).regex(/^[^\0\r\n]*$/).default(""),
-  features: z.array(z.enum(["question", "tasks", "recommend"])).max(5).default([]),
+  features: z.array(z.enum(["question", "tasks", "recommend", "runs"])).max(6).default([]),
+  // What is running now in the customer's terminals (an editor that runs commands itself sends it), so CodeFix doesn't
+  // start the app a second time: "npm run dev (in E-commerce) at http://localhost:5174/".
+  running: z.string().max(600).regex(/^[^\0]*$/).default(""),
   // Screenshots, designs or photos of an error: up to 3, made smaller by the editor first (about 1,600 px).
   images: z.array(z.object({ name: z.string().trim().max(120).default("picture"), type: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
     data: z.string().min(100).max(2_800_000).regex(/^[A-Za-z0-9+/]+={0,2}$/) })).max(3).default([]), siteId: z.string().uuid().optional(), domain: z.string().trim().max(253).optional(),
@@ -187,7 +190,7 @@ export default async function codefixRoutes(app, { ctx }) {
       const projectName = b.mode === "site" ? "" : b.projectName;
       const memory = await memoryNotes(customer.id, projectName);
       const lessons = b.mode === "fix" || b.mode === "teach" ? await lessonsFor(`${b.error}\n${b.question}`, b.language) : [];
-      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, lessons, reply: b.reply, kind: b.kind, pictures: images.length };
+      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, lessons, reply: b.reply, kind: b.kind, pictures: images.length, runs: (b.features ?? []).includes("runs"), running: b.running ?? "" };
       // Earlier turns of this conversation (the last three), so "still not working" is understood.
       const history = [];
       for (const m of (chat?.messages ?? carried).slice(-6)) {

@@ -267,7 +267,7 @@ ${REMEMBER}`,
 };
 
 /** The customer's request as one message. files: [{ path, code }]. */
-export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "", projectName = "", memory = [], lessons = [], reply = "auto", kind = "", pictures = 0 }) {
+export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "", projectName = "", memory = [], lessons = [], reply = "auto", kind = "", pictures = 0, runs = false, running = "" }) {
   // Notes are about the customer in general, or about one project (by its folder name).
   const notes = memory.map((n) => (typeof n === "string" ? { note: n, project: null } : n));
   const general = notes.filter((n) => !n.project), here = notes.filter((n) => n.project);
@@ -280,6 +280,13 @@ export function requestText({ mode, language = "auto", question = "", error = ""
   const parts = remembered ? [remembered.trim()] : [];
   if (language && language !== "auto") parts.push(`LANGUAGE: ${language}`);
   if (DESIGN_KINDS[kind]) parts.push(`DESIGN TYPE: ${DESIGN_KINDS[kind].label}. ${DESIGN_KINDS[kind].spec}`);
+  // An editor that runs commands by itself, like Claude Code: the answer says what it will run, never "type this".
+  if (runs && mode !== "site") parts.push(`HOW COMMANDS RUN HERE: their editor runs every command you put in a code block by itself, in order, in the project's folder, and shows each one with its output, like Claude Code. The person doesn't type anything, so:
+- Put each command in its own code block, in the order to run them. Say what you're doing ("I'll install the packages", "Starting the app"); never "open a terminal", "type", "run this command" or "press Run".
+- Give each command once; don't repeat it in TEST. In TEST say what to look at in the preview: it opens by itself when the app is ready.
+- Only what is needed now: an install command only when packages were added or were never installed; the start command (npm run dev and the like) only when the app isn't already running (see RUNNING NOW): a running Vite or Next app reloads by itself after file changes. The start command goes last.
+- Never put commands that delete or overwrite things (rm -rf, git reset --hard, dropping a database) unless they asked for exactly that.`);
+  if (running && mode !== "site") parts.push(`RUNNING NOW IN THEIR TERMINALS:\n${running}`);
   if (pictures) parts.push(`PICTURES: ${pictures} attached to this message (look at ${pictures > 1 ? "them" : "it"}).`);
   if (question) parts.push(`WHAT SHOULD HAPPEN / THE QUESTION:\n${question}`);
   if (error) parts.push(`ERROR MESSAGE:\n${error}`);

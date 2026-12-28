@@ -230,7 +230,8 @@ class Chat {
     if (m.type === "toggleOpen") { this.useOpenFile = !this.useOpenFile; return this.pushContext(); }
     if (m.type === "send") this.kind = KINDS.includes(m.kind) ? m.kind : "";
     if (m.type === "send") { const images = pictures(m.images); return this.send(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", m.cont ? { silent: true, cont: true } : images.length ? { images } : {}); }
-    if (m.type === "run") return this.runCommand(String(m.cmd ?? ""));
+    if (m.type === "run") { this.runCommand(String(m.cmd ?? "")); return; }
+    if (m.type === "runAll") return this.runAll((Array.isArray(m.cmds) ? m.cmds : []).map(String).filter(Boolean));
     if (m.type === "preview") return this.preview(String(m.url ?? ""));
     if (m.type === "stop") { this.req?.destroy(Object.assign(new Error("Stopped"), { stopped: true })); return; }
     if (m.type === "apply") return this.apply(m.id);
@@ -318,7 +319,7 @@ class Chat {
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
-      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question", "tasks", "recommend"], ...(images.length ? { images } : {}) }, (q) => (this.req = q), (o) => {
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question", "tasks", "recommend", "runs"], running: this.runningNow(), ...(images.length ? { images } : {}) }, (q) => (this.req = q), (o) => {
         if (o.text) this.post({ type: "stream", text: o.text });
         else if (o.reset) this.post({ type: "streamReset" });
         else if (o.searched) for (const q of o.searched) this.post({ type: "searching", q: q.q, n: q.n });
@@ -384,16 +385,17 @@ class Chat {
     return out;
   }
 
-  // ▶ Run: a command from an answer goes to the "CodeFix" terminal when you press Run (never by itself). A path that
-  // starts with a workspace folder's name ("vidora - web/app") is turned into that folder, and commands that can
-  // delete or overwrite things ask first.
-  async runCommand(cmd) {
+  // A command goes to a "CodeFix" terminal: by itself in Edit automatically (like Claude Code), or when you press ▶ Run.
+  // A path that starts with a workspace folder's name ("vidora - web/app") is turned into that folder, and commands
+  // that can delete or overwrite things always ask first. Resolves when the command is finished ({ code }), when an
+  // app it starts is ready ({ ready }) or shows an error ({ broken }), or { skipped } when that app is already running.
+  async runCommand(cmd, opts = {}) {
     let c = cmd.split("\n").map((l) => l.replace(/^\s*[$>]\s+/, "").trim()).filter((l) => l && !l.startsWith("#")).join(" && ");
     if (!c || c.length > 1000) return;
     const DANGER = /\brm\s+-[a-z]*(rf|fr)|\brm\s+-[a-z]*r\b|\bdel\s+\/[sq]|\brmdir\s+\/s|\bformat\s+[a-z]:|\bmkfs|\bdd\s+if=|git\s+push\b.*(--force|\s-f\b)|git\s+reset\s+--hard|git\s+clean\s+-[a-z]*f|drop\s+(database|table|schema)|\bshutdown\b|Remove-Item\b.*-Recurse|chmod\s+-R\s+777|(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b|\biwr\b[^|]*\|\s*iex|prisma\s+migrate\s+reset|--accept-data-loss/i;
     if (DANGER.test(c)) {
       const ok = await vscode.window.showWarningMessage(`This command can delete or overwrite things:\n\n${c}\n\nRun it only if you're sure.`, { modal: true }, "Run anyway");
-      if (ok !== "Run anyway") return;
+      if (ok !== "Run anyway") return { cancelled: true };
     }
     const folders = vscode.workspace.workspaceFolders ?? [];
     let cwd = folders[0]?.uri;
@@ -418,21 +420,93 @@ class Chat {
     c = c.replace(/^\s*&&\s*/, "").trim();
     const ps = /powershell(\.exe)?$/i.test(vscode.env.shell ?? "");
     if (ps && c.includes("&&")) { const parts = c.split(/\s*&&\s*/); c = parts.slice(1).reduce((acc, x) => `${acc}; if ($?) { ${x} }`, parts[0]); }
-    // One CodeFix terminal per folder, so a running app (npm run dev) keeps running when a command is for another folder.
-    this.terminals ??= new Map();
-    const where = cwd?.toString() ?? "";
-    let t = this.terminals.get(where);
-    if (!t || !vscode.window.terminals.includes(t)) {
-      const name = folders.length > 1 && cwd ? `CodeFix · ${folders.find((w) => w.uri.toString() === where)?.name ?? ""}` : "CodeFix";
-      t = vscode.window.createTerminal({ name, ...(cwd ? { cwd } : {}) }); this.terminals.set(where, t);
+    // The app is started once: when its start command is already running for this folder, it isn't started again
+    // (a second copy only moves to the next port, 5174, and confuses which one is right). Vite and Next reload by themselves.
+    const start = runTitle(c) === "Start the app";
+    const sub = (c.match(/^cd\s+"([^"]+)"/)?.[1] ?? "").toLowerCase();
+    const base = (cwd?.fsPath ?? "").toLowerCase();
+    if (start) {
+      const live = this.liveApp(base, sub);
+      if (live) {
+        this.post({ type: "already", cmd: c, url: live.url ?? "" });
+        return { skipped: true, url: live.url };
+      }
     }
+    // One CodeFix terminal per folder that isn't busy: a command never goes into a terminal where the app is running
+    // (it would be typed into the app, not run), so that gets a second terminal.
+    this.terminals ??= new Map();
+    this.appTerms ??= new Map();
+    const where = cwd?.toString() ?? "";
+    const alive = (x) => x && vscode.window.terminals.includes(x);
+    const busy = (x) => this.appTerms.has(x) || terminalRuns.some((r) => r.terminal === x && r.code == null && !r.end);
+    const list = (this.terminals.get(where) ?? []).filter(alive);
+    let t = list.find((x) => !busy(x));
+    if (!t) {
+      const name = (folders.length > 1 && cwd ? `CodeFix · ${folders.find((w) => w.uri.toString() === where)?.name ?? ""}` : "CodeFix") + (list.length ? ` ${list.length + 1}` : "");
+      t = vscode.window.createTerminal({ name, ...(cwd ? { cwd } : {}) }); list.push(t);
+    }
+    this.terminals.set(where, list);
+    if (start) this.appTerms.set(t, { base, sub, at: Date.now() });
     t.show(true);
     if (c) t.sendText(c, true);
     // A card in the chat follows this command: Running → Done / Failed (exit code), its time, and its output.
     const id = "run" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     this.runCards ??= [];
-    if (c) { this.runCards.push({ id, terminal: t, at: Date.now(), run: null }); if (this.runCards.length > 20) this.runCards.shift(); }
-    this.post({ type: "ran", id, cmd: c || "(opened the folder)", title: runTitle(c), tracked: !!(c && vscode.window.onDidStartTerminalShellExecution) });
+    // Without shell integration CodeFix can't see the command start or end: after a few seconds it goes on.
+    let card = null;
+    const done = new Promise((resolve) => {
+      if (!c) return resolve({ code: 0 });
+      card = { id, terminal: t, at: Date.now(), run: null, start, resolve: (x) => { if (card.over) return; card.over = true; clearTimeout(card.timer); resolve(x); } };
+      card.timer = setTimeout(() => {
+        if (!card.run) return card.resolve({ untracked: true });
+        card.timer = setTimeout(() => card.resolve({ timeout: true, run: card.run }), start ? 120_000 : 15 * 60_000);
+      }, 4000);
+      this.runCards.push(card); if (this.runCards.length > 20) this.runCards.shift();
+    });
+    this.post({ type: "ran", id, cmd: c || "(opened the folder)", title: runTitle(c), tracked: !!(c && vscode.window.onDidStartTerminalShellExecution), auto: !!opts.auto });
+    return done;
+  }
+
+  // The app this folder already has running (its start command still going), with the address it printed.
+  liveApp(base, sub) {
+    for (const [t, a] of this.appTerms ?? []) if (!vscode.window.terminals.includes(t)) this.appTerms.delete(t);
+    const addr = (out) => [...String(out).matchAll(/(?:Local|local|ready|listening|running)[^\n]*?(https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+\/?)/g)].at(-1)?.[1]?.replace(/127\.0\.0\.1|\[::1\]/, "localhost");
+    for (const r of [...terminalRuns].reverse()) {
+      if (r.code != null || r.end || runTitle(r.cmd) !== "Start the app") continue;
+      const rs = (r.cmd.match(/^cd\s+"([^"]+)"/)?.[1] ?? "").toLowerCase(), rc = (r.cwd ?? "").toLowerCase();
+      if (base && rc && !(rc.startsWith(base) || base.startsWith(rc))) continue;
+      if ((rs || sub) && rs !== sub && !(sub && rc.endsWith(sub.replace(/\//g, "\\")))) continue;
+      return { url: addr(r.out) };
+    }
+    // A terminal with no shell integration where CodeFix started the app, still open.
+    for (const [, a] of this.appTerms ?? []) if (a.base === base && a.sub === sub && !vscode.window.onDidStartTerminalShellExecution) return { url: null };
+    return null;
+  }
+
+  // Edit automatically: the answer's commands run by themselves, one after another, like Claude Code. Each waits for the
+  // one before; a failure stops the rest and CodeFix reads the error to fix it. When the app is ready its preview opens.
+  async runAll(cmds) {
+    let ok = true;
+    // The answer's files go in first (Edit automatically writes them right after the answer shows).
+    for (let i = 0; this.busy && i < 600; i++) await new Promise((r) => setTimeout(r, 200));
+    for (const cmd of cmds.slice(0, 8)) {
+      const r = await this.runCommand(String(cmd), { auto: true });
+      if (!r || r.cancelled) { ok = false; break; }
+      if (r.code || r.broken) { ok = false; if (r.run) setTimeout(() => this.autoTerm(r.run), 400); break; }
+      if (r.ready || r.skipped) {
+        const own = this.ownAddress(); const u = own?.url ?? r.url;
+        if (u) await this.preview(u);
+      }
+    }
+    this.post({ type: "ranAll", ok });
+  }
+
+  // What is running in the terminals now, for CodeFix to know (so it doesn't start the app a second time).
+  runningNow() {
+    return terminalRuns.filter((r) => r.code == null && !r.end && r.cmd.trim()).slice(-4).map((r) => {
+      const u = [...r.out.matchAll(/(https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+\/?)/g)].at(-1)?.[1];
+      return `${r.cmd.split("\n")[0].slice(0, 140)}${r.cwd ? ` (in ${r.cwd.split(/[\\/]/).pop()})` : ""}${u ? ` at ${u.replace(/127\.0\.0\.1|\[::1\]/, "localhost")}` : ""}${r.broken ? " — it shows an error" : ""}`;
+    }).join("\n").slice(0, 600);
   }
   // 🌐 Open preview: a local address (like http://localhost:5173) opens inside VS Code, next to your code.
   async preview(url) {
@@ -1047,7 +1121,21 @@ function html(nonce, logo = "", csp = "") {
     vs.postMessage(m);
   };
   const carryOn = (next) => { steps++; pendingNext = ""; step("Step " + (steps + 1) + ": " + next); vs.postMessage({ ...msg("Carry on with the next step: " + next), cont: true }); };
+  // Edit automatically runs the answer's commands by itself; the next step waits until they're finished.
+  let runningAll = false, waitAfter = false;
+  const autoRun = (el, a) => {
+    const bs = [...el.querySelectorAll("button[data-run]")];
+    const cmds = [...new Set(bs.map((b) => b.dataset.run.trim()).filter(Boolean))];
+    if (!cmds.length) return;
+    if (!auto() || a.question || stopped) {
+      if (cmds.length > 1) { const bar = Object.assign(document.createElement("div"), { className: "runbar" }); const b = document.createElement("button"); b.dataset.runall = JSON.stringify(cmds); b.textContent = "▶ Run all " + cmds.length + " in order"; b.title = "Runs them one after another; stops if one fails"; bar.appendChild(b); el.appendChild(bar); }
+      return;
+    }
+    bs.forEach((b) => { b.disabled = true; b.textContent = "⚡ Runs by itself"; });
+    runningAll = true; vs.postMessage({ type: "runAll", cmds });
+  };
   const afterTurn = () => {
+    if (runningAll) { waitAfter = true; return; }
     if (queue.length) { const q = queue.shift(); showQueue(); stopped = false; steps = 0; pendingNext = ""; vs.postMessage(q); return; }
     if (pendingNext && !stopped && auto()) {
       if (steps + 1 >= MAX_STEPS) { add("muted", "That's " + MAX_STEPS + " steps in a row, so CodeFix is pausing here. Say <b>continue</b> to keep going."); pendingNext = ""; return; }
@@ -1116,6 +1204,7 @@ function html(nonce, logo = "", csp = "") {
     const pg = e.target.closest("a[data-page]"); if (pg) { e.preventDefault(); return vs.postMessage({ type: "page", path: pg.dataset.page }); }
     const l = e.target.closest("a[data-url]"); if (l) { e.preventDefault(); return vs.postMessage({ type: "openUrl", url: l.dataset.url }); }
     const rn = e.target.closest("button[data-run]"); if (rn) return vs.postMessage({ type: "run", cmd: rn.dataset.run });
+    const ra = e.target.closest("button[data-runall]"); if (ra) { ra.disabled = true; ra.textContent = "Running them in order…"; return vs.postMessage({ type: "runAll", cmds: JSON.parse(ra.dataset.runall) }); }
     const dt = e.target.closest("button[data-dothis]"); if (dt) { if (busy) return; dt.disabled = true; $("text").value = "Please do this: " + dt.dataset.dothis; return send(); }
     const an = e.target.closest("button[data-answer]"); if (an) { an.closest(".ask").querySelectorAll("button").forEach((x) => (x.disabled = true)); $("text").value = an.dataset.answer; return send(); }
     const sf = e.target.closest("button[data-selffix]"); if (sf) { if (busy) return; sf.closest(".msg").querySelectorAll("button").forEach((b) => (b.disabled = true)); return vs.postMessage({ type: "selfFix", id: sf.dataset.selffix }); }
@@ -1214,6 +1303,8 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "streamReset") { liveRaw = ""; liveShown = 0; if (liveEl) liveEl.innerHTML = ""; }
     if (m.type === "searching") step("Searched Google: " + m.q + (m.n ? "" : " (nothing found)"), !m.n);
     if (m.type === "ran") runCard(m);
+    if (m.type === "already") step("Your app is already running" + (m.url ? " at " + m.url.replace(/^https?:\\/\\//, "") : "") + ", so I didn't start it again: it reloads by itself when files change" + (m.url ? ". Opening the preview." : "."));
+    if (m.type === "ranAll") { runningAll = false; if (!m.ok) pendingNext = ""; if (waitAfter) { waitAfter = false; afterTurn(); } }
     if (m.type === "runStart") runState(m.id, "running");
     if (m.type === "runOut") { runOutput(m.id, m.out); runState(m.id, m.state); }
     if (m.type === "runEnd") { runOutput(m.id, m.out); runState(m.id, m.code == null ? "ended" : m.code === 0 ? "done" : "failed", m.code, m.ms); }
@@ -1278,7 +1369,8 @@ function html(nonce, logo = "", csp = "") {
       if ((m.fixes || []).some((f) => /\.svg$/i.test(f.path))) h += '<div class="sure">🎨 The .svg file opens in Figma (drag it in), Adobe XD, Illustrator or Canva with every shape and text editable.</div>';
       if (pendingNext && !auto()) h += '<div class="next">↻ Next: ' + fmt(pendingNext) + ' <button data-next="' + esc(pendingNext) + '">Continue</button></div>';
       if (!h && a.need && a.need.length) h = "<p>I'd like to see <b>" + a.need.map(esc).join(", ") + "</b>. Press + to add " + (a.need.length > 1 ? "them" : "it") + ", then ask again.</p>";
-      addRunButtons(add("ai", h || "<p>Sorry, I lost my words on that one. Please ask again, maybe in other words.</p>"));
+      const said = add("ai", h || "<p>Sorry, I lost my words on that one. Please ask again, maybe in other words.</p>");
+      addRunButtons(said); autoRun(said, a);
       if (m.daily != null) { me.left = m.left; me.daily = m.daily; if (m.tokens) me.tokens = m.tokens; showLeft(); tokenWarn(); }
     }
   });
@@ -1316,7 +1408,7 @@ function activate(ctx) {
         terminalRuns.push(run); if (terminalRuns.length > TERM_KEEP) terminalRuns.shift();
         // The command CodeFix sent to this terminal (▶ Run) gets its card updated as it runs.
         const card = (chat.runCards ?? []).find((x) => !x.run && x.terminal === e.terminal && Date.now() - x.at < 60_000);
-        if (card) { card.run = run; run.cardId = card.id; chat.post({ type: "runStart", id: card.id }); }
+        if (card) { card.run = run; run.cardId = card.id; run.card = card; chat.post({ type: "runStart", id: card.id }); }
         let lastPush = 0;
         const pushOut = (force) => { if (!run.cardId || (!force && Date.now() - lastPush < 700)) return; lastPush = Date.now(); chat.post({ type: "runOut", id: run.cardId, out: run.out.slice(-4000), state: run.broken ? "error" : run.okAt != null ? "ready" : "running" }); };
         try {
@@ -1327,12 +1419,12 @@ function activate(ctx) {
             const from = Math.max(0, Math.min(was, run.out.length) - 200, Math.min(run.okAt ?? 0, run.out.length));
             const fresh = run.out.slice(from);
             if (!run.broken) {
-              if (RUN_ERROR.test(fresh)) { run.broken = Date.now(); setTimeout(() => { chat.pushTerminal(); chat.autoTerm(run); }, 1500); }
+              if (RUN_ERROR.test(fresh)) { run.broken = Date.now(); run.card?.resolve?.({ broken: true, run }); setTimeout(() => { chat.pushTerminal(); chat.autoTerm(run); }, 1500); }
             } else {
               const i = fresh.search(RUN_OK);
               if (i >= 0 && !RUN_ERROR.test(fresh.slice(i))) { run.broken = 0; run.autoAsked = false; run.okAt = from + i; chat.pushTerminal(); }
             }
-            if (run.okAt == null && !run.broken && RUN_OK.test(fresh)) run.okAt = run.out.length;
+            if (run.okAt == null && !run.broken && RUN_OK.test(fresh)) { run.okAt = run.out.length; if (run.card?.start) setTimeout(() => run.card.resolve({ ready: true, run }), 300); }
             pushOut(false);
           }
         } catch { /* the terminal closed */ }
@@ -1340,6 +1432,8 @@ function activate(ctx) {
       vscode.window.onDidEndTerminalShellExecution((e) => {
         const run = terminalRuns.find((r) => r.exec === e.execution); if (!run) return;
         run.code = e.exitCode ?? null; run.end = Date.now(); chat.pushTerminal();
+        run.card?.resolve?.({ code: run.code ?? 0, run });
+        if (chat.appTerms?.has(e.terminal)) chat.appTerms.delete(e.terminal);
         if (run.cardId) chat.post({ type: "runEnd", id: run.cardId, code: run.code, ms: run.end - run.start, out: run.out.slice(-4000) });
       }),
     );

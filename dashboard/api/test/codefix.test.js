@@ -6,7 +6,7 @@ import { createContext } from "../src/context.js";
 import { sameFile } from "../src/portal/codefix.js";
 import { browseText, parseBrowse } from "../src/portal/codefix-browse.js";
 import { COMPUTER_SYSTEM, NOT_EXECUTED, resultBlocks } from "../src/portal/codefix-computer.js";
-import { SYSTEMS, applyEdits, brokenImports, wrongImports, exportsOf, createCodeFixAI, looksCutOff, diffHunks, lineDiff, parseAnswer, redact, restore } from "../src/lib/codefix.js";
+import { SYSTEMS, applyEdits, brokenImports, wrongImports, requestText, exportsOf, createCodeFixAI, looksCutOff, diffHunks, lineDiff, parseAnswer, redact, restore } from "../src/lib/codefix.js";
 
 let admin, portal, pctx, db;
 const seen = [];
@@ -918,5 +918,25 @@ test("CodeFix checks each import asks for what the file really exports (default 
     assert.deepEqual(a.exportsWrong.map((x) => x.from), ["src/index.tsx"]);
     assert.match(a.problem, /src\/index.tsx imports \{ App \} from .\/App, but src\/App.tsx doesn't export App \(use import App from '.\/App'\)/);
     assert.match(a.next, /Fix these imports/, "it fixes it next by itself");
+  } finally { pctx.codefixAI = fake; }
+});
+
+test("CodeFix runs commands itself like Claude Code: the AI is told so, and what is already running", async () => {
+  const t = requestText({ mode: "fix", question: "build a shop", runs: true, running: "npm run dev (in E-commerce) at http://localhost:5174/" });
+  assert.match(t, /HOW COMMANDS RUN HERE: their editor runs every command/);
+  assert.match(t, /never "open a terminal", "type", "run this command" or "press Run"/);
+  assert.match(t, /only when the app isn't already running/);
+  assert.match(t, /RUNNING NOW IN THEIR TERMINALS:\nnpm run dev \(in E-commerce\) at http:\/\/localhost:5174\//);
+  assert.doesNotMatch(requestText({ mode: "fix", question: "x" }), /HOW COMMANDS RUN/, "older editors with ▶ Run buttons aren't told this");
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 50, \"session_minutes\": 0, \"free_weekly_tokens\": 0}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const v = await customer("runs@shop.ng");
+  await db.query("UPDATE customers SET codefix_bonus = 1000000 WHERE id = $1", [v.id]);
+  const token = (await v.me("POST", "/api/account/codefix/tokens", { name: "VS Code" })).json().token;
+  const fake = pctx.codefixAI; let seen = "";
+  pctx.codefixAI = { ...fake, run: async (_m, messages) => { seen = messages.at(-1).content; return "=== PROBLEM ===\nStarting the app.\n"; } };
+  try {
+    const r = await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: "show me the shop", features: ["runs"], running: "npm run dev at http://localhost:5174/" }, headers: { authorization: `Bearer ${token}` } });
+    assert.equal(r.statusCode, 200, r.body);
+    assert.match(seen, /HOW COMMANDS RUN HERE/); assert.match(seen, /RUNNING NOW IN THEIR TERMINALS:\nnpm run dev at http:\/\/localhost:5174\//);
   } finally { pctx.codefixAI = fake; }
 });
