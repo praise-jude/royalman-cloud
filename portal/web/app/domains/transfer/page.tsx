@@ -32,4 +32,18 @@ function Transfer() {
     </div>
   );
 }
-export default function Page() { return <Suspense><Transfer /></Suspense>; }
+// What shows while the form starts (and what search engines read first).
+function TransferIntro() {
+  return (
+    <div className="wrap section" style={{ maxWidth: 680 }}>
+      <h1 style={{ fontSize: 34 }}>Transfer a domain to Royalman Cloud</h1>
+      <ol className="soft" style={{ margin: "16px 0 24px", paddingLeft: 20 }}>
+        <li>At your current registrar, unlock the domain and request the transfer (EPP/auth) code.</li>
+        <li>Make sure the domain is more than 60 days old and not expiring in the next 7 days.</li>
+        <li>Enter both below. A transfer adds one year to the expiry date and usually completes in 5–7 days.</li>
+      </ol>
+      <p className="muted">Loading the transfer form…</p>
+    </div>
+  );
+}
+export default function Page() { return <Suspense fallback={<TransferIntro />}><Transfer /></Suspense>; }

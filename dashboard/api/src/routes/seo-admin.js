@@ -6,7 +6,7 @@ import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { getSetting, setSetting } from "./overview.js";
 import { DEFAULT_SITES, PAGES, addKeywords, checkAllSites, createSeoAI, createSeoFreshPinger, createSeoWorker, indexNow, publicPaths, sendNewPages, runAudit, saveSeoSettings, seedKeywords, seoSettings, suggestKeywords, unknownPrices, writeArticle } from "../lib/seo-engine.js";
-import { ENGINES, crawlSummary, syncSearchData, weeklyReport } from "../lib/seo-data.js";
+import { ENGINES, crawlSummary, indexWatch, notIndexed, syncSearchData, weeklyReport } from "../lib/seo-data.js";
 import { writeFixes } from "../lib/seo-fixes.js";
 import { normaliseDomain } from "../lib/seo-scan.js";
 import { createWebsiteServicesWorker } from "../lib/website-services.js";
@@ -115,6 +115,18 @@ export default async function seoAdminRoutes(app, { ctx }) {
       googleReady: Boolean(status.google?.connected), bingReady: Boolean(status.bing?.connected), googleEmail: status.google?.email ?? null, keyFile: key };
   }
 
+  // Which pages Google has in its search (the daily index watch).
+  async function indexView() {
+    const idx = await getSetting(db, "seo_index", null);
+    if (!idx) return null;
+    return { at: idx.at, site: idx.site, total: idx.total, checked: idx.checked, indexed: idx.indexed, missing: notIndexed(idx) };
+  }
+  app.post("/api/seo/index/check", OWNER, async () => {
+    const r = await indexWatch(ctx, { batch: 120 });
+    if (r.skipped) throw Object.assign(new Error(`Couldn't ask Google: ${r.skipped}.`), { statusCode: 400 });
+    return { asked: r.asked, indexed: r.indexed, total: r.total };
+  });
+
   app.get("/api/seo", OWNER, async () => {
     await seedKeywords(db);
     const s = await seoSettings(db);
@@ -154,6 +166,7 @@ export default async function seoAdminRoutes(app, { ctx }) {
       keywords, pings, audit: await getSetting(db, "seo_audit", null),
       links: { sitemap: `${base}/sitemap.xml`, llms: `${base}/llms.txt`, blog: `${base}/blog` },
       crawls: await crawlSummary(db), engines: ENGINES, search: await searchView(),
+      index: await indexView(),
     };
   });
 

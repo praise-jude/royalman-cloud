@@ -389,3 +389,44 @@ test("new service pages go to IndexNow once, at start-up", async () => {
   assert.equal((await sendNewPages(ctx)).sent, 1);
   assert.deepEqual(sent.at(-1), ["https://royalmancloud.com/shop-assistant"]);
 });
+
+test("Google index watch: every sitemap page is asked of Google; pages not in Google are listed with what helps; rechecked on a schedule", async () => {
+  const crypto = await import("node:crypto");
+  const { indexWatch } = await import("../src/lib/seo-data.js");
+  const ctx = admin.ctx, prevFetch = ctx.seoFetch, prevUrl = ctx.cfg.portalUrl;
+  const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
+  ctx.seoGoogleKey = { client_email: "seo@proj.iam.gserviceaccount.com", private_key: privateKey };
+  ctx.cfg.portalUrl = "https://portal.test";
+  await ctx.db.query("DELETE FROM settings WHERE key = 'seo_index'");
+  const asked = [];
+  const state = { "https://portal.test/": "Submitted and indexed", "https://portal.test/hosting": "Submitted and indexed", "https://portal.test/marketplace": "Discovered - currently not indexed" };
+  ctx.seoFetch = async (url, opts = {}) => {
+    if (url === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "gtok" });
+    if (url.endsWith("/webmasters/v3/sites")) return Response.json({ siteEntry: [{ siteUrl: "sc-domain:portal.test", permissionLevel: "siteFullUser" }] });
+    if (url === "https://portal.test/sitemap.xml") return new Response(`<urlset>${Object.keys(state).map((u) => `<url><loc>${u}</loc></url>`).join("")}</urlset>`);
+    if (url.includes("urlInspection")) {
+      const b = JSON.parse(opts.body); asked.push(b.inspectionUrl); assert.equal(b.siteUrl, "sc-domain:portal.test");
+      const s = state[b.inspectionUrl];
+      return Response.json({ inspectionResult: { indexStatusResult: { verdict: s.startsWith("Submitted and indexed") ? "PASS" : "NEUTRAL", coverageState: s } } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  const r = (await staff("POST", "/api/seo/index/check")).json();
+  assert.equal(r.total, 3); assert.equal(r.indexed, 2); assert.equal(r.asked, 3);
+  const view = (await staff("GET", "/api/seo")).json().index;
+  assert.equal(view.indexed, 2); assert.equal(view.missing.length, 1);
+  assert.equal(view.missing[0].url, "https://portal.test/marketplace"); assert.match(view.missing[0].why, /\w/, "says what helps");
+
+  // Next day: nothing due (not-indexed pages every 2 days, indexed every 14).
+  asked.length = 0;
+  const day = 86_400_000;
+  assert.equal((await indexWatch(ctx, { now: Date.now() + day })).asked, 0);
+  // Three days on: only the missing page is asked again, and now it's in.
+  state["https://portal.test/marketplace"] = "Submitted and indexed";
+  const r3 = await indexWatch(ctx, { now: Date.now() + 3 * day });
+  assert.deepEqual(asked, ["https://portal.test/marketplace"]); assert.equal(r3.indexed, 3);
+  // A page that leaves the sitemap leaves the list.
+  delete state["https://portal.test/hosting"];
+  assert.equal((await indexWatch(ctx, { now: Date.now() + 3 * day })).total, 2);
+  ctx.seoFetch = prevFetch; ctx.cfg.portalUrl = prevUrl; delete ctx.seoGoogleKey;
+});

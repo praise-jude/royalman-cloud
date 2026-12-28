@@ -408,8 +408,34 @@ function Reach({ data, reload }: { data: any; reload: () => void }) {
     if (x.error) return <Tag kind="bad">{x.error}</Tag>;
     return <Tag kind="warn">{x.reason === "no key" ? "not connected" : x.reason}</Tag>;
   };
+  const idx = data.index;
+  const [checking, setChecking] = useState(false);
+  const checkIndex = async () => { setChecking(true); try { const r = await api("POST", "/api/seo/index/check"); toast(`Asked Google about ${r.asked} page${r.asked === 1 ? "" : "s"} · ${r.indexed} of ${r.total} in Google`); reload(); } catch (e: any) { toast(e.message, true); } setChecking(false); };
   return (
     <>
+      <Card title="Pages in Google" note="Every page in your sitemap, asked of Google each day (Search Console). Pages not in Google yet are listed with what helps.">
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {!idx ? <span className="small">Not checked yet — the SEO engine asks Google once a day, or press the button.</span> : (
+            <>
+              <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap" }}>
+                <b style={{ fontSize: 22 }}>{idx.indexed} of {idx.total}</b>
+                <span className="small">pages of {idx.site} are in Google{idx.checked < idx.total ? ` (${idx.total - idx.checked} not asked yet)` : ""}</span>
+                <Tag kind={idx.missing.length ? "warn" : "ok"}>{idx.missing.length ? `${idx.missing.length} not in Google yet` : "every page is in Google"}</Tag>
+                <span className="xs" style={{ color: C.dim }}>checked {ago(idx.at)}</span>
+              </div>
+              {idx.missing.map((m: any) => (
+                <div key={m.url} style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", paddingTop: 6, borderTop: "1px solid rgba(255,255,255,.06)" }}>
+                  <a className="mono small" href={m.url} target="_blank" rel="noreferrer" style={{ minWidth: 220 }}>{m.url.replace(/^https:\/\/[^/]+/, "") || "/"}</a>
+                  <Tag kind="warn">{m.state}</Tag>
+                  {m.why && <span className="xs" style={{ color: C.dim, flex: "1 1 240px" }}>{m.why}</span>}
+                </div>
+              ))}
+            </>
+          )}
+          <button className="btn" style={{ alignSelf: "flex-start" }} disabled={checking} onClick={checkIndex}>{checking ? "Asking Google… (a few minutes)" : "Ask Google now"}</button>
+        </div>
+      </Card>
+
       <Card title="Search engines and AI assistants worldwide" note="Where people search, how your website reaches each one, and when each last read it (from their visits).">
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {(data.engines ?? []).map((e: any) => {

@@ -247,8 +247,23 @@ function Badge({ domain }: { domain: string }) {
   );
 }
 
+// Shown while the page starts (and what search engines read first): the same heading and promise as the live page,
+// so the page isn't just "Loading…" before its script runs.
+function ReportIntro() {
+  return (
+    <div className="wrap section stack" style={{ gap: 26 }}>
+      <div className="stack" style={{ gap: 12, maxWidth: 780 }}>
+        <span className="tag gold" style={{ alignSelf: "flex-start" }}>Free · no sign-up · read-only</span>
+        <h1 style={{ fontSize: "clamp(32px, 6vw, 52px)", lineHeight: 1.05, margin: 0 }}>Your whole website, <span style={{ color: "var(--gold)" }}>checked in one go</span></h1>
+        <p className="soft" style={{ fontSize: 18, margin: 0 }}>Google (SEO), AI answers, security, speed, data protection and accessibility: one score out of 100, what is wrong in each area, and what to fix first. We only look at your website; nothing on it is changed.</p>
+        <p className="muted">Loading the checker…</p>
+      </div>
+    </div>
+  );
+}
+
 export default function Page() {
-  return <Suspense fallback={<div className="wrap section muted">Loading…</div>}><ReportPage /></Suspense>;
+  return <Suspense fallback={<ReportIntro />}><ReportPage /></Suspense>;
 }
 
 // Core Web Vitals from Google PageSpeed: real visitors when Google has them, and the test load on a phone.

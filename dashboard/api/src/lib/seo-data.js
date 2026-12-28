@@ -322,7 +322,11 @@ export async function weeklyReport(ctx) {
   const others = await q("SELECT site, sum(clicks)::int AS clicks, sum(impressions)::int AS shown FROM seo_search WHERE site <> '' GROUP BY site HAVING sum(impressions) > 0 ORDER BY site");
   const [cl] = await q("SELECT count(*) FILTER (WHERE status = 'active')::int AS active FROM seo_clients");
   const [close] = await q("SELECT query, round(position, 1) AS position FROM seo_search WHERE site = '' AND position BETWEEN 4 AND 30 ORDER BY impressions DESC LIMIT 1");
-  const indexed = await googleIndexedPages(ctx);
+  const ownHost = (() => { try { return new URL(String(ctx.cfg.portalUrl)).host.replace(/^www\./, ""); } catch { return ""; } })();
+  const indexed = (await googleIndexedPages(ctx)).filter((x) => x.site !== ownHost);
+  const { getSetting } = await import("../routes/overview.js");
+  const idx = await getSetting(db, "seo_index", null);
+  const missing = notIndexed(idx);
   const lines = [
     "📊 SEO weekly report",
     "",
@@ -330,6 +334,7 @@ export async function weeklyReport(ctx) {
     ...search.map((s) => `${s.engine === "google" ? "🟢 Google" : "🔵 Bing"} (28 days): ${s.clicks} clicks, shown ${s.shown} times.`),
     `📝 New guides: ${g.guides}${titles.length ? ` (${titles.map((t) => `"${t.title}"`).join(", ")})` : ""}${g.drafts ? ` · ${g.drafts} draft${g.drafts > 1 ? "s" : ""} waiting for you` : ""}${g.tuned ? ` · ${g.tuned} title${g.tuned > 1 ? "s" : ""} improved` : ""}.`,
     `🧪 Free scans: ${sc.scans} · asked for help: ${sc.leads}${sc.waiting ? ` (${sc.waiting} not contacted yet!)` : ""}.`,
+    idx?.checked ? `📚 ${idx.site}: ${idx.indexed} of ${idx.total} pages are in Google${missing.length ? `. Not yet: ${missing.slice(0, 5).map((m) => m.url.replace(/^https:\/\/[^/]+/, "") || "/").join(", ")}${missing.length > 5 ? ` and ${missing.length - 5} more` : ""}` : " — every page"}.` : null,
     ...indexed.map((x) => `📚 ${x.site}: ${x.indexed} of ${x.checked} pages checked are in Google search.`),
     ...others.map((o) => `🌐 ${o.site.replace(/^https:\/\/(www\.)?/, "")}: ${o.clicks} clicks, shown ${o.shown} times (Google + Bing).`),
     `💼 SEO clients: ${cl.active} active${g.client_drafts ? ` · ${g.client_drafts} client article${g.client_drafts > 1 ? "s" : ""} to approve` : ""}.`,
@@ -340,4 +345,59 @@ export async function weeklyReport(ctx) {
   const text = lines.join("\n");
   await ctx.automation?.notify?.(text);
   return text;
+}
+
+// ---- Google index watch: is every page of the website in Google? ----
+// Each day a batch of the sitemap's pages is asked of Google (Search Console URL Inspection, read-only; Google allows
+// 2,000 a day per site): pages never checked first, then pages not in Google yet (every 2 days), then the rest every
+// 2 weeks. The result is kept in settings `seo_index` for Admin → SEO engine and the weekly report.
+const INDEX_RECHECK_MISSING = 2 * 86_400_000, INDEX_RECHECK_OK = 14 * 86_400_000;
+export const INDEX_WHY = {
+  "Discovered - currently not indexed": "Google found it but hasn't read it yet. Usually just time; links from other pages help.",
+  "Crawled - currently not indexed": "Google read it but didn't add it. Make the page more useful or less like another page.",
+  "URL is unknown to Google": "Google hasn't found it yet. It is in the sitemap; links from other pages help.",
+  "Duplicate, Google chose different canonical than user": "Google thinks another page is the same. Make this page clearly different.",
+  "Excluded by 'noindex' tag": "The page tells Google not to list it.",
+  "Blocked by robots.txt": "robots.txt stops Google from reading it.",
+  "Page with redirect": "This address moves to another page.",
+  "Not found (404)": "The page doesn't exist any more.",
+};
+export async function indexWatch(ctx, { batch = 80, now = Date.now() } = {}) {
+  const { getSetting, setSetting } = await import("../routes/overview.js");
+  const key = ctx.seoGoogleKey ?? (await loadGoogleKey(ctx.cfg));
+  if (!key) return { skipped: "no Google key" };
+  const f = ctx.seoFetch ?? fetch;
+  const base = String(ctx.cfg.portalUrl ?? "").replace(/\/$/, "");
+  if (!/^https:\/\//.test(base)) return { skipped: "no website address" };
+  const host = new URL(base).host.replace(/^www\./, "");
+  const auth = { authorization: `Bearer ${await googleToken(key, { fetchImpl: f })}`, "content-type": "application/json" };
+  const props = (await (await f("https://www.googleapis.com/webmasters/v3/sites", { headers: auth, signal: AbortSignal.timeout(20000) })).json().catch(() => ({}))).siteEntry ?? [];
+  const prop = props.find((p) => p.siteUrl === `sc-domain:${host}`) ?? props.find((p) => { try { return new URL(p.siteUrl).host.replace(/^www\./, "") === host; } catch { return false; } });
+  if (!prop) return { skipped: "the website isn't shared with the Search Console key" };
+  const xml = await (await f(`${base}/sitemap.xml`, { signal: AbortSignal.timeout(30000) })).text().catch(() => "");
+  const urls = [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map((m) => m[1]);
+  if (!urls.length) return { skipped: "the sitemap couldn't be read" };
+  const prev = (await getSetting(ctx.db, "seo_index", null))?.pages ?? {};
+  const pages = Object.fromEntries(urls.filter((u) => prev[u]).map((u) => [u, prev[u]])); // pages gone from the sitemap are dropped
+  const age = (u) => now - new Date(pages[u]?.at ?? 0).getTime();
+  const due = urls.filter((u) => !pages[u] || (pages[u].verdict !== "PASS" ? age(u) > INDEX_RECHECK_MISSING : age(u) > INDEX_RECHECK_OK))
+    .sort((a, b) => (pages[a] ? 1 : 0) - (pages[b] ? 1 : 0) || (pages[a]?.verdict === "PASS" ? 1 : 0) - (pages[b]?.verdict === "PASS" ? 1 : 0) || age(b) - age(a))
+    .slice(0, batch);
+  let asked = 0, failed = 0;
+  for (const u of due) {
+    const r = await f("https://searchconsole.googleapis.com/v1/urlInspection/index:inspect", { method: "POST", headers: auth, signal: AbortSignal.timeout(30000), body: JSON.stringify({ inspectionUrl: u, siteUrl: prop.siteUrl }) }).catch(() => null);
+    if (!r?.ok) { failed++; if (r?.status === 429) break; continue; }
+    const s = (await r.json().catch(() => ({}))).inspectionResult?.indexStatusResult ?? {};
+    asked++;
+    pages[u] = { verdict: s.verdict ?? "UNKNOWN", state: s.coverageState ?? "", crawled: s.lastCrawlTime ?? null, ...(s.googleCanonical && s.googleCanonical !== u ? { googleCanonical: s.googleCanonical } : {}), at: new Date(now).toISOString() };
+  }
+  const checked = Object.values(pages);
+  const out = { at: new Date(now).toISOString(), site: host, total: urls.length, checked: checked.length, indexed: checked.filter((p) => p.verdict === "PASS").length, asked, failed, pages };
+  await setSetting(ctx.db, "seo_index", out);
+  return out;
+}
+// The pages not in Google yet, with what Google says and what helps.
+export function notIndexed(idx) {
+  return Object.entries(idx?.pages ?? {}).filter(([, p]) => p.verdict !== "PASS")
+    .map(([url, p]) => ({ url, state: p.state || "Not checked", why: INDEX_WHY[p.state] ?? "", crawled: p.crawled, at: p.at }));
 }

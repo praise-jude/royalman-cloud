@@ -2,7 +2,7 @@ import { Info } from "@/components/info";
 import PromoOffer from "./promo-offer";
 
 export const metadata = {
-  title: "Special offer — Royalman Cloud",
+  title: "Special offer",
   description: "Get a discount on your first order: US & Canada phone numbers, domains, hosting, ready-made websites, cloud servers and CAC registration, paid in naira.",
 };
 

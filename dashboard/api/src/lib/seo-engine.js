@@ -546,6 +546,12 @@ export function createSeoWorker(ctx) {
         const { syncSearchData } = await import("./seo-data.js");
         await syncSearchData(ctx).then((r) => setSetting(db, "seo_search_status", r)).catch((e) => ctx.log?.warn?.({ err: e.message }, "seo search data"));
       }
+      // Google index watch: a batch of pages asked of Google each day (see indexWatch in seo-data.js).
+      if (ago(s.indexWatchAt) > DAY) {
+        s = await saveSeoSettings(db, { indexWatchAt: new Date().toISOString() });
+        const { indexWatch } = await import("./seo-data.js");
+        await indexWatch(ctx).catch((e) => ctx.log?.warn?.({ err: e.message }, "seo index watch"));
+      }
       // Weekly report on Telegram (the first one a week after switching on).
       if (!s.weeklyReportAt) s = await saveSeoSettings(db, { weeklyReportAt: new Date().toISOString() });
       else if (ago(s.weeklyReportAt) > 7 * DAY) {
