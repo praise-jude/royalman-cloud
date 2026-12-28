@@ -1005,3 +1005,11 @@ test("CodeFix and git: the AI is told the real git state, never to invent a remo
   assert.match(t, /REMEMBER only what you have seen/); assert.match(t, /FIX says what you found in the project as it is now/);
   assert.doesNotMatch(requestText({ mode: "fix", question: "x", runs: false, git: "a git repository" }), /GIT:/, "only editors that run commands");
 });
+
+test("CodeFix builds the whole app: the backend too when the app keeps data, in the same project", async () => {
+  const { SYSTEMS } = await import("../src/lib/codefix.js");
+  const s = SYSTEMS.fix ?? Object.values(SYSTEMS).join("\n");
+  assert.match(s, /Build the whole app, frontend and backend/);
+  assert.match(s, /"dev": "concurrently -k -n web,api -c green,blue \\"vite\\" \\"tsx watch server\/index\.ts\\""/, "the AI sees a valid package.json script");
+  assert.match(s, /hashed with bcryptjs/); assert.match(s, /\.env\.example/); assert.match(s, /switch the pages to fetch it from \/api/);
+});

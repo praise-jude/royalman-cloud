@@ -564,19 +564,20 @@ class Chat {
 
   // Edit automatically: the answer's commands run by themselves, one after another, like Claude Code. Each waits for the
   // one before; a failure stops the rest and CodeFix reads the error to fix it. When the app is ready its preview opens.
-  async runAll(cmds, { report = true } = {}) {
+  async runAll(cmds, { report = true, previewLast = false } = {}) {
     // One run at a time: a second Run all while commands are still going would run them twice (git then fails with
     // "another git process is running").
     if (this.allRunning) { this.post({ type: "busyRunning" }); return false; }
     let ok = true; this.stopRuns = false; this.allRunning = true;
     // The answer's files go in first (Edit automatically writes them right after the answer shows).
     for (let i = 0; this.busy && i < 600; i++) await new Promise((r) => setTimeout(r, 200));
-    for (const cmd of cmds.slice(0, 8)) {
+    const list = cmds.slice(0, 8);
+    for (const [i, cmd] of list.entries()) {
       if (this.stopRuns) { ok = false; break; }
       const r = await this.runCommand(String(cmd), { auto: true });
       if (!r || r.cancelled || r.stopped || this.stopRuns) { ok = false; break; }
       if (r.code || r.broken) { ok = false; if (r.run) setTimeout(() => this.autoTerm(r.run), 400); break; }
-      if (r.ready || r.skipped) {
+      if ((r.ready || r.skipped) && (!previewLast || i === list.length - 1)) { // the backend and frontend: show the frontend
         const own = this.ownAddress(); const u = own?.url ?? r.url;
         if (u) await this.preview(u, { start: false });
       }
@@ -596,10 +597,10 @@ class Chat {
   // start script (dev, else start) runs if the app isn't running yet (npm install first when its packages are missing),
   // and the preview opens when it's ready. Nothing happens in a project without one.
   async finishJob() {
-    const app = await this.findApp();
+    const apps = await this.findApps(), app = apps[0];
     if (app && (this.verifyRounds ?? 0) < 2) {
       this.verifyRounds = (this.verifyRounds ?? 0) + 1;
-      const cmds = await this.verifyCommands(app);
+      const cmds = (await Promise.all(apps.map((a) => this.verifyCommands(a)))).flat(); // the frontend's and the backend's checks
       if (cmds.length) {
         this.post({ type: "verifying", what: cmds.map((c) => c.replace(/^cd "[^"]*" && /, "")).join(", then ") });
         const ok = await this.runAll(cmds, { report: false });
@@ -607,7 +608,7 @@ class Chat {
         this.post({ type: "verified", ok: true });
       }
     }
-    return this.showApp(app);
+    return this.showApp(apps);
   }
   // The checks a developer runs before saying done: the project's type check or build, then its tests (never watch mode).
   async verifyCommands(app) {
@@ -623,36 +624,57 @@ class Chat {
     return out;
   }
   // The project's app: the package.json with a dev or start script nearest the top, with how to reach its folder.
-  async findApp() {
+  async findApp() { return (await this.findApps())[0] ?? null; }
+  // The project's apps: one app (its dev script may start the frontend and the backend together), or a separate
+  // frontend and backend (client/ and server/, frontend/ and backend/…), each with its own package.json. The backend
+  // comes first and the frontend last, so the preview shows the frontend.
+  async findApps() {
     const found = await vscode.workspace.findFiles("**/package.json", "**/node_modules/**", 20).catch(() => []);
     const apps = [];
     for (const u of found) {
       try { const j = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(u)).toString("utf8")); if (j.scripts?.dev || j.scripts?.start) apps.push({ u, j }); } catch { /* not readable */ }
     }
-    if (!apps.length) return null;
+    if (!apps.length) return [];
     apps.sort((a, b) => a.u.path.length - b.u.path.length);
-    const { u, j } = apps[0];
+    const top = apps[0], both = /\b(?:concurrently|npm-run-all|run-p|turbo|nx|lerna)\b|--prefix\b|--workspaces?\b|&\s*npm\b/.test(top.j.scripts?.dev ?? top.j.scripts?.start ?? "");
+    const deps = (j) => Object.keys({ ...j.dependencies, ...j.devDependencies }).join(" ");
+    const FRONT = /\b(?:vite|next|react-scripts|nuxt|@angular\/core|@sveltejs\/kit|astro|expo|gatsby|@remix-run\/dev)\b/, BACK = /\b(?:express|fastify|koa|@hapi\/hapi|@nestjs\/core|hono|@adonisjs\/core|nodemon|ts-node-dev)\b/;
+    const kind = (a) => FRONT.test(deps(a.j)) ? "front" : BACK.test(deps(a.j)) || /\b(?:server|backend|api)\b/i.test(path.posix.dirname(a.u.path).split("/").pop()) ? "back" : "";
+    let pick = [top];
+    if (!both) {
+      // A separate frontend and backend: the nearest of each, backend first.
+      const front = apps.find((a) => kind(a) === "front"), back = apps.find((a) => kind(a) === "back");
+      if (front && back) pick = [back, front];
+    }
+    return Promise.all(pick.map((a) => this.appInfo(a)));
+  }
+  async appInfo({ u, j }) {
     const w = vscode.workspace.getWorkspaceFolder(u), multi = (vscode.workspace.workspaceFolders?.length ?? 0) > 1;
     const rel = w ? path.posix.dirname(path.posix.relative(w.uri.path, u.path)) : ".";
     const sub = [multi && w ? w.name : "", rel && rel !== "." ? rel : ""].filter(Boolean).join("/");
     const pm = (await this.exists(vscode.Uri.joinPath(u, "..", "pnpm-lock.yaml"))) ? "pnpm" : (await this.exists(vscode.Uri.joinPath(u, "..", "yarn.lock"))) ? "yarn" : "npm";
     return { u, j, pm, cd: sub ? `cd "${sub}" && ` : "" };
   }
-  async showApp(app) {
-    app ??= await this.findApp();
-    if (!app) return this.post({ type: "ranAll", ok: true });
-    const { u, j, pm, cd } = app, script = j.scripts?.dev ? "dev" : "start";
+  // Starts each app (the backend, then the frontend), installing first where packages are missing.
+  async showApp(apps) {
+    apps ??= await this.findApps();
+    if (!Array.isArray(apps)) apps = apps ? [apps] : [];
+    if (!apps.length) return this.post({ type: "ranAll", ok: true });
     const cmds = [];
-    if (!(await this.exists(vscode.Uri.joinPath(u, "..", "node_modules")))) cmds.push(cd + (pm === "yarn" ? "yarn" : pm + " install"));
-    cmds.push(cd + (script === "start" ? (pm === "npm" ? "npm start" : pm + " start") : (pm === "npm" ? "npm run dev" : pm + " dev")));
-    return this.runAll(cmds);
+    for (const { u, j, pm, cd } of apps) {
+      const script = j.scripts?.dev ? "dev" : "start";
+      if (!(await this.exists(vscode.Uri.joinPath(u, "..", "node_modules")))) cmds.push(cd + (pm === "yarn" ? "yarn" : pm + " install"));
+      cmds.push(cd + (script === "start" ? (pm === "npm" ? "npm start" : pm + " start") : (pm === "npm" ? "npm run dev" : pm + " dev")));
+    }
+    if (apps.length > 1) this.post({ type: "bothApps", n: apps.length });
+    return this.runAll(cmds, { previewLast: apps.length > 1 });
   }
   // They asked to see the app ("run it so I can see it", "open localhost"), in either mode: CodeFix starts it itself
   // (installing first when needed) and opens the preview, or opens the preview when it's already running.
   async startApp() {
-    const app = await this.findApp();
-    if (!app) { this.post({ type: "noApp" }); return this.post({ type: "ranAll", ok: true }); }
-    return this.showApp(app);
+    const apps = await this.findApps();
+    if (!apps.length) { this.post({ type: "noApp" }); return this.post({ type: "ranAll", ok: true }); }
+    return this.showApp(apps);
   }
   async exists(u) { return vscode.workspace.fs.stat(u).then(() => true, () => false); }
 
@@ -1606,6 +1628,7 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "selfFixing") step("Fixing the " + m.n + " error" + (m.n === 1 ? "" : "s") + " my change added in " + m.path);
     if (m.type === "undone") { step("Put " + m.path + " back as it was before my change"); document.querySelectorAll('[data-check="' + m.id + '"] button').forEach((b) => (b.disabled = true)); }
     if (m.type === "movedPort") step("Your app is running at " + m.to.replace(/^https?:\\/\\//, "") + " (its terminal says so), not " + m.from.replace(/^https?:\\/\\//, "") + ", which another program is using. Opening " + m.to.replace(/^https?:\\/\\//, "") + ".", true);
+    if (m.type === "bothApps") step("Starting the backend and the frontend, each in its own terminal. The preview shows the frontend when both are ready.");
     if (m.type === "busyRunning") step("Commands are still running from before, so I didn't start them again. Wait for them to finish, or press ■ Stop first.", true);
     if (m.type === "gitignore") step(m.made ? "Added a .gitignore so your packages (node_modules), build files and .env stay out of git — git add is much faster and your secrets aren't uploaded." : "Added node_modules to your .gitignore so the packages stay out of git.");
     if (m.type === "gitInit") step("This folder wasn't set up for git yet, so I'm doing that first (git init).");
