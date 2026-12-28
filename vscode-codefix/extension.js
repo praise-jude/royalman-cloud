@@ -479,7 +479,15 @@ class Chat {
       } catch { return null; }
     }
     const root = folders.find((w) => clean.startsWith(w.name + "/")) ?? folders[0];
-    const rel = clean.startsWith(root.name + "/") && folders.length > 1 ? clean.slice(root.name.length + 1) : clean;
+    // "E-commerce/src/types.ts" in a project whose folder is itself E-commerce means src/types.ts, not a second
+    // E-commerce folder inside it (App.tsx then couldn't find ./types). With one folder open, the folder's own name is
+    // dropped when the rest fits the project: its first folder is already there, or no folder by that name is.
+    let rel = clean;
+    if (clean.startsWith(root.name + "/")) {
+      const rest = clean.slice(root.name.length + 1), first = rest.split("/")[0];
+      const has = (...seg) => vscode.workspace.fs.stat(vscode.Uri.joinPath(root.uri, ...seg)).then(() => true, () => false);
+      if (folders.length > 1 || (rest.includes("/") && await has(first)) || !(await has(root.name))) rel = rest;
+    }
     return { uri: vscode.Uri.joinPath(root.uri, ...rel.split("/")), isNew: true, path: folders.length > 1 ? `${root.name}/${rel}` : rel };
   }
 
