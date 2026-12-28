@@ -104,6 +104,11 @@ function sameFile(a, b) {
   return x === y || x.endsWith("/" + y) || y.endsWith("/" + x);
 }
 
+// Errors that mean "not set up yet", not a mistake in the code (see checkChange).
+const SETUP_PKG = /^Cannot find module '([^'.\/][^']*)'|^Cannot find module or type declarations for side-effect import of '([^'.\/][^']*)'|requires the module path '([^']+)' to exist|^Cannot find type definition file for/;
+const SETUP_FILE = /^Cannot find module '(\.{1,2}\/[^']*)'|side-effect import of '(\.{1,2}\/[^']*)'/;
+const FOLLOW_ON = /implicitly has an? '?any'? type|JSX element implicitly has type 'any'|does not exist on type 'JSX\.IntrinsicElements'|^Cannot use JSX unless|^This JSX tag requires/;
+
 class Chat {
   constructor(ctx) {
     this.ctx = ctx;
@@ -262,7 +267,7 @@ class Chat {
   // opts: round (files CodeFix asked for), silent (no new bubble), noOpen (leave out the open file), error (extra error text).
   async send(text, mode, opts = {}) {
     if (this.busy) return;
-    if (!opts.selfCheck && !opts.round && !opts.silent) this.selfRounds = 0; // a new message from them
+    if (!opts.selfCheck && !opts.round && !opts.silent) { this.selfRounds = 0; this.setupShown = new Set(); } // a new message from them
     const key = await this.key();
     if (!key) return this.post({ type: "auth", signedIn: false });
     const ed = !opts.noOpen && this.useOpenFile && this.editor && !this.editor.document.isClosed ? this.editor : null;
@@ -534,13 +539,43 @@ class Chat {
     });
   }
   // After a change: did it add errors? Compared with the errors the file had before (lines can move, so by message).
+  // Errors that only mean the project isn't set up yet are not CodeFix's mistake: packages not installed (every import
+  // says "Cannot find module 'react'", and that one cause brings hundreds of "implicitly has an 'any' type"), or a file
+  // of the same job not written yet. For those it offers npm install instead of "fixing" code that is fine.
   async checkChange(id, f, before) {
     await this.waitChecked(f.uri);
     const left = [...before.map((e) => e.msg)];
-    const added = this.errorsIn(f.uri).filter((e) => { const i = left.indexOf(e.msg); if (i >= 0) { left.splice(i, 1); return false; } return true; });
+    const all = this.errorsIn(f.uri).filter((e) => { const i = left.indexOf(e.msg); if (i >= 0) { left.splice(i, 1); return false; } return true; });
+    const pkgs = new Set(), files = new Set();
+    for (const e of all) {
+      const m = SETUP_PKG.exec(e.msg); if (m) { pkgs.add((m[1] || m[2] || m[3] || "").replace(/\/jsx-runtime$/, "")); continue; }
+      const r = SETUP_FILE.exec(e.msg); if (r) files.add(r[1] || r[2]);
+    }
+    pkgs.delete("");
+    const setup = (e) => SETUP_PKG.test(e.msg) || SETUP_FILE.test(e.msg) || (pkgs.size > 0 && FOLLOW_ON.test(e.msg));
+    const added = all.filter((e) => !setup(e));
+    if (pkgs.size || files.size) await this.needsSetup(f, [...pkgs], [...files]);
     f.added = added;
     this.post({ type: "check", id, path: f.path, ok: !added.length, errors: added.slice(0, 6).map((e) => `line ${e.line}: ${e.msg}`), more: Math.max(0, added.length - 6), auto: !!this.ctx.globalState.get("codefix.auto"), retry: (this.selfRounds ?? 0) < 2 });
     return { ok: !added.length, added };
+  }
+  // The project needs its packages installed (once per folder per message): a card with ▶ Run npm install.
+  async needsSetup(f, pkgs, files) {
+    let dir = vscode.Uri.joinPath(f.uri, ".."), pm = null, root = null;
+    const ws = vscode.workspace.getWorkspaceFolder(f.uri);
+    const has = (u, n) => vscode.workspace.fs.stat(vscode.Uri.joinPath(u, n)).then(() => true, () => false);
+    for (let i = 0; i < 12 && ws && dir.path.startsWith(ws.uri.path); i++) {
+      if (await has(dir, "package.json")) { root = dir; break; }
+      const up = vscode.Uri.joinPath(dir, ".."); if (up.path === dir.path) break; dir = up;
+    }
+    if (root) pm = (await has(root, "pnpm-lock.yaml")) ? "pnpm install" : (await has(root, "yarn.lock")) ? "yarn" : "npm install";
+    const where = root ? vscode.workspace.asRelativePath(root, (vscode.workspace.workspaceFolders ?? []).length > 1) : null;
+    const key = (where ?? "") + "|" + pkgs.join(",");
+    this.setupShown ??= new Set();
+    if (this.setupShown.has(key)) return;
+    this.setupShown.add(key);
+    const cmd = root ? ((where && where !== root.path && where !== ws?.name && !/^[a-z]:/i.test(where) ? `cd "${where}" && ` : "") + pm) : null;
+    this.post({ type: "setup", path: f.path, pkgs: pkgs.slice(0, 8), more: Math.max(0, pkgs.length - 8), files: files.slice(0, 5), cmd, noPkgJson: !root && pkgs.length > 0 });
   }
   // "Fix them": CodeFix gets its own broken file and the errors it added, and repairs only those.
   async selfFix(id, mode = "fix") {
@@ -652,6 +687,7 @@ function html(nonce, logo = "", csp = "") {
   .err { color: var(--vscode-errorForeground); }
   .warn { border: 1px solid var(--vscode-editorWarning-foreground, #cca700); border-radius: 6px; padding: 8px; font-size: 12.5px; }
   .warn button { margin-right: 6px; }
+  .note { border: 1px solid var(--vscode-textLink-foreground, #3794ff); border-radius: 6px; padding: 8px; font-size: 12.5px; }
   .muted { opacity: .7; font-size: 12px; }
   #box { padding: 6px 10px 10px; }
   #composer { border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, #555)); border-radius: 12px; background: var(--vscode-input-background); padding: 6px 8px 4px; }
@@ -1120,6 +1156,14 @@ function html(nonce, logo = "", csp = "") {
         const last = [...document.querySelectorAll(".msg.ai")].at(-1);
         if (last) last.querySelectorAll(".sure").forEach((x) => { if (/confident|Fairly|Not fully/.test(x.textContent)) x.textContent = "⚠ Not confirmed yet — VS Code found errors after my change"; });
       }
+    }
+    if (m.type === "setup") {
+      const what = m.pkgs.length ? m.pkgs.map(esc).join(", ") + (m.more ? " and " + m.more + " more" : "") : "";
+      add("note", "<b>📦 " + esc(m.path) + (m.pkgs.length ? " needs its packages installed first" : " uses files I haven't written yet") + "</b><br>"
+        + (m.pkgs.length ? "VS Code can't find " + what + " because they aren't installed yet, so it marks every line that uses them. That isn't a mistake in the code. " : "")
+        + (m.files.length ? "Still to come: " + m.files.map(esc).join(", ") + ". " : "")
+        + (m.cmd ? '<div class="row" style="margin-top:6px"><button data-run="' + esc(m.cmd) + '">▶ Run ' + esc(m.cmd.replace(/^cd "[^"]*" && /, "")) + '</button></div>'
+          : m.noPkgJson ? "<br>There's no package.json yet: ask me to add one, then install the packages." : ""));
     }
     if (m.type === "selfFixing") step("Fixing the " + m.n + " error" + (m.n === 1 ? "" : "s") + " my change added in " + m.path);
     if (m.type === "undone") { step("Put " + m.path + " back as it was before my change"); document.querySelectorAll('[data-check="' + m.id + '"] button').forEach((b) => (b.disabled = true)); }
