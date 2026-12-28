@@ -91,6 +91,26 @@ function working(on, what = "") {
   }
 }
 const step = (text, ok = true) => { const d = add("step" + (ok ? "" : " bad"), esc(text)); if (thinking) log.appendChild(thinking); return d; };
+// Each job CodeFix does in the page or in Chrome is a card, like Claude Code's: where, what, Running → Done / Problems found /
+// Failed, the time it took, what it found and (Show output) the details. `since` backdates the start of jobs already done.
+const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function card(title, { where = "Page", cmd = "", since = Date.now() } = {}) {
+  const d = add("run", `<div class="runhead"><span class="dot"></span><span class="muted">${esc(where)}</span> <b>${esc(title)}</b><span class="grow"></span><span class="badge">Running</span></div>`
+    + (cmd ? `<div class="runcmd">${esc(cmd)}</div>` : "") + `<div class="runnote" hidden></div>`
+    + `<div class="runfoot"><span class="muted when">Started ${hhmm(since)}</span><span class="grow"></span><a href="#" class="showout" hidden>Show output</a></div><pre class="runout" hidden></pre>`);
+  d.dataset.state = "running";
+  if (thinking) log.appendChild(thinking);
+  const out = (text) => { if (!text) return; d.querySelector(".runout").textContent = text; d.querySelector(".showout").hidden = false; };
+  const end = (state, note, details) => {
+    if (d.dataset.state !== "running") return;
+    d.dataset.state = state;
+    d.querySelector(".badge").textContent = { done: "Done", warn: "Problems found", failed: "Failed" }[state];
+    d.querySelector(".when").textContent = (state === "failed" ? "Failed after " : "Finished in ") + clock(Math.max(1000, Date.now() - since));
+    if (note) { const n = d.querySelector(".runnote"); n.textContent = note; n.hidden = false; }
+    out(details);
+  };
+  return { el: d, out, done: (n, x) => end("done", n, x), warn: (n, x) => end("warn", n, x), fail: (n, x) => end("failed", n, x), drop: () => d.remove() };
+}
 
 async function ask(body, label, shown) {
   if (!key) return showAuth();
@@ -149,6 +169,8 @@ function zipAll({ zip, notes }) {
   save(makeZip([...zip.map((f) => ({ name: fileName(f), text: f.code })), { name: "CODEFIX-NOTES.txt", text: where + text + "\n" }]), `codefix-${host}-${new Date().toISOString().slice(0, 10)}.zip`);
 }
 log.addEventListener("click", async (e) => {
+  const so = e.target.closest("a.showout");
+  if (so) { e.preventDefault(); const pre = so.closest(".msg").querySelector(".runout"); pre.hidden = !pre.hidden; so.textContent = pre.hidden ? "Show output" : "Hide output"; return; }
   const w = e.target.closest("button[data-worked]");
   if (w) {
     w.disabled = true;
@@ -175,8 +197,7 @@ async function sendTyped() {
     add("me", esc(text));
     busy = true;
     try {
-      const r = await runBrowserActions(acts, { pageAccess });
-      add(r.failed ? "ai err" : "ai", r.done.map(esc).join("<br>"));
+      await runBrowserActions(acts, { pageAccess, onStep: (title) => card(title, { where: "Chrome" }) });
     } finally { busy = false; }
     return;
   }
@@ -268,15 +289,15 @@ async function readAndAsk(quiet = false) {
   if (!(await pageAccess())) { if (!quiet) add("err", "CodeFix needs your OK to read pages. Press 📄 again and choose Allow."); return false; }
   const tab = quiet ? (await chrome.tabs.query({ active: true, currentWindow: true }))[0] : await activeTab();
   if (!tab?.id || !/^https?:/.test(tab.url ?? "")) return false;
-  let r;
+  let r; const t0 = Date.now();
   try { r = await inPage(tab.id, readThePage, [room()]); }
-  catch (e) { if (!quiet) add("err", "Chrome didn't let CodeFix read this page: " + esc(e.message)); return false; }
+  catch (e) { if (!quiet) card("Read the page", { cmd: tab.url, since: t0 }).fail("Chrome didn't let CodeFix read this page: " + e.message); return false; }
   const u = new URL(r.url), mode = $("mode").value;
   startPage(tab, r);
   const typed = takeTyped();
   const question = (typed || (mode === "design" ? "Make this page look more professional." : "Read this page and find what is broken or could be better, then fix it."))
     + `\n(This is the live page open in the browser at ${r.url}. ${ADD_CSS})`;
-  step(`Read ${u.host}${u.pathname} (${Math.round(r.html.length / 1024)} KB of code${r.notes.includes("don't load") ? ", broken pictures found" : ""}${r.notes.includes("JavaScript errors") ? ", JavaScript errors found" : ""})`);
+  card("Read the page", { cmd: r.url, since: t0 }).done(`${Math.round(r.html.length / 1024)} KB of code${r.notes.includes("don't load") ? ", broken pictures found" : ""}${r.notes.includes("JavaScript errors") ? ", JavaScript errors found" : ""}`, r.notes);
   if (r.firstLook) add("muted", "CodeFix is now catching JavaScript errors on this page. If something breaks when you click, do it, then press 📄 again.");
   ask({ mode, files: [{ path: page.path, code: r.html }], error: r.notes, question: question.slice(0, 4000) }, `📄 ${u.host}${u.pathname}${modeTag(mode)}`, typed || `Read ${r.title || u.host}`);
   return true;
@@ -325,21 +346,24 @@ $("phone").onclick = async () => {
   const tab = await openSite(); if (!tab) return;
   working(true, "Opening a phone screen");
   let win, phoneTab, r, notes, shot = "";
+  const job = card("Open it on a phone screen", { cmd: tab.url + "  ·  400 × 860" });
   try {
     win = await chrome.windows.create({ url: tab.url, type: "popup", width: 400, height: 860, focused: true });
     phoneTab = win.tabs?.[0]?.id;
     if (!phoneTab) throw new Error("the phone window didn't open");
     await loaded(phoneTab); await wait(1200);
-    step("Opened the page on a phone-size screen");
-    notes = await inPage(phoneTab, phoneCheck);
+    job.done("Opened in a phone-size window");
+    const measure = card("Measure what doesn't fit", { cmd: "every part of the page, at phone width" });
+    notes = await inPage(phoneTab, phoneCheck).catch((e) => { measure.fail(e.message); throw e; });
     const found = (notes.match(/\n(?!Phone screen)/g) || []).length;
-    step(/No layout problems/.test(notes) ? "Measured it: everything fits the screen" : `Measured it: ${found} things don't fit a phone`, /No layout problems/.test(notes));
+    if (/No layout problems/.test(notes)) measure.done("Everything fits the screen", notes);
+    else measure.warn(`${found} thing${found === 1 ? "" : "s"} don't fit a phone`, notes);
     r = await inPage(phoneTab, readThePage, [room(notes.length + 1)]);
     shot = await chrome.tabs.captureVisibleTab(win.id, { format: "jpeg", quality: 70 }).catch(() => "");
-  } catch (e) { working(false); return add("err", "Couldn't open the phone view: " + esc(e.message)); }
+  } catch (e) { job.fail(e.message); working(false); return add("err", "Couldn't open the phone view: " + esc(e.message)); }
   working(false);
   const u = new URL(r.url), mode = $("mode").value;
-  const kept = [...log.querySelectorAll(".step")];
+  const kept = [...log.querySelectorAll(".step, .run")];
   startPage(tab, r, { phoneTabId: phoneTab, fresh: true });
   for (const k of kept) log.appendChild(k);
   if (shot) add("muted", `📱 How it looks on a phone now (click to see it big):<img class="shot" src="${shot}" alt="The page on a phone-size screen">`);
@@ -353,12 +377,13 @@ $("phone").onclick = async () => {
 // ⚡ Speed: how the page loaded (sizes, timings, heavy pictures, blocking scripts) + the page, so the fixes are real code.
 $("speed").onclick = async () => {
   const tab = await openSite(); if (!tab) return;
-  let r, speed;
+  let r, speed; const t0 = Date.now();
   try { speed = await inPage(tab.id, speedRead); r = await inPage(tab.id, readThePage, [room(speed.length + 8)]); }
-  catch (e) { return add("err", "Chrome didn't let CodeFix read this page: " + esc(e.message)); }
+  catch (e) { return card("Measure how the page loads", { cmd: tab.url, since: t0 }).fail("Chrome didn't let CodeFix read this page: " + e.message); }
   const u = new URL(r.url), mode = $("mode").value;
   startPage(tab, r, { fresh: true });
-  step(`Measured how ${u.host}${u.pathname} loads` + ((speed.match(/fully loaded at (\d+) ms/) || [])[1] ? ` (fully loaded in ${(Number(speed.match(/fully loaded at (\d+) ms/)[1]) / 1000).toFixed(1)} s)` : ""));
+  const full = (speed.match(/fully loaded at (\d+) ms/) || [])[1];
+  card("Measure how the page loads", { cmd: r.url, since: t0 }).done(full ? `Fully loaded in ${(Number(full) / 1000).toFixed(1)} s` : "Measured", speed);
   const typed = takeTyped();
   const question = (typed || "Make this page load faster.")
     + `\n(Speed measurements of the live page ${r.url}, from this visitor's browser, are in the error section. In PROBLEM name the biggest causes with their sizes and times, biggest first. Fix what can be fixed in the page: defer or async on scripts, loading="lazy" and width/height on pictures below the first screen, preload the main picture, remove what isn't used. In STEPS-style lines in FIX, say exactly what to do for the rest: which pictures to resize or compress and to what size (WebP), and turning on caching and compression on the server.)`;
@@ -405,12 +430,13 @@ async function eachLimit(items, n, f) { let i = 0; await Promise.all(Array.from(
 $("whole").onclick = async () => {
   const tab = await openSite(); if (!tab) return;
   let first;
-  try { first = await inPage(tab.id, readThePage, [room()]); } catch (e) { return add("err", "Chrome didn't let CodeFix read this page: " + esc(e.message)); }
+  try { first = await inPage(tab.id, readThePage, [room()]); } catch (e) { return card("Read the website", { cmd: tab.url }).fail("Chrome didn't let CodeFix read this page: " + e.message); }
   const origin = new URL(first.url).origin, host = new URL(first.url).host;
   const pagesMax = Math.max(2, Math.min(fileMax, 6));
   newChat();
   working(true, "Reading pages");
-  step(`Read ${new URL(first.url).pathname}`);
+  const reading = card("Read the website", { cmd: `${host}, up to ${pagesMax} pages` });
+  const readList = [`✓ ${first.url}`]; reading.out(readList.join("\n"));
   const pages = [{ url: first.url, ...tidy(first.html.replace(/\n<!-- …the page was cut here \(too long\) -->$/, "")), notes2: first.notes }];
   const queue = sameSiteLinks(first.links, origin, [first.url.split("#")[0]]);
   const failed = [];
@@ -418,22 +444,24 @@ $("whole").onclick = async () => {
     const url = queue[k];
     try {
       const res = await get(url);
-      if (!res.ok) { failed.push(`${res.status} ${url}`); continue; }
+      if (!res.ok) { failed.push(`${res.status} ${url}`); readList.push(`✗ ${res.status} ${url}`); reading.out(readList.join("\n")); continue; }
       if (!/html/i.test(res.headers.get("content-type") ?? "html")) continue;
       const finalUrl = res.url || url;
       if (new URL(finalUrl).origin !== origin || pages.some((p) => p.url === finalUrl)) continue;
       pages.push({ url: finalUrl, ...tidy(await res.text()) });
-      step(`Read ${new URL(finalUrl).pathname}`);
-    } catch { failed.push(`no answer ${url}`); }
+      readList.push(`✓ ${finalUrl}`); reading.out(readList.join("\n"));
+    } catch { failed.push(`no answer ${url}`); readList.push(`✗ no answer ${url}`); reading.out(readList.join("\n")); }
   }
+  reading.done(`Read ${pages.length} page${pages.length === 1 ? "" : "s"}`);
   // Broken links: every same-site link on the pages read (up to 40), 6 at a time.
   const all = sameSiteLinks(pages.flatMap((p) => p.links.map((l) => { try { return new URL(l, p.url).href; } catch { return ""; } }).concat(p === pages[0] ? first.links : [])), origin, pages.map((p) => p.url)).slice(0, 40);
   const broken = [...failed];
+  const links = card("Check the links", { cmd: `${all.length} link${all.length === 1 ? "" : "s"} between these pages` });
   await eachLimit(all.filter((l) => !failed.some((f) => f.endsWith(" " + l))), 6, async (l) => {
     try { let res = await get(l, 8000, "HEAD"); if (res.status === 405 || res.status === 501) res = await get(l, 8000); if (res.status >= 400) broken.push(`${res.status} ${l}`); }
     catch { broken.push(`no answer ${l}`); }
   });
-  step(broken.length ? `Checked ${all.length} links: ${broken.length} broken` : `Checked ${all.length} links: all work`, !broken.length);
+  if (broken.length) links.warn(`${broken.length} broken`, broken.join("\n")); else links.done(`All ${all.length} work`);
   working(false);
   const used = new Set();
   const files = pages.map((p) => {
@@ -444,7 +472,7 @@ $("whole").onclick = async () => {
     used.add(name); p.path = name;
     return { path: name, code: p.html };
   });
-  const kept = [...log.querySelectorAll(".step")];
+  const kept = [...log.querySelectorAll(".step, .run")];
   startPage(tab, first, { fresh: true });
   for (const k of kept) log.appendChild(k);
   page.path = files[0].path;

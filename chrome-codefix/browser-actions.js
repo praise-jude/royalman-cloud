@@ -179,7 +179,34 @@
   }
 
   // ---- run the actions; returns lines to show ----
-  async function runBrowserActions(acts, { pageAccess }) {
+  // A short title for each job, shown on its card while it runs (Running → Done / Failed).
+  function titleOf(a) {
+    switch (a.do) {
+      case "mute": return a.muted ? "Mute this tab" : "Unmute this tab";
+      case "muteAll": return a.muted ? "Mute all tabs" : "Unmute all tabs";
+      case "muteOthers": return a.muted ? "Mute the other tabs" : "Unmute the other tabs";
+      case "open": return "Open " + a.url.replace(/^https?:\/\/(www\.)?/, "");
+      case "search": return `Search Google: ${a.q}`;
+      case "chromePage": return "Open " + a.label;
+      case "newTab": return "Open a new tab";
+      case "close": return "Close this tab";
+      case "closeOthers": return "Close the other tabs";
+      case "reload": return "Reload the page";
+      case "back": return "Go back";
+      case "forward": return "Go forward";
+      case "zoom": return a.how === "in" ? "Zoom in" : a.how === "out" ? "Zoom out" : "Reset zoom";
+      case "pin": return a.pinned ? "Pin this tab" : "Unpin this tab";
+      case "duplicate": return "Duplicate this tab";
+      case "scroll": return "Scroll " + a.where;
+      case "click": return `Click “${a.target}”`;
+      case "type": return `Type “${String(a.text).slice(0, 40)}”` + (a.target ? ` into ${a.target}` : "");
+      case "enter": return "Press Enter";
+      default: return "Browser job";
+    }
+  }
+
+  // onStep(title) may return a card with done(text) and fail(text): each job then shows as its own card.
+  async function runBrowserActions(acts, { pageAccess, onStep }) {
     const done = [];
     const current = async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
     const inTab = async (tab, func, args) => {
@@ -196,6 +223,7 @@
     });
     for (const a of acts) {
       const tab = await current();
+      const card = onStep?.(titleOf(a)), was = done.length;
       try {
         switch (a.do) {
           case "mute": await chrome.tabs.update(tab.id, { muted: a.muted }); done.push(a.muted ? "🔇 Muted this tab." : "🔊 Unmuted this tab."); break;
@@ -233,8 +261,10 @@
           case "type": { const r = await inTab(tab, pageType, [a.text, a.target]); done.push(`⌨ Typed into ${r.what}.`); break; }
           case "enter": await inTab(tab, pageEnter, []); done.push("⏎ Pressed Enter."); await new Promise((res) => setTimeout(res, 800)); break;
         }
+        card?.done(done.slice(was).join(" "));
       } catch (e) {
         done.push("⚠ " + (e?.message || "That didn't work."));
+        card?.fail(e?.message || "That didn't work.");
         return { done, failed: true };
       }
     }
@@ -244,5 +274,6 @@
   root.parseBrowserCommands = parseBrowserCommands;
   root.chromePages = CHROME_PAGES.map(([, , label, url, tip]) => ({ label, url, tip }));
   root.runBrowserActions = runBrowserActions;
+  root.browserJobTitle = titleOf;
   root.codefixPageTools = { pageClick, pageType, pageEnter, pageScroll }; // for tests
 })(typeof window !== "undefined" ? window : globalThis);
