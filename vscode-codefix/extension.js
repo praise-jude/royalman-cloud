@@ -107,6 +107,8 @@ function sameFile(a, b) {
 // Errors that mean "not set up yet", not a mistake in the code (see checkChange).
 const SETUP_PKG = /^Cannot find module '([^'.\/][^']*)'|^Cannot find module or type declarations for side-effect import of '([^'.\/][^']*)'|requires the module path '([^']+)' to exist|^Cannot find type definition file for/;
 const SETUP_FILE = /^Cannot find module '(\.{1,2}\/[^']*)'|side-effect import of '(\.{1,2}\/[^']*)'/;
+// In a file that uses the changed one: errors that mean the change broke how it's used.
+const BROKE_USE = /has no default export|has no exported member|is not exported|declares '[^']+' locally, but it is not exported|Cannot find module '\.|is not a module|Expected \d+ arguments?, but got|is missing the following properties|does not exist on type|is not assignable to type/;
 const FOLLOW_ON = /implicitly has an? '?any'? type|JSX element implicitly has type 'any'|does not exist on type 'JSX\.IntrinsicElements'|^Cannot use JSX unless|^This JSX tag requires/;
 
 class Chat {
@@ -129,7 +131,10 @@ class Chat {
     if (this.projectList !== null) return this.projectList;
     if (!vscode.workspace.workspaceFolders?.length) return (this.projectList = "");
     const uris = await vscode.workspace.findFiles("**/*", SKIP, 1500);
-    const names = uris.map((u) => vscode.workspace.asRelativePath(u, true)).filter((n) => TEXT.test(n)).sort();
+    // Paths from the project's root (src/App.tsx); the folder's name goes in front only when several folders are open,
+    // or the AI writes new files into a second folder named like the project (E-commerce/E-commerce/src).
+    const multi = vscode.workspace.workspaceFolders.length > 1;
+    const names = uris.map((u) => vscode.workspace.asRelativePath(u, multi)).filter((n) => TEXT.test(n)).sort();
     let out = "";
     for (const n of names) { if (out.length + n.length + 1 > 7500) { out += "…and more"; break; } out += n + "\n"; }
     return (this.projectList = out.trim());
@@ -584,9 +589,45 @@ class Chat {
     const setup = (e) => SETUP_PKG.test(e.msg) || SETUP_FILE.test(e.msg) || (pkgs.size > 0 && FOLLOW_ON.test(e.msg));
     const added = all.filter((e) => !setup(e));
     if (pkgs.size || files.size) await this.needsSetup(f, [...pkgs], [...files]);
+    // The files that use this one (index.tsx imports App.tsx): a change of exports can break them while this file
+    // itself shows no errors (the shop's blank page). They're opened so VS Code checks them, and their import errors
+    // count as this change's.
+    const deps = await this.dependents(f.uri).catch(() => []);
+    f.dependents = [];
+    for (const d of deps) {
+      const errs = this.errorsIn(d.uri).filter((e) => BROKE_USE.test(e.msg));
+      if (!errs.length) continue;
+      f.dependents.push(d);
+      for (const e of errs) added.push({ line: e.line, msg: e.msg, file: d.path });
+    }
     f.added = added;
-    this.post({ type: "check", id, path: f.path, ok: !added.length, errors: added.slice(0, 6).map((e) => `line ${e.line}: ${e.msg}`), more: Math.max(0, added.length - 6), auto: !!this.ctx.globalState.get("codefix.auto"), retry: (this.selfRounds ?? 0) < 2 });
+    this.post({ type: "check", id, path: f.path, ok: !added.length, errors: added.slice(0, 6).map((e) => `${e.file ? e.file + " " : ""}line ${e.line}: ${e.msg}`), more: Math.max(0, added.length - 6), auto: !!this.ctx.globalState.get("codefix.auto"), retry: (this.selfRounds ?? 0) < 2 });
     return { ok: !added.length, added };
+  }
+  // Files in the project that import this one by a relative path (up to 8), opened so VS Code checks them.
+  async dependents(uri) {
+    if (!/\.(?:[cm]?[jt]sx?|vue|svelte)$/i.test(uri.path)) return [];
+    const ws = vscode.workspace.getWorkspaceFolder(uri); if (!ws) return [];
+    const base = path.posix.basename(uri.path).replace(/\.[^.]+$/, ""), want = uri.path.replace(/\.[^./]+$/, "").replace(/\/index$/, "");
+    const cands = await vscode.workspace.findFiles(new vscode.RelativePattern(ws, "**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte}"), SKIP, 600);
+    const out = [];
+    for (const c of cands) {
+      if (out.length >= 8) break;
+      if (c.toString() === uri.toString()) continue;
+      let text;
+      try { text = Buffer.from(await vscode.workspace.fs.readFile(c)).toString("utf8"); } catch { continue; }
+      if (!text.includes(base)) continue;
+      const dir = path.posix.dirname(c.path);
+      const hit = [...text.matchAll(/(?:from\s*|import\s*\(?\s*|require\(\s*)['"](\.{1,2}\/[^'"\n]+)['"]/g)].some((m) => {
+        const r = path.posix.normalize(path.posix.join(dir, m[1])).replace(/\.[cm]?[jt]sx?$|\.vue$|\.svelte$/i, "").replace(/\/index$/, "");
+        return r === want;
+      });
+      if (!hit) continue;
+      try { await vscode.workspace.openTextDocument(c); } catch { continue; }
+      out.push({ uri: c, path: vscode.workspace.asRelativePath(c, (vscode.workspace.workspaceFolders ?? []).length > 1) });
+    }
+    if (out.length) await Promise.all(out.map((d) => this.waitChecked(d.uri, 4000)));
+    return out;
   }
   // The project needs its packages installed (once per folder per message): a card with ▶ Run npm install.
   async needsSetup(f, pkgs, files) {
@@ -610,10 +651,11 @@ class Chat {
   async selfFix(id, mode = "fix") {
     const f = this.fixes.get(id);
     if (!f?.uri || !f.added?.length) return;
-    this.attached = [{ uri: f.uri, path: f.path }]; this.pushFiles();
-    const list = f.added.slice(0, 15).map((e) => `${f.path} line ${e.line}: ${e.msg}`).join("\n");
+    this.attached = [{ uri: f.uri, path: f.path }, ...(f.dependents ?? []).slice(0, 4).map((d) => ({ uri: d.uri, path: d.path }))]; this.pushFiles();
+    const list = f.added.slice(0, 15).map((e) => `${e.file ?? f.path} line ${e.line}: ${e.msg}`).join("\n");
     this.post({ type: "selfFixing", path: f.path, n: f.added.length });
-    return this.send(`Your last change to ${f.path} added these errors. Fix only them, keep everything else as it is, and don't change other files.`, mode, { selfCheck: true, noOpen: true, error: list });
+    const others = (f.dependents ?? []).map((d) => d.path);
+    return this.send(`Your last change to ${f.path} added these errors${others.length ? ` (also in ${others.join(", ")}, which use${others.length === 1 ? "s" : ""} it)` : ""}. Fix only them, keep everything else as it is, and change no other files${others.length ? ` than ${[f.path, ...others].join(" and ")}` : ""}.`, mode, { selfCheck: true, noOpen: true, error: list });
   }
   // "Undo my change": the file goes back to how it was before CodeFix changed it.
   async undoFix(id) {

@@ -120,6 +120,8 @@ const COMMON = `Rules:
 - Placeholders like __SECRET_1__ stand for hidden passwords and keys: keep them exactly as they are.
 - Think it through like an experienced developer sitting next to them: work out what they really want, look for the real cause, and give a complete, useful answer with the reasoning in plain words. Never pad: don't write FIX, TEST or CONFIDENCE when you changed no code, and never list things like "Reviewed App.tsx" as changes. Never claim you did something you can't do (you can't run, open or show anything on their computer): say what they should do instead, step by step.
 - When they want to see or run their app (a web view, a preview, "how do I start it"), find from package.json and the files how it starts, give the exact command in a code block on its own line (from the project's own folder; don't put the workspace folder's name in the path) and the address it opens, so their editor can run it and open the preview with one press each. Take the port from the project itself (a PORT setting and its default in the code, server.port in vite.config, the dev script, else the framework's default: Vite 5173, Next.js 3000, Expo 8081); never name a port the project doesn't use. When there is an app and a separate API server, give each its own command and address. Mention the usual first-time step (like npm install) only when it is needed.
+- Check the wiring like a compiler would, before you answer: every import in the files you write points to a file that is in the PROJECT FILE LIST, was sent, or that you write in this answer, and uses that file's real exports (default or named, the same names). If you change how a file exports (rename something, default ↔ named, move it), update every file that imports it in the same answer, or keep the old export as well. The entry file (main.tsx, index.tsx, index.js, app.py…) must start what you built. New packages you import go in package.json (or requirements.txt…) and in STEPS as the install command.
+- Write every path relative to the project's root, exactly as the PROJECT FILE LIST shows it (src/App.tsx). Never put the project's folder name in front (not E-commerce/src/App.tsx), unless the list itself shows it that way.
 - Check your own work before you answer, like a careful developer would: read each file you wrote again against their error and their code (every bracket and tag closed, every name you use defined or imported, nothing removed that they still need, the version their code uses). You can't run their code, so never say a fix is tested or certain to work: say exactly how to check it (the command, the test, or the page to open and what they should see).
 - When what they see doesn't match what you built (another app or an old version in the browser or preview, changes that don't show), first check the files you were sent: if they are right, it isn't your mistake, so don't say it is. Say plainly that the code is right and name the likely causes, most likely first: another app already using that port (Vite then moves this one to the next port, like localhost:5174; the terminal shows the real address), the wrong folder or terminal, a page the browser kept from before (hard refresh: Ctrl+Shift+R), or the dev server needing a restart. Only list changes that are really in your FILE or EDIT sections; never write that you reset, checked or verified something you didn't.
 - When they say it still fails, or a new error shows up after your fix, own it in one plain sentence ("That was my mistake: …"), work out why your last fix didn't work before writing a new one, and never send the same fix again. If you need to see something to be sure (the new error, a file, the terminal output), ask for exactly that.
@@ -284,6 +286,33 @@ export function requestText({ mode, language = "auto", question = "", error = ""
   if (project) parts.push(`PROJECT FILE LIST (names only):\n${project}`);
   for (const f of files) parts.push(`=== FILE: ${f.path} ===\n${f.code}`);
   return parts.join("\n\n");
+}
+
+// Imports that point nowhere: a relative import in a file CodeFix wrote ("./data/products") must be a file in the
+// project, one sent, or one written in the same answer. known: every path CodeFix knows of. Returns
+// [{ from, spec, target }] (target without extension, from the project's root).
+const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro)$/i;
+const RESOLVE = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".json", ".d.ts", "/index.ts", "/index.tsx", "/index.js", "/index.jsx"];
+const IMPORT_RE = /(?:^|\n)\s*(?:import|export)\s[^'";]*?\bfrom\s*['"](\.{1,2}\/[^'"\n]+)['"]|(?:^|\n)\s*import\s*['"](\.{1,2}\/[^'"\n]+)['"]|\brequire\(\s*['"](\.{1,2}\/[^'"\n]+)['"]\s*\)|\bimport\(\s*['"](\.{1,2}\/[^'"\n]+)['"]\s*\)/g;
+export function brokenImports(files, known) {
+  const norm = (p) => String(p).replace(/\\/g, "/").replace(/^\.\//, "").trim();
+  const have = [...new Set([...known].map(norm).filter(Boolean))];
+  const set = new Set(have);
+  const exists = (p) => set.has(p) || have.some((h) => h.endsWith("/" + p));
+  const out = [];
+  for (const f of files) {
+    if (!CODE_FILE.test(f.path)) continue;
+    const dir = norm(f.path).split("/").slice(0, -1);
+    for (const m of String(f.code).matchAll(IMPORT_RE)) {
+      const spec = m[1] || m[2] || m[3] || m[4];
+      if (/[?#]/.test(spec)) continue;
+      const parts = [...dir];
+      for (const seg of spec.split("/")) { if (seg === "..") parts.pop(); else if (seg && seg !== ".") parts.push(seg); }
+      const target = parts.join("/");
+      if (!RESOLVE.some((e) => exists(target + e)) && !out.some((o) => o.target === target)) out.push({ from: f.path, spec, target });
+    }
+  }
+  return out;
 }
 
 /** The AI's answer → { problem, fix, files: [{ path, code }], test, confidence, why, lesson, steps }. */
@@ -549,6 +578,9 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
       body: JSON.stringify({ model, max_completion_tokens: 8000, temperature: 0.2, messages: [{ role: "system", content: system }, ...messages], ...(model.startsWith("openai/gpt-oss") ? { reasoning_effort: "low" } : {}) }) });
     const j = await res.json().catch(() => ({}));
     if (res.status === 429 || res.status === 413 || res.status >= 500) throw passOn(res.status);
+    // Groq turns down what it can't take (too long for its window, a part it doesn't support) with a 400: that is the
+    // same as busy for the customer ("try again in a minute"), never a failed answer with Groq's words in it.
+    if (res.status === 400) throw Object.assign(new Error(`Groq 400: ${String(j.error?.message ?? "").slice(0, 160)}`), { passOn: true, busy: true });
     if (!res.ok) throw new Error(`Groq ${res.status}`);
     trackAi("codefix", "groq", model, j.usage); count(meter, j.usage?.prompt_tokens, j.usage?.completion_tokens);
     return String(j.choices?.[0]?.message?.content ?? "");

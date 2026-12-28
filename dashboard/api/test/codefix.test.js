@@ -6,7 +6,7 @@ import { createContext } from "../src/context.js";
 import { sameFile } from "../src/portal/codefix.js";
 import { browseText, parseBrowse } from "../src/portal/codefix-browse.js";
 import { COMPUTER_SYSTEM, NOT_EXECUTED, resultBlocks } from "../src/portal/codefix-computer.js";
-import { SYSTEMS, applyEdits, createCodeFixAI, looksCutOff, diffHunks, lineDiff, parseAnswer, redact, restore } from "../src/lib/codefix.js";
+import { SYSTEMS, applyEdits, brokenImports, createCodeFixAI, looksCutOff, diffHunks, lineDiff, parseAnswer, redact, restore } from "../src/lib/codefix.js";
 
 let admin, portal, pctx, db;
 const seen = [];
@@ -94,6 +94,9 @@ test("CodeFix AI: Claude, then free Gemini, then free Groq; a busy free AI says 
   const q = createCodeFixAI({ groq: "q" }, {}, { fetchImpl: async () => new Response("{}", { status: 429 }) });
   assert.equal(q.maxChars, 24_000);
   await assert.rejects(q.run("fix", [{ role: "user", content: "x" }]), (e) => e.statusCode === 429 && /busy/.test(e.message));
+  // Groq turning a request down (400) is "busy", never a failed answer (seen on the live server).
+  const q400 = createCodeFixAI({ groq: "q" }, {}, { fetchImpl: async () => Response.json({ error: { message: "Please reduce the length of the messages" } }, { status: 400 }) });
+  await assert.rejects(q400.run("fix", [{ role: "user", content: "x" }]), (e) => e.statusCode === 429 && /busy/.test(e.message));
   // Gemini's main model overloaded → Flash-Lite answers; every model busy → Groq; all busy → "very busy".
   const seen = [];
   const chain = createCodeFixAI({ gemini: "g", groq: "q" }, {}, { fetchImpl: async (url) => {
@@ -712,6 +715,7 @@ test("CodeFix checks its own work and owns its mistakes, like a careful develope
     // Another app on the port isn't its mistake (a customer's shop showed Vidora, and CodeFix "apologised" and claimed a reset).
     assert.match(SYSTEMS[m], /it isn't your mistake, so don't say it is[\s\S]*another app already using that port/);
     assert.match(SYSTEMS[m], /never write that you reset, checked or verified something you didn't/);
+    assert.match(SYSTEMS[m], /Check the wiring like a compiler would/); assert.match(SYSTEMS[m], /Never put the project's folder name in front/);
   }
 });
 
@@ -865,5 +869,26 @@ test("CodeFix desktop app: Claude works the customer's computer (Student and Pro
     assert.equal(other.statusCode, 410);
     assert.deepEqual((await go({ job: j1.job, stop: true })).json(), { stopped: true });
     assert.equal((await go({ job: j1.job, answer: "more" })).statusCode, 410, "a stopped job is gone");
+  } finally { pctx.codefixAI = fake; }
+});
+
+test("CodeFix checks its imports before saying done: one that leads nowhere is named and written next", async () => {
+  const files = [{ path: "src/App.tsx", code: "import React from 'react';\nimport { products } from './data/products';\nimport {\n  Currency,\n} from './types';\nimport './index.css';" }];
+  assert.deepEqual(brokenImports(files, ["src/App.tsx", "src/types.ts", "src/index.css"]).map((x) => x.target), ["src/data/products"]);
+  assert.equal(brokenImports(files, ["E-commerce/src/App.tsx", "E-commerce/src/types.ts", "E-commerce/src/index.css", "E-commerce/src/data/products.ts"]).length, 0, "a list with the folder's name in front still matches");
+  assert.equal(brokenImports([{ path: "src/a.ts", code: "import x from './b'" }], ["src/b/index.ts"]).length, 0, "a folder's index file counts");
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 50, \"session_minutes\": 0, \"free_weekly_tokens\": 0}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const v = await customer("wiring@shop.ng");
+  await db.query("UPDATE customers SET codefix_bonus = 1000000 WHERE id = $1", [v.id]);
+  const token = (await v.me("POST", "/api/account/codefix/tokens", { name: "VS Code" })).json().token;
+  const fake = pctx.codefixAI;
+  pctx.codefixAI = { ...fake, run: async () => "=== PROBLEM ===\nHere is the shop page.\n=== FILE: src/App.tsx ===\nimport { products } from './data/products';\nimport { Cart } from './components/Cart';\nexport function App() { return null; }\n" };
+  try {
+    const r = await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: "build the shop", project: "src/App.tsx\nsrc/index.tsx\nsrc/components/Cart.tsx\npackage.json", projectName: "E-commerce" }, headers: { authorization: `Bearer ${token}` } });
+    assert.equal(r.statusCode, 200, r.body);
+    const a = r.json().answer;
+    assert.deepEqual(a.imports.map((x) => x.spec), ["./data/products"], "Cart exists, products doesn't");
+    assert.match(a.problem, /src\/App.tsx imports .\/data\/products, which isn't in your project yet/);
+    assert.match(a.next, /src\/data\/products/, "it writes it next by itself");
   } finally { pctx.codefixAI = fake; }
 });

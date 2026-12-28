@@ -5,7 +5,7 @@
 import crypto from "node:crypto";
 import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
-import { DESIGN_KINDS, LANGUAGES, MODES, REPLY_LANGS, applyEdits, cleanLesson, lessonWords, looksCutOff, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
+import { DESIGN_KINDS, LANGUAGES, MODES, REPLY_LANGS, applyEdits, brokenImports, cleanLesson, lessonWords, looksCutOff, codefixAI, codefixPlan, codefixSettings, diffHunks, lineDiff, parseAnswer, redact, requestText, restore } from "../lib/codefix.js";
 import { createGithub } from "../lib/codefix-github.js";
 import { codefixSearch, resultsText, safeQuery, searchAllowance } from "../lib/codefix-search.js";
 import { guidesFor } from "../lib/doctor/guides.js";
@@ -281,6 +281,18 @@ export default async function codefixRoutes(app, { ctx }) {
       }
       // Honest about the work: files it planned but didn't write are named, and CodeFix carries on with them by itself.
       answer.missing = answer.plan.filter((p) => !answer.files.some((f) => sameFile(f.path, p.path) || f.path === p.path)).map((p) => p.path);
+      // Like a developer before saying "done": every relative import in the files it wrote must lead to a real file (in
+      // the project, sent, or written now). One that doesn't is said plainly and written next, instead of the customer
+      // finding Vite's "Failed to resolve import … Does the file exist?". Only when the whole project list was sent.
+      if (b.project && !/…and more\s*$/.test(b.project) && answer.files.length) {
+        const known = [...b.project.split("\n"), ...b.files.map((f) => f.path), ...answer.files.map((f) => f.path), ...answer.plan.map((p) => p.path)];
+        const broken = brokenImports(answer.files, known).slice(0, 8);
+        if (broken.length) {
+          answer.imports = broken;
+          answer.problem = [answer.problem, `Before you run it: ${broken.map((x) => `${x.from} imports ${x.spec}, which isn't in your project yet`).join("; ")}. I'll write ${broken.length > 1 ? "them" : "it"} next.`].filter(Boolean).join("\n\n");
+          for (const x of broken) if (!answer.missing.includes(x.target)) answer.missing.push(x.target);
+        }
+      }
       if (answer.missing.length && !answer.next && !answer.need.length && !answer.question && answer.files.length)
         answer.next = `Write the files still missing: ${answer.missing.slice(0, 8).join(", ")}`.slice(0, 300);
       // Editors that don't draw recommendations get them in the words.
