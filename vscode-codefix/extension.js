@@ -431,8 +431,17 @@ class Chat {
   }
   // 🌐 Open preview: a local address (like http://localhost:5173) opens inside VS Code, next to your code.
   async preview(url) {
-    const u = url.replace("0.0.0.0", "localhost");
+    let u = url.replace("0.0.0.0", "localhost");
     if (!/^https?:\/\/[^\s"'<>]+$/i.test(u)) return;
+    // The app in this project may be on another port than the answer said (Vite: "Port 5173 is in use, trying another
+    // one", then "Local: http://localhost:5174/"): the address its own terminal printed wins, so another program
+    // already on that port (another project) is never shown as this one.
+    const own = this.ownAddress();
+    const asked = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::(\d+))?(\/[^\s]*)?$/i.exec(u);
+    if (own && asked && own.port !== asked[1]) {
+      const was = u; u = own.url.replace(/\/$/, "") + (asked[2] && asked[2] !== "/" ? asked[2] : "/");
+      this.post({ type: "movedPort", from: was, to: u });
+    }
     // Nothing running there yet: say so (and how to start it) instead of a "connection refused" page.
     const m = /^https?:\/\/(localhost|127\.0\.0\.1)(?::(\d+))?/i.exec(u);
     if (m) {
@@ -444,6 +453,18 @@ class Chat {
     catch { await vscode.env.openExternal(vscode.Uri.parse(u)); }
   }
 
+  // The local address the newest still-running command in this workspace printed (npm run dev and the like).
+  ownAddress() {
+    const roots = (vscode.workspace.workspaceFolders ?? []).map((w) => w.uri.fsPath.toLowerCase());
+    for (const r of [...terminalRuns].reverse()) {
+      if (r.code != null || r.end) continue;
+      if (roots.length && r.cwd && !roots.some((x) => r.cwd.toLowerCase().startsWith(x))) continue;
+      const all = [...r.out.matchAll(/(?:Local|local|➜\s+Local|ready|listening|running)[^\n]*?(https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(\d+)\/?)/g)];
+      const m = all.at(-1);
+      if (m) return { url: m[1].replace("127.0.0.1", "localhost").replace("[::1]", "localhost"), port: m[2] };
+    }
+    return null;
+  }
   // A file CodeFix wrote that wasn't sent: the same file in the project (replaced whole), or a new file in the project
   // folder. Only plain relative paths inside the open folder; never outside it or inside .git.
   async projectTarget(p) {
@@ -1167,6 +1188,7 @@ function html(nonce, logo = "", csp = "") {
     }
     if (m.type === "selfFixing") step("Fixing the " + m.n + " error" + (m.n === 1 ? "" : "s") + " my change added in " + m.path);
     if (m.type === "undone") { step("Put " + m.path + " back as it was before my change"); document.querySelectorAll('[data-check="' + m.id + '"] button').forEach((b) => (b.disabled = true)); }
+    if (m.type === "movedPort") step("Your app is running at " + m.to.replace(/^https?:\\/\\//, "") + " (its terminal says so), not " + m.from.replace(/^https?:\\/\\//, "") + ", which another program is using. Opening " + m.to.replace(/^https?:\\/\\//, "") + ".", true);
     if (m.type === "notRunning") step("Nothing is running at " + m.url + " yet — start the app first (press ▶ Run on its start command), then open the preview again.", true);
     if (m.type === "stopped") { liveEnd(); }
     if (m.type === "stopped") { add("muted", "Stopped. Tell CodeFix what to do next, or say <b>continue</b>."); pendingNext = ""; }

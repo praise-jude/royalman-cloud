@@ -709,6 +709,9 @@ test("CodeFix checks its own work and owns its mistakes, like a careful develope
     assert.match(SYSTEMS[m], /Check your own work before you answer/);
     assert.match(SYSTEMS[m], /That was my mistake/);
     assert.match(SYSTEMS[m], /never send the same fix again/);
+    // Another app on the port isn't its mistake (a customer's shop showed Vidora, and CodeFix "apologised" and claimed a reset).
+    assert.match(SYSTEMS[m], /it isn't your mistake, so don't say it is[\s\S]*another app already using that port/);
+    assert.match(SYSTEMS[m], /never write that you reset, checked or verified something you didn't/);
   }
 });
 
