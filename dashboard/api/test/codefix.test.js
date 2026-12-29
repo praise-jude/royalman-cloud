@@ -1044,7 +1044,7 @@ test("CodeFix results page: live counts across everyone (repairs, people, answer
   assert.equal(d.worked, before.worked + 1); assert.equal(d.answers, before.answers + 1);
   assert.ok(d.files >= 1); assert.ok(d.languages.some((l) => l.name === "PHP" && l.files >= 1));
   assert.ok(d.apps.web >= 1 && d.modes.fix >= 1);
-  assert.ok(d.workedRate === null || (d.workedRate >= 0 && d.workedRate <= 100));
+  assert.equal(d.workedRate, undefined, "no rate: the It worked button undercounts");
   assert.ok(!/Sup3rSecret99|results-check@|cart\.php|Tunde/.test(res.body), "no code, emails, file names or names");
 });
 

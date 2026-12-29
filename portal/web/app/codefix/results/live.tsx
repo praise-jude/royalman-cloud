@@ -1,7 +1,7 @@
 "use client";
 import { useApi } from "@/lib/api";
 
-type Data = { repairs: number; repairs30: number; people: number; people30: number; tokens: number; answers: number; worked: number; workedRate: number | null; files: number;
+type Data = { repairs: number; repairs30: number; people: number; people30: number; tokens: number; answers: number; worked: number; files: number;
   apps: Record<string, number>; modes: Record<string, number>; languages: { name: string; files: number }[]; updatedAt: string };
 
 const APPS: Record<string, string> = { web: "Website", vscode: "VS Code", chrome: "Chrome", github: "GitHub" };
@@ -22,7 +22,7 @@ export function LiveResults() {
     <div className="stack" style={{ gap: 6 }}>
       <Cards items={[["Repairs and builds", n(d.repairs)], ["People helped", n(d.people)], ["Files written or fixed", n(d.files)], ["Answers marked “It worked”", n(d.worked)]]} />
       <h2 style={{ margin: "18px 0 0" }}>Last 30 days</h2>
-      <Cards items={[["Repairs and builds", n(d.repairs30)], ["People helped", n(d.people30)], ["“It worked” rate", d.workedRate == null ? "not enough yet" : `${d.workedRate}%`], ["AI tokens used", n(d.tokens)]]} />
+      <Cards items={[["Repairs and builds", n(d.repairs30)], ["People helped", n(d.people30)], ["Answers given", n(d.answers)], ["AI tokens used", n(d.tokens)]]} />
       {!!d.languages.length && <div className="small" style={{ marginTop: 12 }}><b>Languages in the files CodeFix wrote:</b> {d.languages.map((l) => `${l.name} ${n(l.files)}`).join(" · ")}</div>}
       {!!Object.keys(d.apps).length && <div className="small"><b>Conversations by app:</b> {list(d.apps, APPS)}</div>}
       {!!Object.keys(d.modes).length && <div className="small"><b>What people asked for:</b> {list(d.modes, MODES)}</div>}

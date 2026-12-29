@@ -100,7 +100,7 @@ export default function Page() {
       </ul>
       <h2>Questions people ask</h2>
       {FAQ.map(([q, a]) => <details key={q}><summary><b>{q}</b></summary><p>{a}</p></details>)}
-      <p>Step by step: <Link href="/blog/how-to-fix-code-errors-with-ai-codefix">how to fix code errors with CodeFix</Link>. Privacy: <Link href="/legal/codefix-privacy">CodeFix privacy policy</Link>. Real numbers: <Link href="/codefix/results">CodeFix results, live</Link>.</p>
+      <p>Step by step: <Link href="/blog/how-to-fix-code-errors-with-ai-codefix">how to fix code errors with CodeFix</Link>. Privacy: <Link href="/legal/codefix-privacy">CodeFix privacy policy</Link>.</p>
     </Info>
   );
 }
