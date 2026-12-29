@@ -163,7 +163,8 @@ test("LeadFinder: find → check → review → release → claim (one winner) �
   assert.ok(after.mine[0].contactedAt);
 
   // First lead free, then paid from the wallet (₦500 here). No money → no claim, nothing charged.
-  await staff("PUT", "/api/leadfinder/settings", { free_claims: 1, claim_price: 50000 });
+  // The Free plan gives 20 leads a month; here 1, so the second costs ₦500.
+  assert.equal((await staff("PUT", "/api/leadfinder/settings", { free_claims: 1, claim_price: 50000, plans: { free: { leads: 1 } } })).statusCode, 200);
   const page = (await winner.me("GET", "/api/account/leadfinder")).json();
   assert.equal(page.nextPrice, 50000);
   const paidLead = page.available[0];

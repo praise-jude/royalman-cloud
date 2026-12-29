@@ -11,6 +11,7 @@ import { sha256 } from "../lib/crypto.js";
 import { parseDomain, promoActive } from "../lib/billing.js";
 import { balance, payOrderFromWallet } from "../lib/wallet.js";
 import { walletMove } from "../lib/vtu.js";
+import { mcpHandle } from "../lib/leadfinder-mcp.js";
 
 const KEY_RE = /^rc_(live|test)_[A-Za-z0-9]{40}$/;
 const SANDBOX_START = 100_000_000; // ₦1,000,000 in kobo
@@ -151,6 +152,19 @@ export default async function devApiRoutes(app, { ctx }) {
       note: "Paid from your wallet. Registration usually completes within minutes: poll GET /api/v1/domains/{name}.",
     });
   }
+
+  // LeadFinder as an MCP server for AI assistants (lib/leadfinder-mcp.js). Live keys only: it claims real leads.
+  app.post("/api/v1/leadfinder/mcp", v1, async (req, reply) => {
+    if (test(req)) return bad(reply, 400, "LeadFinder works with a live key (rc_live_…) only");
+    const body = req.body;
+    if (Array.isArray(body)) {
+      const out = (await Promise.all(body.slice(0, 20).map((m) => mcpHandle(ctx, req.customer, m)))).filter(Boolean);
+      return out.length ? out : reply.code(202).send();
+    }
+    const r = await mcpHandle(ctx, req.customer, body);
+    return r ?? reply.code(202).send();
+  });
+  app.get("/api/v1/leadfinder/mcp", v1, async (req, reply) => reply.code(405).header("allow", "POST").send({ error: "use POST (this server answers with JSON, no event stream)" }));
 
   app.get("/api/v1/me", v1, async (req) => ({ email: req.customer.email, name: req.customer.name, mode: req.apiMode,
     wallet: { balance: test(req) ? await sbBalance(req.customer.id) : await balance(db, req.customer.id), currency: "NGN", unit: "kobo", ...(test(req) ? { sandbox: true } : {}) } }));

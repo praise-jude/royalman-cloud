@@ -16,6 +16,7 @@
 import { publicNet, runSeoScan, normaliseDomain } from "./seo-scan.js";
 import { emailIn, ownDomain } from "./leads.js";
 import { walletMove } from "./vtu.js";
+import { countryName, countryOf, isCountry, waNumber } from "./leadfinder-search.js";
 
 export const DEFAULTS = {
   on: false,              // the whole engine (finding, checking, releasing)
@@ -31,8 +32,21 @@ export const DEFAULTS = {
   stale_days: 30,         // released leads nobody claimed are archived after this
   drafts_per_day: 30,     // AI drafts per developer per day
   free_claims: 1,         // each developer's first lead(s) are free
-  claim_price: 0,         // kobo per lead after the free one(s), paid from the wallet; 0 = every lead free
+  claim_price: 0,         // kobo per lead beyond the plan's monthly leads, from the wallet; 0 = no extra leads, upgrade instead
+  // Monthly plans, paid from the wallet. leads = free claims a month; emails = autopilot emails a month.
+  plans: {
+    free: { name: "Free", price: 0, leads: 20, emails: 50 },
+    starter: { name: "Starter", price: 990000, leads: 100, emails: 1000 },
+    growth: { name: "Growth", price: 2990000, leads: 400, emails: 5000 },
+    pro: { name: "Pro", price: 7990000, leads: 1500, emails: 20000 },
+  },
+  // Autopilot (lib/leadfinder-autopilot.js): the owner's master switch, follow-up days, and safety limits.
+  autopilot_on: false,
+  follow_up_days: [3, 7], // follow-ups this many days after the first email
+  autopilot_daily_max: 200, // first emails a day across everyone, to protect the sending domain
+  review_links: { google: "", trustpilot: "", g2: "" },
 };
+export const PLAN_KEYS = ["free", "starter", "growth", "pro"];
 export const SKILLS = { website: "Websites", ecommerce: "E-commerce", mobile_app: "Mobile apps", software: "Software", seo: "SEO", hosting: "Hosting & domains", maintenance: "Website maintenance" };
 export const ACTIVE = ["claimed", "contacted", "responded", "interested", "proposal_sent", "negotiating", "won"];
 export const STAGES = ["claimed", "contacted", "responded", "interested", "proposal_sent", "negotiating", "won", "lost"];
@@ -42,7 +56,20 @@ const ngnText = (k) => `₦${(Number(k) / 100).toLocaleString("en-NG")}`;
 
 export async function lfSettings(db) {
   const v = (await db.query("SELECT value FROM settings WHERE key = 'leadfinder'")).rows[0]?.value ?? {};
-  return { ...DEFAULTS, ...v };
+  const plans = Object.fromEntries(PLAN_KEYS.map((k) => [k, { ...DEFAULTS.plans[k], ...(v.plans?.[k] ?? {}) }]));
+  return { ...DEFAULTS, ...v, plans, review_links: { ...DEFAULTS.review_links, ...(v.review_links ?? {}) } };
+}
+// A developer's plan right now: a paid plan only while it's paid up.
+export function planOf(dev, s) {
+  const key = dev && PLAN_KEYS.includes(dev.plan) && dev.plan !== "free" && dev.plan_until && new Date(dev.plan_until) > new Date() ? dev.plan : "free";
+  return { key, ...s.plans[key] };
+}
+// Start of this month in Lagos time.
+const MONTH = "(date_trunc('month', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos')";
+export async function monthUse(db, customerId) {
+  const { rows: [r] } = await db.query(`SELECT (SELECT count(*)::int FROM lf_claims WHERE customer_id = $1 AND claimed_at >= ${MONTH}) AS leads,
+    (SELECT count(*)::int FROM lf_outreach WHERE customer_id = $1 AND status = 'sent' AND sent_at >= ${MONTH}) AS emails`, [customerId]);
+  return r;
 }
 export async function saveSettings(db, patch) {
   const next = { ...(await lfSettings(db)), ...patch };
@@ -71,11 +98,12 @@ export async function discover(ctx, { searchId = null } = {}) {
     : "SELECT * FROM lf_searches WHERE active AND (last_run_at IS NULL OR last_run_at < now() - interval '1 day') ORDER BY last_run_at NULLS FIRST, id LIMIT 1", searchId ? [searchId] : []);
   if (!q) return { ran: false, added: 0 };
   if (!(await takeSearch(db, s.daily_searches))) throw fail(429, `Today's ${s.daily_searches} Google searches are used up — more tomorrow`);
-  const text = `${q.industry} in ${q.city}${q.state ? `, ${q.state}` : ""}, Nigeria`;
+  const country = isCountry(q.country) ? q.country : "NG";
+  const text = `${q.industry} in ${q.city}${q.state ? `, ${q.state}` : ""}, ${countryName(country)}`;
   const res = await (ctx.placesFetch ?? fetch)("https://places.googleapis.com/v1/places:searchText", {
     method: "POST", signal: AbortSignal.timeout(20_000),
     headers: { "content-type": "application/json", "X-Goog-Api-Key": key, "X-Goog-FieldMask": "places.id,places.websiteUri,places.businessStatus" },
-    body: JSON.stringify({ textQuery: text, regionCode: "NG", languageCode: "en", pageSize: 20 }),
+    body: JSON.stringify({ textQuery: text, regionCode: country, languageCode: "en", pageSize: 20 }),
   });
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw fail(502, `Google Maps: ${j.error?.message ?? res.status}`);
@@ -83,22 +111,65 @@ export async function discover(ctx, { searchId = null } = {}) {
   for (const p of j.places ?? []) {
     if (!p.id || p.businessStatus !== "OPERATIONAL") continue;
     const domain = ownDomain(p.websiteUri);
-    const { rows } = await db.query(`INSERT INTO lf_leads (source, place_id, domain, industry, city, state, search, status) VALUES ('maps', $1, $2, $3, $4, $5, $6, 'checking')
-      ON CONFLICT DO NOTHING RETURNING id`, [p.id, domain, q.industry, q.city, q.state, text]);
+    const { rows } = await db.query(`INSERT INTO lf_leads (source, place_id, domain, industry, city, state, search, status, country) VALUES ('maps', $1, $2, $3, $4, $5, $6, 'checking', $7)
+      ON CONFLICT DO NOTHING RETURNING id`, [p.id, domain, q.industry, q.city, q.state, text, country]);
     added += rows.length;
   }
   await db.query("UPDATE lf_searches SET last_run_at = now(), last_found = $2 WHERE id = $1", [q.id, added]);
   return { ran: true, added, search: text };
 }
 
-// The owner adds a business by its website.
-export async function addLead(db, { domain, industry, city, state }, by) {
+// The owner adds a business by its website (one at a time, or many from a CSV: source 'import').
+export async function addLead(db, { domain, industry, city, state, country }, by, { source = "admin" } = {}) {
   const d = normaliseDomain(String(domain ?? ""));
   if (!d || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)) throw fail(400, "enter the business's website, e.g. abcproperties.ng");
-  const { rows: [l] } = await db.query(`INSERT INTO lf_leads (source, domain, industry, city, state, status, created_by) VALUES ('admin', $1, $2, $3, $4, 'checking', $5)
-    ON CONFLICT DO NOTHING RETURNING id`, [d, String(industry ?? "").slice(0, 60), String(city ?? "").slice(0, 60), String(state ?? "").slice(0, 60), by]);
+  const c = isCountry(String(country ?? "").toUpperCase()) ? String(country).toUpperCase() : countryOf(d) ?? "NG";
+  const { rows: [l] } = await db.query(`INSERT INTO lf_leads (source, domain, industry, city, state, status, created_by, country) VALUES ($6, $1, $2, $3, $4, 'checking', $5, $7)
+    ON CONFLICT DO NOTHING RETURNING id`, [d, String(industry ?? "").slice(0, 60), String(city ?? "").slice(0, 60), String(state ?? "").slice(0, 60), by, source, c]);
   if (!l) throw fail(409, "that website is already a lead");
   return l.id;
+}
+
+// Adds parsed CSV rows in batches of 1,000. Returns how many were added, already there, or not a website.
+export async function importLeads(db, rows, by) {
+  let added = 0, invalid = 0;
+  const seen = new Set(), ok = [];
+  for (const r of rows) {
+    const d = normaliseDomain(String(r.domain ?? ""));
+    if (!d || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)) { invalid++; continue; }
+    if (seen.has(d)) continue;
+    seen.add(d);
+    const c = isCountry(String(r.country ?? "").toUpperCase()) ? String(r.country).toUpperCase() : countryOf(d) ?? "NG";
+    ok.push([d, String(r.industry ?? "").slice(0, 60), String(r.city ?? "").slice(0, 60), String(r.state ?? "").slice(0, 60), c]);
+  }
+  for (let i = 0; i < ok.length; i += 1000) {
+    const part = ok.slice(i, i + 1000);
+    const { rowCount } = await db.query(`INSERT INTO lf_leads (source, domain, industry, city, state, country, status, created_by)
+      SELECT 'import', d, i, c, s, co, 'checking', $6 FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[]) AS x(d, i, c, s, co)
+      ON CONFLICT DO NOTHING`, [part.map((x) => x[0]), part.map((x) => x[1]), part.map((x) => x[2]), part.map((x) => x[3]), part.map((x) => x[4]), by]);
+    added += rowCount;
+  }
+  return { rows: rows.length, added, skipped: ok.length - added + (rows.length - invalid - ok.length), invalid };
+}
+
+// Many websites at once from a CSV (up to 30,000 rows): website[,industry,city,state,country]. A header row is fine.
+export function parseLeadCsv(text) {
+  const rows = [];
+  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim());
+  const split = (line) => { const out = []; let cur = "", q = false; for (let i = 0; i < line.length; i++) { const ch = line[i];
+    if (q) { if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+    else if (ch === '"') q = true; else if (ch === ",") { out.push(cur.trim()); cur = ""; } else cur += ch; } out.push(cur.trim()); return out; };
+  let cols = ["domain", "industry", "city", "state", "country"];
+  lines.forEach((line, i) => {
+    const cells = split(line);
+    if (i === 0 && cells.some((c) => /^(website|domain|url|industry|city)$/i.test(c))) {
+      cols = cells.map((c) => ({ website: "domain", url: "domain", domain: "domain", industry: "industry", category: "industry", city: "city", town: "city", state: "state", region: "state", country: "country" })[c.toLowerCase()] ?? "");
+      return;
+    }
+    const r = {}; cols.forEach((k, j) => { if (k && cells[j] !== undefined) r[k] = cells[j]; });
+    if (r.domain) rows.push(r);
+  });
+  return rows;
 }
 
 // ---------- 2. inspect ----------
@@ -242,7 +313,10 @@ export async function developer(db, customerId) {
   return (await db.query("SELECT d.*, c.status AS account_status, c.email_verified_at FROM lf_developers d JOIN customers c ON c.id = d.customer_id WHERE d.customer_id = $1", [customerId])).rows[0] ?? null;
 }
 const lastCycleStart = async (db) => (await db.query("SELECT released_at FROM lf_cycles ORDER BY id DESC LIMIT 1")).rows[0]?.released_at ?? new Date(0);
-export async function claimsLeft(db, customerId, s) {
+// Claims left in this release. Paid plans aren't held to the per-release limit (their monthly leads are the limit).
+export async function claimsLeft(db, customerId, s, dev = null) {
+  const d = dev ?? await developer(db, customerId);
+  if (planOf(d, s).key !== "free") return 999;
   const since = await lastCycleStart(db);
   const { rows: [c] } = await db.query("SELECT count(*)::int AS n FROM lf_claims WHERE customer_id = $1 AND claimed_at >= $2", [customerId, since]);
   return Math.max(0, s.claims_per_cycle - c.n);
@@ -255,7 +329,7 @@ export async function claimLead(ctx, customerId, leadId) {
   if (!s.open) throw fail(503, "LeadFinder isn't open yet");
   const d = await developer(db, customerId);
   if (!d || d.status !== "approved" || ["closed", "suspended"].includes(d.account_status)) throw fail(403, "your LeadFinder account isn't approved");
-  if ((await claimsLeft(db, customerId, s)) <= 0) throw fail(429, `you've used this release's ${s.claims_per_cycle} claims — more with the next release`);
+  if ((await claimsLeft(db, customerId, s, d)) <= 0) throw fail(429, `you've used this release's ${s.claims_per_cycle} claims — more with the next release`);
   return db.tx(async (t) => {
     await t.query("SELECT 1 FROM lf_developers WHERE customer_id = $1 FOR UPDATE", [customerId]); // one claim at a time per developer (the free one can't be taken twice)
     const { rows: [l] } = await t.query("SELECT * FROM lf_leads WHERE id = $1 FOR UPDATE", [leadId]);
@@ -266,8 +340,8 @@ export async function claimLead(ctx, customerId, leadId) {
     if (active >= (l.exclusive ? 1 : s.shared_max)) throw fail(409, "someone else claimed this lead just now");
     // The first lead(s) free, then each one paid from the wallet — in this same transaction, so a refused payment
     // means no claim and a failed claim means no charge.
-    const { rows: [n] } = await t.query("SELECT count(*)::int AS n FROM lf_claims WHERE customer_id = $1", [customerId]);
-    const price = n.n >= s.free_claims ? Number(s.claim_price) : 0;
+    const price = await priceFor(t, d, s);
+    if (price == null) throw fail(429, `you've used this month's ${planOf(d, s).leads} leads on the ${planOf(d, s).name} plan — upgrade for more`);
     const { rows: [c] } = await t.query(`INSERT INTO lf_claims (lead_id, customer_id, cycle_id, expires_at, price) VALUES ($1, $2, $3, now() + make_interval(days => $4::int), $5) RETURNING *`,
       [leadId, customerId, l.cycle_id, s.claim_days, price]);
     if (price > 0) {
@@ -281,11 +355,11 @@ export async function claimLead(ctx, customerId, leadId) {
 // What a developer may see. Before claiming: what the business needs, never who it is. After: everything we have.
 export function leadView(l, { claimed = false } = {}) {
   const base = {
-    id: l.id, industry: l.industry, city: l.city, state: l.state, score: l.score, scoreReasons: l.score_reasons, findings: l.findings, opportunities: l.opportunities,
+    id: l.id, industry: l.industry, city: l.city, state: l.state, country: l.country ?? "NG", countryName: countryName(l.country ?? "NG"), score: l.score, scoreReasons: l.score_reasons, findings: l.findings, opportunities: l.opportunities,
     hasWebsite: !!l.domain, hasEmail: !!l.email, hasPhone: !!l.phone, exclusive: l.exclusive, releasedAt: l.released_at, siteScore: l.site_score,
   };
   if (!claimed) return base;
-  return { ...base, name: l.name, website: l.domain ? `https://${l.domain}` : null, email: l.email, phone: l.phone, maps: mapsLink(l.place_id) };
+  return { ...base, name: l.name, website: l.domain ? `https://${l.domain}` : null, email: l.email, phone: l.phone, whatsapp: waNumber(l.phone, l.country ?? "NG"), maps: mapsLink(l.place_id) };
 }
 export const band = (score) => (score >= 90 ? "Excellent" : score >= 75 ? "High potential" : score >= 50 ? "Moderate" : "Low priority");
 
@@ -402,8 +476,45 @@ export function createLeadfinderAI(cfg, { fetchImpl = fetch } = {}) {
 }
 
 export const money = ngnText;
-// What this developer's next claim costs.
+// What this developer's next claim costs: free within the plan's monthly leads (and their very first lead), then
+// claim_price from the wallet. null = no more leads this month (claim_price is 0, so upgrade instead).
+export async function priceFor(db, dev, s) {
+  const { rows: [n] } = await db.query(`SELECT count(*)::int AS ever, count(*) FILTER (WHERE claimed_at >= ${MONTH})::int AS month FROM lf_claims WHERE customer_id = $1`, [dev.customer_id]);
+  if (n.ever < s.free_claims || n.month < planOf(dev, s).leads) return 0;
+  return Number(s.claim_price) > 0 ? Number(s.claim_price) : null;
+}
 export async function nextPrice(db, customerId, s) {
-  const { rows: [n] } = await db.query("SELECT count(*)::int AS n FROM lf_claims WHERE customer_id = $1", [customerId]);
-  return n.n >= s.free_claims ? Number(s.claim_price) : 0;
+  const d = await developer(db, customerId);
+  return d ? priceFor(db, d, s) : 0;
+}
+
+// Buy or renew a plan from the wallet: one month from now (or from the end of the current paid month when renewing).
+export async function buyPlan(db, customerId, key) {
+  const s = await lfSettings(db);
+  if (!PLAN_KEYS.includes(key) || key === "free") throw fail(400, "choose Starter, Growth or Pro");
+  const p = s.plans[key];
+  return db.tx(async (t) => {
+    const { rows: [d] } = await t.query("SELECT * FROM lf_developers WHERE customer_id = $1 FOR UPDATE", [customerId]);
+    if (!d || d.status !== "approved") throw fail(403, "your LeadFinder account isn't approved");
+    if (Number(p.price) > 0) {
+      try { await walletMove(t, customerId, -Number(p.price), "charge", `LeadFinder ${p.name} plan (1 month)`); }
+      catch (e) { if (e.statusCode === 402) throw fail(402, `the ${p.name} plan is ${ngnText(p.price)} a month — top up your wallet first`); throw e; }
+    }
+    const from = d.plan === key && d.plan_until && new Date(d.plan_until) > new Date() ? "plan_until" : "now()";
+    const { rows: [u] } = await t.query(`UPDATE lf_developers SET plan = $2, plan_until = ${from} + interval '1 month', plan_renew = true WHERE customer_id = $1 RETURNING plan, plan_until`, [customerId, key]);
+    return u;
+  });
+}
+// Paid plans that ran out: renewed from the wallet when it can pay, otherwise back to Free. Run by the worker.
+export async function renewPlans(ctx) {
+  const { db } = ctx;
+  const { rows } = await db.query("SELECT customer_id, plan, plan_renew FROM lf_developers WHERE plan <> 'free' AND plan <> 'beta' AND plan_until IS NOT NULL AND plan_until < now() LIMIT 100");
+  for (const d of rows) {
+    let ok = false;
+    if (d.plan_renew) ok = await buyPlan(db, d.customer_id, d.plan).then(() => true).catch(() => false);
+    if (!ok) {
+      await db.query("UPDATE lf_developers SET plan = 'free', plan_until = NULL WHERE customer_id = $1", [d.customer_id]);
+      await ctx.notify?.(d.customer_id, "leadfinder", "Your LeadFinder plan ended", `Your LeadFinder plan ended${d.plan_renew ? " because your wallet couldn't pay the renewal" : ""}, so you're on the Free plan now. Top up and pick a plan again any time:\n\n${ctx.cfg?.portalUrl ?? ""}/account/leadfinder`, `lf-plan-end:${d.customer_id}:${new Date().toISOString().slice(0, 10)}`);
+    }
+  }
 }

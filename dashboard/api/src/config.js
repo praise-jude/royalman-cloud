@@ -133,6 +133,9 @@ export function loadConfig(overrides = {}) {
     // SEO engine search data (lib/seo-data.js): Google Search Console service-account key file, Bing Webmaster API key.
     // Google Maps listing check (lib/reviews.js): Places API (New) key from Google Cloud; off when empty.
     google: { placesKey: env.GOOGLE_PLACES_API_KEY || "", apiKey: env.GOOGLE_API_KEY || env.GOOGLE_PLACES_API_KEY || "" },
+    // LeadFinder autopilot (lib/leadfinder-autopilot.js) sends cold email only from its own address on a separate domain,
+    // so it can never hurt the address that sends receipts and sign-ins. LEADFINDER_MAILGUN_DOMAIN when using Mailgun.
+    leadfinder: { mailFrom: env.LEADFINDER_MAIL_FROM || "", mailgunDomain: env.LEADFINDER_MAILGUN_DOMAIN || "" },
     seoData: { googleKeyFile: env.GOOGLE_SEARCH_CONSOLE_KEY_FILE || ".secrets/google-search-console.json", bingKey: env.BING_WEBMASTER_API_KEY || "" },
     // Google PageSpeed Insights (Core Web Vitals in the Website Report). Works without a key at a low daily quota.
     pageSpeed: { key: env.PAGESPEED_API_KEY || "" },

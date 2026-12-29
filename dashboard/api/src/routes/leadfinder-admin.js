@@ -3,7 +3,9 @@
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { notifier } from "../lib/virtual-accounts.js";
-import { SKILLS, addLead, band, createLeadfinderAI, createLeadfinderWorker, discover, lfSettings, mapsLink, releaseBatch, saveSettings } from "../lib/leadfinder.js";
+import { PLAN_KEYS, SKILLS, addLead, band, createLeadfinderAI, createLeadfinderWorker, discover, importLeads, lfSettings, mapsLink, parseLeadCsv, releaseBatch, renewPlans, saveSettings } from "../lib/leadfinder.js";
+import { autopilotPass, sender, suppress } from "../lib/leadfinder-autopilot.js";
+import { COUNTRIES, isCountry } from "../lib/leadfinder-search.js";
 
 const bad = (msg, code = 400) => Object.assign(new Error(msg), { statusCode: code });
 const cell = (v) => { const s = v == null ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; };
@@ -14,6 +16,18 @@ export default async function leadfinderAdminRoutes(app, { ctx }) {
   const wctx = Object.create(ctx);
   wctx.notify = notifier(ctx);
   ctx.automation?.addCheck?.(createLeadfinderWorker(wctx));
+  // Plans that ran out, then autopilot (claims and emails), one pass at a time.
+  let apBusy = false;
+  ctx.automation?.addCheck?.(async () => {
+    if (apBusy) return [];
+    apBusy = true;
+    try {
+      await renewPlans(wctx);
+      const r = await autopilotPass(wctx);
+      await db.query("INSERT INTO settings (key, value) VALUES ('leadfinder_autopilot', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ at: new Date().toISOString(), ...r })]).catch(() => {});
+    } catch (e) { ctx.log?.warn?.({ err: e.message }, "leadfinder autopilot"); } finally { apBusy = false; }
+    return [];
+  });
   const MANAGE = { config: { perm: "billing.manage" } };
   const READ = { config: { perm: "read" } };
 
@@ -36,10 +50,18 @@ export default async function leadfinderAdminRoutes(app, { ctx }) {
     const { rows: claims } = await db.query(`SELECT x.id, x.status, x.claimed_at, x.updated_at, x.final_value, x.proposed_price, c.email, l.name, l.domain, l.industry, l.city
       FROM lf_claims x JOIN customers c ON c.id = x.customer_id JOIN lf_leads l ON l.id = x.lead_id ORDER BY x.updated_at DESC LIMIT 200`);
     const used = (await db.query("SELECT value FROM settings WHERE key = 'lf_searches_today'")).rows[0]?.value;
+    const ap = (await db.query("SELECT value FROM settings WHERE key = 'leadfinder_autopilot'")).rows[0]?.value ?? null;
+    const { rows: [mail] } = await db.query(`SELECT count(*) FILTER (WHERE status = 'sent' AND sent_at > now() - interval '1 day')::int AS sent_day, count(*) FILTER (WHERE status = 'sent')::int AS sent,
+      count(*) FILTER (WHERE status = 'queued')::int AS queued, count(*) FILTER (WHERE status = 'failed')::int AS failed FROM lf_outreach`);
+    const { rows: [sup] } = await db.query("SELECT count(*)::int AS n FROM lf_suppress");
+    const { rows: plans } = await db.query("SELECT CASE WHEN plan_until > now() THEN plan ELSE 'free' END AS plan, count(*)::int AS n FROM lf_developers WHERE status = 'approved' GROUP BY 1");
+    const snd = sender(cfg);
     const last = cycles[0]?.released_at;
     return {
       settings: s, skills: SKILLS,
-      setup: { google: !!cfg.google?.placesKey, ai: createLeadfinderAI(cfg).provider ?? "templates only" },
+      setup: { google: !!cfg.google?.placesKey, ai: createLeadfinderAI(cfg).provider ?? "templates only", sender: snd.ready ? snd.address : null, senderWhy: snd.ready ? null : snd.why },
+      countries: Object.fromEntries(Object.entries(COUNTRIES).map(([k, c]) => [k, c.name])), planKeys: PLAN_KEYS,
+      autopilot: { last: ap, ...mail, suppressed: sup.n, plans: Object.fromEntries(plans.map((p) => [p.plan, p.n])) },
       searchesToday: used?.day === new Date().toISOString().slice(0, 10) ? used.n : 0,
       counts: Object.fromEntries(counts.map((c) => [c.status, c.n])),
       nextRelease: last ? new Date(new Date(last).getTime() + s.release_hours * 3_600_000) : null,
@@ -61,7 +83,13 @@ export default async function leadfinderAdminRoutes(app, { ctx }) {
       release_hours: int(1, 720), batch_size: int(1, 500), claims_per_cycle: int(0, 500), claim_days: int(1, 60), shared_max: int(1, 20),
       min_score: int(0, 100), daily_searches: int(0, 50), stale_days: int(3, 365), drafts_per_day: int(0, 500),
       free_claims: int(0, 100), claim_price: int(0, 100_000_000),
+      plans: z.object(Object.fromEntries(PLAN_KEYS.map((k) => [k, z.object({ name: z.string().trim().min(1).max(30).optional(), price: int(0, 1_000_000_000), leads: int(0, 100_000), emails: int(0, 1_000_000) }).strict().optional()]))).strict().optional(),
+      autopilot_on: z.boolean().optional(), autopilot_daily_max: int(0, 100_000),
+      follow_up_days: z.array(z.number().int().min(1).max(60)).max(5).optional(),
+      review_links: z.object({ google: z.string().url().or(z.literal("")).optional(), trustpilot: z.string().url().or(z.literal("")).optional(), g2: z.string().url().or(z.literal("")).optional() }).strict().optional(),
     }).strict().parse(req.body ?? {});
+    if (b.plans) { const cur = await lfSettings(db); b.plans = Object.fromEntries(PLAN_KEYS.map((k) => [k, { ...cur.plans[k], ...(b.plans[k] ?? {}) }])); }
+    if (b.review_links) b.review_links = { ...(await lfSettings(db)).review_links, ...b.review_links };
     const s = await saveSettings(db, b);
     await audit(db, req, "leadfinder.settings", "", b);
     return s;
@@ -115,9 +143,10 @@ export default async function leadfinderAdminRoutes(app, { ctx }) {
   });
 
   app.post("/api/leadfinder/searches", MANAGE, async (req) => {
-    const b = z.object({ industry: z.string().trim().min(3).max(60), city: z.string().trim().min(2).max(60), state: z.string().trim().max(60).default("") }).parse(req.body ?? {});
-    const { rows: [q] } = await db.query("INSERT INTO lf_searches (industry, city, state) VALUES ($1,$2,$3) ON CONFLICT (industry, city) DO UPDATE SET active = true, state = $3 RETURNING id", [b.industry, b.city, b.state]);
-    await audit(db, req, "leadfinder.search.add", `${b.industry} in ${b.city}`);
+    const b = z.object({ industry: z.string().trim().min(3).max(60), city: z.string().trim().min(2).max(60), state: z.string().trim().max(60).default(""),
+      country: z.string().trim().toUpperCase().refine(isCountry, "choose a country we search").default("NG") }).parse(req.body ?? {});
+    const { rows: [q] } = await db.query("INSERT INTO lf_searches (industry, city, state, country) VALUES ($1,$2,$3,$4) ON CONFLICT (industry, city, country) DO UPDATE SET active = true, state = $3 RETURNING id", [b.industry, b.city, b.state, b.country]);
+    await audit(db, req, "leadfinder.search.add", `${b.industry} in ${b.city}, ${b.country}`);
     return { id: q.id };
   });
   app.patch("/api/leadfinder/searches/:id", MANAGE, async (req) => {
@@ -129,6 +158,26 @@ export default async function leadfinderAdminRoutes(app, { ctx }) {
     const r = await discover(wctx, { searchId: Number(req.params.id) });
     await audit(db, req, "leadfinder.search.run", String(req.params.id), r);
     return r;
+  });
+
+  // Many business websites at once: CSV text (website[,industry,city,state,country]), up to 30,000 rows. Each is checked
+  // like any other lead; repeats are skipped.
+  app.post("/api/leadfinder/import", { ...MANAGE, bodyLimit: 8 * 1024 * 1024 }, async (req) => {
+    const rows = parseLeadCsv(String(req.body?.csv ?? ""));
+    if (!rows.length) throw bad("no websites found — the first column must be the business's website");
+    if (rows.length > 30_000) throw bad("at most 30,000 rows at a time");
+    const r = await importLeads(db, rows, req.user?.email ?? req.user?.name ?? null);
+    await audit(db, req, "leadfinder.import", "", r);
+    return r;
+  });
+
+  // Never email an address or a whole domain again (the owner adds one by hand).
+  app.post("/api/leadfinder/suppress", MANAGE, async (req) => {
+    const t = z.string().trim().toLowerCase().min(3).max(200).parse(req.body?.target);
+    if (t.includes("@")) await suppress(db, t, "added by admin", { domain: false });
+    else await db.query("INSERT INTO lf_suppress (target, reason) VALUES ($1, 'added by admin') ON CONFLICT DO NOTHING", [t]);
+    await audit(db, req, "leadfinder.suppress", t);
+    return { ok: true };
   });
 
   app.post("/api/leadfinder/reports/:id/resolve", MANAGE, async (req) => {
