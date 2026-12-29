@@ -13,7 +13,7 @@ type Dev = { id: string; email: string; name: string; status: string; accountSta
 type Data = {
   settings: Record<string, any>; skills: Record<string, string>; setup: { google: boolean; ai: string; sender: string | null; senderWhy: string | null };
   countries: Record<string, string>; planKeys: string[];
-  autopilot: { last: any; sent_day: number; sent: number; queued: number; failed: number; suppressed: number; plans: Record<string, number> }; searchesToday: number; counts: Record<string, number>; nextRelease: string | null;
+  autopilot: { last: any; limitToday: number; sent_day: number; sent: number; queued: number; failed: number; suppressed: number; plans: Record<string, number> }; searchesToday: number; counts: Record<string, number>; nextRelease: string | null;
   cycles: { id: number; released_at: string; leads: number; by: string }[]; searches: { id: number; industry: string; city: string; state: string; country: string; active: boolean; last_run_at: string | null; last_found: number | null }[];
   reports: { id: string; reason: string; created_at: string; lead_id: string; name: string | null; domain: string | null; industry: string; city: string; email: string }[];
   developers: Dev[]; leads: Lead[];
@@ -37,7 +37,8 @@ function Settings({ d, reload }: { d: Data; reload: () => void }) {
     <Card title="Settings" note="Every change is in the audit log.">
       <div style={{ display: "grid", gap: 10, marginBottom: 14 }}>
         {([["on", "Engine on", "find, check and release leads by itself"], ["open", "Open to developers", "customers can apply and claim"], ["auto_approve", "Approve leads by themselves", "at or above the lowest score, without your review"],
-          ["autopilot_on", "Autopilot sending", d.setup.sender ? `cold emails from ${d.setup.sender}, with opt-out and follow-ups` : `not ready: ${d.setup.senderWhy}`]] as [string, string, string][]).map(([k, l, n]) => (
+          ["autopilot_on", "Autopilot sending", d.setup.sender ? `cold emails from ${d.setup.sender}, with opt-out and follow-ups` : `not ready: ${d.setup.senderWhy}`],
+          ["warmup", "Warm-up", `new domain starts at 10 first emails a day, 25 from day 4, 50 from day 8, 100 from day 15 — today's limit: ${d.autopilot.limitToday}`]] as [string, string, string][]).map(([k, l, n]) => (
           <div key={k} className="row" style={{ gap: 10 }}><Toggle on={!!d.settings[k]} label={l} onClick={() => put({ [k]: !d.settings[k] })} /><span><b>{l}</b> <span className="note">· {n}</span></span></div>
         ))}
       </div>
@@ -163,7 +164,7 @@ export default function LeadFinderAdmin() {
         {([["To review", d.counts.review ?? 0, `${d.counts.checking ?? 0} being checked`], ["Approved, waiting", d.counts.approved ?? 0, `next release ${day(d.nextRelease)}`], ["Released", d.counts.released ?? 0, `${d.cycles.length ? `last ${day(d.cycles[0].released_at)}` : "none yet"}`],
           ["Developers", d.developers.filter((x) => x.status === "approved").length, `${pending} waiting for approval`], ["Won projects", d.claims.filter((c) => c.status === "won").length, naira(d.claims.filter((c) => c.status === "won").reduce((n, c) => n + (c.final_value ?? 0), 0)) + " reported"],
           ["Setup", d.setup.google ? "Google ✓" : "No Google key", `AI: ${d.setup.ai} · ${d.searchesToday}/${d.settings.daily_searches} searches today`],
-          ["Autopilot emails", d.autopilot.sent, `${d.autopilot.sent_day} today · ${d.autopilot.queued} queued · ${d.autopilot.failed} failed · ${d.autopilot.suppressed} blocked${d.settings.autopilot_on ? "" : " · OFF"}`]] as [string, any, string][]).map(([l, v, n]) => (
+          ["Autopilot emails", d.autopilot.sent, `${d.autopilot.sent_day} today (limit ${d.autopilot.limitToday} new) · ${d.autopilot.queued} queued · ${d.autopilot.failed} failed · ${d.autopilot.suppressed} blocked${d.settings.autopilot_on ? "" : " · OFF"}`]] as [string, any, string][]).map(([l, v, n]) => (
           <div key={l} className="card"><div className="label">{l}</div><div className="mono" style={{ fontSize: 22, fontWeight: 700, margin: "8px 0 4px" }}>{v}</div><div className="note">{n}</div></div>
         ))}
       </div>

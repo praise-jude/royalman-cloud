@@ -4,7 +4,7 @@ import { z } from "zod";
 import { audit } from "../lib/audit.js";
 import { notifier } from "../lib/virtual-accounts.js";
 import { PLAN_KEYS, SKILLS, addLead, band, createLeadfinderAI, createLeadfinderWorker, discover, importLeads, lfSettings, mapsLink, parseLeadCsv, releaseBatch, renewPlans, saveSettings } from "../lib/leadfinder.js";
-import { autopilotPass, sender, suppress } from "../lib/leadfinder-autopilot.js";
+import { autopilotPass, sendLimitToday, sender, suppress } from "../lib/leadfinder-autopilot.js";
 import { COUNTRIES, isCountry } from "../lib/leadfinder-search.js";
 
 const bad = (msg, code = 400) => Object.assign(new Error(msg), { statusCode: code });
@@ -61,7 +61,7 @@ export default async function leadfinderAdminRoutes(app, { ctx }) {
       settings: s, skills: SKILLS,
       setup: { google: !!cfg.google?.placesKey, ai: createLeadfinderAI(cfg).provider ?? "templates only", sender: snd.ready ? snd.address : null, senderWhy: snd.ready ? null : snd.why },
       countries: Object.fromEntries(Object.entries(COUNTRIES).map(([k, c]) => [k, c.name])), planKeys: PLAN_KEYS,
-      autopilot: { last: ap, ...mail, suppressed: sup.n, plans: Object.fromEntries(plans.map((p) => [p.plan, p.n])) },
+      autopilot: { last: ap, ...mail, suppressed: sup.n, limitToday: await sendLimitToday(db, s), plans: Object.fromEntries(plans.map((p) => [p.plan, p.n])) },
       searchesToday: used?.day === new Date().toISOString().slice(0, 10) ? used.n : 0,
       counts: Object.fromEntries(counts.map((c) => [c.status, c.n])),
       nextRelease: last ? new Date(new Date(last).getTime() + s.release_hours * 3_600_000) : null,
@@ -84,7 +84,7 @@ export default async function leadfinderAdminRoutes(app, { ctx }) {
       min_score: int(0, 100), daily_searches: int(0, 50), stale_days: int(3, 365), drafts_per_day: int(0, 500),
       free_claims: int(0, 100), claim_price: int(0, 100_000_000),
       plans: z.object(Object.fromEntries(PLAN_KEYS.map((k) => [k, z.object({ name: z.string().trim().min(1).max(30).optional(), price: int(0, 1_000_000_000), leads: int(0, 100_000), emails: int(0, 1_000_000) }).strict().optional()]))).strict().optional(),
-      autopilot_on: z.boolean().optional(), autopilot_daily_max: int(0, 100_000),
+      autopilot_on: z.boolean().optional(), autopilot_daily_max: int(0, 100_000), warmup: z.boolean().optional(),
       follow_up_days: z.array(z.number().int().min(1).max(60)).max(5).optional(),
       review_links: z.object({ google: z.string().url().or(z.literal("")).optional(), trustpilot: z.string().url().or(z.literal("")).optional(), g2: z.string().url().or(z.literal("")).optional() }).strict().optional(),
     }).strict().parse(req.body ?? {});

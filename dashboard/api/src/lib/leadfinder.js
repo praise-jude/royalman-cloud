@@ -44,6 +44,7 @@ export const DEFAULTS = {
   autopilot_on: false,
   follow_up_days: [3, 7], // follow-ups this many days after the first email
   autopilot_daily_max: 200, // first emails a day across everyone, to protect the sending domain
+  warmup: true,           // start a new sending domain slowly (lib/leadfinder-autopilot.js warmupLimit)
   review_links: { google: "", trustpilot: "", g2: "" },
 };
 export const PLAN_KEYS = ["free", "starter", "growth", "pro"];

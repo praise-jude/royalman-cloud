@@ -25,10 +25,26 @@ export function sender(cfg) {
   if (!addr || !addr.includes("@")) return { ready: false, why: "LEADFINDER_MAIL_FROM isn't set (a sending address on a separate domain, e.g. hello@getleads.ng)" };
   const mainAddr = /<([^>]+)>/.exec(cfg.mail?.from ?? "")?.[1] ?? cfg.mail?.from ?? "";
   if (domainOf(addr) && domainOf(addr) === domainOf(mainAddr)) return { ready: false, why: "LEADFINDER_MAIL_FROM must be on a different domain from MAIL_FROM, so cold email can't hurt receipts and sign-in emails" };
-  const mail = { ...cfg.mail, mailgun: { ...(cfg.mail?.mailgun ?? {}), domain: cfg.leadfinder?.mailgunDomain || cfg.mail?.mailgun?.domain || "" } };
+  // With LEADFINDER_MAILGUN_DOMAIN set, LeadFinder always sends through Mailgun on that domain, whatever the main
+  // mail uses (receipts and sign-ins stay on their own provider and domain).
+  const lfDomain = cfg.leadfinder?.mailgunDomain || "";
+  const mail = { ...cfg.mail, ...(lfDomain ? { provider: "mailgun" } : {}), mailgun: { ...(cfg.mail?.mailgun ?? {}), domain: lfDomain || cfg.mail?.mailgun?.domain || "" } };
   const provider = emailProvider(mail);
   if (!provider.configured) return { ready: false, why: `the email service isn't set up (${provider.missing})` };
   return { ready: true, address: addr, provider };
+}
+
+// Warm-up: a new sending domain starts slow and grows, counted from LeadFinder's first email ever sent.
+// Days 1-3: 10 first emails a day, to day 7: 25, to 14: 50, to 21: 100, then the owner's daily limit.
+export function warmupLimit(firstSentAt, max, now = Date.now()) {
+  if (!firstSentAt) return Math.min(max, 10);
+  const day = Math.floor((now - new Date(firstSentAt).getTime()) / 86_400_000) + 1;
+  const cap = day <= 3 ? 10 : day <= 7 ? 25 : day <= 14 ? 50 : day <= 21 ? 100 : Infinity;
+  return Math.min(max, cap);
+}
+export async function sendLimitToday(db, s) {
+  const { rows: [f] } = await db.query("SELECT min(sent_at) AS first FROM lf_outreach WHERE status = 'sent'");
+  return s.warmup === false ? s.autopilot_daily_max : warmupLimit(f.first, s.autopilot_daily_max);
 }
 
 export async function suppressed(db, email) {
@@ -121,7 +137,7 @@ export async function autopilotPass(ctx, { maxSend = 30, gapMs = 1500 } = {}) {
 
   // 2. Send what's due, within the limits.
   const { rows: [g] } = await db.query(`SELECT count(*)::int AS n FROM lf_outreach WHERE status = 'sent' AND step = 0 AND sent_at >= ${today}`);
-  let firstsLeft = s.autopilot_daily_max - g.n, failures = 0;
+  let firstsLeft = (await sendLimitToday(db, s)) - g.n, failures = 0;
   const { rows: due } = await db.query(`SELECT o.*, c.status AS claim_status, d.reply_email, d.sender_name, d.booking_url, d.plan, d.plan_until, cu.email AS customer_email, cu.name AS customer_name
     FROM lf_outreach o JOIN lf_claims c ON c.id = o.claim_id JOIN lf_developers d ON d.customer_id = o.customer_id JOIN customers cu ON cu.id = o.customer_id
     WHERE o.status = 'queued' AND o.send_after <= now() ORDER BY o.step, o.send_after LIMIT $1`, [maxSend]);

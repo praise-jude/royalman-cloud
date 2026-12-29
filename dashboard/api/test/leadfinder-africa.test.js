@@ -5,7 +5,7 @@ import { buildPortalApp } from "../src/portal/app.js";
 import { createContext } from "../src/context.js";
 import { discover, parseLeadCsv } from "../src/lib/leadfinder.js";
 import { countryOf, matchLead, parseQuery, resultsOf, skillsFrom, waNumber } from "../src/lib/leadfinder-search.js";
-import { autopilotPass, sender } from "../src/lib/leadfinder-autopilot.js";
+import { autopilotPass, sender, warmupLimit } from "../src/lib/leadfinder-autopilot.js";
 import { sha256 } from "../src/lib/crypto.js";
 
 let admin, portal, pctx, staff, db;
@@ -60,6 +60,16 @@ test("plain-English search, countries and WhatsApp numbers across Africa, result
   assert.equal(waNumber("08031112222", "NG"), "2348031112222");
   assert.equal(waNumber("0201234567", "GH"), "233201234567");
   assert.equal(waNumber("+254 700 000 000", "NG"), "254700000000", "an international number keeps its own code");
+
+  const day = 86_400_000, now = Date.now();
+  assert.equal(warmupLimit(null, 200), 10, "a new domain starts at 10 a day");
+  assert.equal(warmupLimit(new Date(now - 5 * day), 200, now), 25);
+  assert.equal(warmupLimit(new Date(now - 10 * day), 200, now), 50);
+  assert.equal(warmupLimit(new Date(now - 30 * day), 200, now), 200, "then the owner's limit");
+  assert.equal(warmupLimit(new Date(now - 30 * day), 40, now), 40);
+  const mg = sender({ mail: { provider: "resend", from: "Royalman <info@royalmancloud.com>", resendApiKey: "re_test_fake", mailgun: { apiKey: "key-test-fake" } }, leadfinder: { mailFrom: "Leads <hello@leads.royalmancloud.com>", mailgunDomain: "leads.royalmancloud.com" } });
+  assert.equal(mg.ready, true, "a subdomain is a different domain");
+  assert.equal(mg.provider.name, "mailgun", "LeadFinder uses Mailgun even when the main mail is on Resend");
 
   assert.deepEqual(skillsFrom("We build websites and Shopify online stores, plus SEO"), ["website", "ecommerce", "seo"]);
 
