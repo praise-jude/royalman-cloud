@@ -6,7 +6,7 @@ const BASE = "https://royalmancloud.com";
 const VSCODE = "https://marketplace.visualstudio.com/items?itemName=royalmancloud.royalman-codefix";
 const CHROME = "https://chromewebstore.google.com/detail/royalman-codefix/bomhjlgchmmhhnegglglohmijgepoaih";
 // The Windows app installer, a GitHub Release (downloaded from GitHub, so it costs our server nothing). Empty = "opens soon".
-const WINDOWS = "https://github.com/praise-jude/royalman-cloud/releases/download/codefix-desktop-v0.2.0/Royalman-CodeFix-Setup-0.2.0.exe";
+const WINDOWS = "https://github.com/praise-jude/royalman-cloud/releases/download/codefix-desktop-v0.2.1/Royalman-CodeFix-Setup-0.2.1.exe";
 
 export const metadata = {
   title: "CodeFix: free AI coding assistant to fix code errors in any language (VS Code, Chrome, web)",
