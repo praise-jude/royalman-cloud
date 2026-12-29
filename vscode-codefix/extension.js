@@ -380,6 +380,10 @@ class Chat {
     const images = opts.images ?? [];
     if (!ed && !this.attached.length && !text.trim() && !images.length) return this.post({ type: "error", text: "Open the file with the problem, add files with +, or type your question." });
     let files = [], error = opts.error ?? "", where = "", target = null, fixAgain = null;
+    // A command failed in the last 15 minutes (npm run build, exit 2) and they just typed ("continue", "fix it"): its
+    // output comes along by itself, once, so CodeFix sees the real errors instead of guessing that all is well.
+    const failedRun = !opts.error && !opts.silent && !opts.selfCheck ? lastFailed() : null;
+    if (failedRun && !failedRun.sentWith) { failedRun.sentWith = true; error = `A COMMAND FAILED IN THEIR TERMINAL JUST NOW (fix these errors first unless they ask for something else):\n${runText(failedRun)}`.slice(0, 7800); this.post({ type: "reading", names: [`terminal: ${String(failedRun.cmd).split("\n")[0].slice(0, 60)} (failed)`] }); }
     const targets = new Map();
     if (ed) {
       const doc = ed.document;
@@ -924,6 +928,7 @@ class Chat {
     const active = vscode.window.activeTerminal;
     let run = failed ? lastFailed() : [...terminalRuns].reverse().find((r) => !active || r.terminal === active) ?? terminalRuns.at(-1);
     let block = run && run.out.trim() ? runText(run) : "";
+    if (run) run.sentWith = true; // its output is sent now, so the next message doesn't send it again
     if (!block) {
       const t = active ?? vscode.window.terminals.at(-1);
       if (!t) return this.post({ type: "error", text: "There's no terminal open. Open one (Ctrl+`), run your command, then press ⌨ again." });

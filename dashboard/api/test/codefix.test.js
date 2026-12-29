@@ -36,6 +36,7 @@ before(async () => {
       ? "=== PROBLEM ===\nExpo SDK 99 needs Node 22, so I updated your engines field.\n=== SOURCES ===\n- Expo SDK 99 release — https://expo.dev/changelog/sdk-99"
       : /SEARCH RESULTS: the search couldn't run/.test(last) ? "=== PROBLEM ===\nI couldn't check online, but from what I know: use Node 22."
       : "=== PROBLEM ===\nLet me check what's new in Expo SDK 99.\n=== SEARCH ===\n- expo sdk 99 node version\n- __SECRET_1__ deploy key help";
+    if (/update the notes only/.test(last)) return "=== PROBLEM ===\nAll errors are fixed.\n=== FILE: CODEFIX.md ===\n## Done\n- Shop works\n=== CONFIDENCE ===\nhigh: everything is resolved";
     if (/say nothing/.test(last)) return "=== REMEMBER ===\n- nothing";
     if (/plan two files/.test(last)) return "=== PROBLEM ===\nI'll build it in two files.\n=== PLAN ===\n- app/src/api.ts — the API calls\n- app/src/screens/Shop.tsx — the shop screen\n=== FILE: app/src/api.ts ===\nexport const api = 1;\n=== REMEMBER ===\n- The app lives in app/ and starts with npm run dev\n- General: prefers TypeScript";
     if (/a vague marketplace/.test(last)) return "=== PROBLEM ===\nQuick question first.\n=== QUESTION ===\nWho sells on it?\n- Many sellers\n- Only you";
@@ -1108,4 +1109,14 @@ test("CodeFix: a section marker the AI forgot to close (=== TEST) never lands in
   assert.match(sys, /Start with the result in one plain sentence/);
   assert.match(sys, /never write that something ran/);
   assert.match(sys, /find every place that uses it/);
+});
+
+test("CodeFix: an answer that only changes its notes (CODEFIX.md) never says it's confident in a fix; the rules forbid unchecked claims", async () => {
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 50, \"hosting_daily\": 50}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const t = await customer("notes-only@example.com");
+  const r = await t.me("POST", "/api/account/codefix", { question: "update the notes only" });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal(r.json().answer.files[0].path, "CODEFIX.md");
+  assert.equal(r.json().answer.confidence, null); assert.equal(r.json().answer.why, "");
+  assert.match(SYSTEMS.fix, /unless the newest build, test or terminal output you were sent shows it/);
 });

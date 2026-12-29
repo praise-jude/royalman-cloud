@@ -326,6 +326,8 @@ export default async function codefixRoutes(app, { ctx }) {
             answer.next = `Fix these imports so each matches what the file really exports (default or named): ${wrong.map((x) => `${x.from} → ${x.target} ${x.name === "default" ? "default" : `{ ${x.name} }`}${x.hint ? ` (${x.hint})` : ""}`).join("; ")}`.slice(0, 300);
         }
       }
+      // Only its own notes (CODEFIX.md) changed: that is no fix, so no "I'm confident in this fix" under it.
+      if (answer.files.length && answer.files.every((f) => /(^|\/)CODEFIX\.md$/i.test(f.path)) && !answer.edits?.some?.((e) => !/(^|\/)CODEFIX\.md$/i.test(e.path))) { answer.confidence = null; answer.why = ""; }
       if (answer.missing.length && !answer.next && !answer.need.length && !answer.question && answer.files.length)
         answer.next = `Write the files still missing: ${answer.missing.slice(0, 8).join(", ")}`.slice(0, 300);
       // Editors that don't draw recommendations get them in the words.
