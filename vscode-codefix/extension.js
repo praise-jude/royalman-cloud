@@ -80,6 +80,7 @@ const lastFailed = () => [...terminalRuns].reverse().find((r) => (r.code != null
 const RUN_ERROR = /(?:^|\s)(?:(?:[A-Z]\w*)?Error(?::|\s\[)|ERROR:|name: '\w*Error'|Error \[ERR_|npm ERR!|Cannot find module|Module not found|Failed to compile|EADDRINUSE|Internal server error|Traceback \(most recent call last\)|error TS\d{4}|✘ \[ERROR\]|\[ERROR\]|UnhandledPromiseRejection|Uncaught \w+|PHP (?:Parse|Fatal) error|Fatal error:|app crashed - waiting)/m;
 const RUN_OK = /listening on|ready in \d|compiled successfully|server (?:is )?running|Local:\s+https?:\/\/|started server on|Watching for file changes/i;
 const KINDS = ["website", "landing", "logo", "flyer", "card", "social", "banner", "app", "email", "dashboard", "invoice", "certificate", "menu"];
+const REPLY_LANGS = ["auto", "English", "Nigerian Pidgin", "Yoruba", "Igbo", "Hausa", "French"];
 const LANG = { php: "PHP", javascript: "JavaScript", javascriptreact: "JavaScript", typescript: "TypeScript", typescriptreact: "TypeScript", python: "Python", html: "HTML/CSS", css: "HTML/CSS", scss: "HTML/CSS",
   sql: "SQL", java: "Java", csharp: "C#", c: "C/C++", cpp: "C/C++", go: "Go", dart: "Dart/Flutter", kotlin: "Kotlin", swift: "Swift", ruby: "Ruby", shellscript: "Bash" };
 
@@ -259,6 +260,10 @@ class Chat {
     if (m.type === "update") return checkUpdate(this.ctx, true);
     if (m.type === "page") { const path = String(m.path ?? ""); if (/^\/account\/codefix(\?[a-z=&]*)?$/.test(path)) await vscode.env.openExternal(vscode.Uri.parse(server() + path)); return; }
     if (m.type === "signOut") return vscode.commands.executeCommand("codefix.removeKey");
+    if (m.type === "account") return this.account();
+    if (m.type === "setReply") { await this.ctx.globalState.update("codefix.reply", REPLY_LANGS.includes(m.lang) ? m.lang : "auto"); return this.account(true); }
+    if (m.type === "feedback") return this.feedback(m);
+    if (m.type === "guestPass") return this.guestPass();
     if (m.type === "attach") return this.attach(m.picture ? "picture" : null);
     if (m.type === "problems") return this.fixProblems(m.mode === "teach" ? "teach" : "fix");
     if (m.type === "terminal") return this.readTerminal(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", !!m.failed);
@@ -280,6 +285,29 @@ class Chat {
     if (m.type === "undoFix") return this.undoFix(m.id);
     if (m.type === "diff") return this.diff(m.id);
     if (m.type === "copy") { const f = this.fixes.get(m.id); if (f) { await vscode.env.clipboard.writeText(f.code); vscode.window.showInformationMessage("Fixed code copied."); } }
+  }
+
+  // The account menu (the round button at the top): who, plan, usage, language, help, feedback, apps, guest passes, keys.
+  async account(quiet = false) {
+    const key = await this.key(); if (!key) return;
+    try { const a = await call("GET", "/api/codefix/v1/account", key); this.post({ type: "account", a, reply: this.ctx.globalState.get("codefix.reply") ?? "auto", langs: REPLY_LANGS, quiet }); }
+    catch (e) { this.post({ type: "accountErr", error: e.message }); }
+  }
+  async feedback(m) {
+    const key = await this.key(); if (!key) return;
+    try {
+      await call("POST", "/api/codefix/v1/feedback", key, { message: String(m.message ?? "").slice(0, 2000), kind: ["idea", "problem", "praise"].includes(m.kind) ? m.kind : "idea", source: "vscode", version: String(this.ctx.extension?.packageJSON?.version ?? "").slice(0, 20) });
+      this.post({ type: "feedbackSent" });
+    } catch (e) { this.post({ type: "accountErr", error: e.message }); }
+  }
+  async guestPass() {
+    const key = await this.key(); if (!key) return;
+    try {
+      const p = await call("POST", "/api/codefix/v1/guest-passes", key);
+      await vscode.env.clipboard.writeText(p.url);
+      vscode.window.showInformationMessage(`Guest pass link copied: ${p.url} — send it to a friend for CodeFix Pro free for ${p.days} days.`);
+      this.account(true);
+    } catch (e) { this.post({ type: "accountErr", error: e.message }); }
   }
 
   newChat() { this.chatId = null; this.fixes.clear(); this.attached = []; this.projectList = null; this.useOpenFile = true; this.post({ type: "reset" }); this.pushFiles(); this.pushContext(); }
@@ -367,7 +395,7 @@ class Chat {
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
-      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question", "tasks", "recommend", "runs"], running: this.runningNow(), git: this.gitState().text, ...(images.length ? { images } : {}) }, (q) => (this.req = q), (o) => {
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", reply: this.ctx.globalState.get("codefix.reply") ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question", "tasks", "recommend", "runs"], running: this.runningNow(), git: this.gitState().text, ...(images.length ? { images } : {}) }, (q) => (this.req = q), (o) => {
         if (o.text) this.post({ type: "stream", text: o.text });
         else if (o.reset) this.post({ type: "streamReset" });
         else if (o.searched) for (const q of o.searched) this.post({ type: "searching", q: q.q, n: q.n });
@@ -1061,6 +1089,15 @@ function html(nonce, logo = "", csp = "") {
 <style>
   body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 0; margin: 0; display: flex; flex-direction: column; height: 100vh; }
   #brand { display: flex; align-items: center; gap: 6px; padding: 8px 12px 0; font-size: 12px; opacity: .9; }
+  #brand .grow { flex: 1; }
+  #chat { position: relative; }
+  #acctMenu { position: absolute; right: 8px; top: 34px; z-index: 20; width: 270px; max-width: calc(100% - 16px); max-height: calc(100% - 50px); overflow-y: auto; background: var(--vscode-editorWidget-background, var(--vscode-dropdown-background)); border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border, #555)); border-radius: 8px; padding: 4px; box-shadow: 0 4px 14px rgba(0,0,0,.35); font-size: 12.5px; }
+  #acctMenu .mi { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 10px; border-radius: 6px; background: none; color: var(--vscode-foreground); text-align: left; cursor: pointer; border: 0; font: inherit; }
+  #acctMenu .mi:hover, #acctMenu .mi:focus { background: var(--vscode-list-hoverBackground); outline: none; }
+  #acctMenu .mi span:last-child { opacity: .65; }
+  #acctMenu .mh { padding: 6px 10px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+  #acctMenu .sep { height: 1px; background: var(--vscode-panel-border, #555); margin: 4px 6px; }
+  #acctMenu textarea { width: 100%; box-sizing: border-box; min-height: 70px; }
   #log { flex: 1; overflow-y: auto; padding: 10px 12px; }
   .msg { margin: 0 0 12px; line-height: 1.5; }
   .me { background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 8px; padding: 8px 10px; }
@@ -1184,7 +1221,8 @@ function html(nonce, logo = "", csp = "") {
   <p class="muted">No account yet? Signing in lets you create one, free. <br><a id="pasteKey">Paste a key instead</a></p>
 </div>
 <div id="chat" style="display:none;flex-direction:column;height:100%">
-  <div id="brand"><img src="${logo}" alt="" width="20" height="20"><b>Royalman CodeFix</b></div>
+  <div id="brand"><img src="${logo}" alt="" width="20" height="20"><b>Royalman CodeFix</b><span class="grow"></span><button id="acct" class="icon" title="Your account" aria-haspopup="menu">👤</button></div>
+  <div id="acctMenu" role="menu" hidden></div>
   <div id="log">
     <div class="msg muted" id="hello">Open the file with the problem, then type what's wrong — or just press <b>Send</b> to fix it. Press <b>+</b> to add more files from your project. Select lines first to fix only those. You can also ask about your project, like "what does this app do?".</div>
   </div>
@@ -1348,6 +1386,9 @@ function html(nonce, logo = "", csp = "") {
     { c: "plan", d: "Your plan, and upgrading to Student or Pro", run: () => vs.postMessage({ type: "page", path: "/account/codefix" }) },
     { c: "memory", d: "What CodeFix remembers about your projects", run: () => vs.postMessage({ type: "page", path: "/account/codefix" }) },
     { c: "update", d: "Check for a new CodeFix version and install it", run: () => vs.postMessage({ type: "update" }) },
+    { c: "account", d: "Your account menu: plan, usage, language, feedback, apps, guest passes", run: () => $("acct").click() },
+    { c: "feedback", d: "Send feedback to the Royalman team", run: () => { $("acct").click(); acctView = "feedback"; drawAcct(); $("fbText")?.focus(); } },
+    { c: "language", d: "Choose the language CodeFix answers in", run: () => { $("acct").click(); acctView = "lang"; drawAcct(); } },
     { c: "signout", d: "Sign out of CodeFix in VS Code", run: () => vs.postMessage({ type: "signOut" }) },
     { c: "help", d: "List every command", run: () => note("<b>Commands</b> (type / to pick one):<br>" + SLASH.map((x) => "<code>/" + x.c + (x.arg ? " &lt;" + x.arg + "&gt;" : "") + "</code> — " + esc(x.d)).join("<br>") + (me.version ? "<br><span class=\\"muted\\">CodeFix " + esc(me.version) + "</span>" : "")) },
   ];
@@ -1543,6 +1584,57 @@ function html(nonce, logo = "", csp = "") {
     const urls = [...new Set([...said.matchAll(/https?:\\/\\/(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0)(?::\\d{2,5})?(?:\\/[^\\s"'<>()\\[\\]{}\\\`$|]*)?/g)].filter((x) => !/^[$\\{\`]/.test(said.slice(x.index + x[0].length))).map((x) => x[0].replace(/[.,;:]+$/, "")))].slice(0, 3);
     if (urls.length) { const bar = Object.assign(document.createElement("div"), { className: "runbar" }); for (const u of urls) { const b = document.createElement("button"); b.dataset.preview = u; b.textContent = "🌐 Open preview " + u.replace(/^https?:\\/\\//, ""); b.title = "Open it inside VS Code (start the app first)"; bar.appendChild(b); } el.appendChild(bar); }
   };
+  // The account menu (👤 at the top), like Claude's: email and plan, usage and when it resets, language, help,
+  // feedback, upgrade, apps, guest passes, keys, sign out. Loaded fresh each time it opens.
+  let acct = null, acctView = "", acctReply = "auto", acctLangs = [];
+  const amenu = $("acctMenu");
+  const whenIs = (iso) => { const d = new Date(iso), days = Math.round((d - Date.now()) / 86400000); const t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); return days <= 0 ? "today " + t : days === 1 ? "tomorrow " + t : d.toLocaleDateString([], { weekday: "short" }); };
+  const mi = (act, label, extra) => '<button class="mi" role="menuitem" data-act="' + act + '"><span>' + esc(label) + "</span><span>" + esc(extra || "") + "</span></button>";
+  function drawAcct() {
+    if (!acct) { amenu.innerHTML = '<div class="mh muted">Loading…</div>'; return; }
+    const a = acct, u = a.usage || {}, pct = u.daily ? Math.min(100, Math.round((u.used / u.daily) * 100)) : null;
+    if (acctView === "apps") amenu.innerHTML = mi("back", "‹ Back") + mi("url:" + a.links.apps.chrome, "Chrome extension", "↗") + mi("url:" + a.links.apps.windows, "Windows app", "↗") + mi("url:" + a.links.apps.web, "CodeFix on the website", "↗") + mi("url:" + a.links.apps.vscode, "VS Code (this one)", "↗");
+    else if (acctView === "lang") amenu.innerHTML = mi("back", "‹ Back") + acctLangs.map((l) => mi("lang:" + l, l === "auto" ? "Same as I write" : l, acctReply === l ? "✓" : "")).join("");
+    else if (acctView === "feedback") amenu.innerHTML = '<div class="mh"><b>Send feedback</b><span class="muted">The Royalman team reads every message. Don\\'t include passwords or keys.</span></div>'
+      + '<div style="padding:4px 10px"><select id="fbKind" class="pill"><option value="idea">💡 Idea</option><option value="problem">🐞 Problem</option><option value="praise">🎉 Praise</option></select></div>'
+      + '<div style="padding:4px 10px"><textarea id="fbText" maxlength="2000" placeholder="What should we know?"></textarea></div>'
+      + '<div style="display:flex;gap:6px;padding:4px 10px 8px;justify-content:flex-end"><button class="ghost" data-act="back">Back</button><button data-act="sendFb">Send</button></div>';
+    else amenu.innerHTML = '<div class="mh"><b>' + esc(a.email) + '</b><span class="muted">' + esc(a.plan.name) + (a.plan.paidUntil ? " · until " + new Date(a.plan.paidUntil).toLocaleDateString() : "") + "</span></div><div class=\\"sep\\"></div>"
+      + mi("page:/account/codefix?tab=plans", "Usage", pct == null ? "no daily limit" : pct + "% · resets " + whenIs(u.resetsAt))
+      + (u.week ? '<div class="mh muted" style="padding-top:0">This week: ' + Math.min(100, Math.round((u.week.used / u.week.limit) * 100)) + "% · resets " + whenIs(u.week.resetsAt) + "</div>" : "")
+      + mi("view:lang", "Language", acctReply === "auto" ? "same as you write" : acctReply)
+      + mi("page:/account/codefix?tab=memory", "Memory", "↗")
+      + mi("url:" + a.links.help, "Get help", "↗")
+      + mi("view:feedback", "Send feedback")
+      + '<div class="sep"></div>'
+      + (a.plan.id === "pro" && !a.plan.guest ? "" : mi("page:/account/codefix?tab=plans", "Upgrade plan", "↗"))
+      + mi("view:apps", "Get apps and extensions", "›")
+      + (a.guestPasses.canShare ? mi("guest", "Share a guest pass", a.guestPasses.left + " left · copies the link") : mi("page:/account/codefix?tab=guests", "Share guest passes", "↗"))
+      + mi("page:/account/codefix?tab=vscode", "Get API keys", "↗")
+      + '<div class="sep"></div>' + mi("signOut", "Log out");
+    amenu.querySelector(".mi")?.focus();
+  }
+  const closeAcct = () => { amenu.hidden = true; acctView = ""; };
+  $("acct").onclick = (e) => { e.stopPropagation(); if (!amenu.hidden) return closeAcct(); amenu.hidden = false; acctView = ""; drawAcct(); vs.postMessage({ type: "account" }); };
+  document.addEventListener("click", (e) => { if (!amenu.hidden && !amenu.contains(e.target) && e.target !== $("acct")) closeAcct(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !amenu.hidden) closeAcct(); });
+  amenu.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-act]"); if (!b) return;
+    e.stopPropagation();
+    const act = b.dataset.act;
+    if (act === "back") { acctView = ""; return drawAcct(); }
+    if (act.startsWith("view:")) { acctView = act.slice(5); drawAcct(); if (acctView === "feedback") $("fbText")?.focus(); return; }
+    if (act.startsWith("lang:")) { acctReply = act.slice(5); acctView = ""; drawAcct(); return vs.postMessage({ type: "setReply", lang: acctReply }); }
+    if (act.startsWith("url:")) { closeAcct(); return vs.postMessage({ type: "openUrl", url: act.slice(4) }); }
+    if (act.startsWith("page:")) { closeAcct(); return vs.postMessage({ type: "page", path: act.slice(5) }); }
+    if (act === "guest") { closeAcct(); return vs.postMessage({ type: "guestPass" }); }
+    if (act === "signOut") { closeAcct(); return vs.postMessage({ type: "signOut" }); }
+    if (act === "sendFb") {
+      const t = ($("fbText")?.value || "").trim(); if (t.length < 3) return $("fbText")?.focus();
+      b.disabled = true; b.textContent = "Sending…";
+      return vs.postMessage({ type: "feedback", kind: $("fbKind").value, message: t });
+    }
+  });
   window.addEventListener("message", ({ data: m }) => {
     if (m.type === "auth") {
       $("signin").hidden = m.signedIn; $("chat").hidden = !m.signedIn; $("chat").style.display = m.signedIn ? "flex" : "none";
@@ -1552,6 +1644,9 @@ function html(nonce, logo = "", csp = "") {
       if (m.signedIn) fitAll();
       if (m.signedIn) $("text").focus();
     }
+    if (m.type === "account") { acct = m.a; acctReply = m.reply || "auto"; acctLangs = m.langs || []; if (!amenu.hidden && !m.quiet) drawAcct(); else if (!amenu.hidden && acctView !== "feedback") drawAcct(); }
+    if (m.type === "accountErr") { if (!amenu.hidden && !acct) amenu.innerHTML = '<div class="mh">' + esc(m.error) + "</div>"; else step(m.error, true); const sb = amenu.querySelector('[data-act="sendFb"]'); if (sb) { sb.disabled = false; sb.textContent = "Send"; } }
+    if (m.type === "feedbackSent") { closeAcct(); step("Thanks — your feedback was sent to the Royalman team."); }
     if (m.type === "context") { openLabel = m.label; openOn = m.on !== false; chips(); }
     if (m.type === "files") { extra = m.files; chips(); }
     if (m.type === "picture") addPicture(m.name, "data:" + m.mime + ";base64," + m.data);

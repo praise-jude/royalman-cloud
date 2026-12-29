@@ -2,7 +2,7 @@
   "name": "royalman-codefix",
   "displayName": "Royalman CodeFix",
   "description": "Chat with AI that fixes your code. Open a file, say what's wrong, see the fix and apply it in one click. Teach me explains why.",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "publisher": "royalmancloud",
   "license": "UNLICENSED",
   "homepage": "https://royalmancloud.com/codefix",
