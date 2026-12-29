@@ -612,6 +612,12 @@ test("CodeFix AI: paid plans ask Claude with their own model (Fable 5.2 or Opus 
   await ai.run("fix", [{ role: "user", content: "x" }], null, { strong: true, model: "claude-opus-5-6" });
   assert.equal(calls.at(-1).body.model, "claude-opus-5-6");
   assert.equal(calls.at(-1).body.output_config.effort, "medium", "Opus 5.6 effort set explicitly");
+  // Haiku 5.5 (the cheapest Claude) has no server-side fallback, so none is asked for.
+  await ai.run("fix", [{ role: "user", content: "x" }], null, { strong: true, model: "claude-haiku-5-5" });
+  assert.equal(calls.at(-1).body.model, "claude-haiku-5-5");
+  assert.equal(calls.at(-1).body.fallbacks, undefined);
+  assert.doesNotMatch(calls.at(-1).beta ?? "", /server-side-fallback/);
+  assert.equal(calls.at(-1).body.output_config.effort, "medium");
   // The whole chain declined: a polite no, never Claude's half answer.
   stop = "refusal";
   assert.match(await ai.run("fix", [{ role: "user", content: "x" }], null, { strong: true, model: "claude-opus-5-6" }), /can't help/);

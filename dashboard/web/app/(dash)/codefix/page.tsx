@@ -16,8 +16,8 @@ type Data = {
   ai?: { choice: Record<AiPlan, AiLevel>; has: { claude: boolean; gemini: boolean; groq: boolean } | null; claudeKey?: "server" | "saved" | null };
 };
 type AiPlan = "free" | "hosting" | "student" | "pro" | "unlimited";
-type AiLevel = "fable" | "opus" | "free";
-const AI_LEVEL_NAMES: [AiLevel, string][] = [["fable", "Claude Fable 5.2 (strongest)"], ["opus", "Claude Opus 5.6"], ["free", "Free AIs only"]];
+type AiLevel = "fable" | "opus" | "haiku" | "free";
+const AI_LEVEL_NAMES: [AiLevel, string][] = [["fable", "Claude Fable 5.2 (strongest)"], ["opus", "Claude Opus 5.6"], ["haiku", "Claude Haiku 5.5 (cheapest Claude)"], ["free", "Free AIs only"]];
 const AI_PLAN_NAMES: [AiPlan, string][] = [["free", "Free"], ["hosting", "Free with hosting"], ["student", "Student"], ["pro", "Pro"], ["unlimited", "Unlimited accounts"]];
 type Customer = { id: string; email: string; name: string | null; status: string; verified: boolean; unlimited: boolean; blocked: boolean; bonus: number | null;
   plan: { name: string; daily: number; tokens: number | null; paidUntil: string | null }; today: { repairs: number; tokens: number }; month: { repairs: number; tokens: number } };
@@ -104,7 +104,7 @@ function AiChoice({ ai, reload }: { ai: NonNullable<Data["ai"]>; reload: () => v
   const h = ai.has;
   const set_up = h ? [h.claude && "Claude", h.gemini && "Gemini (free)", h.groq && "Groq (free)"].filter(Boolean).join(", ") || "none" : "unknown";
   return (
-    <Card title="Which AI each plan uses" note="Fable 5.2 is Claude's strongest model (about $0.30 an answer); Opus 5.6 is very strong at half that. Either answers first, and the free AIs step in when it's busy. Free AIs only: Gemini and Groq (almost no cost). Claude is used only once a Claude key is set up below; until then every plan uses the free AIs.">
+    <Card title="Which AI each plan uses" note="Fable 5.2 is Claude's strongest model (about $0.30 an answer); Opus 5.6 is very strong at half that. Haiku 5.5 is the cheapest Claude (about 1/40 of Opus, around a cent an answer) and can still work computers in the Windows app. Either answers first, and the free AIs step in when it's busy. Free AIs only: Gemini and Groq (almost no cost). Claude is used only once a Claude key is set up below; until then every plan uses the free AIs.">
       <p className="note" style={{ marginTop: 0 }}>Set up now: <b>{set_up}</b></p>
       <div className="grid" style={{ gap: 6 }}>
         {AI_PLAN_NAMES.map(([k, name]) => (

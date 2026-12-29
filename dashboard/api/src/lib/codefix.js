@@ -54,9 +54,12 @@ const PROVIDER_CHARS = { anthropic: 200_000, gemini: 120_000, groq: 24_000 };
 // "free" = only the free AIs (Gemini, Groq), so the plan costs almost nothing. Claude still answers if no free AI is set up.
 // Paying plans get Claude; free and hosting stay on the free AIs until there is income to pay for Claude.
 export const AI_PLANS = ["free", "hosting", "student", "pro", "unlimited"];
-export const AI_LEVELS = ["fable", "opus", "free"];
+// "haiku" = Claude Haiku 5.5: the cheapest Claude (about 1/40 of Opus), good for starting out; it can work computers too.
+export const AI_LEVELS = ["fable", "opus", "haiku", "free"];
 export const AI_CHOICE = { free: "free", hosting: "free", student: "opus", pro: "fable", unlimited: "fable" };
-export const CLAUDE_MODELS = { fable: "claude-fable-5-2", opus: "claude-opus-5-6" };
+export const CLAUDE_MODELS = { fable: "claude-fable-5-2", opus: "claude-opus-5-6", haiku: "claude-haiku-5-5" };
+// Claude Haiku 5.5 has no server-side fallback when its safety check declines, so its requests don't ask for one.
+const fallbackOpts = (model) => (model === CLAUDE_MODELS.haiku ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" });
 // Settings saved before the two Claude levels said "best" (Claude first): that is now the plan's own Claude level.
 const level = (k, v) => (AI_LEVELS.includes(v) ? v : v === "best" ? (AI_CHOICE[k] === "free" ? "opus" : AI_CHOICE[k]) : AI_CHOICE[k]);
 // Sessions and weekly limits, like Claude Code (Admin → API services → CodeFix; 0 = no limit): within a window of
@@ -588,7 +591,7 @@ const GEMINI_FALLBACKS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"];
 // Forget the keys read a minute ago (a Claude key was just saved or removed).
 export function forgetCodefixKeys(ctx) { ctx.codefixKeys = null; ctx.codefixKeysAt = 0; }
 // How hard each Claude model thinks: Fable starts at high, Opus 5.6 at medium (its default), as Anthropic advises.
-const EFFORT = { "claude-fable-5-2": "high", "claude-opus-5-6": "medium" };
+const EFFORT = { "claude-fable-5-2": "high", "claude-opus-5-6": "medium", "claude-haiku-5-5": "medium" };
 export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { headers: 20_000, firstWords: 60_000 } } = {}) {
   const provider = keys.anthropic ? "anthropic" : keys.gemini ? "gemini" : keys.groq ? "groq" : null;
   const claude = keys.anthropic ? new Anthropic({ apiKey: keys.anthropic, authToken: null, maxRetries: 1, timeout: 600_000, fetch: fetchImpl }) : null;
@@ -601,7 +604,7 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
   async function viaClaude(system, messages, onText, meter, model, effort = null) {
     model ||= CLAUDE_MODELS.opus;
     const stream = claude.beta.messages.stream({ model, max_tokens: 64_000, output_config: { effort: effort ?? EFFORT[model] ?? "medium" },
-      betas: ["server-side-fallback-2026-07-01"], fallbacks: "default", system, messages: messages.map(forClaude) });
+      ...fallbackOpts(model), system, messages: messages.map(forClaude) });
     if (onText) stream.on("text", (d) => onText(d));
     const r = await stream.finalMessage();
     const u = r.usage ?? {};
@@ -685,7 +688,7 @@ export function createCodeFixAI(keys, cfg = {}, { fetchImpl = fetch, waits = { h
       await assertAiAllowed("codefix");
       model ||= CLAUDE_MODELS.opus;
       const r = await claude.beta.messages.create({ model, max_tokens: 8000, output_config: { effort },
-        betas: ["server-side-fallback-2026-07-01"], fallbacks: "default", system, tools: [{ type: "computer_toolset_20260801" }], messages });
+        ...fallbackOpts(model), system, tools: [{ type: "computer_toolset_20260801" }], messages });
       const u = r.usage ?? {};
       trackAi("codefix", "anthropic", r.model || model, u);
       return { content: r.content, stop_reason: r.stop_reason, model: r.model || model,

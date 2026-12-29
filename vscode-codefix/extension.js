@@ -251,7 +251,9 @@ class Chat {
   }
 
   async onMessage(m) {
-    if (m.type === "ready") { this.post({ type: "auto", on: !!this.ctx.globalState.get("codefix.auto") }); this.pushContext(); return this.pushAuth(); }
+    if (m.type === "ready") { this.post({ type: "auto", on: !!this.ctx.globalState.get("codefix.auto") }); this.pushContext(); await this.pushAuth(); return this.restore(); }
+    if (m.type === "history") return this.history();
+    if (m.type === "openChat") return this.restore(String(m.id ?? ""));
     if (m.type === "signIn") return this.signIn();
     // A source CodeFix cited: opened in the browser (web pages only).
     if (m.type === "openUrl") { if (/^https?:\/\//i.test(String(m.url ?? ""))) await vscode.env.openExternal(vscode.Uri.parse(String(m.url))); return; }
@@ -310,7 +312,24 @@ class Chat {
     } catch (e) { this.post({ type: "accountErr", error: e.message }); }
   }
 
-  newChat() { this.chatId = null; this.fixes.clear(); this.attached = []; this.projectList = null; this.useOpenFile = true; this.post({ type: "reset" }); this.pushFiles(); this.pushContext(); }
+  // The last conversation in this project comes back when the panel opens again (after a restart or an update).
+  async restore(id = null) {
+    const key = await this.key(); if (!key) return;
+    id ||= this.chatId || this.ctx.workspaceState.get("codefix.chatId");
+    if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return;
+    try {
+      const c = await call("GET", `/api/codefix/v1/chats/${id}`, key);
+      this.chatId = c.id; this.ctx.workspaceState.update("codefix.chatId", c.id);
+      this.post({ type: "restore", title: c.title, messages: c.messages });
+    } catch (e) { if (e.status === 404) this.ctx.workspaceState.update("codefix.chatId", undefined); }
+  }
+  async history() {
+    const key = await this.key(); if (!key) return;
+    try { const { chats } = await call("GET", "/api/codefix/v1/chats", key); this.post({ type: "history", chats }); }
+    catch (e) { this.post({ type: "accountErr", error: e.message }); }
+  }
+
+  newChat() { this.ctx.workspaceState.update("codefix.chatId", undefined); this.chatId = null; this.fixes.clear(); this.attached = []; this.projectList = null; this.useOpenFile = true; this.post({ type: "reset" }); this.pushFiles(); this.pushContext(); }
 
   async signIn() {
     this.signInState = crypto.randomBytes(16).toString("hex");
@@ -400,7 +419,7 @@ class Chat {
         else if (o.reset) this.post({ type: "streamReset" });
         else if (o.searched) for (const q of o.searched) this.post({ type: "searching", q: q.q, n: q.n });
       });
-      this.chatId = r.chatId;
+      this.chatId = r.chatId; this.ctx.workspaceState.update("codefix.chatId", r.chatId);
       // CodeFix asked to see more files: read them from the project and ask again by itself (twice at most).
       if (r.answer.need?.length && !r.answer.files?.length && (opts.round ?? 0) < 2) {
         const found = await this.findProjectFiles(r.answer.need);
@@ -1386,6 +1405,7 @@ function html(nonce, logo = "", csp = "") {
     { c: "plan", d: "Your plan, and upgrading to Student or Pro", run: () => vs.postMessage({ type: "page", path: "/account/codefix" }) },
     { c: "memory", d: "What CodeFix remembers about your projects", run: () => vs.postMessage({ type: "page", path: "/account/codefix" }) },
     { c: "update", d: "Check for a new CodeFix version and install it", run: () => vs.postMessage({ type: "update" }) },
+    { c: "history", d: "Your recent chats (here, on the website and in Chrome) — open one to carry it on", run: () => vs.postMessage({ type: "history" }) },
     { c: "account", d: "Your account menu: plan, usage, language, feedback, apps, guest passes", run: () => $("acct").click() },
     { c: "feedback", d: "Send feedback to the Royalman team", run: () => { $("acct").click(); acctView = "feedback"; drawAcct(); $("fbText")?.focus(); } },
     { c: "language", d: "Choose the language CodeFix answers in", run: () => { $("acct").click(); acctView = "lang"; drawAcct(); } },
@@ -1527,6 +1547,7 @@ function html(nonce, logo = "", csp = "") {
   });
   log.addEventListener("click", (e) => {
     const pg = e.target.closest("a[data-page]"); if (pg) { e.preventDefault(); return vs.postMessage({ type: "page", path: pg.dataset.page }); }
+    const oc = e.target.closest("button[data-openchat]"); if (oc) { if (busy) return; return vs.postMessage({ type: "openChat", id: oc.dataset.openchat }); }
     const l = e.target.closest("a[data-url]"); if (l) { e.preventDefault(); return vs.postMessage({ type: "openUrl", url: l.dataset.url }); }
     const rn = e.target.closest("button[data-run]"); if (rn) return vs.postMessage({ type: "run", cmd: rn.dataset.run });
     const ra = e.target.closest("button[data-runall]"); if (ra) { ra.disabled = true; ra.textContent = "Running them in order…"; return vs.postMessage({ type: "runAll", cmds: JSON.parse(ra.dataset.runall) }); }
@@ -1735,6 +1756,29 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "stopped") { add("muted", "Stopped. Tell CodeFix what to do next, or say <b>continue</b>."); pendingNext = ""; }
     if (m.type === "error") { liveEnd(); add("err", esc(m.text)); }
     if (m.type === "applied") { const b = document.querySelector('button[data-do="apply"][data-id="' + m.id + '"]'); if (b) { b.textContent = m.created ? "Created ✓" : (m.auto ? "Applied automatically ✓" : "Applied ✓") + "  (Ctrl+Z undoes it)"; b.disabled = true; } }
+    // A conversation from before (after VS Code restarts or CodeFix updates), shown read-only: nothing in it runs again.
+    if (m.type === "restore") {
+      log.innerHTML = "";
+      add("muted", "↻ Carrying on: <b>" + esc(m.title || "your last chat") + "</b> — CodeFix remembers this conversation. Press <b>/new</b> to start fresh.");
+      for (const x of (m.messages || []).slice(-30)) {
+        if (x.role === "user") { add("me", ((x.files || []).length ? '<span class="tag">' + esc(x.files.slice(0, 4).join(", ")) + (x.files.length > 4 ? " +" + (x.files.length - 4) : "") + "</span>" : "") + fmt(x.question || x.error || "Fix these files")); continue; }
+        const a = x.answer || {}; let h = "";
+        if (a.problem) h += "<p>" + fmt(a.problem) + "</p>";
+        if (a.fix) h += "<h4>What I did</h4><p>" + fmt(a.fix) + "</p>";
+        if (a.steps) h += "<h4>Steps</h4><p>" + fmt(a.steps) + "</p>";
+        if (a.tasks && a.tasks.length) { const n = a.tasks.filter((t) => t.done).length;
+          h += '<div class="tasks"><div class="row"><b>Tasks</b><span class="grow"></span><span class="muted">' + n + " of " + a.tasks.length + ' done</span></div>' + a.tasks.map((t) => '<div class="task' + (t.done ? " done" : "") + '"><span class="ck">' + (t.done ? "✓" : "○") + '</span><span class="tx">' + esc(t.text) + "</span></div>").join("") + "</div>"; }
+        if ((a.files || []).length) h += '<p class="muted">📄 ' + a.files.map((f) => esc(f.path)).join(", ") + "</p>";
+        if (a.test) h += "<h4>How to test it</h4><p>" + fmt(a.test) + "</p>";
+        add("ai", h || '<p class="muted">(answer)</p>');
+      }
+      const last = (m.messages || []).filter((x) => x.role === "assistant").at(-1)?.answer;
+      if (last && last.next) { add("ai", '<div class="next">↻ Next: ' + fmt(last.next) + ' <button data-next="' + esc(last.next) + '">Continue</button></div>'); }
+    }
+    // Recent chats (/history): open one to carry it on here.
+    if (m.type === "history") {
+      add("ai", (m.chats || []).length ? "<p><b>Recent chats</b></p>" + m.chats.slice(0, 12).map((c) => '<div class="row" style="gap:6px;margin:2px 0"><button class="ghost" data-openchat="' + esc(c.id) + '">' + esc(c.title) + '</button><span class="muted">' + esc(c.source) + " · " + new Date(c.at).toLocaleDateString() + "</span></div>").join("") : '<p class="muted">No chats yet.</p>');
+    }
     if (m.type === "answer") {
       const a = m.answer; let h = ""; const streamed = !!liveEl;
       liveEnd();
