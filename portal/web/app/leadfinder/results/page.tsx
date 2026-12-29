@@ -5,6 +5,8 @@ import { LiveResults } from "./live";
 export const metadata = {
   title: "LeadFinder AI results: real replies and cost per lead",
   description: "Live LeadFinder numbers across all developers: leads checked, emails sent, replies, jobs won and the real cost per lead and per reply. No made-up figures.",
+  alternates: { canonical: "https://royalmancloud.com/leadfinder/results" },
+  openGraph: { title: "LeadFinder AI results, live", description: "Real replies, jobs won and cost per lead for developers finding clients in Nigeria and Africa.", url: "https://royalmancloud.com/leadfinder/results", type: "website", images: [{ url: "/og-image.png", width: 1200, height: 630 }] },
 };
 
 export default function Page() {

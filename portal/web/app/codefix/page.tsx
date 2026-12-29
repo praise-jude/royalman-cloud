@@ -11,8 +11,10 @@ const WINDOWS = "https://github.com/praise-jude/royalman-cloud/releases/download
 export const metadata = {
   title: "CodeFix: free AI coding assistant to fix code errors in any language (VS Code, Chrome, web)",
   description: "Paste your code and the error, or chat in VS Code. CodeFix finds the real cause, fixes it with every change shown, builds features and whole apps step by step, checks its own changes and reads your terminal. PHP, JavaScript, Python, WordPress and more. Free to start.",
+  keywords: ["AI coding assistant", "fix code errors with AI", "AI code fixer", "free AI coding assistant", "VS Code AI extension", "AI for PHP JavaScript Python", "fix WordPress errors", "AI coding assistant Nigeria", "debug code online"],
   alternates: { canonical: `${BASE}/codefix` },
-  openGraph: { title: "Royalman CodeFix: AI coding assistant", description: "Fix code errors, build features and whole apps, in every language. On the web, in VS Code, in Chrome and on GitHub.", url: `${BASE}/codefix`, type: "website" },
+  openGraph: { title: "Royalman CodeFix: AI coding assistant", description: "Fix code errors, build features and whole apps, in every language. On the web, in VS Code, in Chrome and on GitHub.", url: `${BASE}/codefix`, type: "website", images: [{ url: "/og-image.png", width: 1200, height: 630 }] },
+  twitter: { card: "summary_large_image", title: "Royalman CodeFix: AI coding assistant", description: "Fix code errors, build features and whole apps, in every language. Free to start.", images: ["/og-image.png"] },
 };
 
 // Answers people search for; shown on the page and given to Google and AI assistants as an FAQ.

@@ -56,6 +56,28 @@ export default function Home() {
         </div>
       </section>
 
+      <section className="section wrap" id="leadfinder">
+        <div className="card" style={{ display: "grid", gap: 22, gridTemplateColumns: "repeat(auto-fit, minmax(min(300px, 100%), 1fr))", alignItems: "center" }}>
+          <div className="stack">
+            <span className="tag gold" style={{ alignSelf: "flex-start" }}>New · 20 free leads a month</span>
+            <h2 style={{ margin: 0 }}>Need clients? <span className="grad">LeadFinder AI</span> finds them.</h2>
+            <p className="soft" style={{ margin: 0 }}>For web developers, app developers, SEO specialists and agencies in Nigeria and across Africa. We find businesses that need a website, SEO, an app or a fix, check them, and can email them for you with follow-ups until they reply.</p>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <Link className="btn primary" href="/leadfinder">See your leads first</Link>
+              <Link className="btn" href="/register?next=%2Faccount%2Fleadfinder">Start free</Link>
+            </div>
+            <p className="muted xs" style={{ margin: 0 }}>Plans in naira, paid from your Royalman Cloud wallet. No dollar card needed.</p>
+          </div>
+          <ul className="soft" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 8 }}>
+            <li><b>Nigeria first</b>, then Ghana, Kenya, South Africa, Rwanda, Uganda, Egypt and more.</li>
+            <li><b>Search in plain English</b>: &ldquo;law firms in Lekki without SSL, with phone&rdquo;.</li>
+            <li><b>Checked and scored</b>: speed, SSL, mobile view, Google visibility and broken pages, with the reasons shown.</li>
+            <li><b>Autopilot</b>: a personal email in your name and follow-ups; replies come to your own inbox.</li>
+            <li><b>WhatsApp ready</b>: one tap to send a ready message to any lead with a phone number.</li>
+          </ul>
+        </div>
+      </section>
+
       <section className="section wrap" id="codefix">
         <div className="card" style={{ display: "grid", gap: 22, gridTemplateColumns: "repeat(auto-fit, minmax(min(300px, 100%), 1fr))", alignItems: "center" }}>
           <div className="stack">
