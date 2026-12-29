@@ -1096,3 +1096,16 @@ test("CodeFix in Chrome looks around the live website (not a source folder); pla
   assert.match(requestText({ mode: "fix", question: "x", client: "vscode", look: true }), /LOOKING AROUND THE PROJECT/);
   assert.doesNotMatch(requestText({ mode: "site", question: "x", client: "chrome-agent", look: true }), /LOOKING AROUND/);
 });
+
+test("CodeFix: a section marker the AI forgot to close (=== TEST) never lands inside the file; answers are told to read clearly and keep the project building", () => {
+  const a = parseAnswer("=== PROBLEM ===\nFixed the totals.\n=== FILE: src/components/ProfileModal.tsx ===\nexport const ProfileModal = () => {\n  return null;\n};\n=== TEST\n```bash\nnpm run build\n```\n=== CONFIDENCE ===\nhigh: types match.");
+  assert.equal(a.files.length, 1);
+  assert.equal(a.files[0].code, "export const ProfileModal = () => {\n  return null;\n};");
+  assert.match(a.test, /npm run build/); assert.equal(a.confidence, "high");
+  const unclosedFile = parseAnswer("=== FILE: a.ts\nconst a = 1;\n=== FIX ===\n- **a.ts**: set a.");
+  assert.equal(unclosedFile.files[0].path, "a.ts"); assert.equal(unclosedFile.files[0].code, "const a = 1;");
+  const sys = SYSTEMS.fix;
+  assert.match(sys, /Start with the result in one plain sentence/);
+  assert.match(sys, /never write that something ran/);
+  assert.match(sys, /find every place that uses it/);
+});

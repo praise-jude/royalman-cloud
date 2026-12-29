@@ -483,6 +483,16 @@ function Tasks({ tasks }: { tasks: { done: boolean; text: string }[] }) {
   );
 }
 
+// CodeFix writes **bold**, `code` and ``` blocks (like the VS Code and Chrome apps show them); shown safely, never as HTML.
+function Rich({ text }: { text: string }) {
+  const inline = (t: string, k: string) => t.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g).map((p, i) =>
+    p.startsWith("`") && p.endsWith("`") && p.length > 2 ? <code key={k + i}>{p.slice(1, -1)}</code>
+      : p.startsWith("**") && p.endsWith("**") && p.length > 4 ? <b key={k + i}>{p.slice(2, -2)}</b> : p);
+  return <>{text.split(/```[\w+-]*\n?([\s\S]*?)```/g).map((part, i) => i % 2
+    ? <pre key={i} style={{ margin: "6px 0", fontSize: 12.5, border: "1px solid var(--border)", borderRadius: 8, padding: 8, overflow: "auto" }}>{part.replace(/\n$/, "")}</pre>
+    : <span key={i}>{inline(part, i + "-")}</span>)}</>;
+}
+
 function AnswerView({ a, onAsk }: { a: Answer; onAsk?: (text: string) => void }) {
   const toast = useToast();
   const [full, setFull] = useState<Record<string, boolean>>({});
@@ -491,14 +501,14 @@ function AnswerView({ a, onAsk }: { a: Answer; onAsk?: (text: string) => void })
   return (
     <div className="stack" style={{ gap: 10 }}>
       {!!a.searched?.length && <span className="xs muted">{a.searched.map((q) => `🔎 Searched Google: ${q.q}${q.n ? "" : " (nothing found)"}`).join(" · ")}</span>}
-      {a.problem && <div>{(a.fix || a.files.length || a.steps || a.test) ? <b>The problem</b> : null}<p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.problem}</p></div>}
+      {a.problem && <div>{(a.fix || a.files.length || a.steps || a.test) ? <b>The problem</b> : null}<p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}><Rich text={a.problem} /></p></div>}
       {!!a.tasks?.length && <Tasks tasks={a.tasks} />}
       {!!a.plan?.length && <div style={{ borderLeft: "3px solid var(--accent, #2563eb)", paddingLeft: 10 }}>
         <b className="small">The plan</b>
         <ol className="small" style={{ margin: "4px 0 0", paddingLeft: 18 }}>{a.plan.map((p) => <li key={p.path + p.what} style={{ margin: "2px 0" }}><code>{p.path}</code>{p.what ? <span className="soft"> — {p.what}</span> : null}</li>)}</ol>
       </div>}
-      {a.fix && <div><b>The fix</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.fix}</p></div>}
-      {a.steps && <div><b>Steps</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.steps}</p></div>}
+      {a.fix && <div><b>The fix</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}><Rich text={a.fix} /></p></div>}
+      {a.steps && <div><b>Steps</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}><Rich text={a.steps} /></p></div>}
       {a.files.map((f) => (
         <div key={f.path} className="stack" style={{ gap: 6 }}>
           <div className="row between" style={{ gap: 8, flexWrap: "wrap" }}>
@@ -525,8 +535,8 @@ function AnswerView({ a, onAsk }: { a: Answer; onAsk?: (text: string) => void })
         {!!a.question.options.length && <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>{a.question.options.map((o, k) => <button key={o} type="button" className={`btn sm ${k === 0 ? "primary" : "ghost"}`} disabled={!onAsk} onClick={() => onAsk?.(o)}>{o}</button>)}</div>}
         {!onAsk && <span className="xs muted">Answer in the box below.</span>}
       </div>}
-      {a.test && <div><b>How to test it</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.test}</p></div>}
-      {a.lesson && <div className="banner" style={{ margin: 0 }}><b>Lesson</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.lesson}</p></div>}
+      {a.test && <div><b>How to test it</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}><Rich text={a.test} /></p></div>}
+      {a.lesson && <div className="banner" style={{ margin: 0 }}><b>Lesson</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}><Rich text={a.lesson} /></p></div>}
       {!!a.sources?.length && <div><b>Sources</b><ul className="small" style={{ margin: "4px 0 0", paddingLeft: 18 }}>{a.sources.filter((x) => /^https?:\/\//.test(x.url)).map((x) => <li key={x.url}><a href={x.url} target="_blank" rel="noopener noreferrer nofollow">{x.title}</a> <span className="xs muted">{new URL(x.url).hostname}</span></li>)}</ul></div>}
       {!!a.remember?.length && <span className="xs muted">🧠 Remembered for next time: {a.remember.join(" · ")}</span>}
       {conf && <span className="small"><span className={`tag ${conf[0]}`}>{conf[1]}</span>{a.why ? <span className="soft"> {a.why}</span> : null}</span>}

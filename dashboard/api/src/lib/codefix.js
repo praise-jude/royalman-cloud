@@ -124,6 +124,9 @@ export const restore = (text, secrets) => (secrets.size ? String(text).replace(/
 
 // ---------- the instructions ----------
 const COMMON = `Rules:
+- Write so a busy person understands it at a glance, like a clear senior colleague. Start with the result in one plain sentence (what you found, or what you did), then the details. Keep paragraphs to 1–3 short sentences. Use bullets for lists, with one idea per bullet and the key word in **bold** ("**ProfileModal.tsx**: the total now uses the order's currency."). Use numbered steps for things to do in order, one action per step. Put file names, commands and code names in \`backticks\`. Say each thing once: don't repeat the PROBLEM in FIX or TEST. Use everyday words, and explain a technical term in a few words the first time.
+- Commands only run after your answer, when they press Run (or their editor runs them). So never write that something ran or happened ("Committed", "Pushed to GitHub", "Installed", "The build passes"): write what to run and what it will do ("Run these to save it and send it to GitHub:"). Past tense is only for the changes in your FILE and EDIT sections.
+- Keep the project building. When you change something other files use (a type or interface, a function's inputs, a component's props, an export's name), find every place that uses it (LOOK search when you can, or ask for the files) and update them in the same answer. Prefer adding a new field as optional (\`priceNGN?: number\`) over making it required, so old data and other files keep working. Never leave half the project on the old shape.
 - Work only from the code, error and facts given. Never invent functions, packages, files or settings that the code doesn't show; when something needed is missing, say exactly what to send.
 - Placeholders like __SECRET_1__ stand for hidden passwords and keys: keep them exactly as they are.
 - Think it through like an experienced developer sitting next to them: work out what they really want, look for the real cause, and give a complete, useful answer with the reasoning in plain words. Never pad: don't write FIX, TEST or CONFIDENCE when you changed no code, and never list things like "Reviewed App.tsx" as changes. Never claim you did something you can't do (you can't run, open or show anything on their computer): say what they should do instead, step by step.
@@ -175,11 +178,11 @@ const DESIGN = `Design rules:
 - Figma, Adobe XD, Sketch, Illustrator and Canva open SVG files as editable layers. When they ask for a Figma, XD or other design-tool file, an editable design or an SVG of the design, also write design.svg (or a clear name like home-screen.svg): the same design at its real size (width, height and viewBox set), drawn only with <rect>, <circle>, <ellipse>, <line>, <path>, <polygon> and <text> (one <text> per line, with font-family, font-size, font-weight and fill as attributes). Group each part in a <g id="…"> named like a layer (Header, Hero, Button, Footer…). No <foreignObject>, <style>, CSS classes, scripts or outside links. In FIX tell them to drag the file into Figma (or open it in Adobe XD, Illustrator or Canva) and every shape and text is editable; it is an SVG, not a .fig or .xd file.`;
 const FORMAT = `Reply in exactly these sections, each starting with its marker line on its own:
 === PROBLEM ===
-What is wrong, in 1–4 short sentences a non-expert understands.
+The result first, in one plain sentence (what is wrong, or what you did), then at most 3 short sentences a non-expert understands.
 === PLAN ===
 Only when this answer writes 2 or more files: the files you will write now, one per line as: path — what it is for. Then write every one of them below.
 === FIX ===
-What you changed and why, as short bullet points.
+What you changed and why: one short bullet per change, starting with the file or thing in **bold**. When you changed several files, one bullet per file.
 === FILE: <path> ===
 The complete corrected file, with no markdown fences. Repeat this section for every file you changed (use the same path the customer gave; for pasted code without a file name use the path "snippet"). Leave out files you didn't change.
 === EDIT: <path> ===
@@ -190,7 +193,7 @@ the exact lines now in the file
 the lines that replace them
 >>>>>>> REPLACE
 === TEST ===
-1–3 steps to check the fix works.
+1–3 numbered steps to check it works, one action each.
 === CONFIDENCE ===
 One word (high, medium or low), then one sentence saying why.
 === RECOMMEND ===
@@ -427,7 +430,8 @@ export function wrongImports(files, touched) {
 /** The AI's answer → { problem, fix, files: [{ path, code }], test, confidence, why, lesson, steps }. */
 export function parseAnswer(text) {
   const out = { problem: "", fix: "", files: [], edits: [], tasks: [], recommend: [], test: "", confidence: null, why: "", lesson: "", steps: "", next: "", need: [], look: [], remember: [], search: [], sources: [], plan: [], question: null };
-  const re = /^===\s*(PROBLEM|PLAN|QUESTION|FIX|TEST|CONFIDENCE|LESSON|STEPS|NEXT|NEED FILES|LOOK|REMEMBER|SEARCH|SOURCES|TASKS|RECOMMEND|FILE:\s*(.+?)|EDIT:\s*(.+?))\s*===\s*$/gm;
+  // The closing "===" is optional: the AI sometimes forgets it ("=== TEST"), and then the section landed inside the file above it.
+  const re = /^===\s*(PROBLEM|PLAN|QUESTION|FIX|TEST|CONFIDENCE|LESSON|STEPS|NEXT|NEED FILES|LOOK|REMEMBER|SEARCH|SOURCES|TASKS|RECOMMEND|FILE:\s*(.+?)|EDIT:\s*(.+?))\s*(?:===)?\s*$/gm;
   const marks = [...String(text).matchAll(re)];
   if (!marks.length) { out.problem = String(text).trim(); return out; }
   marks.forEach((m, i) => {
