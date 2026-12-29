@@ -310,7 +310,13 @@ export function requestText({ mode, language = "auto", question = "", error = ""
 - Git (see GIT below): in a folder that isn't a git repository yet, start with git init -b main. git commit needs git add first, then git commit -m "…" (a short message saying what changed). Never invent a remote address: when there's no remote, don't put git push; say in one line that the project isn't on GitHub yet and ask them to create an empty repository at https://github.com/new and paste its address here (then: git remote add origin <address>, git push -u origin main). Push to the branch GIT names, not always main.`);
   if (git && runs && mode !== "site") parts.push(`GIT: ${git}`);
   // Like Claude Code: CodeFix looks around the project itself (search, read, list) before it answers, instead of guessing.
-  if (look && mode !== "site") parts.push(`LOOKING AROUND THE PROJECT: you can look at their project yourself before you answer, like a developer reading the code. Reply with a LOOK section of up to 6 lines, each one of:
+  // In Chrome the "project" is the live website open in the tab: what its server sends, not their source folder.
+  if (look && mode !== "site" && client.startsWith("chrome")) parts.push(`LOOKING AROUND THE WEBSITE: you can look at the live website open in their browser yourself before you answer. Reply with a LOOK section of up to 6 lines, each one of:
+- list: . (the scripts, stylesheets and links this page uses on the same website)
+- read: <path on the website, like /js/cart.js or /css/style.css> (as the website sends it; or read: <path>:120-220 for those lines)
+- search: <words or code to find> (every line in this page and its own scripts and styles that has it)
+plus a PROBLEM of one short sentence saying what you're checking ("Let me find the script that runs the cart."), and nothing else in that answer. The extension does it at once and sends you the results under WHAT YOU LOOKED AT. This is the built website, not their source code: PHP, server code and private files can't be seen. Look as often as you need (up to 4 times in a row), then answer. When you have what you need, answer normally.`);
+  else if (look && mode !== "site") parts.push(`LOOKING AROUND THE PROJECT: you can look at their project yourself before you answer, like a developer reading the code. Reply with a LOOK section of up to 6 lines, each one of:
 - search: <words or code to find> (every line in the project that has it, with its file and line number)
 - read: <path> (the whole file; or read: <path>:120-220 for those lines)
 - list: <folder> (the files and folders in it; list: . for the top)

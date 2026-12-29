@@ -169,3 +169,61 @@ function speedRead() {
     }, 400);
   });
 }
+
+// 🔎 Look around the website, like VS Code 0.8.0 does in a project: list the page's own files (scripts, styles, links),
+// read one of them, or search the page and its own scripts and styles. Same website only, read-only, never secret files.
+async function siteLook(asks) {
+  const SECRET = /(^|\/)(\.env[\w.-]*|[^/]*\.(?:pem|key|p12|pfx)|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml|toml)|\.git(?:\/|$)|\.npmrc|\.htpasswd|wp-config\.php)$/i;
+  const here = location.origin;
+  const own = (u) => { try { const x = new URL(u, location.href); return x.origin === here ? x : null; } catch { return null; } };
+  const files = () => {
+    const seen = new Map();
+    const put = (u, kind) => { const x = own(u); if (x && !seen.has(x.pathname)) seen.set(x.pathname, kind); };
+    document.querySelectorAll("script[src]").forEach((s) => put(s.getAttribute("src"), "script"));
+    document.querySelectorAll("link[rel~=stylesheet][href]").forEach((l) => put(l.getAttribute("href"), "style"));
+    document.querySelectorAll("a[href]").forEach((a) => put(a.getAttribute("href"), "page"));
+    return [...seen.entries()].map(([path, kind]) => ({ path, kind }));
+  };
+  const get = async (path) => {
+    const x = own(path); if (!x) throw new Error("only files on this website can be read");
+    if (SECRET.test(x.pathname)) throw new Error("it can hold passwords or keys");
+    const r = await fetch(x.href, { credentials: "same-origin", signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`the website answered ${r.status}`);
+    const type = r.headers.get("content-type") || "";
+    if (!/text|javascript|json|xml|css|html/i.test(type)) throw new Error("not a text file");
+    return { url: x.pathname + x.search, text: (await r.text()).slice(0, 400000) };
+  };
+  const out = [], steps = [];
+  for (const a of (asks || []).slice(0, 6)) {
+    const arg = String(a.arg || "").trim();
+    try {
+      if (a.op === "list") {
+        const dir = arg === "." || arg === "/" ? "" : "/" + arg.replace(/^\.?\/+|\/+$/g, "");
+        const list = files().filter((f) => !dir || f.path.startsWith(dir + "/") || f.path === dir).slice(0, 200);
+        steps.push({ what: `Listed this website's ${dir ? dir + " " : ""}files`, n: list.length, miss: !list.length });
+        out.push(`list: ${arg || "."}\n(the files this page uses, and its links, on ${here})\n` + (list.length ? list.map((f) => `${f.path} (${f.kind})`).join("\n") : "(nothing)"));
+      } else if (a.op === "read") {
+        const m = /^(.+?)(?::(\d+)(?:-(\d+))?)?$/.exec(arg);
+        const f = await get(m[1]);
+        const lines = f.text.split(/\r?\n/);
+        const from = m[2] ? Math.max(1, Number(m[2])) : 1, to = Math.min(lines.length, m[3] ? Number(m[3]) : m[2] ? from + 80 : 600);
+        steps.push({ what: `Read ${f.url}${m[2] || lines.length > 600 ? ` (lines ${from}–${to})` : ""}`, n: to - from + 1 });
+        out.push(`read: ${f.url} (lines ${from}-${to} of ${lines.length}, as the website sends it)\n` + lines.slice(from - 1, to).map((l, i) => `${from + i}| ${l.slice(0, 400)}`).join("\n").slice(0, 40000));
+      } else if (a.op === "search") {
+        const q = arg.slice(0, 120), low = q.toLowerCase(), hits = [];
+        const scan = (name, text) => text.split(/\r?\n/).forEach((line, i) => { if (hits.length < 40 && line.toLowerCase().includes(low)) hits.push(`${name}:${i + 1}: ${line.trim().slice(0, 200)}`); });
+        scan(location.pathname || "/", document.documentElement.outerHTML);
+        for (const f of files().filter((x) => x.kind !== "page").slice(0, 15)) {
+          if (hits.length >= 40) break;
+          try { const g = await get(f.path); if (g.text.toLowerCase().includes(low)) scan(g.url, g.text); } catch {}
+        }
+        steps.push({ what: `Searched this page and its files for “${q}”`, n: hits.length });
+        out.push(`search: ${q}\n${hits.length ? hits.join("\n") : "(nothing found)"}`);
+      }
+    } catch (e) {
+      steps.push({ what: `Couldn't ${a.op} ${arg} (${e.message})`, n: 0, miss: true });
+      out.push(`${a.op}: ${arg}\n(${e.message})`);
+    }
+  }
+  return { text: out.join("\n\n"), steps };
+}

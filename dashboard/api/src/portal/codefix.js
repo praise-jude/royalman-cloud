@@ -13,6 +13,8 @@ import studyRoutes from "./codefix-studies.js";
 import accountRoutes from "./codefix-account.js";
 import browseRoutes from "./codefix-browse.js";
 import computerRoutes from "./codefix-computer.js";
+import { codefixResults } from "../lib/codefix-results.js";
+import { lookInRepo } from "../lib/codefix-look.js";
 
 const DAY_START = "date_trunc('day', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'";
 const WEEK_START = "date_trunc('week', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'"; // Monday
@@ -431,6 +433,14 @@ export default async function codefixRoutes(app, { ctx }) {
       plans: rows.map((x) => ({ id: x.id, name: x.name, description: x.description, monthly: Number(x.price_monthly), annual: Number(x.price_annual), limits: x.limits })) };
   });
 
+  // Results across everyone, live: only counts. Worked out at most every 5 minutes, so a busy page doesn't read every chat each time.
+  let results = null;
+  app.get("/api/public/codefix/results", { config: { public: true } }, async (req, reply) => {
+    if (!results || cfg.env === "test" || Date.now() - results.at > 300_000) results = { at: Date.now(), data: await codefixResults(db) };
+    reply.header("cache-control", "public, max-age=300");
+    return results.data;
+  });
+
   // ---------- the website ----------
   app.get("/api/account/codefix", { config: { customer: true } }, async (req) => {
     const id = req.customer.id;
@@ -609,14 +619,28 @@ export default async function codefixRoutes(app, { ctx }) {
     if (!q.success) return bad(reply, 400, "choose a repository");
     try { return { files: await (await ghOf(req.customer.id)).files(q.data.repo, q.data.branch) }; } catch (e) { return bad(reply, e.statusCode ?? 400, e.message); }
   });
-  app.post("/api/account/codefix/github/fix", { config: { customer: true } }, async (req, reply) => {
+  // CodeFix looks around the repository of a GitHub chat (search, read, list), like VS Code does in the open folder.
+  // Read-only; the website sends the result back with the next message as `looked`.
+  app.post("/api/account/codefix/chats/:id/look", { config: { customer: true } }, async (req, reply) => {
+    const b = z.object({ look: z.array(z.object({ op: z.enum(["search", "read", "list"]), arg: z.string().trim().min(1).max(200) })).min(1).max(6) }).safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, "nothing to look at");
+    const r = await limiter.take(`codefix-look:${req.customer.id}`, cfg.env === "test" ? 1000 : 20);
+    if (!r.ok) return bad(reply, 429, "one moment — CodeFix is looking too fast");
+    const { rows: [chat] } = await db.query("SELECT github FROM codefix_chats WHERE id = $1 AND customer_id = $2", [String(req.params.id), req.customer.id]).catch(() => ({ rows: [] }));
+    if (!chat) return bad(reply, 404, "conversation not found");
+    if (!chat.github?.repo) return bad(reply, 400, "CodeFix can look around only in a GitHub repository");
+    try { return await lookInRepo(await ghOf(req.customer.id), chat.github.repo, chat.github.branch || "main", b.data.look); }
+    catch (e) { return bad(reply, e.statusCode ?? 400, e.message); }
+  });
+  app.post("/api/account/codefix/github/fix",{ config: { customer: true } }, async (req, reply) => {
     const b = z.object({ repo: z.string().regex(REPO_RE), branch: z.string().trim().min(1).max(200), paths: z.array(z.string().trim().min(1).max(300)).min(1).max(40),
-      mode: z.enum(["fix", "teach", "design"]).default("fix"), question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""), language: z.enum(LANGUAGES).default("auto") }).safeParse(req.body ?? {});
+      mode: z.enum(["fix", "teach", "design"]).default("fix"), question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""), language: z.enum(LANGUAGES).default("auto"),
+      features: ASK.shape.features, reply: ASK.shape.reply }).safeParse(req.body ?? {});
     if (!b.success) return bad(reply, 400, "choose the repository and the files");
     let files;
     try { const gh = await ghOf(req.customer.id); files = await Promise.all([...new Set(b.data.paths)].map((p) => gh.read(b.data.repo, b.data.branch, p))); }
     catch (e) { return bad(reply, e.statusCode ?? 400, e.message); }
-    return runFix(req.customer, { mode: b.data.mode, language: b.data.language, question: b.data.question, error: b.data.error, files: files.map((f) => ({ path: f.path, code: f.code })) }, "github", reply,
+    return runFix(req.customer, { mode: b.data.mode, language: b.data.language, question: b.data.question, error: b.data.error, features: b.data.features, reply: b.data.reply, files: files.map((f) => ({ path: f.path, code: f.code })) }, "github", reply,
       { repo: b.data.repo, branch: b.data.branch, shas: Object.fromEntries(files.map((f) => [f.path, f.sha])) });
   });
   // Build a whole website and put it online: CodeFix designs it (Design mode, one repair), then a NEW public repository

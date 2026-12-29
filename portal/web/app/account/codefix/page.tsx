@@ -9,7 +9,8 @@ import { AccountMenu, GuestPasses, replyLang } from "./account-menu";
 type Row = { t: " " | "-" | "+" | "…"; s: string };
 type FixedFile = { path: string; code: string; isNew?: boolean; diff?: Row[] };
 type Answer = { problem: string; fix: string; files: FixedFile[]; test: string; confidence: "high" | "medium" | "low" | null; why: string; lesson: string; steps: string; remember?: string[]; missing?: string[]; searched?: { q: string; n: number }[]; sources?: { title: string; url: string }[];
-  tasks?: { done: boolean; text: string }[]; edited?: { path: string; changes: number }[]; next?: string; recommend?: string[] };
+  tasks?: { done: boolean; text: string }[]; edited?: { path: string; changes: number }[]; next?: string; recommend?: string[];
+  plan?: { path: string; what: string }[]; question?: { text: string; options: string[] } | null; look?: { op: string; arg: string }[] };
 type Msg = { role: "user"; at: string; pictures?: number; question?: string; error?: string; files?: { path: string; code: string }[]; site?: { domain: string } }
   | { role: "assistant"; at: string; answer: Answer; by?: string; pr?: { url: string; number: number }; published?: Published; worked?: boolean };
 type Published = { repo: string; url: string; pages: string; pagesOn: boolean };
@@ -249,7 +250,36 @@ function FilesInput({ files, setFiles, max, onPictures }: { files: Pasted[]; set
   );
 }
 
-function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach" | "design"; data: Data; onDone: (c: Chat) => void; chatId?: string }) {
+// Plan first (like VS Code 0.8.0): a big job comes back as a plan with "Yes, build it". On unless they switch it off.
+const PLAN_KEY = "cfx-plan-first";
+const planFirstOn = () => { try { return localStorage.getItem(PLAN_KEY) !== "0"; } catch { return true; } };
+// What this website can do with an answer: CodeFix looks around only in a GitHub repository (the website has no folder).
+const feats = (github: boolean) => ["tasks", "recommend", "question", ...(planFirstOn() ? ["planFirst"] : []), ...(github ? ["look"] : [])];
+const LOOKED = "(CodeFix looked: ";
+// CodeFix asked to look around the GitHub repository (search, read, list): do it and ask again, 4 times in a row at most.
+async function lookLoop(chat: Chat): Promise<Chat> {
+  let looked = "";
+  for (let round = 0; round < 4 && chat.github && !chat.github.build; round++) {
+    const last = chat.messages[chat.messages.length - 1];
+    if (!last || last.role !== "assistant" || !last.answer.look?.length || last.answer.files.length) break;
+    const r = await api<{ text: string; steps: { what: string }[] }>("POST", `/api/account/codefix/chats/${chat.id}/look`, { look: last.answer.look.slice(0, 6) });
+    looked = ((looked ? looked + "\n\n" : "") + r.text).slice(-70_000);
+    await api("POST", "/api/account/codefix", { mode: chat.mode === "site" ? "fix" : chat.mode, chatId: chat.id, question: (LOOKED + r.steps.map((x) => x.what).join(" · ") + ")").slice(0, 4000), looked, reply: replyLang(), features: feats(true) });
+    chat = await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`);
+  }
+  return chat;
+}
+function PlanFirstToggle() {
+  const [on, setOn] = useState(true);
+  useEffect(() => setOn(planFirstOn()), []);
+  return (
+    <label className="xs row" style={{ gap: 6, alignItems: "center", cursor: "pointer" }} title="For a job that writes several files, CodeFix shows the files, steps and commands first and waits for Yes, build it">
+      <input type="checkbox" checked={on} onChange={(e) => { setOn(e.target.checked); try { localStorage.setItem(PLAN_KEY, e.target.checked ? "1" : "0"); } catch {} }} /> Show me the plan first for big jobs
+    </label>
+  );
+}
+
+function AskForm({ mode, data, onDone, chatId, github = false }: { mode: "fix" | "teach" | "design"; data: Data; onDone: (c: Chat) => void; chatId?: string; github?: boolean }) {
   // One box, like a chat: say what you need in your own words (an error, an idea, a question) or paste code. CodeFix
   // works out the language itself and, for something new, picks how to build it and says why.
   const toast = useToast();
@@ -276,9 +306,9 @@ function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach" | "desi
     else if (t.length > 4000) { sendFiles.push({ path: "message.txt", code: t }); question = "My full request is in message.txt."; }
     setBusy(true);
     try {
-      const r = await api<{ chatId: string; continued?: boolean }>("POST", "/api/account/codefix", { mode, chatId, question, reply: replyLang(), files: sendFiles, features: ["tasks", "recommend"], ...(kind ? { kind } : {}), ...(pictures.length ? { images: pictures.map(({ name, type, data }) => ({ name, type, data })) } : {}) });
+      const r = await api<{ chatId: string; continued?: boolean }>("POST", "/api/account/codefix", { mode, chatId, question, reply: replyLang(), files: sendFiles, features: feats(github), ...(kind ? { kind } : {}), ...(pictures.length ? { images: pictures.map(({ name, type, data }) => ({ name, type, data })) } : {}) });
       if (r.continued) toast("That conversation was full, so CodeFix carried on in a new one");
-      onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
+      onDone(await lookLoop(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`)));
       setFiles([]); setText(""); setPictures([]);
     } catch (x: any) { toast(x.message); } finally { setBusy(false); }
   };
@@ -306,6 +336,7 @@ function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach" | "desi
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <button className="btn primary" disabled={busy || !data.ready || !data.emailVerified}>{busy ? "CodeFix is working… (up to a minute)" : chatId ? "Send" : mode === "teach" ? "Fix and explain" : mode === "design" ? "Design it" : "Send"}</button>
         <span className="xs muted">Ctrl+Enter sends. Any programming language — found automatically. Paste a screenshot (Ctrl+V) and CodeFix looks at it.</span>
+        <PlanFirstToggle />
       </div>
     </form>
   );
@@ -462,6 +493,10 @@ function AnswerView({ a, onAsk }: { a: Answer; onAsk?: (text: string) => void })
       {!!a.searched?.length && <span className="xs muted">{a.searched.map((q) => `🔎 Searched Google: ${q.q}${q.n ? "" : " (nothing found)"}`).join(" · ")}</span>}
       {a.problem && <div>{(a.fix || a.files.length || a.steps || a.test) ? <b>The problem</b> : null}<p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.problem}</p></div>}
       {!!a.tasks?.length && <Tasks tasks={a.tasks} />}
+      {!!a.plan?.length && <div style={{ borderLeft: "3px solid var(--accent, #2563eb)", paddingLeft: 10 }}>
+        <b className="small">The plan</b>
+        <ol className="small" style={{ margin: "4px 0 0", paddingLeft: 18 }}>{a.plan.map((p) => <li key={p.path + p.what} style={{ margin: "2px 0" }}><code>{p.path}</code>{p.what ? <span className="soft"> — {p.what}</span> : null}</li>)}</ol>
+      </div>}
       {a.fix && <div><b>The fix</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.fix}</p></div>}
       {a.steps && <div><b>Steps</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.steps}</p></div>}
       {a.files.map((f) => (
@@ -484,6 +519,11 @@ function AnswerView({ a, onAsk }: { a: Answer; onAsk?: (text: string) => void })
       {!!a.recommend?.length && <div style={{ borderLeft: "3px solid #d97757", paddingLeft: 10 }}>
         <b className="small">CodeFix recommends</b>
         <ul className="small" style={{ margin: "4px 0 0", paddingLeft: 18 }}>{a.recommend.map((x) => <li key={x} style={{ margin: "2px 0" }}>{x}{onAsk && <> <button className="btn sm ghost" style={{ marginLeft: 4 }} onClick={() => onAsk(`Please do this: ${x}`)}>Do this</button></>}</li>)}</ul>
+      </div>}
+      {a.question && <div className="card stack" style={{ gap: 6, margin: 0, background: "var(--surface-2)" }}>
+        <b className="small">{a.question.text}</b>
+        {!!a.question.options.length && <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>{a.question.options.map((o, k) => <button key={o} type="button" className={`btn sm ${k === 0 ? "primary" : "ghost"}`} disabled={!onAsk} onClick={() => onAsk?.(o)}>{o}</button>)}</div>}
+        {!onAsk && <span className="xs muted">Answer in the box below.</span>}
       </div>}
       {a.test && <div><b>How to test it</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.test}</p></div>}
       {a.lesson && <div className="banner" style={{ margin: 0 }}><b>Lesson</b><p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{a.lesson}</p></div>}
@@ -516,7 +556,7 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
   const doThis = async (question: string) => {
     if (busy) return;
     setBusy(true);
-    try { await api("POST", "/api/account/codefix", { mode: chat.mode, chatId: chat.id, question, reply: replyLang(), features: ["tasks", "recommend"] }); onUpdate(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`)); }
+    try { await api("POST", "/api/account/codefix", { mode: chat.mode, chatId: chat.id, question, reply: replyLang(), features: feats(!!chat.github && !chat.github.build) }); onUpdate(await lookLoop(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`))); }
     catch (x: any) { toast(x.message); } finally { setBusy(false); }
   };
   const lastAt = chat.messages.length - 1;
@@ -534,7 +574,7 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
         <div key={i} className="card stack" style={{ gap: 4, background: "var(--surface-2)" }}>
           <span className="xs muted">You · {date(m.at)}</span>
           {m.site && <span className="small">Website: <b>{m.site.domain}</b></span>}
-          {m.question && <span className="small" style={{ whiteSpace: "pre-wrap" }}>{m.question}</span>}
+          {m.question && (m.question.startsWith(LOOKED) ? <span className="xs muted">🔎 CodeFix looked around your repository: {m.question.slice(LOOKED.length, -1)}</span> : <span className="small" style={{ whiteSpace: "pre-wrap" }}>{m.question}</span>)}
           {m.error && <pre style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap" }}>{m.error}</pre>}
           {!!m.files?.length && <span className="xs muted">Files: {m.files.map((f) => f.path).join(", ")}</span>}
           {!!m.pictures && <span className="xs muted">🖼 {m.pictures} picture{m.pictures > 1 ? "s" : ""}</span>}
@@ -542,7 +582,7 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
       ) : (
         <div key={i} className="card stack" style={{ gap: 8 }}>
           <span className="xs muted">CodeFix · {date(m.at)}</span>
-          <AnswerView a={m.answer} onAsk={i === lastAt && chat.source !== "github" && chat.mode !== "site" && !busy ? doThis : undefined} />
+          <AnswerView a={m.answer} onAsk={i === lastAt && !chat.github?.build && chat.mode !== "site" && !busy ? doThis : undefined} />
           {m.published && <PublishedView p={m.published} />}
           <WorkedButton chatId={chat.id} at={i} worked={!!m.worked} share={data.share !== false} onDone={async () => onUpdate(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`))} />
           {m.pr && <span className="small">Pull request opened: <a href={m.pr.url} target="_blank" rel="noopener noreferrer">#{m.pr.number}</a> — review it on GitHub, then merge it if it works.</span>}
@@ -568,7 +608,7 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
       )}
       {(chat.mode === "site"
         ? <SiteForm data={data} chatId={chat.id} domain={siteDomain} onDone={onUpdate} />
-        : chat.source !== "github" ? <AskForm mode={chat.mode} data={data} chatId={chat.id} onDone={onUpdate} /> : null)}
+        : !chat.github?.build ? <AskForm mode={chat.mode} data={data} chatId={chat.id} github={!!chat.github} onDone={onUpdate} /> : null)}
     </div>
   );
 }
@@ -620,8 +660,8 @@ function GithubTab({ data, reload, onDone }: { data: Data; reload: () => void; o
     }
   });
   const fix = () => run("fix", async () => {
-    const r = await api<{ chatId: string }>("POST", "/api/account/codefix/github/fix", { repo, branch, paths: picked, ...f });
-    onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
+    const r = await api<{ chatId: string }>("POST", "/api/account/codefix/github/fix", { repo, branch, paths: picked, ...f, reply: replyLang(), features: feats(true) });
+    onDone(await lookLoop(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`)));
   });
   return (
     <div className="card stack" style={{ gap: 10 }}>

@@ -1030,3 +1030,69 @@ test("CodeFix like Claude Code: looks around the project itself, keeps CODEFIX.m
   assert.doesNotMatch(requestText({ mode: "fix", question: "x" }), /LOOKING AROUND|CODEFIX\.md|PLAN FIRST/, "older editors get none of it");
   assert.match(requestText({ mode: "fix", question: "build a shop", planFirst: true }), /PLAN FIRST[\s\S]*Shall I build it\?/);
 });
+
+test("CodeFix results page: live counts across everyone (repairs, people, answers marked worked, languages), never code or names", async () => {
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 50, \"hosting_daily\": 50}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const before = (await portal.inject({ method: "GET", url: "/api/public/codefix/results" })).json();
+  const t = await customer("results-check@example.com");
+  const r = (await t.me("POST", "/api/account/codefix", { files: [{ path: "shop/cart.php", code: BUGGY }], language: "PHP" })).json();
+  assert.equal((await t.me("POST", `/api/account/codefix/chats/${r.chatId}/worked`, {})).statusCode, 200);
+  const res = await portal.inject({ method: "GET", url: "/api/public/codefix/results" });
+  assert.equal(res.statusCode, 200);
+  const d = res.json();
+  assert.equal(d.repairs, before.repairs + 1); assert.equal(d.people, before.people + 1);
+  assert.equal(d.worked, before.worked + 1); assert.equal(d.answers, before.answers + 1);
+  assert.ok(d.files >= 1); assert.ok(d.languages.some((l) => l.name === "PHP" && l.files >= 1));
+  assert.ok(d.apps.web >= 1 && d.modes.fix >= 1);
+  assert.ok(d.workedRate === null || (d.workedRate >= 0 && d.workedRate <= 100));
+  assert.ok(!/Sup3rSecret99|results-check@|cart\.php|Tunde/.test(res.body), "no code, emails, file names or names");
+});
+
+test("CodeFix on the website looks around a GitHub repository (search, read, list), read-only and never secret files; plan first reaches the AI", async () => {
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 50, \"hosting_daily\": 50}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const g = await customer("github-look@example.com");
+  const FILES = { "cart.php": BUGGY, "src/total.js": "export function grandTotal(items) {\n  return items.reduce((n, i) => n + i.price, 0);\n}\n", "config/secrets.json": "{\"key\": \"sk_live_fake_000\"}" };
+  const calls = [];
+  pctx.githubFetch = async (url, o) => {
+    const u = new URL(url); calls.push(`${o.method} ${u.pathname}`);
+    const ok = (j, status = 200) => new Response(JSON.stringify(j), { status, headers: { "content-type": "application/json" } });
+    if (u.pathname === "/user") return ok({ login: "tundeade" });
+    if (u.pathname === "/repos/tundeade/shop/git/trees/main") return ok({ tree: Object.entries(FILES).map(([path, c]) => ({ type: "blob", path, size: c.length })) });
+    const m = /^\/repos\/tundeade\/shop\/contents\/(.+)$/.exec(u.pathname);
+    if (m && o.method === "GET") { const p = decodeURIComponent(m[1]); return FILES[p] ? ok({ type: "file", encoding: "base64", content: Buffer.from(FILES[p]).toString("base64"), sha: "sha-" + p }) : ok({ message: "Not Found" }, 404); }
+    return ok({ message: "Not Found" }, 404);
+  };
+  await g.me("PUT", "/api/account/codefix/github", { token: "github_pat_LOOKTOKEN1234567890abc" });
+  const fx = await g.me("POST", "/api/account/codefix/github/fix", { repo: "tundeade/shop", branch: "main", paths: ["cart.php"], question: "fix the cart", features: ["tasks", "recommend", "question", "look", "planFirst"] });
+  assert.equal(fx.statusCode, 200, fx.body);
+  const sent = seen.at(-1).messages.map((x) => x.content).join("\n");
+  assert.match(sent, /LOOKING AROUND THE PROJECT/); assert.match(sent, /PLAN FIRST/);
+  const chatId = fx.json().chatId;
+  const r = await g.me("POST", `/api/account/codefix/chats/${chatId}/look`, { look: [{ op: "list", arg: "." }, { op: "search", arg: "grandTotal" }, { op: "read", arg: "total.js:1-2" }, { op: "read", arg: "config/secrets.json" }, { op: "search", arg: "sk_live" }] });
+  assert.equal(r.statusCode, 200, r.body);
+  const d = r.json();
+  assert.match(d.text, /list: \.\ncart\.php\nconfig\/\nsrc\//);
+  assert.match(d.text, /src\/total\.js:1: export function grandTotal/);
+  assert.match(d.text, /read: src\/total\.js \(lines 1-2 of 4\)\n1\| export function grandTotal/);
+  assert.match(d.text, /a secret file: not sent/);
+  assert.ok(!d.text.includes("sk_live_fake_000"), "secret files are never read, not even by a search");
+  assert.ok(!calls.some((c) => c.includes("secrets.json")), "never fetched from GitHub");
+  assert.ok(!calls.some((c) => !c.startsWith("GET")), "read-only");
+  assert.equal(d.steps.length, 5); assert.equal(d.steps[3].miss, true);
+  // Only GitHub chats, only your own.
+  const web = (await g.me("POST", "/api/account/codefix", { files: [{ path: "a.php", code: BUGGY }] })).json();
+  assert.equal((await g.me("POST", `/api/account/codefix/chats/${web.chatId}/look`, { look: [{ op: "list", arg: "." }] })).statusCode, 400);
+  const o = await customer("github-look-other@example.com");
+  assert.equal((await o.me("POST", `/api/account/codefix/chats/${chatId}/look`, { look: [{ op: "list", arg: "." }] })).statusCode, 404);
+  // The next message carries what was looked at.
+  const next = await g.me("POST", "/api/account/codefix", { chatId, question: "(Here is what you looked at in the repository.)", looked: d.text, features: ["tasks", "recommend", "question", "look", "planFirst"] });
+  assert.equal(next.statusCode, 200, next.body);
+  assert.match(seen.at(-1).messages.at(-1).content, /WHAT YOU LOOKED AT[\s\S]*grandTotal/);
+});
+
+test("CodeFix in Chrome looks around the live website (not a source folder); plan first is asked for", () => {
+  const t = requestText({ mode: "fix", question: "the cart total is wrong", client: "chrome-agent", look: true, planFirst: true });
+  assert.match(t, /LOOKING AROUND THE WEBSITE/); assert.doesNotMatch(t, /LOOKING AROUND THE PROJECT/); assert.match(t, /PLAN FIRST/);
+  assert.match(requestText({ mode: "fix", question: "x", client: "vscode", look: true }), /LOOKING AROUND THE PROJECT/);
+  assert.doesNotMatch(requestText({ mode: "site", question: "x", client: "chrome-agent", look: true }), /LOOKING AROUND/);
+});

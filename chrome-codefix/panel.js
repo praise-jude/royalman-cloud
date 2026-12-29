@@ -121,16 +121,34 @@ function card(title, { where = "Page", cmd = "", since = Date.now() } = {}) {
 // A grey line on the timeline: what CodeFix is doing, in its own words ("Opening your profile.").
 const say = (text) => { const d = add("say", esc(text)); if (thinking) log.appendChild(thinking); return d; };
 
-async function ask(body, label, shown) {
+// Plan first (like VS Code 0.8.0): a big job comes back as a plan with "Yes, build it". On unless switched off in settings.
+let planFirst = true;
+chrome.storage.local.get("planFirst").then((o) => { planFirst = o.planFirst !== false; $("setPlanFirst").checked = planFirst; });
+$("setPlanFirst").onchange = () => { planFirst = $("setPlanFirst").checked; chrome.storage.local.set({ planFirst }); };
+const LOOKED = "(CodeFix looked: ";
+async function ask(body, label, shown, opts = {}) {
   if (!key) return showAuth();
-  add("me", (label ? `<span class="tag">${esc(label)}</span>` : "") + esc(shown));
+  if (!opts.silent) add("me", (label ? `<span class="tag">${esc(label)}</span>` : "") + esc(shown));
   working(true);
+  let again = null;
+  // CodeFix can look around the website of the page it's working on (its own scripts, styles and links), not in a site check.
+  const canLook = !!page && body.mode !== "site";
   try {
-    const r = await api("POST", "/api/codefix/v1/fix", { ...body, features: ["tasks", "recommend"], reply: $("reply").value, ...(body.mode === "design" && $("kind").value ? { kind: $("kind").value } : {}), chatId: chatId ?? undefined });
+    const r = await api("POST", "/api/codefix/v1/fix", { ...body, features: ["tasks", "recommend", "question", ...(planFirst ? ["planFirst"] : []), ...(canLook ? ["look"] : [])], reply: $("reply").value, ...(body.mode === "design" && $("kind").value ? { kind: $("kind").value } : {}), chatId: chatId ?? undefined });
     chatId = r.chatId; lastAt = r.at;
     for (const q of r.answer.searched ?? []) step(`Searched Google: ${q.q}${q.n ? "" : " (nothing found)"}`, !!q.n);
     step(`Thought for ${clock(Math.max(1000, Date.now() - startedAt))}`);
     render(r.answer, r.at);
+    // It asked to look around the website first: look (in the page, same website only), then ask again by itself, 4 times at most.
+    if (canLook && r.answer.look?.length && !r.answer.files?.length && (opts.round ?? 0) < 4) {
+      let seen = null;
+      try { seen = await inPage(page.tabId, siteLook, [r.answer.look.slice(0, 6)], "ISOLATED"); } catch (e) { step("Couldn't look around this website: " + e.message, false); }
+      if (seen) {
+        for (const x of seen.steps) step(`${x.what}${x.miss ? "" : x.n ? ` · ${x.n} ${/^Read/.test(x.what) ? "lines" : "found"}` : " · nothing found"}`, !x.miss);
+        const looked = ((opts.looked ? opts.looked + "\n\n" : "") + seen.text).slice(-70000);
+        again = [{ mode: body.mode === "site" ? "fix" : body.mode, question: (LOOKED + seen.steps.map((x) => x.what).join(" · ") + ")").slice(0, 4000), looked }, null, "", { silent: true, round: (opts.round ?? 0) + 1, looked }];
+      }
+    }
     // It answered an action with words ("I don't have access…"): offer to do it in the browser instead.
     const said = `${r.answer.problem ?? ""} ${r.answer.fix ?? ""}`;
     if (body.mode !== "site" && shown && ACTION_RE.test(shown) && (SITE_WORDS_RE.test(shown) || NO_ACCESS_RE.test(said)))
@@ -140,6 +158,7 @@ async function ask(body, label, shown) {
     if (e.status === 401) { await chrome.storage.local.remove("key"); return showAuth("Please sign in again."); }
     add("err", esc(e.message));
   } finally { working(false); }
+  if (again) return ask(...again);
 }
 
 const fileName = (f) => (f.path === "snippet" ? "fixed-code.txt" : f.path);
@@ -152,6 +171,7 @@ function render(a, at = null, worked = false) {
   if (a.tasks?.length) { const n = a.tasks.filter((t) => t.done).length;
     h += `<div class="tasks"><div class="row"><b>Tasks</b><span class="grow"></span><span class="muted">${n} of ${a.tasks.length} done</span></div><div class="bar"><i style="width:${Math.round((n / a.tasks.length) * 100)}%"></i></div>`
       + a.tasks.map((t) => `<div class="task${t.done ? " done" : ""}"><span class="ck">${t.done ? "✓" : "○"}</span><span class="tx">${esc(t.text)}</span></div>`).join("") + "</div>"; }
+  if (a.plan?.length) h += `<div class="recommend"><b>The plan</b>${a.plan.map((p, k) => `<div class="rec"><span>${k + 1}. <b>${esc(p.path)}</b>${p.what ? " — " + esc(p.what) : ""}</span></div>`).join("")}</div>`;
   if (a.fix) h += `<h4>The fix</h4><p>${fmt(a.fix)}</p>`;
   if (a.steps) h += `<h4>Steps</h4><p>${fmt(a.steps)}</p>`;
   if (a.need?.length && !a.files?.length) h += `<p>CodeFix needs to see: <b>${a.need.map(esc).join(", ")}</b>. Press 📎 to add ${a.need.length > 1 ? "them" : "it"}, then Send.</p>`;
@@ -164,6 +184,7 @@ function render(a, at = null, worked = false) {
       + `<details><summary class="muted">See the fixed code</summary><pre>${esc(f.code)}</pre></details></div>`;
   }
   if (a.recommend?.length) h += `<div class="recommend"><b>CodeFix recommends</b>${a.recommend.map((x) => `<div class="rec"><span>${esc(x)}</span><button class="ghost sm" data-dothis="${esc(x)}">Do this</button></div>`).join("")}</div>`;
+  if (a.question?.text) h += `<div class="recommend"><b>${esc(a.question.text)}</b>${a.question.options?.length ? `<div class="row">${a.question.options.map((o, k) => `<button class="${k ? "ghost " : ""}sm" data-reply="${esc(o)}">${esc(o)}</button>`).join("")}</div>` : `<div class="muted">Answer below.</div>`}</div>`;
   if (a.test) h += `<h4>How to test it</h4><p>${fmt(a.test)}</p>`;
   if (a.lesson) h += `<h4>Lesson</h4><p>${fmt(a.lesson)}</p>`;
   if (a.sources?.length) h += `<h4>Sources</h4><p>${a.sources.filter((x) => /^https?:\/\//.test(x.url)).map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a> <span class="muted">${esc(new URL(x.url).hostname)}</span>`).join("<br>")}</p>`;
@@ -187,6 +208,8 @@ function zipAll({ zip, notes }) {
   save(makeZip([...zip.map((f) => ({ name: fileName(f), text: f.code })), { name: "CODEFIX-NOTES.txt", text: where + text + "\n" }]), `codefix-${host}-${new Date().toISOString().slice(0, 10)}.zip`);
 }
 log.addEventListener("click", async (e) => {
+  const rp = e.target.closest("button[data-reply]");
+  if (rp) { if (busy) return; rp.closest(".row").querySelectorAll("button").forEach((b) => (b.disabled = true)); $("text").value = rp.dataset.reply; return sendTyped(); }
   const dt = e.target.closest("button[data-dothis]");
   if (dt) { if (busy) return; $("text").value = `Please do this: ${dt.dataset.dothis}`; return sendTyped(); }
   const ag = e.target.closest("button[data-agent]");
