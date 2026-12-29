@@ -10,6 +10,7 @@ import { createGithub } from "../lib/codefix-github.js";
 import { codefixSearch, resultsText, safeQuery, searchAllowance } from "../lib/codefix-search.js";
 import { guidesFor } from "../lib/doctor/guides.js";
 import studyRoutes from "./codefix-studies.js";
+import accountRoutes from "./codefix-account.js";
 import browseRoutes from "./codefix-browse.js";
 import computerRoutes from "./codefix-computer.js";
 
@@ -533,6 +534,8 @@ export default async function codefixRoutes(app, { ctx }) {
   await browseRoutes(app, { ctx, key, bad, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI });
   // CodeFix works the customer's computer (the Windows desktop app), Student and Pro only.
   await computerRoutes(app, { ctx, key, bad, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI });
+  // The account menu (who, plan, usage, links, feedback, guest passes), the same in every app.
+  await accountRoutes(app, { ctx, key, bad, tokenState, codefixPlan, codefixSettings });
   app.get("/api/codefix/v1/me", key, async (req) => {
     const s = await codefixSettings(db);
     const plan = await codefixPlan(db, req.customer.id, s);

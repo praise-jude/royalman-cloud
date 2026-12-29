@@ -164,3 +164,54 @@ test("Admin → CodeFix: shared lessons listed (never who gave them) and deleted
   assert.equal((await owner("GET", "/api/codefix-admin/lessons")).json().total, 0);
   assert.ok((await db.query("SELECT 1 FROM audit_log WHERE action = 'codefix.lesson_deleted'")).rows.length, "audited");
 });
+
+test("CodeFix account menu: who, plan, usage and links in every app; feedback reaches Admin; guest passes from paying customers, once per person", async () => {
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 5, \"hosting_daily\": 15}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const told = [];
+  portal.ctx.automation = { notify: async (t) => { told.push(t); } };
+  const a = await customer("menu-owner@example.ng");
+  const acc = (await a.me("GET", "/api/account/codefix/account")).json();
+  assert.equal(acc.email, "menu-owner@example.ng"); assert.equal(acc.plan.id, "free");
+  assert.ok(acc.usage.resetsAt, "usage says when it resets");
+  assert.match(acc.links.apps.vscode, /marketplace\.visualstudio\.com/); assert.match(acc.links.apps.windows, /github\.com\/.+\.exe$/);
+  assert.equal(acc.guestPasses.canShare, false, "free accounts can't share passes");
+  assert.equal((await a.me("POST", "/api/account/codefix/guest-passes")).statusCode, 403);
+
+  // The same menu with a CodeFix key (VS Code, Chrome, Windows).
+  const { token } = (await a.me("POST", "/api/account/codefix/tokens", { name: "Laptop" })).json();
+  const call = (m, u, p) => portal.inject({ method: m, url: u, payload: p, headers: { authorization: `Bearer ${token}` } });
+  assert.equal((await call("GET", "/api/codefix/v1/account")).json().email, "menu-owner@example.ng");
+  assert.equal((await call("POST", "/api/codefix/v1/feedback", { message: "x" })).statusCode, 400, "a few words needed");
+  assert.equal((await call("POST", "/api/codefix/v1/feedback", { message: "The preview button is great", kind: "praise", source: "vscode", version: "0.7.6" })).statusCode, 200);
+  assert.equal((await a.me("POST", "/api/account/codefix/feedback", { message: "Please add dark mode", kind: "idea" })).statusCode, 200);
+  assert.match(told.join("\n"), /CodeFix feedback \(vscode 0\.7\.6\).*preview button/);
+  const fb = (await owner("GET", "/api/codefix-admin/feedback")).json();
+  assert.equal(fb.unread, 2); assert.equal(fb.feedback[0].message, "Please add dark mode");
+  assert.equal((await owner("POST", `/api/codefix-admin/feedback/${fb.feedback[0].id}/read`)).statusCode, 200);
+  assert.equal((await owner("GET", "/api/codefix-admin/feedback")).json().unread, 1);
+  assert.equal((await a.me("GET", "/api/codefix-admin/feedback")).statusCode >= 401, true, "customers can't read it");
+
+  // Paying: share up to 3 a month; a friend gets Pro for 7 days, once.
+  await db.query("INSERT INTO dev_subscriptions (customer_id, product_id, paid_until) VALUES ($1, 'codefix_pro', now() + interval '30 days')", [a.id]);
+  const p1 = (await call("POST", "/api/codefix/v1/guest-passes")).json();
+  assert.match(p1.url, /^http:\/\/portal\.test\/codefix\/guest\/[\w-]+$/);
+  const p2 = (await a.me("POST", "/api/account/codefix/guest-passes")).json();
+  const p3 = (await a.me("POST", "/api/account/codefix/guest-passes")).json();
+  assert.equal((await a.me("POST", "/api/account/codefix/guest-passes")).statusCode, 409, "3 a month");
+  assert.equal((await a.me("DELETE", `/api/account/codefix/guest-passes/${p3.code}`)).statusCode, 200, "an unused pass can be cancelled");
+  assert.equal((await portal.inject({ method: "GET", url: `/api/public/codefix/guest/${p3.code}` })).statusCode, 404);
+  const look = (await portal.inject({ method: "GET", url: `/api/public/codefix/guest/${p1.code}` })).json();
+  assert.deepEqual(look, { from: "Ngozi", days: 7, used: false });
+  assert.equal((await a.me("POST", `/api/account/codefix/guest/${p1.code}`)).statusCode, 409, "not your own");
+  const f = await customer("menu-friend@example.ng");
+  const took = await f.me("POST", `/api/account/codefix/guest/${p1.code}`);
+  assert.equal(took.statusCode, 200, took.body);
+  const fa = (await f.me("GET", "/api/account/codefix/account")).json();
+  assert.equal(fa.plan.id, "pro"); assert.equal(fa.plan.guest, true); assert.equal(fa.guestPasses.canShare, false, "a guest can't pass it on");
+  assert.equal((await f.me("POST", `/api/account/codefix/guest/${p2.code}`)).statusCode, 409, "once per person");
+  const g = await customer("menu-third@example.ng");
+  assert.equal((await g.me("POST", `/api/account/codefix/guest/${p1.code}`)).statusCode, 409, "a used pass is used");
+  assert.equal((await a.me("DELETE", `/api/account/codefix/guest-passes/${p1.code}`)).statusCode, 404, "a used pass can't be cancelled");
+  const mine = (await a.me("GET", "/api/account/codefix/account")).json().guestPasses;
+  assert.equal(mine.left, 1); assert.equal(mine.passes.find((x) => x.code === p1.code).used, true);
+});

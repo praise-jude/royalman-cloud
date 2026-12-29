@@ -86,6 +86,11 @@ export async function codefixPlan(db, customerId, s = null) {
     if (p) return { plan, name: p.name, paidUntil: p.paidUntil, ...FREE, tokens: PLAN_TOKENS[plan], ...p.limits, ...use(plan),
       session: limitOf(s.paid_session_minutes), windowHours, weekly: limitOf(s[`${plan}_weekly_tokens`]) };
   }
+  // A guest pass from a paying customer: CodeFix Pro for a few days (Account menu → Guest passes).
+  const { rows: [g] } = await db.query(`SELECT g.trial_until, p.limits FROM codefix_guest_passes g JOIN dev_products p ON p.id = 'codefix_pro'
+    WHERE g.redeemed_by = $1 AND g.trial_until > now() ORDER BY g.trial_until DESC LIMIT 1`, [customerId]).catch(() => ({ rows: [] }));
+  if (g) return { plan: "pro", name: "CodeFix Pro · guest pass", paidUntil: g.trial_until, guest: true, ...FREE, tokens: PLAN_TOKENS.pro, ...g.limits, ...use("pro"),
+    session: limitOf(s.paid_session_minutes), windowHours, weekly: limitOf(s.pro_weekly_tokens) };
   const { rows: [h] } = await db.query("SELECT 1 FROM hosting_services WHERE customer_id = $1 AND status = 'active' LIMIT 1", [customerId]).catch(() => ({ rows: [] }));
   const daily = h ? Math.max(Number(s.free_daily), Number(s.hosting_daily)) : Number(s.free_daily);
   return { plan: h ? "hosting" : "free", name: h ? "Free with hosting" : "Free", paidUntil: null, ...FREE, daily, tokens: Number(h ? s.hosting_tokens : s.free_tokens), ...use(h ? "hosting" : "free"),

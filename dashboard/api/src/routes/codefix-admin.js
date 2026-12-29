@@ -136,6 +136,21 @@ export default async function codefixAdminRoutes(app, { ctx }) {
     return { ok: true };
   });
 
+  // What customers sent from the account menu (Send feedback), newest first; unread ones count on the card.
+  app.get("/api/codefix-admin/feedback", { config: { perm: "billing.manage" } }, async () => {
+    const { rows } = await db.query(`SELECT f.id, f.source, f.version, f.kind, f.message, f.created_at, f.read_at, c.name, c.email
+      FROM codefix_feedback f LEFT JOIN customers c ON c.id = f.customer_id ORDER BY f.created_at DESC LIMIT 100`);
+    const { rows: [n] } = await db.query("SELECT count(*) FILTER (WHERE read_at IS NULL)::int AS unread, count(*)::int AS total FROM codefix_feedback");
+    const { rows: [g] } = await db.query("SELECT count(*)::int AS made, count(redeemed_by)::int AS used FROM codefix_guest_passes");
+    return { unread: n.unread, total: n.total, guestPasses: g, feedback: rows.map((r) => ({ id: r.id, source: r.source, version: r.version, kind: r.kind, message: r.message, at: r.created_at, read: !!r.read_at, name: r.name, email: r.email })) };
+  });
+  app.post("/api/codefix-admin/feedback/:id/read", { config: { perm: "billing.manage" } }, async (req, reply) => {
+    if (!/^[0-9a-f-]{36}$/i.test(String(req.params.id))) return reply.code(404).send({ error: "feedback not found" });
+    const { rowCount } = await db.query("UPDATE codefix_feedback SET read_at = coalesce(read_at, now()) WHERE id = $1", [req.params.id]);
+    if (!rowCount) return reply.code(404).send({ error: "feedback not found" });
+    return { ok: true };
+  });
+
   app.post("/api/codefix-admin/customers/:id", { config: { perm: "billing.manage" } }, async (req, reply) => {
     const b = CHANGE.safeParse(req.body ?? {});
     if (!b.success) return reply.code(400).send({ error: b.error.issues[0]?.message ?? "check what you sent" });

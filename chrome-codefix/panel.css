@@ -16,6 +16,8 @@ button.icon:hover, .btnlike.icon:hover, button.icon[aria-expanded="true"] { back
 #soundBtn.muted .off { display: inline; }
 #mic.rec { color: var(--accent); background: var(--soft); }
 .menu { position: absolute; right: 10px; top: 44px; z-index: 10; min-width: 210px; background: var(--menu); border: 1px solid var(--line); border-radius: 12px; padding: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.28); display: flex; flex-direction: column; gap: 2px; }
+.menu .who { display: flex; flex-direction: column; padding: 6px 10px; overflow-wrap: anywhere; font-size: 13px; }
+.menu .sep { height: 1px; background: var(--line); margin: 3px 6px; }
 .menu.sub { position: static; box-shadow: none; border: none; padding: 0 0 4px 10px; min-width: 0; }
 .menu button { background: transparent; color: var(--fg); justify-content: flex-start; width: 100%; padding: 8px 10px; border-radius: 8px; font-size: 14px; }
 .menu button:hover, .menu button:focus-visible { background: var(--soft); outline: none; }

@@ -183,15 +183,20 @@ ipcMain.handle("sign-in", () => {
   shell.openExternal(`${SERVER}/account/codefix/connect?state=${signInState}&scheme=${SCHEME}`);
 });
 ipcMain.handle("sign-out", () => { saveKey(null); });
-ipcMain.handle("open", (_e, url) => { if (/^https:\/\/(?:[a-z0-9-]+\.)*royalmancloud\.com(?:\/|$)/.test(url)) shell.openExternal(url); });
+// Only Royalman's own pages and the other CodeFix apps' store pages (Get apps and extensions) open from the window.
+const OPENABLE = [/^https:\/\/(?:[a-z0-9-]+\.)*royalmancloud\.com(?:\/|$)/, /^https:\/\/marketplace\.visualstudio\.com\/items\?itemName=royalmancloud\./, /^https:\/\/chromewebstore\.google\.com\/detail\/royalman-codefix\//, /^https:\/\/github\.com\/praise-jude\/royalman-cloud\/releases\//];
+ipcMain.handle("open", (_e, url) => { if (OPENABLE.some((r) => r.test(String(url)))) shell.openExternal(String(url)); });
 ipcMain.handle("api", async (_e, method, route, body) => {
-  if (!/^\/api\/codefix\/v1\/(me|fix|chats)(\/|$|\?)/.test(route)) throw new Error("not allowed");
+  if (!/^\/api\/codefix\/v1\/(me|fix|chats|account|feedback|guest-passes)(\/|$|\?)/.test(route)) throw new Error("not allowed");
+  // Feedback says which version of the app sent it.
+  if (/^\/api\/codefix\/v1\/feedback$/.test(route) && body && typeof body === "object") body = { ...body, version: app.getVersion() };
   try { return { ok: true, data: await api(method, route, body) }; } catch (e) { return { ok: false, error: e.message, status: e.status }; }
 });
-ipcMain.handle("job-start", (_e, goal) => {
+const REPLY_LANGS = ["auto", "English", "Nigerian Pidgin", "Yoruba", "Igbo", "Hausa", "French"];
+ipcMain.handle("job-start", (_e, goal, reply) => {
   if (job && !job.stopped && !job.waiting) return false;
   job = { id: null, stopped: false, started: Date.now(), steps: 0 };
-  runJob({ goal: String(goal).slice(0, 1500), reply: "auto" });
+  runJob({ goal: String(goal).slice(0, 1500), reply: REPLY_LANGS.includes(reply) ? reply : "auto" });
   return true;
 });
 ipcMain.handle("job-answer", (_e, text) => {

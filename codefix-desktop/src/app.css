@@ -82,3 +82,13 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .modal ul { padding-left: 18px; margin: 8px 0; }
 .modal li { margin: 4px 0; }
 .goal { background: var(--soft); border-radius: 8px; padding: 6px 10px; margin: 6px 0; white-space: pre-wrap; }
+
+/* The account menu (👤 in the header). */
+header { position: relative; }
+#acctMenu { position: absolute; right: 10px; top: 46px; z-index: 30; width: 290px; max-height: calc(100vh - 60px); overflow-y: auto; background: var(--box); border: 1px solid var(--line); border-radius: 12px; padding: 5px; box-shadow: 0 12px 30px rgba(0, 0, 0, .22); display: flex; flex-direction: column; }
+#acctMenu .mi { display: flex; justify-content: space-between; gap: 10px; width: 100%; border: 0; border-radius: 8px; background: none; padding: 7px 10px; text-align: left; }
+#acctMenu .mi:hover, #acctMenu .mi:focus-visible { background: var(--soft); outline: none; }
+#acctMenu .mh { display: flex; flex-direction: column; padding: 7px 10px; overflow-wrap: anywhere; }
+#acctMenu .sep { height: 1px; background: var(--line); margin: 4px 6px; }
+#acctMenu .fb { display: flex; flex-direction: column; gap: 6px; padding: 4px 10px 8px; }
+#acctMenu .fb textarea, #acctMenu .fb select { font: inherit; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); padding: 6px; }

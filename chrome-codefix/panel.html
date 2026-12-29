@@ -10,18 +10,43 @@
       <button id="moreBtn" class="icon" title="More" aria-label="More" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg></button>
     </span>
     <div id="menu" class="menu" role="menu" hidden>
+      <div id="menuWho" class="who"><b id="menuEmail">Your account</b><span id="menuPlan" class="muted"></span></div>
+      <button role="menuitem" data-menu="usage">Usage <span class="grow"></span><span id="menuUsage" class="muted"></span></button>
+      <div class="sep"></div>
       <button role="menuitem" data-menu="settings">Extension settings</button>
       <button role="menuitem" data-menu="language" aria-haspopup="menu">Language <span class="grow"></span><span aria-hidden="true">›</span></button>
       <div id="langMenu" class="menu sub" role="menu" hidden></div>
       <button role="menuitem" data-menu="chrome">Find a Chrome setting</button>
       <button role="menuitem" data-menu="sound">Mute all tabs</button>
-      <button role="menuitem" data-menu="website">CodeFix on royalmancloud.com</button>
+      <button role="menuitem" data-menu="help">Get help</button>
+      <button role="menuitem" data-menu="feedback">Send feedback</button>
+      <div class="sep"></div>
+      <button role="menuitem" data-menu="upgrade" id="menuUpgrade">Upgrade plan</button>
+      <button role="menuitem" data-menu="apps" aria-haspopup="menu">Get apps and extensions <span class="grow"></span><span aria-hidden="true">›</span></button>
+      <div id="appsMenu" class="menu sub" role="menu" hidden>
+        <button role="menuitem" data-app="vscode">VS Code extension</button>
+        <button role="menuitem" data-app="windows">Windows app</button>
+        <button role="menuitem" data-app="web">CodeFix on royalmancloud.com</button>
+      </div>
+      <button role="menuitem" data-menu="guest">Share guest passes <span class="grow"></span><span id="menuGuest" class="muted"></span></button>
+      <div class="sep"></div>
+      <button role="menuitem" data-menu="signout">Log out</button>
     </div>
   </header>
 
   <section id="history" class="page" hidden>
     <div class="pagehead"><button class="icon" data-back aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><b>Recent chats</b></div>
     <div id="historyList" class="list"></div>
+  </section>
+
+  <section id="feedback" class="page" hidden>
+    <div class="pagehead"><button class="icon" data-back aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><b>Send feedback</b></div>
+    <div class="group">
+      <p class="muted">The Royalman team reads every message. Don't include passwords or keys.</p>
+      <label class="line">Kind <select id="fbKind"><option value="idea">💡 Idea</option><option value="problem">🐞 Problem</option><option value="praise">🎉 Praise</option></select></label>
+      <textarea id="fbText" rows="5" maxlength="2000" placeholder="What should we know?" style="width:100%;box-sizing:border-box"></textarea>
+      <div class="row"><span class="grow"></span><button id="fbSend">Send</button></div>
+    </div>
   </section>
 
   <section id="settings" class="page" hidden>

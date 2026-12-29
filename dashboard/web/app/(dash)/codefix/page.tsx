@@ -173,6 +173,36 @@ function Lessons() {
   );
 }
 
+type Feedback = { id: string; source: string; version: string | null; kind: "idea" | "problem" | "praise"; message: string; at: string; read: boolean; name: string | null; email: string | null };
+const FB_KIND = { idea: "💡 Idea", problem: "🐞 Problem", praise: "🎉 Praise" };
+const FB_SOURCE: Record<string, string> = { web: "Website", vscode: "VS Code", chrome: "Chrome", windows: "Windows app" };
+// What customers sent with Send feedback in the CodeFix account menu (every app), and how guest passes are going.
+function FeedbackCard() {
+  const toast = useToast();
+  const { data, error, reload } = useApi<{ unread: number; total: number; guestPasses: { made: number; used: number }; feedback: Feedback[] }>("/api/codefix-admin/feedback");
+  const read = async (f: Feedback) => { try { await api("POST", `/api/codefix-admin/feedback/${f.id}/read`); reload(); } catch (e: any) { toast(e.message, true); } };
+  return (
+    <Card title={`Feedback${data?.unread ? ` (${data.unread} new)` : ""}`} note="From Send feedback in the CodeFix account menu — website, VS Code, Chrome and the Windows app. Each one is also sent to you as a message.">
+      {error && <div className="banner">{error}</div>}
+      {data && <p className="note" style={{ marginTop: 0 }}><b>{data.total}</b> message{data.total === 1 ? "" : "s"} · guest passes shared <b>{data.guestPasses.made}</b>, used <b>{data.guestPasses.used}</b>.</p>}
+      {!data ? <Loading /> : !data.feedback.length ? <p className="note">None yet.</p> : (
+        <div className="grid" style={{ gap: 8 }}>
+          {data.feedback.map((f) => (
+            <div key={f.id} className="tile" style={{ gap: 4, opacity: f.read ? 0.7 : 1 }}>
+              <span style={{ whiteSpace: "pre-wrap" }}>{f.message}</span>
+              <span className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <Tag>{FB_KIND[f.kind] ?? f.kind}</Tag>
+                <span className="note" style={{ fontSize: 11.5 }}>{FB_SOURCE[f.source] ?? f.source}{f.version ? ` ${f.version}` : ""} · {f.name || "deleted account"}{f.email ? ` (${f.email})` : ""} · {when(f.at)}</span>
+                {!f.read && <button className="btn sm ghost" onClick={() => read(f)}>Mark read</button>}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function Customers({ q, setQ }: { q: string; setQ: (s: string) => void }) {
   const [typed, setTyped] = useState(q);
   const { data, error, reload } = useApi<{ customers: Customer[] }>(q.trim().length >= 2 ? `/api/codefix-admin/customers?q=${encodeURIComponent(q.trim())}` : null);
@@ -218,6 +248,7 @@ export default function CodeFixAdmin() {
       </div>
 
       {d.ai && <AiChoice ai={d.ai} reload={reload} />}
+      <FeedbackCard />
       <Lessons />
 
       <Customers q={q} setQ={setQ} />

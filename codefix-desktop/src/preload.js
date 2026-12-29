@@ -8,7 +8,7 @@ contextBridge.exposeInMainWorld("codefix", {
   signOut: () => ipcRenderer.invoke("sign-out"),
   open: (url) => ipcRenderer.invoke("open", url),
   api: (method, route, body) => ipcRenderer.invoke("api", method, route, body),
-  start: (goal) => ipcRenderer.invoke("job-start", goal),
+  start: (goal, reply) => ipcRenderer.invoke("job-start", goal, reply),
   answer: (text) => ipcRenderer.invoke("job-answer", text),
   stop: () => ipcRenderer.invoke("job-stop"),
   onJob: (fn) => ipcRenderer.on("job", (_e, ev) => fn(ev)),

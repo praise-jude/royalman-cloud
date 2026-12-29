@@ -224,3 +224,13 @@ html.cfx-app .acct { grid-template-columns: 1fr; padding: max(12px, env(safe-are
 html.cfx-app .cfx-tabs { flex-wrap: nowrap !important; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
 html.cfx-app .cfx-tabs .btn { flex: none; }
 html.cfx-app .cfx-intro { display: none; }
+
+/* CodeFix account menu (the round button with your initials, top right of CodeFix). */
+.cfx-acct { position: relative; }
+.cfx-avatar { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-2, #eef0f3); color: var(--text); font-weight: 700; font-size: 13px; cursor: pointer; }
+.cfx-avatar:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.cfx-menu { position: absolute; right: 0; top: 44px; z-index: 50; width: 300px; max-width: calc(100vw - 24px); padding: 6px; display: flex; flex-direction: column; box-shadow: 0 12px 32px rgba(0, 0, 0, .18); }
+.cfx-mh { display: flex; flex-direction: column; padding: 8px 12px; overflow-wrap: anywhere; }
+.cfx-mi { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 8px 12px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-size: 14px; text-align: left; text-decoration: none; cursor: pointer; }
+.cfx-mi:hover, .cfx-mi:focus-visible { background: var(--surface-2, #eef0f3); outline: none; }
+.cfx-sep { height: 1px; background: var(--border); margin: 4px 6px; }

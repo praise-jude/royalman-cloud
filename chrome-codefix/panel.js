@@ -722,13 +722,13 @@ $("newChat").onclick = () => { showPage(null); newChat(); add("muted", "New chat
 // ---------- header: sound, history, the ⋯ menu, and the settings page ----------
 const LANGS = [...$("reply").options].map((o) => [o.value, o.textContent.replace(/^🗣\s*/, "")]);
 function showPage(id) {
-  for (const p of ["history", "settings"]) $(p).hidden = p !== id;
+  for (const p of ["history", "settings", "feedback"]) $(p).hidden = p !== id;
   if (key) $("chat").hidden = !!id;
   closeMenu();
 }
 for (const b of document.querySelectorAll("[data-back]")) b.onclick = () => showPage(null);
-function closeMenu() { $("menu").hidden = true; $("langMenu").hidden = true; $("moreBtn").setAttribute("aria-expanded", "false"); }
-$("moreBtn").onclick = (e) => { e.stopPropagation(); const open = $("menu").hidden; closeMenu(); $("menu").hidden = !open; $("moreBtn").setAttribute("aria-expanded", String(open)); if (open) $("menu").querySelector("button").focus(); };
+function closeMenu() { $("menu").hidden = true; $("langMenu").hidden = true; $("appsMenu").hidden = true; $("moreBtn").setAttribute("aria-expanded", "false"); }
+$("moreBtn").onclick = (e) => { e.stopPropagation(); const open = $("menu").hidden; closeMenu(); $("menu").hidden = !open; $("moreBtn").setAttribute("aria-expanded", String(open)); if (open) { $("menu").querySelector("button").focus(); loadAccount(); } };
 document.addEventListener("click", (e) => { if (!e.target.closest("#menu")) closeMenu(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeMenu(); } });
 $("langMenu").innerHTML = LANGS.map(([v, t]) => `<button role="menuitemradio" data-lang="${esc(v)}">${esc(t)}</button>`).join("");
@@ -738,14 +738,52 @@ $("menu").onclick = (e) => {
   e.stopPropagation();
   const lang = e.target.closest("[data-lang]");
   if (lang) { setReply(lang.dataset.lang); return closeMenu(); }
+  const app = e.target.closest("[data-app]");
+  if (app) { closeMenu(); return chrome.tabs.create({ url: acct?.links.apps[app.dataset.app] ?? `${SERVER}/codefix` }); }
   const b = e.target.closest("[data-menu]"); if (!b) return;
   const m = b.dataset.menu;
   if (m === "language") { markLang(); $("langMenu").hidden = !$("langMenu").hidden; return; }
+  if (m === "apps") { $("appsMenu").hidden = !$("appsMenu").hidden; return; }
   closeMenu();
   if (m === "settings") return openSettings();
   if (m === "chrome") { openSettings(); $("chromeGroup").scrollIntoView({ block: "start" }); $("chromeSearch").focus(); return; }
   if (m === "sound") return toggleSound();
-  if (m === "website") chrome.tabs.create({ url: `${SERVER}/account/codefix` });
+  if (m === "usage" || m === "upgrade") return chrome.tabs.create({ url: `${SERVER}/account/codefix?tab=plans` });
+  if (m === "help") return chrome.tabs.create({ url: acct?.links.help ?? `${SERVER}/codefix` });
+  if (m === "feedback") { showPage("feedback"); return $("fbText").focus(); }
+  if (m === "guest") return guestPass();
+  if (m === "signout") return $("signOut").click();
+};
+
+// The account part of the ⋯ menu, the same as on the website, in VS Code and in the Windows app.
+let acct = null;
+const whenIs = (iso) => { const d = new Date(iso), days = Math.round((d - Date.now()) / 86400000); const t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); return days <= 0 ? `today ${t}` : days === 1 ? `tomorrow ${t}` : d.toLocaleDateString([], { weekday: "short" }); };
+async function loadAccount() {
+  try { acct = await api("GET", "/api/codefix/v1/account"); } catch { return; }
+  const u = acct.usage || {}, pct = u.daily ? Math.min(100, Math.round((u.used / u.daily) * 100)) : null;
+  $("menuEmail").textContent = acct.email;
+  $("menuPlan").textContent = acct.plan.name + (acct.plan.paidUntil ? ` · until ${new Date(acct.plan.paidUntil).toLocaleDateString()}` : "");
+  $("menuUsage").textContent = pct == null ? "no daily limit" : `${pct}% · resets ${whenIs(u.resetsAt)}`;
+  $("menuUpgrade").hidden = acct.plan.id === "pro" && !acct.plan.guest;
+  $("menuGuest").textContent = acct.guestPasses.canShare ? `${acct.guestPasses.left} left` : "";
+}
+async function guestPass() {
+  if (!acct?.guestPasses.canShare) return chrome.tabs.create({ url: `${SERVER}/account/codefix?tab=guests` });
+  try {
+    const p = await api("POST", "/api/codefix/v1/guest-passes");
+    await navigator.clipboard.writeText(p.url).catch(() => {});
+    add("ai", `🎟 Guest pass link copied: <code>${esc(p.url)}</code><br>Send it to a friend — they get CodeFix Pro free for ${p.days} days.`);
+    loadAccount();
+  } catch (x) { add("err", esc(x.message)); }
+}
+$("fbSend").onclick = async () => {
+  const t = $("fbText").value.trim(); if (t.length < 3) return $("fbText").focus();
+  $("fbSend").disabled = true; $("fbSend").textContent = "Sending…";
+  try {
+    await api("POST", "/api/codefix/v1/feedback", { message: t, kind: $("fbKind").value, source: "chrome", version: chrome.runtime.getManifest().version });
+    $("fbText").value = ""; showPage(null); add("ai", "Thanks — your feedback was sent to the Royalman team.");
+  } catch (x) { add("err", esc(x.message)); }
+  finally { $("fbSend").disabled = false; $("fbSend").textContent = "Send"; }
 };
 
 // Sound: one press mutes every tab (press again to unmute). "Keep new tabs muted" is done by background.js.

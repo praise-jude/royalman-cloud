@@ -19,10 +19,10 @@ function add(cls, html) { $("hello")?.remove(); const d = document.createElement
 const scroll = () => { $("log").scrollTop = $("log").scrollHeight; };
 
 // ---------- signing in ----------
-function showSignIn(note = "") { $("signin").hidden = false; $("chat").hidden = true; $("outBtn").hidden = true; $("newBtn").hidden = true; $("left").textContent = ""; $("signinNote").textContent = note; }
+function showSignIn(note = "") { $("signin").hidden = false; $("chat").hidden = true; $("acctBtn").hidden = true; $("newBtn").hidden = true; $("acctMenu").hidden = true; $("left").textContent = ""; $("signinNote").textContent = note; }
 async function start() {
   if (!(await cf.signed())) return showSignIn();
-  $("signin").hidden = true; $("chat").hidden = false; $("outBtn").hidden = false; $("newBtn").hidden = false;
+  $("signin").hidden = true; $("chat").hidden = false; $("acctBtn").hidden = false; $("newBtn").hidden = false;
   try { me = await api("GET", "/api/codefix/v1/me"); showLeft(me.usage); setMode(mode); }
   catch (e) { if (e.status !== 401) add("err", esc(e.message)); }
   $("text").focus();
@@ -33,7 +33,6 @@ function showLeft(u) {
 }
 $("signinBtn").onclick = async () => { await cf.signIn(); $("signinNote").textContent = "Finish in your browser: sign in and press Connect the CodeFix app. This window updates by itself."; };
 cf.onSignedIn(() => start());
-$("outBtn").onclick = async () => { if (!confirm("Sign out of CodeFix on this computer?")) return; await cf.signOut(); showSignIn(); };
 $("newBtn").onclick = () => { if (busy) return; chatId = null; $("log").innerHTML = ""; add("cf", "<p>New chat. What are we working on?</p>"); };
 $("plansBtn").onclick = () => cf.open(PLANS);
 
@@ -64,7 +63,7 @@ async function chat(t) {
   const wait = add("cf", '<span class="dots"><i></i><i></i><i></i></span>');
   const at = Date.now();
   try {
-    const r = await api("POST", "/api/codefix/v1/fix", { mode: "fix", question: t, features: ["question", "tasks", "recommend"], chatId: chatId ?? undefined });
+    const r = await api("POST", "/api/codefix/v1/fix", { mode: "fix", question: t, reply: replyLang(), features: ["question", "tasks", "recommend"], chatId: chatId ?? undefined });
     chatId = r.chatId;
     wait.remove();
     render(r.answer, Date.now() - at);
@@ -108,7 +107,7 @@ $("allowYes").onclick = async () => {
   add("me", esc(pendingGoal)); $("text").value = "";
   newJobView();
   busy = true; $("sendBtn").disabled = true; $("stopBtn").hidden = false;
-  if (!(await cf.start(pendingGoal))) { busy = false; $("stopBtn").hidden = true; add("err", "A job is already running."); }
+  if (!(await cf.start(pendingGoal, replyLang()))) { busy = false; $("stopBtn").hidden = true; add("err", "A job is already running."); }
 };
 function newJobView() {
   const d = add("cf", '<div class="tl"></div>');
@@ -163,3 +162,62 @@ function finish(ev) {
 function endLine(t) { if (!jobView) return; const p = document.createElement("div"); p.className = "end"; p.textContent = t; jobView.el.appendChild(p); scroll(); }
 
 start();
+
+// ---------- the account menu (👤), the same as on the website, in VS Code and in Chrome ----------
+const LANGS = ["auto", "English", "Nigerian Pidgin", "Yoruba", "Igbo", "Hausa", "French"];
+function replyLang() { const v = localStorage.getItem("cfx.reply") || "auto"; return LANGS.includes(v) ? v : "auto"; }
+let acct = null, acctView = "";
+const amenu = $("acctMenu");
+const whenIs = (iso) => { const d = new Date(iso), days = Math.round((d - Date.now()) / 86400000); const t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); return days <= 0 ? "today " + t : days === 1 ? "tomorrow " + t : d.toLocaleDateString([], { weekday: "short" }); };
+const mi = (act, label, extra = "") => `<button class="mi" role="menuitem" data-act="${esc(act)}"><span>${esc(label)}</span><span class="muted">${esc(extra)}</span></button>`;
+const page = (tab) => "https://royalmancloud.com/account/codefix" + (tab ? "?tab=" + tab : "");
+function drawAcct() {
+  if (!acct) { amenu.innerHTML = '<div class="mh muted">Loading…</div>'; return; }
+  const a = acct, u = a.usage || {}, pct = u.daily ? Math.min(100, Math.round((u.used / u.daily) * 100)) : null, lang = replyLang();
+  if (acctView === "apps") amenu.innerHTML = mi("back", "‹ Back") + mi("url:" + a.links.apps.vscode, "VS Code extension", "↗") + mi("url:" + a.links.apps.chrome, "Chrome extension", "↗") + mi("url:" + a.links.apps.web, "CodeFix on the website", "↗");
+  else if (acctView === "lang") amenu.innerHTML = mi("back", "‹ Back") + LANGS.map((l) => mi("lang:" + l, l === "auto" ? "Same as I write" : l, lang === l ? "✓" : "")).join("");
+  else if (acctView === "feedback") amenu.innerHTML = `<div class="mh"><b>Send feedback</b><span class="muted small">The Royalman team reads every message. Don't include passwords or keys.</span></div>
+    <div class="fb"><select id="fbKind"><option value="idea">💡 Idea</option><option value="problem">🐞 Problem</option><option value="praise">🎉 Praise</option></select>
+    <textarea id="fbText" maxlength="2000" rows="4" placeholder="What should we know?"></textarea>
+    <div class="row"><span class="grow"></span><button class="ghost sm" data-act="back">Back</button><button class="primary sm" data-act="sendFb">Send</button></div></div>`;
+  else amenu.innerHTML = `<div class="mh"><b>${esc(a.email)}</b><span class="muted small">${esc(a.plan.name)}${a.plan.paidUntil ? " · until " + new Date(a.plan.paidUntil).toLocaleDateString() : ""}</span></div><div class="sep"></div>`
+    + mi("url:" + page("plans"), "Usage", pct == null ? "no daily limit" : `${pct}% · resets ${whenIs(u.resetsAt)}`)
+    + (u.week ? `<div class="mh muted small" style="padding-top:0">This week: ${Math.min(100, Math.round((u.week.used / u.week.limit) * 100))}% · resets ${whenIs(u.week.resetsAt)}</div>` : "")
+    + mi("view:lang", "Language", lang === "auto" ? "same as you write" : lang)
+    + mi("url:" + page("memory"), "Memory", "↗")
+    + mi("url:" + a.links.help, "Get help", "↗")
+    + mi("view:feedback", "Send feedback")
+    + '<div class="sep"></div>'
+    + (a.plan.id === "pro" && !a.plan.guest ? "" : mi("url:" + page("plans"), "Upgrade plan", "↗"))
+    + mi("view:apps", "Get apps and extensions", "›")
+    + (a.guestPasses.canShare ? mi("guest", "Share a guest pass", a.guestPasses.left + " left · copies the link") : mi("url:" + page("guests"), "Share guest passes", "↗"))
+    + mi("url:" + page("vscode"), "Get API keys", "↗")
+    + '<div class="sep"></div>' + mi("signOut", "Log out");
+}
+function closeAcct() { amenu.hidden = true; acctView = ""; }
+async function loadAcct() { try { acct = await api("GET", "/api/codefix/v1/account"); } catch (e) { if (!acct) amenu.innerHTML = `<div class="mh">${esc(e.message)}</div>`; return; } if (!amenu.hidden && acctView !== "feedback") drawAcct(); }
+$("acctBtn").onclick = (e) => { e.stopPropagation(); if (!amenu.hidden) return closeAcct(); amenu.hidden = false; acctView = ""; drawAcct(); loadAcct(); };
+document.addEventListener("click", (e) => { if (!amenu.hidden && !amenu.contains(e.target)) closeAcct(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !amenu.hidden) closeAcct(); });
+amenu.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  e.stopPropagation();
+  const act = b.dataset.act;
+  if (act === "back") { acctView = ""; return drawAcct(); }
+  if (act.startsWith("view:")) { acctView = act.slice(5); drawAcct(); return $("fbText")?.focus(); }
+  if (act.startsWith("lang:")) { localStorage.setItem("cfx.reply", act.slice(5)); acctView = ""; return drawAcct(); }
+  if (act.startsWith("url:")) { closeAcct(); return cf.open(act.slice(4)); }
+  if (act === "signOut") { closeAcct(); if (!confirm("Sign out of CodeFix on this computer?")) return; await cf.signOut(); acct = null; return showSignIn(); }
+  if (act === "guest") {
+    closeAcct();
+    try { const p = await api("POST", "/api/codefix/v1/guest-passes"); await navigator.clipboard.writeText(p.url).catch(() => {}); add("cf", `<p>Guest pass link copied: <code>${esc(p.url)}</code><br>Send it to a friend — they get CodeFix Pro free for ${p.days} days.</p>`); loadAcct(); }
+    catch (x) { add("err", esc(x.message)); }
+    return;
+  }
+  if (act === "sendFb") {
+    const t = ($("fbText").value || "").trim(); if (t.length < 3) return $("fbText").focus();
+    b.disabled = true; b.textContent = "Sending…";
+    try { await api("POST", "/api/codefix/v1/feedback", { message: t, kind: $("fbKind").value, source: "windows" }); closeAcct(); add("cf", "<p>Thanks — your feedback was sent to the Royalman team.</p>"); }
+    catch (x) { b.disabled = false; b.textContent = "Send"; add("err", esc(x.message)); }
+  }
+});

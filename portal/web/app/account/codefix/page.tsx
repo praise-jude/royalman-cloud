@@ -4,6 +4,7 @@ import { api, date, ngn, useApi } from "@/lib/api";
 import { cart } from "@/lib/cart";
 import { useToast } from "@/components/site";
 import UsabilityTab from "./studies";
+import { AccountMenu, GuestPasses, replyLang } from "./account-menu";
 
 type Row = { t: " " | "-" | "+" | "…"; s: string };
 type FixedFile = { path: string; code: string; isNew?: boolean; diff?: Row[] };
@@ -71,7 +72,8 @@ type Data = { onSale: boolean; ready: boolean; emailVerified: boolean; languages
   chats: { id: string; title: string; mode: Mode; source: string; at: string }[]; sites: { id: string; domain: string }[];
   github: { login: string } | null; tokens: { id: string; name: string; last4: string; createdAt: string; lastUsedAt: string | null }[]; products: Product[];
   memory: { id: string; note: string; project?: string | null; at: string }[]; share?: boolean };
-type Tab = "fix" | "teach" | "design" | "site" | "github" | "vscode" | "people" | "memory" | "plans";
+type Tab = "fix" | "teach" | "design" | "site" | "github" | "vscode" | "people" | "memory" | "plans" | "guests";
+const TABS: Tab[] = ["fix", "teach", "design", "site", "github", "vscode", "people", "memory", "plans", "guests"];
 type Pasted = { path: string; code: string };
 
 const MAX_UPLOAD = 200_000;
@@ -106,6 +108,13 @@ export default function CodeFix() {
   const { data, error, reload } = useApi<Data>("/api/account/codefix");
   const [tab, setTab] = useState<Tab>("fix");
   const [chat, setChat] = useState<Chat | null>(null);
+  // ?tab=plans (links from the apps' menus) opens that tab; the guest-pass card can ask for Plans too.
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("tab") as Tab | null;
+    if (t && TABS.includes(t)) setTab(t);
+    const on = (e: Event) => { setTab((e as CustomEvent).detail); setChat(null); };
+    document.addEventListener("cfx-tab", on); return () => document.removeEventListener("cfx-tab", on);
+  }, []);
   if (error && !data) return <div className="banner warn">{error}</div>;
   if (!data) return <p className="muted">Loading…</p>;
   const left = Math.max(0, data.plan.daily - data.used);
@@ -119,7 +128,10 @@ export default function CodeFix() {
   return (
     <>
       <div className="stack" style={{ gap: 6 }}>
-        <h1 style={{ fontSize: 30 }}>CodeFix</h1>
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+          <h1 style={{ fontSize: 30, margin: 0 }}>CodeFix</h1>
+          <AccountMenu go={(t) => { setTab(t); setChat(null); }} />
+        </div>
         <p className="soft small cfx-intro">Paste your code and the error. CodeFix finds the problem, gives you the corrected code with every change shown, and tells you how to test it. <b>Teach me</b> also explains why, so you learn as you fix. <b>Design</b> builds or improves how a page looks. CodeFix knows every programming language and remembers your project as it works. Works here, in VS Code, in Chrome and on GitHub. Passwords and keys in your code are hidden before the AI sees it.</p>
         {!data.onSale ? <p className="muted small" style={{ margin: 0 }}>CodeFix opens soon.</p>
           : <><p className="small" style={{ margin: 0 }}><b>{left}</b> of {data.plan.daily} repairs left today · {data.plan.name} · up to {data.plan.files} files and {data.plan.chars.toLocaleString("en")} characters at a time.</p>{data.usage && <TokenBar t={data.usage} />}</>}
@@ -129,7 +141,7 @@ export default function CodeFix() {
       {data.onSale && (
         <>
           <div className="row cfx-tabs" style={{ gap: 6, flexWrap: "wrap" }}>
-            {tabBtn("fix", "Fix my code")}{tabBtn("teach", "Teach me")}{tabBtn("design", "Design")}{tabBtn("site", "My website")}{tabBtn("github", data.github ? "GitHub ✓" : "GitHub")}{tabBtn("vscode", "VS Code")}{tabBtn("people", "Test with people")}{tabBtn("memory", `Memory${data.memory.length ? ` (${data.memory.length})` : ""}`)}{tabBtn("plans", "Plans")}
+            {tabBtn("fix", "Fix my code")}{tabBtn("teach", "Teach me")}{tabBtn("design", "Design")}{tabBtn("site", "My website")}{tabBtn("github", data.github ? "GitHub ✓" : "GitHub")}{tabBtn("vscode", "VS Code")}{tabBtn("people", "Test with people")}{tabBtn("memory", `Memory${data.memory.length ? ` (${data.memory.length})` : ""}`)}{tabBtn("plans", "Plans")}{tabBtn("guests", "Guest passes")}
           </div>
           {(tab === "fix" || tab === "teach" || tab === "design") && !chat && <AskForm mode={tab} data={data} onDone={(c) => { setChat(c); reload(); }} />}
           {tab === "site" && !chat && <SiteForm data={data} onDone={(c) => { setChat(c); reload(); }} />}
@@ -138,8 +150,9 @@ export default function CodeFix() {
           {tab === "people" && <UsabilityTab />}
           {tab === "plans" && <Plans data={data} />}
           {tab === "memory" && <MemoryTab data={data} reload={reload} />}
-          {chat && tab !== "vscode" && tab !== "plans" && tab !== "memory" && tab !== "people" && <ChatView chat={chat} data={data} onNew={() => setChat(null)} onUpdate={(c) => { setChat(c); reload(); }} />}
-          {data.chats.length > 0 && tab !== "vscode" && tab !== "plans" && tab !== "memory" && tab !== "people" && (
+          {tab === "guests" && <GuestPasses />}
+          {chat && tab !== "vscode" && tab !== "plans" && tab !== "memory" && tab !== "people" && tab !== "guests" && <ChatView chat={chat} data={data} onNew={() => setChat(null)} onUpdate={(c) => { setChat(c); reload(); }} />}
+          {data.chats.length > 0 && tab !== "vscode" && tab !== "plans" && tab !== "memory" && tab !== "people" && tab !== "guests" && (
             <div className="card stack" style={{ gap: 6 }}>
               <b>Your recent repairs</b>
               {data.chats.map((c) => (
@@ -263,7 +276,7 @@ function AskForm({ mode, data, onDone, chatId }: { mode: "fix" | "teach" | "desi
     else if (t.length > 4000) { sendFiles.push({ path: "message.txt", code: t }); question = "My full request is in message.txt."; }
     setBusy(true);
     try {
-      const r = await api<{ chatId: string; continued?: boolean }>("POST", "/api/account/codefix", { mode, chatId, question, files: sendFiles, features: ["tasks", "recommend"], ...(kind ? { kind } : {}), ...(pictures.length ? { images: pictures.map(({ name, type, data }) => ({ name, type, data })) } : {}) });
+      const r = await api<{ chatId: string; continued?: boolean }>("POST", "/api/account/codefix", { mode, chatId, question, reply: replyLang(), files: sendFiles, features: ["tasks", "recommend"], ...(kind ? { kind } : {}), ...(pictures.length ? { images: pictures.map(({ name, type, data }) => ({ name, type, data })) } : {}) });
       if (r.continued) toast("That conversation was full, so CodeFix carried on in a new one");
       onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
       setFiles([]); setText(""); setPictures([]);
@@ -309,7 +322,7 @@ function SiteForm({ data, onDone, chatId, domain }: { data: Data; onDone: (c: Ch
     e.preventDefault(); setBusy(true);
     try {
       const where = chatId ? { domain } : siteId ? { siteId } : { domain: other };
-      const r = await api<{ chatId: string }>("POST", "/api/account/codefix", { mode: "site", chatId, question, ...where });
+      const r = await api<{ chatId: string }>("POST", "/api/account/codefix", { mode: "site", chatId, question, reply: replyLang(), ...where });
       onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
       setQuestion("");
     } catch (x: any) { toast(x.message); } finally { setBusy(false); }
@@ -503,7 +516,7 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
   const doThis = async (question: string) => {
     if (busy) return;
     setBusy(true);
-    try { await api("POST", "/api/account/codefix", { mode: chat.mode, chatId: chat.id, question, features: ["tasks", "recommend"] }); onUpdate(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`)); }
+    try { await api("POST", "/api/account/codefix", { mode: chat.mode, chatId: chat.id, question, reply: replyLang(), features: ["tasks", "recommend"] }); onUpdate(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`)); }
     catch (x: any) { toast(x.message); } finally { setBusy(false); }
   };
   const lastAt = chat.messages.length - 1;
