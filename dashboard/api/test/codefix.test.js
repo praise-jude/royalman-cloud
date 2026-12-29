@@ -1019,3 +1019,14 @@ test("CodeFix builds the whole app: the backend too when the app keeps data, in 
   assert.match(s, /"dev": "concurrently -k -n web,api -c green,blue \\"vite\\" \\"tsx watch server\/index\.ts\\""/, "the AI sees a valid package.json script");
   assert.match(s, /hashed with bcryptjs/); assert.match(s, /\.env\.example/); assert.match(s, /switch the pages to fetch it from \/api/);
 });
+
+test("CodeFix like Claude Code: looks around the project itself, keeps CODEFIX.md notes, and shows a plan first when asked", () => {
+  const a = parseAnswer("=== PROBLEM ===\nLet me find the cart total.\n=== LOOK ===\n- search: cartTotal\n- read: `src/cart.ts:10-40`\n- list: src/components\n- delete: everything\n");
+  assert.deepEqual(a.look, [{ op: "search", arg: "cartTotal" }, { op: "read", arg: "src/cart.ts:10-40" }, { op: "list", arg: "src/components" }], "only search, read and list");
+  const looking = requestText({ mode: "fix", question: "fix the total", look: true, keepsNotes: true, notes: "## How to run it\nnpm run dev", looked: "search: cartTotal\nsrc/cart.ts:12: export const cartTotal = 0" });
+  assert.match(looking, /LOOKING AROUND THE PROJECT/); assert.match(looking, /PROJECT NOTES \(CODEFIX\.md[^\n]*\n## How to run it\nnpm run dev/);
+  assert.match(looking, /WHAT YOU LOOKED AT[^\n]*\nsearch: cartTotal/);
+  assert.match(requestText({ mode: "fix", question: "x", keepsNotes: true }), /has no CODEFIX\.md yet/);
+  assert.doesNotMatch(requestText({ mode: "fix", question: "x" }), /LOOKING AROUND|CODEFIX\.md|PLAN FIRST/, "older editors get none of it");
+  assert.match(requestText({ mode: "fix", question: "build a shop", planFirst: true }), /PLAN FIRST[\s\S]*Shall I build it\?/);
+});

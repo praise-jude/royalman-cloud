@@ -178,6 +178,18 @@ function createWindow() {
 }
 
 ipcMain.handle("signed", () => !!readKey());
+// A newer CodeFix for Windows on GitHub Releases (the installer lives there, not on the Royalman server).
+const newer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+ipcMain.handle("update-check", async () => {
+  try {
+    const res = await fetch("https://api.github.com/repos/praise-jude/royalman-cloud/releases?per_page=20", { headers: { accept: "application/vnd.github+json", "user-agent": `royalman-codefix-desktop/${app.getVersion()}` } });
+    if (!res.ok) return null;
+    const rel = (await res.json()).filter((r) => !r.draft && !r.prerelease && /^codefix-desktop-v\d+\.\d+\.\d+$/.test(r.tag_name))
+      .map((r) => ({ version: r.tag_name.replace("codefix-desktop-v", ""), url: (r.assets ?? []).find((a) => /\.exe$/i.test(a.name))?.browser_download_url, page: r.html_url }))
+      .filter((r) => r.url).sort((a, b) => (newer(a.version, b.version) ? -1 : 1))[0];
+    return rel && newer(rel.version, app.getVersion()) ? { version: rel.version, url: rel.url } : null;
+  } catch { return null; }
+});
 ipcMain.handle("sign-in", () => {
   signInState = crypto.randomBytes(16).toString("hex"); saveState(signInState);
   shell.openExternal(`${SERVER}/account/codefix/connect?state=${signInState}&scheme=${SCHEME}`);

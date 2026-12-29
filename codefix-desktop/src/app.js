@@ -221,3 +221,13 @@ amenu.addEventListener("click", async (e) => {
     catch (x) { b.disabled = false; b.textContent = "Send"; add("err", esc(x.message)); }
   }
 });
+
+// ---------- a newer CodeFix for Windows: a bar at the top with the download (checked when the app opens) ----------
+(async () => {
+  const u = await cf.updateCheck().catch(() => null); if (!u) return;
+  if (localStorage.getItem("cfx.skipUpdate") === u.version) return;
+  $("updateText").textContent = `CodeFix ${u.version} is out. Download it, close this window and run the installer (your sign-in stays).`;
+  $("updateBar").hidden = false;
+  $("updateBtn").onclick = () => cf.open(u.url);
+  $("updateLater").onclick = () => { localStorage.setItem("cfx.skipUpdate", u.version); $("updateBar").hidden = true; };
+})();

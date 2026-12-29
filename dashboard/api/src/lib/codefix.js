@@ -279,7 +279,7 @@ ${REMEMBER}`,
 };
 
 /** The customer's request as one message. files: [{ path, code }]. */
-export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "", projectName = "", memory = [], lessons = [], reply = "auto", kind = "", pictures = 0, runs = false, running = "", git = "", client = "" }) {
+export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "", projectName = "", memory = [], lessons = [], reply = "auto", kind = "", pictures = 0, runs = false, running = "", git = "", client = "", look = false, keepsNotes = false, notes: projectNotes = "", looked = "", planFirst = false }) {
   // Notes are about the customer in general, or about one project (by its folder name).
   const notes = memory.map((n) => (typeof n === "string" ? { note: n, project: null } : n));
   const general = notes.filter((n) => !n.project), here = notes.filter((n) => n.project);
@@ -309,6 +309,19 @@ export function requestText({ mode, language = "auto", question = "", error = ""
 - When only commands are needed (git, installs), write no FILE section at all, never "FILE: none". Before the first git add in a project with node_modules, make sure .gitignore leaves out node_modules, build output (dist, build, .next) and .env files (write .gitignore in a FILE section when it's missing). If git commit says who they are isn't set, ask for their name and email for git: never make them up.
 - Git (see GIT below): in a folder that isn't a git repository yet, start with git init -b main. git commit needs git add first, then git commit -m "…" (a short message saying what changed). Never invent a remote address: when there's no remote, don't put git push; say in one line that the project isn't on GitHub yet and ask them to create an empty repository at https://github.com/new and paste its address here (then: git remote add origin <address>, git push -u origin main). Push to the branch GIT names, not always main.`);
   if (git && runs && mode !== "site") parts.push(`GIT: ${git}`);
+  // Like Claude Code: CodeFix looks around the project itself (search, read, list) before it answers, instead of guessing.
+  if (look && mode !== "site") parts.push(`LOOKING AROUND THE PROJECT: you can look at their project yourself before you answer, like a developer reading the code. Reply with a LOOK section of up to 6 lines, each one of:
+- search: <words or code to find> (every line in the project that has it, with its file and line number)
+- read: <path> (the whole file; or read: <path>:120-220 for those lines)
+- list: <folder> (the files and folders in it; list: . for the top)
+plus a PROBLEM of one short sentence saying what you're checking ("Let me find where the cart total is worked out."), and nothing else in that answer. Their editor does it at once and sends you the results under WHAT YOU LOOKED AT. Look as often as you need (up to 4 times in a row), then answer. Look instead of guessing names, paths, props or how something works; don't look again at files already sent or read. When you have what you need, answer normally.`);
+  // CODEFIX.md: the project's notes that CodeFix keeps, like Claude Code's CLAUDE.md, read at the start of every chat.
+  if (keepsNotes && mode !== "site") parts.push(projectNotes.trim()
+    ? `PROJECT NOTES (CODEFIX.md in their project, which you keep):\n${projectNotes.slice(0, 10_000)}\n\nKeep CODEFIX.md true: when this job changes how the project is run, built or organized, adds or finishes a feature, or they tell you a rule for this project, write the whole updated file in a FILE: CODEFIX.md section (under 60 lines, plain words). Keep what is still true. Never put passwords, keys or personal details in it.`
+    : `PROJECT NOTES: this project has no CODEFIX.md yet. When you build or change the project, also write one in a FILE: CODEFIX.md section (under 60 lines, plain words) with: ## What this is, ## How to run it (the exact commands), ## Folders (what lives where), ## Rules (what they told you to always do), ## Done, ## Next. Never put passwords, keys or personal details in it.`);
+  // Plan first (they chose it): a big job is shown as a plan and waits for their OK, like Claude Code's plan mode.
+  if (planFirst && mode !== "site") parts.push(`PLAN FIRST: they want to see and approve the plan before you build. For a job that writes or changes more than one file, or installs packages: answer with only a PROBLEM (two or three sentences: what you'll build and how), a PLAN section (each file and what it will do, one per line), a STEPS section (the commands you'll run, in order, as plain text, not code blocks) and a QUESTION "Shall I build it?" with the options "- Yes, build it" and "- Change the plan". No FILE or EDIT sections and no code blocks yet. When they answer "Yes, build it" (or approve the plan in other words), build it exactly as planned, step by step. A small fix in one file: just do it.`);
+  if (looked && mode !== "site") parts.push(`WHAT YOU LOOKED AT (in their project, just now):\n${looked}`);
   if (running && mode !== "site") parts.push(`RUNNING NOW IN THEIR TERMINALS:\n${running}`);
   else if (runs && mode !== "site") parts.push(`RUNNING NOW IN THEIR TERMINALS: nothing. The app is not running, so never say it is "already running"; when they want to see it, put its start command (install first if packages were never installed).`);
   if (pictures) parts.push(`PICTURES: ${pictures} attached to this message (look at ${pictures > 1 ? "them" : "it"}).`);
@@ -407,8 +420,8 @@ export function wrongImports(files, touched) {
 
 /** The AI's answer → { problem, fix, files: [{ path, code }], test, confidence, why, lesson, steps }. */
 export function parseAnswer(text) {
-  const out = { problem: "", fix: "", files: [], edits: [], tasks: [], recommend: [], test: "", confidence: null, why: "", lesson: "", steps: "", next: "", need: [], remember: [], search: [], sources: [], plan: [], question: null };
-  const re = /^===\s*(PROBLEM|PLAN|QUESTION|FIX|TEST|CONFIDENCE|LESSON|STEPS|NEXT|NEED FILES|REMEMBER|SEARCH|SOURCES|TASKS|RECOMMEND|FILE:\s*(.+?)|EDIT:\s*(.+?))\s*===\s*$/gm;
+  const out = { problem: "", fix: "", files: [], edits: [], tasks: [], recommend: [], test: "", confidence: null, why: "", lesson: "", steps: "", next: "", need: [], look: [], remember: [], search: [], sources: [], plan: [], question: null };
+  const re = /^===\s*(PROBLEM|PLAN|QUESTION|FIX|TEST|CONFIDENCE|LESSON|STEPS|NEXT|NEED FILES|LOOK|REMEMBER|SEARCH|SOURCES|TASKS|RECOMMEND|FILE:\s*(.+?)|EDIT:\s*(.+?))\s*===\s*$/gm;
   const marks = [...String(text).matchAll(re)];
   if (!marks.length) { out.problem = String(text).trim(); return out; }
   marks.forEach((m, i) => {
@@ -420,6 +433,8 @@ export function parseAnswer(text) {
     else if (m[2] !== undefined && (/^(?:none|n\/?a|null|nothing|no files?|-+|\(none\)|<path>)$/i.test(m[2].trim()) || !body.replace(/^```[\w+-]*\r?\n?|\r?\n?```$/g, "").trim())) { /* skipped */ }
     else if (m[2] !== undefined) out.files.push({ path: m[2].trim().slice(0, 200), code: body.replace(/^```[\w+-]*\r?\n/, "").replace(/\r?\n```$/, "") });
     else if (m[1] === "NEED FILES") out.need = body.split(/\r?\n/).map((l) => l.replace(/^[\s*•\-\d.)]+/, "").replace(/[`"']/g, "").trim()).filter((l) => l && l.length <= 300 && !/\s{2,}/.test(l)).slice(0, 6);
+    // What CodeFix wants to look at in the project: search, read or list (the editor does it and sends the results back).
+    else if (m[1] === "LOOK") out.look = body.split(/\r?\n/).map((l) => /^[\s*•\-\d.)]*(search|read|list)\s*:\s*(.+?)\s*$/i.exec(l.replace(/`/g, ""))).filter(Boolean).map((x) => ({ op: x[1].toLowerCase(), arg: x[2].replace(/^["']|["']$/g, "").slice(0, 200) })).filter((x) => x.arg).slice(0, 6);
     else if (m[1] === "SEARCH") out.search = body.split(/\r?\n/).map((l) => l.replace(/^[\s*•\-\d.)]+/, "").replace(/^["'`]|["'`]$/g, "").trim()).filter((l) => l.length >= 3 && l.length <= 150).slice(0, 2);
     else if (m[1] === "SOURCES") out.sources = body.split(/\r?\n/).map((l) => { const u = /(https?:\/\/[^\s<>()"']+)/.exec(l); if (!u) return null; const title = l.replace(u[0], "").replace(/\]\(\)|\(\)/g, "").replace(/^[\s*•\-\d.)\[]+|[\s—–:|(\-\]]+$/g, "").trim(); return { title: (title || new URL(u[1]).hostname).slice(0, 150), url: u[1].replace(/[.,;]+$/, "").slice(0, 400) }; }).filter(Boolean).slice(0, 6);
     else if (m[1] === "PLAN") out.plan = body.split(/\r?\n/).map((l) => l.replace(/^[\s*•\-\d.)]+/, "").trim()).filter(Boolean).map((l) => { const [p, ...w] = l.split(/\s+[—–-]\s+|:\s+/); return { path: p.replace(/[`"']/g, "").trim().slice(0, 200), what: w.join(" — ").trim().slice(0, 200) }; }).filter((x) => x.path && !/\s{2,}/.test(x.path) && /[./]/.test(x.path)).slice(0, 40);

@@ -251,7 +251,7 @@ class Chat {
   }
 
   async onMessage(m) {
-    if (m.type === "ready") { this.post({ type: "auto", on: !!this.ctx.globalState.get("codefix.auto") }); this.pushContext(); await this.pushAuth(); return this.restore(); }
+    if (m.type === "ready") { this.post({ type: "auto", on: !!this.ctx.globalState.get("codefix.auto"), plan: !!this.ctx.globalState.get("codefix.planFirst") }); this.pushContext(); await this.pushAuth(); return this.restore(); }
     if (m.type === "history") return this.history();
     if (m.type === "openChat") return this.restore(String(m.id ?? ""));
     if (m.type === "signIn") return this.signIn();
@@ -269,7 +269,7 @@ class Chat {
     if (m.type === "attach") return this.attach(m.picture ? "picture" : null);
     if (m.type === "problems") return this.fixProblems(m.mode === "teach" ? "teach" : "fix");
     if (m.type === "terminal") return this.readTerminal(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", !!m.failed);
-    if (m.type === "auto") { await this.ctx.globalState.update("codefix.auto", !!m.on); return; }
+    if (m.type === "auto") { await this.ctx.globalState.update("codefix.auto", !!m.on); await this.ctx.globalState.update("codefix.planFirst", !!m.plan); return; }
     if (m.type === "unattach") { this.attached.splice(Number(m.i), 1); return this.pushFiles(); }
     if (m.type === "toggleOpen") { this.useOpenFile = !this.useOpenFile; return this.pushContext(); }
     if (m.type === "send") this.kind = KINDS.includes(m.kind) ? m.kind : "";
@@ -365,6 +365,13 @@ class Chat {
       this.selfRounds = 0; this.setupShown = new Set(); this.verifyRounds = 0;
       this.jobs ??= []; this.job = { id: "job" + Date.now().toString(36), files: new Map() }; this.jobs.push(this.job); if (this.jobs.length > 5) this.jobs.shift();
     }
+    // @file in the message (like Claude Code): that file from the project comes along.
+    if (!opts.silent && /(?:^|\s)@[\w.\/-]+/.test(text)) {
+      const wanted = [...text.matchAll(/(?:^|\s)@([\w.\/-]+[\w])/g)].map((x) => x[1]).filter((x) => /[./]/.test(x));
+      const got = await this.findProjectFiles(wanted).catch(() => []);
+      for (const f of got) if (!this.attached.some((a) => a.uri.toString() === f.uri.toString())) this.attached.push(f);
+      if (got.length) { this.pushFiles(); this.post({ type: "reading", names: got.map((f) => f.path) }); }
+    }
     const key = await this.key();
     const attachedAtStart = [...(this.attached ?? [])];
     let retry = 0;
@@ -414,14 +421,20 @@ class Chat {
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
-      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", reply: this.ctx.globalState.get("codefix.reply") ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question", "tasks", "recommend", "runs"], running: this.runningNow(), git: this.gitState().text, ...(images.length ? { images } : {}) }, (q) => (this.req = q), (o) => {
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", reply: this.ctx.globalState.get("codefix.reply") ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question", "tasks", "recommend", "runs", "look", "notes", ...(this.ctx.globalState.get("codefix.planFirst") ? ["planFirst"] : [])], notes: await this.projectNotes(), looked: opts.looked ?? "", running: this.runningNow(), git: this.gitState().text, ...(images.length ? { images } : {}) }, (q) => (this.req = q), (o) => {
         if (o.text) this.post({ type: "stream", text: o.text });
         else if (o.reset) this.post({ type: "streamReset" });
         else if (o.searched) for (const q of o.searched) this.post({ type: "searching", q: q.q, n: q.n });
       });
       this.chatId = r.chatId; this.ctx.workspaceState.update("codefix.chatId", r.chatId);
+      if (r.tokens) this.post({ type: "spent", tokens: r.tokens });
+      // CodeFix looks around the project itself (search, read, list), like Claude Code, then answers (4 looks in a row at most).
+      if (r.answer.look?.length && !r.answer.files?.length && (opts.lookRound ?? 0) < 4) {
+        const seen = await this.look(r.answer.look);
+        const looked = ((opts.looked ? opts.looked + "\n\n" : "") + seen).slice(-70_000);
+        again = { attached: sentAttached, opts: { ...opts, lookRound: (opts.lookRound ?? 0) + 1, looked, silent: true } };
       // CodeFix asked to see more files: read them from the project and ask again by itself (twice at most).
-      if (r.answer.need?.length && !r.answer.files?.length && (opts.round ?? 0) < 2) {
+      } else if (r.answer.need?.length && !r.answer.files?.length && (opts.round ?? 0) < 2) {
         const found = await this.findProjectFiles(r.answer.need);
         if (found.length) {
           const missing = r.answer.need.filter((p) => !found.some((f) => f.path === p || f.path.endsWith("/" + p.replace(/^\.?\//, "")) || p.endsWith("/" + f.path)));
@@ -443,12 +456,14 @@ class Chat {
         fixes.push({ id, path: t ? t.path : f.path, code: f.code, canApply: !!t, isNew: !!t?.isNew });
       }
       this.post({ type: "answer", answer: { ...r.answer, files: undefined }, fixes, left: r.daily != null ? Math.max(0, r.daily - r.used) : null, daily: r.daily, tokens: r.usage ?? null });
+      // CODEFIX.md (the project notes CodeFix keeps) is saved by itself, even when it asks before other edits.
+      if (!this.ctx.globalState.get("codefix.auto")) for (const f of fixes) if (f.canApply && /(^|\/)CODEFIX\.md$/i.test(f.path)) { const c = await this.apply(f.id, true); if (!c || c.ok !== false) this.post({ type: "notesSaved", path: f.path }); }
       // Auto: the fixes go straight into the files (Ctrl+Z undoes each one).
       if (this.ctx.globalState.get("codefix.auto")) {
         const broke = [];
         for (const f of fixes) if (f.canApply) { const c = await this.apply(f.id, true); if (c && !c.ok) broke.push(f.id); }
         // Its own change added errors: it fixes them by itself (twice at most), like a developer who checks their work.
-        if (broke.length && (this.selfRounds ?? 0) < 2) { this.selfRounds = (this.selfRounds ?? 0) + 1; fixAgain = broke[0]; }
+        if (broke.length && (this.selfRounds ?? 0) < 3) { this.selfRounds = (this.selfRounds ?? 0) + 1; fixAgain = broke[0]; }
       }
       }
     } catch (e) {
@@ -474,6 +489,56 @@ class Chat {
     }
     if (again) { this.attached = again.attached; this.post({ type: "thinking", on: false, keep: true }); return this.send(text, mode, again.opts); }
     if (fixAgain) return this.selfFix(fixAgain, mode);
+  }
+
+  // CODEFIX.md at the top of the project: the notes CodeFix keeps (how to run it, folders, rules, done, next), like
+  // Claude Code's CLAUDE.md. Read before every message so every chat starts knowing the project.
+  async projectNotes() {
+    const root = vscode.workspace.workspaceFolders?.[0]; if (!root) return "";
+    try { return Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(root.uri, "CODEFIX.md"))).toString("utf8").slice(0, 12_000); } catch { return ""; }
+  }
+  // CodeFix looks around the project itself: search (every line with the words), read (a file or some of its lines),
+  // list (a folder). Read-only, inside the open folders, never secret files (.env, keys) or packages; each shown as a step.
+  async look(asks) {
+    const out = [], rel = (u) => vscode.workspace.asRelativePath(u, true);
+    const roots = vscode.workspace.workspaceFolders ?? [];
+    const inside = (u) => roots.some((w) => u.path.toLowerCase().startsWith(w.uri.path.toLowerCase().replace(/\/?$/, "/")) || u.path.toLowerCase() === w.uri.path.toLowerCase());
+    const where = (p) => { const clean = p.replace(/\\/g, "/").replace(/^\.?\//, "").replace(/\/$/, ""); const w = roots.find((r) => clean === r.name || clean.startsWith(r.name + "/")); const base = w ?? roots[0]; if (!base) return null; const restPath = w ? clean.slice(w.name.length).replace(/^\//, "") : clean; const u = restPath && restPath !== "." ? vscode.Uri.joinPath(base.uri, ...restPath.split("/")) : base.uri; return inside(u) && !restPath.split("/").includes("..") ? u : null; };
+    for (const a of asks.slice(0, 6)) {
+      try {
+        if (a.op === "search") {
+          const q = a.arg.slice(0, 120), low = q.toLowerCase();
+          const files = await vscode.workspace.findFiles("**/*", SKIP, 1500).catch(() => []);
+          const hits = []; let n = 0;
+          for (const u of files) {
+            if (hits.length >= 40) break;
+            const name = rel(u); if (SECRET_FILE.test(name) || /\.(?:png|jpe?g|gif|webp|ico|svg|woff2?|ttf|eot|mp[34]|zip|pdf|exe|dll|bin|lock)$/i.test(name)) continue;
+            let text; try { const buf = await vscode.workspace.fs.readFile(u); if (buf.length > 400_000) continue; text = Buffer.from(buf).toString("utf8"); } catch { continue; }
+            if (!text.toLowerCase().includes(low)) continue;
+            n++;
+            text.split(/\r?\n/).forEach((line, i) => { if (hits.length < 40 && line.toLowerCase().includes(low)) hits.push(`${name}:${i + 1}: ${line.trim().slice(0, 200)}`); });
+          }
+          this.post({ type: "looked", what: `Searched the project for “${q}”`, n: hits.length });
+          out.push(`search: ${q}\n${hits.length ? hits.join("\n") : "(nothing found)"}`);
+        } else if (a.op === "read") {
+          const m = /^(.+?)(?::(\d+)(?:-(\d+))?)?$/.exec(a.arg); const p = m[1].trim();
+          let u = where(p);
+          try { if (u) await vscode.workspace.fs.stat(u); } catch { u = null; }
+          if (!u) { const f = (await this.findProjectFiles([p]))[0]; u = f?.uri ?? null; }
+          if (!u || SECRET_FILE.test(rel(u))) { this.post({ type: "looked", what: `Couldn't read ${p}${u ? " (it can hold passwords or keys)" : " (not found)"}`, n: 0, miss: true }); out.push(`read: ${p}\n(${u ? "a secret file: not sent" : "no such file"})`); continue; }
+          const lines = Buffer.from(await vscode.workspace.fs.readFile(u)).toString("utf8").split(/\r?\n/);
+          const from = m[2] ? Math.max(1, Number(m[2])) : 1, to = Math.min(lines.length, m[3] ? Number(m[3]) : m[2] ? from + 80 : 600);
+          this.post({ type: "looked", what: `Read ${rel(u)}${m[2] || lines.length > 600 ? ` (lines ${from}–${to})` : ""}`, n: to - from + 1 });
+          out.push(`read: ${rel(u)} (lines ${from}-${to} of ${lines.length})\n` + lines.slice(from - 1, to).map((l, i) => `${from + i}| ${l}`).join("\n").slice(0, 40_000));
+        } else if (a.op === "list") {
+          const u = where(a.arg); if (!u) { out.push(`list: ${a.arg}\n(no such folder)`); continue; }
+          const items = (await vscode.workspace.fs.readDirectory(u)).filter(([n]) => !/^(?:node_modules|\.git|dist|build|\.next|coverage|\.venv|venv|__pycache__)$/.test(n)).sort((x, y) => (y[1] - x[1]) || x[0].localeCompare(y[0]));
+          this.post({ type: "looked", what: `Listed ${a.arg === "." ? "the project's top folder" : rel(u)}`, n: items.length });
+          out.push(`list: ${a.arg}\n` + items.slice(0, 200).map(([n, t]) => (t === vscode.FileType.Directory ? n + "/" : n)).join("\n"));
+        }
+      } catch (e) { out.push(`${a.op}: ${a.arg}\n(couldn't: ${e.message})`); }
+    }
+    return out.join("\n\n");
   }
 
   // Paths CodeFix asked for → files in the open folder (exact path first, else the one file that ends with it).
@@ -645,7 +710,7 @@ class Chat {
   // and the preview opens when it's ready. Nothing happens in a project without one.
   async finishJob() {
     const apps = await this.findApps(), app = apps[0];
-    if (app && (this.verifyRounds ?? 0) < 2) {
+    if (app && (this.verifyRounds ?? 0) < 3) {
       this.verifyRounds = (this.verifyRounds ?? 0) + 1;
       const cmds = (await Promise.all(apps.map((a) => this.verifyCommands(a)))).flat(); // the frontend's and the backend's checks
       if (cmds.length) {
@@ -1258,7 +1323,7 @@ function html(nonce, logo = "", csp = "") {
         <button id="mic" class="icon" title="Speak instead of typing">🎤</button>
         <select id="mode" class="pill" title="Fix · Teach me also explains why · Design builds and restyles pages"><option value="fix">🔧 Fix</option><option value="teach">🎓 Teach me</option><option value="design">🎨 Design</option></select>
         <select id="kind" class="pill" title="What to design (each comes at the right size)" hidden><option value="">Anything</option><option value="website">Website</option><option value="landing">Landing page</option><option value="logo">Logo</option><option value="flyer">Flyer / poster</option><option value="card">Business card</option><option value="social">Social post</option><option value="banner">Banner / ad</option><option value="app">App screens</option><option value="email">Email</option><option value="dashboard">Dashboard</option><option value="invoice">Invoice</option><option value="certificate">Certificate</option><option value="menu">Menu</option></select>
-        <select id="apply" class="pill" title="Ask before edits: you press Apply for each change and Continue for each step. Edit automatically: changes go into your files and CodeFix keeps going until the job is done (Ctrl+Z undoes)."><option value="manual">✋ Ask before edits</option><option value="auto">⚡ Edit automatically</option></select>
+        <select id="apply" class="pill" title="Ask before edits: you press Apply for each change and Continue for each step. Edit automatically: changes go into your files and CodeFix keeps going until the job is done (Ctrl+Z undoes). Plan first: for a big job CodeFix shows its plan (files, steps, commands) and waits for your OK before it builds."><option value="manual">✋ Ask before edits</option><option value="auto">⚡ Edit automatically</option><option value="plan">📋 Plan first</option></select>
         <span class="grow"></span>
         <span id="left"></span>
         <button id="send" title="Send (Enter)">↑</button>
@@ -1274,7 +1339,7 @@ function html(nonce, logo = "", csp = "") {
   // Light formatting: code blocks, \`code\` and **bold**.
   const fmt = (s) => esc(s).replace(/\`\`\`[\\w+-]*\\n?([\\s\\S]*?)\`\`\`/g, (_m, c) => "<pre>" + c + "</pre>").replace(/\`([^\`\\n]+)\`/g, "<code>$1</code>").replace(/\\*\\*([^*\\n]+)\\*\\*/g, "<b>$1</b>");
   const add = (cls, inner) => { const d = document.createElement("div"); d.className = "msg " + cls; d.innerHTML = inner; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; };
-  let thinking = null, busy = false, timer = null, startedAt = 0;
+  let thinking = null, busy = false, timer = null, startedAt = 0, lastSpent = 0;
   // While CodeFix works: a word that changes every few seconds; each real step (a file read) gets its own line.
   const VERBS = ["Thinking", "Reading", "Hatching", "Stewing", "Ideating", "Pondering", "Untangling", "Tinkering", "Brewing", "Puzzling", "Cooking", "Polishing", "Noodling", "Crafting"];
   let verb = Math.floor(Math.random() * VERBS.length);
@@ -1505,7 +1570,7 @@ function html(nonce, logo = "", csp = "") {
   const termAsk = (failed) => { if (busy) return; vs.postMessage({ type: "terminal", text: $("text").value, mode: $("mode").value, failed }); $("text").value = ""; };
   $("term").onclick = () => termAsk(false);
   $("termFail").onclick = () => termAsk(true);
-  $("apply").onchange = () => vs.postMessage({ type: "auto", on: $("apply").value === "auto" });
+  $("apply").onchange = () => vs.postMessage({ type: "auto", on: $("apply").value === "auto", plan: $("apply").value === "plan" });
   $("mic").onclick = () => { $("text").focus(); add("muted", "🎤 To speak: the cursor is in the box — press <b>Windows + H</b> (on a Mac press <b>Fn</b> twice) and talk. Press <b>Send</b> when you're done."); };
   let openLabel = "", openOn = true, extra = [], pics = [];
   // Pictures (screenshots, designs, photos of an error): pasted, dropped or added with +. Made smaller here
@@ -1671,9 +1736,12 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "context") { openLabel = m.label; openOn = m.on !== false; chips(); }
     if (m.type === "files") { extra = m.files; chips(); }
     if (m.type === "picture") addPicture(m.name, "data:" + m.mime + ";base64," + m.data);
-    if (m.type === "auto") { $("apply").value = m.on ? "auto" : "manual"; fitAll(); }
+    if (m.type === "auto") { $("apply").value = m.on ? "auto" : m.plan ? "plan" : "manual"; fitAll(); }
     if (m.type === "termFail") { $("termFail").hidden = !m.cmd; $("termFail").textContent = "⚠ Fix it: " + m.cmd + (m.live ? " shows an error in the terminal" : " failed in the terminal"); }
     if (m.type === "termAuto") step("Your app showed an error after " + m.cmd + " — reading the terminal to fix it", true);
+    if (m.type === "looked") step(m.what + (m.n != null && !m.miss && /^Searched/.test(m.what) ? " (" + (m.n ? m.n + " line" + (m.n === 1 ? "" : "s") : "nothing found") + ")" : ""), !!m.miss || (/^Searched/.test(m.what) && !m.n));
+    if (m.type === "notesSaved") step("📝 Updated " + m.path + " — CodeFix's notes about this project (how to run it, folders, rules, what's done and next)");
+    if (m.type === "spent") lastSpent = m.tokens;
     if (m.type === "termRead") add("muted", "⌨ Read " + esc(m.name) + " from the terminal");
     if (m.type === "problems") { $("probs").hidden = !m.n; $("probs").textContent = "⚠ Fix all problems (" + m.n + " error" + (m.n === 1 ? "" : "s") + " in VS Code)"; }
     if (m.type === "reading") { for (const n of m.names) step("Read " + n); for (const n of (m.missing || [])) step("Couldn't find " + n + " in the open folder", true); }
@@ -1783,7 +1851,7 @@ function html(nonce, logo = "", csp = "") {
       const a = m.answer; let h = ""; const streamed = !!liveEl;
       liveEnd();
       if (!streamed) for (const q of (a.searched || [])) step("Searched Google: " + q.q + (q.n ? "" : " (nothing found)"), !q.n);
-      if (startedAt) step("Thought for " + clock(Math.max(1000, Date.now() - startedAt)));
+      if (startedAt) step("Thought for " + clock(Math.max(1000, Date.now() - startedAt)) + (lastSpent ? " · " + tkn(lastSpent) + " tokens" : "")); lastSpent = 0;
       if (a.problem) h += "<p>" + fmt(a.problem) + "</p>"; // said like a friend would, no heading
       if (a.fix) h += "<h4>" + ((m.fixes || []).length ? "What I changed" : "What I found") + "</h4><p>" + fmt(a.fix) + "</p>";
       if (a.steps) h += "<h4>Steps</h4><p>" + fmt(a.steps) + "</p>";

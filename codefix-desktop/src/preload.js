@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("codefix", {
   signed: () => ipcRenderer.invoke("signed"),
+  updateCheck: () => ipcRenderer.invoke("update-check"),
   signIn: () => ipcRenderer.invoke("sign-in"),
   signOut: () => ipcRenderer.invoke("sign-out"),
   open: (url) => ipcRenderer.invoke("open", url),

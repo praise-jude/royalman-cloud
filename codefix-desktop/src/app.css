@@ -92,3 +92,4 @@ header { position: relative; }
 #acctMenu .sep { height: 1px; background: var(--line); margin: 4px 6px; }
 #acctMenu .fb { display: flex; flex-direction: column; gap: 6px; padding: 4px 10px 8px; }
 #acctMenu .fb textarea, #acctMenu .fb select { font: inherit; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); padding: 6px; }
+.updatebar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--soft); border-bottom: 1px solid var(--line); font-size: 13px; }

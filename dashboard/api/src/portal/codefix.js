@@ -25,7 +25,10 @@ const ASK = z.object({
   mode: z.enum(MODES).default("fix"), chatId: z.string().uuid().optional(), language: z.enum(LANGUAGES).default("auto"), reply: z.enum(REPLY_LANGS).default("auto"), kind: z.enum(Object.keys(DESIGN_KINDS)).optional(),
   question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""),
   files: z.array(FILE).max(40).default([]), project: z.string().max(8000).default(""), projectName: z.string().trim().max(120).regex(/^[^\0\r\n]*$/).default(""),
-  features: z.array(z.enum(["question", "tasks", "recommend", "runs"])).max(6).default([]),
+  features: z.array(z.enum(["question", "tasks", "recommend", "runs", "look", "notes", "planFirst"])).max(9).default([]),
+  // CODEFIX.md, the project's notes (VS Code reads it from the project), and what CodeFix looked at in the project just now.
+  notes: z.string().max(12_000).regex(/^[^\0]*$/).default(""),
+  looked: z.string().max(80_000).regex(/^[^\0]*$/).default(""),
   // What is running now in the customer's terminals (an editor that runs commands itself sends it), so CodeFix doesn't
   // start the app a second time: "npm run dev (in E-commerce) at http://localhost:5174/".
   running: z.string().max(600).regex(/^[^\0]*$/).default(""),
@@ -198,7 +201,7 @@ export default async function codefixRoutes(app, { ctx }) {
       // Secret files never reach the AI, even from an editor that didn't leave them out.
       const secretsLeft = b.files.filter((f) => SECRET_FILE.test(f.path)).map((f) => f.path);
       if (secretsLeft.length) b.files = b.files.filter((f) => !SECRET_FILE.test(f.path));
-      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, lessons, reply: b.reply, kind: b.kind, pictures: images.length, runs: (b.features ?? []).includes("runs"), running: b.running ?? "", git: b.git ?? "", client: source === "chrome" ? ((b.features ?? []).includes("tasks") ? "chrome-agent" : "chrome-old") : source };
+      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, lessons, reply: b.reply, kind: b.kind, pictures: images.length, runs: (b.features ?? []).includes("runs"), running: b.running ?? "", git: b.git ?? "", look: (b.features ?? []).includes("look"), keepsNotes: (b.features ?? []).includes("notes"), notes: hide(b.notes ?? ""), looked: hide(b.looked ?? ""), planFirst: (b.features ?? []).includes("planFirst"), client: source === "chrome" ? ((b.features ?? []).includes("tasks") ? "chrome-agent" : "chrome-old") : source };
       // Earlier turns of this conversation (the last three), so "still not working" is understood.
       const history = [];
       for (const m of (chat?.messages ?? carried).slice(-6)) {
@@ -246,11 +249,13 @@ export default async function codefixRoutes(app, { ctx }) {
       if (!answer.problem && answer.question) answer.problem = "Quick question before I start:";
       if (!answer.problem && !answer.fix && !answer.steps && !answer.files.length) {
         const names = answer.need.map((p) => p.split("/").pop());
-        answer.problem = names.length ? `Let me look at ${names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0]} first, so my answer fits your code.`
+        answer.problem = answer.look.length ? "Let me look around your project first, so my answer fits your code." : names.length ? `Let me look at ${names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0]} first, so my answer fits your code.`
           : "Sorry, I lost my words on that one. Please ask again, maybe in other words.";
       }
       // Asking for files isn't a repair: that use is given back (the editor sends the files and asks again).
-      if ((answer.need.length || answer.question) && !answer.files.length) await notARepair(useId);
+      // A look around the project (LOOK) only counts when CodeFix asked for it; an editor that can't look never gets one.
+      if (!(b.features ?? []).includes("look")) answer.look = [];
+      if ((answer.need.length || answer.look.length || answer.question) && !answer.files.length) await notARepair(useId);
       await spend(customer.id, useId, spent, plan);
       // Each corrected file next to what was sent: a before/after of only the changed lines.
       const sent = new Map(b.files.map((f) => [f.path, f.code]));
@@ -338,7 +343,7 @@ export default async function codefixRoutes(app, { ctx }) {
       if (chat) await db.query("UPDATE codefix_chats SET messages = messages || $2::jsonb, updated_at = now() WHERE id = $1", [chat.id, JSON.stringify([turnUser, turnAi])]);
       else chat = (await db.query("INSERT INTO codefix_chats (customer_id, mode, source, title, messages, github) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *",
         [customer.id, b.mode, source, title, JSON.stringify([...carried, turnUser, turnAi]), github ? JSON.stringify(github) : null])).rows[0];
-      return { chatId: chat.id, at, ...(carried.length ? { continued: true } : {}), answer, by: ai.provider, used: await usedToday(customer.id), daily: plan.daily, usage: await tokenState(customer.id, plan, s) };
+      return { chatId: chat.id, at, ...(carried.length ? { continued: true } : {}), answer, by: ai.provider, tokens: spent, used: await usedToday(customer.id), daily: plan.daily, usage: await tokenState(customer.id, plan, s) };
     } catch (e) {
       await giveBack(useId);
       if (e.statusCode) return bad(reply, e.statusCode, e.message);
