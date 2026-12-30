@@ -132,6 +132,8 @@ export function loadConfig(overrides = {}) {
     // Customers' Telegram bot (lib/telegram-bot.js), separate from the owner's alert bot above.
     // SEO engine search data (lib/seo-data.js): Google Search Console service-account key file, Bing Webmaster API key.
     // Google Maps listing check (lib/reviews.js): Places API (New) key from Google Cloud; off when empty.
+    // Vidora (vidora.royalmancloud.com, same server): the admin Vidora page reads its summary with this shared token.
+    vidora: { url: (env.VIDORA_INTERNAL_URL || "http://127.0.0.1:3600").replace(/\/$/, ""), token: env.VIDORA_SERVICE_TOKEN || "" },
     runware: { apiKey: env.RUNWARE_API_KEY || "" }, // Royalman AI API (lib/ai-api.js); never sent to customers
     google: { placesKey: env.GOOGLE_PLACES_API_KEY || "", apiKey: env.GOOGLE_API_KEY || env.GOOGLE_PLACES_API_KEY || "" },
     // LeadFinder autopilot (lib/leadfinder-autopilot.js) sends cold email only from its own address on a separate domain,

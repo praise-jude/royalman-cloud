@@ -83,3 +83,44 @@ export async function spentToday(db, customerId) {
 export const imageOut = (row, extra = {}) => ({ id: row.id, status: row.status, model: row.model, width: row.width, height: row.height,
   images: row.images, cost: Number(row.cost), createdAt: row.created_at,
   ...(row.images?.length ? { note: "Image links work for 7 days: save the files you want to keep." } : {}), ...extra });
+
+// Our Runware balance in USD (accountManagement getDetails), for the admin page and the low-balance alert.
+export async function runwareBalance(cfg, { fetchImpl = fetch } = {}) {
+  const key = cfg.runware?.apiKey;
+  if (!key) throw new Error("no Runware key on the server");
+  const res = await fetchImpl("https://api.runware.ai/v1", {
+    method: "POST", signal: AbortSignal.timeout(10_000),
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    body: JSON.stringify([{ taskType: "accountManagement", taskUUID: crypto.randomUUID(), operation: "getDetails" }]),
+  });
+  const j = await res.json().catch(() => ({}));
+  const d = (j.data ?? []).find((x) => x.taskType === "accountManagement");
+  if (!res.ok || !d || !Number.isFinite(Number(d.balance))) throw new Error(`Runware: ${j.errors?.[0]?.code ?? res.status}`);
+  return { usd: Number(d.balance), todayUsd: Number(d.usage?.today?.credits ?? 0) };
+}
+
+// Every 30 minutes: save the balance and tell the owner (Telegram, like the other suppliers) when it gets low,
+// once per level, so the AI API never stops because Runware ran out.
+export function createRunwareBalanceAlert(ctx, { warnUsd = 5, criticalUsd = 1 } = {}) {
+  let last = 0;
+  return async () => {
+    if (!ctx.cfg.runware?.apiKey || Date.now() - last < (ctx.cfg.env === "test" ? 0 : 1_800_000)) return [];
+    last = Date.now();
+    let b;
+    try { b = await (ctx.runwareBalance ?? runwareBalance)(ctx.cfg); } catch (e) { ctx.log?.warn?.({ err: e.message }, "runware balance"); return []; }
+    const { db } = ctx;
+    const prev = (await db.query("SELECT value FROM settings WHERE key = 'runware_balance'")).rows[0]?.value ?? {};
+    const rank = { ok: 0, warn: 1, critical: 2 };
+    const level = b.usd < criticalUsd ? "critical" : b.usd < warnUsd ? "warn" : "ok";
+    const before = prev.alerted ?? "ok";
+    if (rank[level] > rank[before]) {
+      await ctx.automation?.notify?.(level === "critical"
+        ? `🔴 Runware credit is $${b.usd.toFixed(2)}: the AI API stops making images at $0. Top up now: runware.ai → Billing.`
+        : `🟡 Runware credit is low: $${b.usd.toFixed(2)}. Top up soon at runware.ai → Billing so the AI API keeps working.`);
+    }
+    const alerted = level === "ok" ? "ok" : rank[level] > rank[before] ? level : before;
+    await db.query("INSERT INTO settings (key, value) VALUES ('runware_balance', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+      [JSON.stringify({ usd: b.usd, todayUsd: b.todayUsd, checkedAt: new Date().toISOString(), alerted })]);
+    return [];
+  };
+}

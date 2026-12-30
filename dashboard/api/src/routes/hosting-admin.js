@@ -8,6 +8,7 @@ import { createCdn } from "../lib/cdn.js";
 import { createReportWorker } from "../lib/agency-reports.js";
 import { createSecurityReportWorker } from "../lib/security-reports.js";
 import { createSslBalanceAlert } from "../lib/ssl-orders.js";
+import { createRunwareBalanceAlert, runwareBalance } from "../lib/ai-api.js";
 
 const MIN_CPUS = 2; // the VPS has 2 CPU / 3.8 GB (owner, 2026-11-18); plans are sized to it at H4
 const isActive = (unit) => new Promise((resolve) => execFile("systemctl", ["is-active", unit], { timeout: 5000 }, (e, out) => resolve(String(out || "").trim() === "active")));
@@ -17,6 +18,7 @@ export default async function hostingAdminRoutes(app, { ctx }) {
   const queue = ctx.hostQueue ?? createHostQueue(cfg.hostingJobsDir);
   const cdn = ctx.cdn ?? createCdn(cfg, { db, log: app.log });
   ctx.automation?.addCheck?.(createReportWorker(ctx)); // agencies' monthly client reports (lib/agency-reports.js)
+  ctx.automation?.addCheck?.(createRunwareBalanceAlert(ctx)); // Runware credit for the AI API: saved, Telegram alert when low (lib/ai-api.js)
   ctx.automation?.addCheck?.(createSecurityReportWorker(ctx)); // monthly security report for monitored websites (lib/security-reports.js)
   ctx.automation?.addCheck?.(createSslBalanceAlert(ctx)); // Telegram alert when the GoGetSSL balance runs low
   const salesOpen = async () => (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value === true;
@@ -131,15 +133,17 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
       catch (e) { const f = await fallback?.(); return { configured: true, error: e.message.slice(0, 120), ...(f ?? {}) }; }
     };
     const np = ctx.numberProvider, sp = ctx.smsProvider, g = ctx.ssl?.gogetssl;
-    const [telnyx, termii, gogetssl] = await Promise.all([
+    const [telnyx, termii, gogetssl, runware] = await Promise.all([
       read(np && np.name !== "mock" && np.balance, async () => ({ amount: await np.balance(), currency: "USD" }), async () => { const s = await saved("carrier_balance"); return s ? { amount: s.usd, currency: "USD", checkedAt: s.checkedAt } : null; }),
       read(sp && sp.name !== "mock" && sp.balance, async () => sp.balance(), async () => { const s = await saved("sms_balance"); return s ? { amount: s.amount, currency: s.currency, checkedAt: s.checkedAt } : null; }),
       read(g?.configured, async () => { const b = await g.balance(); return { amount: b.usd, currency: b.currency || "USD" }; }),
+      read(!!cfg.runware?.apiKey, async () => ({ amount: (await (ctx.runwareBalance ?? runwareBalance)(cfg)).usd, currency: "USD" }), async () => { const s = await saved("runware_balance"); return s ? { amount: s.usd, currency: "USD", checkedAt: s.checkedAt } : null; }),
     ]);
     return {
       telnyx: { ...telnyx, low: telnyx.amount !== undefined && telnyx.amount < 5, topUp: "https://portal.telnyx.com/#/app/account/billing" },
       termii: { ...termii, low: termii.amount !== undefined && termii.amount < 2000, topUp: "https://app.termii.ai/wallet" },
       gogetssl: { ...gogetssl, low: gogetssl.amount !== undefined && gogetssl.amount < 10, topUp: "https://my.gogetssl.com/en/finances/deposit" },
+      runware: { ...runware, low: runware.amount !== undefined && runware.amount < 5, topUp: "https://runware.ai/settings/billing" },
     };
   });
 
@@ -157,6 +161,7 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     const rep = await get("agency_reports", { on_sale: false, price_kobo: 50000 });
     const { AI_DEFAULTS } = await import("../lib/ai-api.js");
     const aiS = await get("ai_api", AI_DEFAULTS);
+    const rwSaved = (await db.query("SELECT value FROM settings WHERE key = 'runware_balance'")).rows[0]?.value ?? null;
     const { rows: [aiU] } = await db.query(`SELECT count(*)::int AS requests, coalesce(sum(jsonb_array_length(images)), 0)::int AS images,
       coalesce(sum(cost), 0)::bigint AS revenue, coalesce(sum(provider_cost), 0)::float AS provider_usd FROM api_ai_images WHERE mode = 'live' AND created_at > now() - interval '30 days'`).catch(() => ({ rows: [{}] }));
     const { rows: [u2] } = await db.query(`SELECT (SELECT count(*)::int FROM api_otps WHERE mode = 'live' AND status <> 'failed' AND created_at > now() - interval '30 days') AS otp30,
@@ -166,8 +171,19 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
       otp: { on: !!otp.on_sale, sms: Number(otp.price_sms_kobo), whatsapp: Number(otp.price_wa_kobo), sender: otp.sender || cfg.termii?.defaultSender || "" },
       wa: { on: !!wa.on_sale, price: Number(wa.price_kobo), dailyCap: Number(wa.daily_cap), templates: wa.templates ?? {}, lang: wa.lang, connected: !!ctx.whatsapp?.configured },
       reports: { on: !!rep.on_sale, price: Number(rep.price_kobo) },
-      ai: { on: !!aiS.on_sale, price: Number(aiS.price_kobo), priceLarge: Number(aiS.price_large_kobo), dailyCap: Number(aiS.daily_cap_kobo), ready: !!cfg.runware?.apiKey,
+      ai: { on: !!aiS.on_sale, price: Number(aiS.price_kobo), priceLarge: Number(aiS.price_large_kobo), dailyCap: Number(aiS.daily_cap_kobo), ready: !!cfg.runware?.apiKey, runwareBalance: rwSaved ? Number(rwSaved.usd) : null, runwareCheckedAt: rwSaved?.checkedAt ?? null,
         images30: Number(aiU.images ?? 0), revenue30: Number(aiU.revenue ?? 0), runwareUsd30: Number(aiU.provider_usd ?? 0) }, usage: { ...u, ...u2 } };
+  });
+  // Vidora AI video (its own app on this server): a read-only summary for the admin Vidora page (Vidora routes/service.ts).
+  app.get("/api/vidora", { config: { perm: "read" } }, async () => {
+    const v = cfg.vidora ?? {};
+    const site = "https://vidora.royalmancloud.com";
+    if (!v.token) return { connected: false, site, why: "VIDORA_SERVICE_TOKEN isn't set on the server yet" };
+    try {
+      const res = await (ctx.vidoraFetch ?? fetch)(`${v.url}/api/service/summary`, { headers: { "x-royalman-token": v.token }, signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) return { connected: false, site, why: `Vidora answered ${res.status}` };
+      return { connected: true, site, ...(await res.json()) };
+    } catch (e) { return { connected: false, site, why: e.name === "TimeoutError" ? "Vidora didn't answer in time" : "Vidora isn't running" }; }
   });
   // The other products' switches and prices (portal/devapi.js, lib/agency-reports.js). Prices in kobo.
   const kobo = z.number().int().min(100).max(10_000_000);

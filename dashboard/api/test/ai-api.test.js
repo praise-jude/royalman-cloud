@@ -140,3 +140,29 @@ test("AI API: sandbox, closed until on sale, wallet charge, refunds, daily limit
   assert.equal(ov.ai.images30, 3);
   assert.equal(ov.ai.revenue30, 4500);
 });
+
+test("Runware balance: read from Runware, shown to the owner, Telegram alert once when low", async () => {
+  const { runwareBalance, createRunwareBalanceAlert } = await import("../src/lib/ai-api.js");
+  let sent;
+  const b = await runwareBalance({ runware: { apiKey: "test-runware-key-not-real" } }, { fetchImpl: async (_u, o) => { sent = JSON.parse(o.body)[0];
+    return new Response(JSON.stringify({ data: [{ taskType: "accountManagement", operation: "getDetails", balance: 22, usage: { today: { credits: 0.5 } } }] }), { status: 200 }); } });
+  assert.equal(sent.operation, "getDetails");
+  assert.deepEqual(b, { usd: 22, todayUsd: 0.5 });
+  await assert.rejects(runwareBalance({ runware: {} }), /no Runware key/);
+
+  const said = [];
+  let usd = 22;
+  const actx = { db, cfg: { env: "test", runware: { apiKey: "k" } }, runwareBalance: async () => ({ usd, todayUsd: 0 }), automation: { notify: async (m) => said.push(m) } };
+  const check = createRunwareBalanceAlert(actx);
+  await check();
+  assert.equal(said.length, 0);
+  usd = 4; await check(); await check();
+  assert.equal(said.length, 1, "told once when it gets low");
+  assert.match(said[0], /Runware credit is low: \$4\.00/);
+  usd = 0.5; await check();
+  assert.equal(said.length, 2);
+  assert.match(said[1], /stops making images/);
+  usd = 30; await check(); usd = 3; await check();
+  assert.equal(said.length, 3, "after a top-up, a new low warns again");
+  assert.equal((await db.query("SELECT value FROM settings WHERE key = 'runware_balance'")).rows[0].value.usd, 3);
+});

@@ -27,6 +27,11 @@ export default function Overview() {
             </Link>
           ))}
         </div>
+        <a className="card stack" href="https://vidora.royalmancloud.com" target="_blank" rel="noreferrer" style={{ color: "var(--text)", textDecoration: "none" }}>
+          <h3>Vidora AI video</h3>
+          <p className="muted small" style={{ margin: 0 }}>Make video adverts from a prompt, with voice-over and music. Credits from ₦3,000.</p>
+          <span className="small" style={{ color: "var(--gold, inherit)", fontWeight: 600 }}>Open Vidora →</span>
+        </a>
         <div className="card stack">
           <h3>Coming up for renewal</h3>
           {data.renewals.length === 0 ? <p className="muted small">Nothing in the next 60 days.</p> : data.renewals.map((r: any) => (

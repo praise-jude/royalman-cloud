@@ -189,12 +189,12 @@ export default function Business() {
 // Prepaid money at our suppliers, read live: if one runs out, that service stops for customers.
 function SupplierBalances() {
   type B = { configured: boolean; amount?: number; currency?: string; error?: string; low?: boolean; topUp: string; checkedAt?: string; live?: boolean };
-  const { data } = useApi<Record<"telnyx" | "termii" | "gogetssl", B>>("/api/supplier-balances", { interval: 300000 });
+  const { data } = useApi<Record<"telnyx" | "termii" | "gogetssl" | "runware", B>>("/api/supplier-balances", { interval: 300000 });
   if (!data) return null;
-  const rows: [keyof typeof data, string, string][] = [["telnyx", "Telnyx", "US/UK numbers · calls and texts"], ["termii", "Termii", "Bulk SMS and SMS API"], ["gogetssl", "GoGetSSL", "paid SSL certificates"]];
+  const rows: [keyof typeof data, string, string][] = [["telnyx", "Telnyx", "US/UK numbers · calls and texts"], ["termii", "Termii", "Bulk SMS and SMS API"], ["runware", "Runware", "AI API images"], ["gogetssl", "GoGetSSL", "paid SSL certificates"]];
   const money = (b: B) => (b.currency === "NGN" ? "₦" : "$") + Number(b.amount).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return (
-    <Card title="Supplier balances" note="Money we keep with each supplier. When one reaches zero, that service stops for customers — top up before it does. You also get a Telegram alert when any of them runs low (Telnyx under $5, Termii under ₦2,000, GoGetSSL under $10), and again when it's nearly empty.">
+    <Card title="Supplier balances" note="Money we keep with each supplier. When one reaches zero, that service stops for customers — top up before it does. You also get a Telegram alert when any of them runs low (Telnyx under $5, Termii under ₦2,000, GoGetSSL under $10, Runware under $5), and again when it's nearly empty.">
       <div className="grid g200">
         {rows.map(([k, name, what]) => { const b = data[k]; return (
           <div key={k} className="card">
