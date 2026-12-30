@@ -21,7 +21,7 @@ export default async function devApiRoutes(app, { ctx }) {
   const bad = (reply, code, error) => reply.code(code).send({ error });
   const domainOpen = async () => (await db.query("SELECT on_sale FROM dev_products WHERE id = 'domain_api'")).rows[0]?.on_sale === true;
   // Keys (and the developer page) open when any API is on sale: domains, SMS or website checks.
-  const open = async () => (await domainOpen()) || (await db.query("SELECT 1 FROM settings WHERE key IN ('sms', 'check_api', 'otp_api', 'wa_api') AND (value->>'on_sale')::boolean IS TRUE LIMIT 1")).rows.length > 0;
+  const open = async () => (await domainOpen()) || (await db.query("SELECT 1 FROM settings WHERE key IN ('sms', 'check_api', 'otp_api', 'wa_api', 'ai_api') AND (value->>'on_sale')::boolean IS TRUE LIMIT 1")).rows.length > 0;
   const limitBy = async (reply, key, perMin) => {
     const r = await limiter.take(key, cfg.env === "test" ? perMin * 100 : perMin);
     if (!r.ok) { reply.code(429).header("retry-after", String(r.retryAfterSec)).send({ error: "rate limit: too many requests, slow down" }); return false; }
@@ -354,6 +354,76 @@ export default async function devApiRoutes(app, { ctx }) {
       return bad(reply, 424, `we couldn't check ${domain} just now — you weren't charged`);
     }
     return { ...checkOut(domain, r, full), cost: price, wallet: { balance: await balance(db, req.customer.id) } };
+  });
+
+  // ---------- AI API (lib/ai-api.js) ----------
+  // Images from Runware models, paid per image from the wallet (settings.ai_api). Our Runware key never leaves the server.
+  // Test keys get a sample picture and are charged the test balance; Runware isn't called.
+  const ai = await import("../lib/ai-api.js");
+  const aiRow = async (cid, id) => (await db.query("SELECT * FROM api_ai_images WHERE customer_id = $1 AND id::text = $2", [cid, String(id)])).rows[0];
+  app.get("/api/v1/ai/models", v1, async () => {
+    const s = await ai.aiSettings(db);
+    return { models: Object.entries(ai.MODELS).map(([id, m]) => ({ id, name: m.name, by: m.by, type: "image", width: [m.min, m.max], height: [m.min, m.max], multipleOf: m.step,
+      price: { upTo1Megapixel: Number(s.price_kobo), larger: Number(s.price_large_kobo) } })), formats: Object.keys(ai.FORMATS), maxImages: ai.MAX_IMAGES,
+      dailyLimit: Number(s.daily_cap_kobo), currency: "NGN", unit: "kobo", open: !!s.on_sale };
+  });
+  app.get("/api/v1/ai/images/:id", v1, async (req, reply) => {
+    const row = await aiRow(req.customer.id, req.params.id).catch(() => null);
+    return row ? ai.imageOut(row) : bad(reply, 404, "no image request with that id on your account");
+  });
+  app.post("/api/v1/ai/images", v1, async (req, reply) => {
+    if (!(await limitBy(reply, `api-ai:${req.customer.id}`, 20))) return;
+    const r = ai.readImageRequest(req.body);
+    if (r.error) return bad(reply, 400, r.error);
+    const k = req.headers["idempotency-key"] === undefined ? null : String(req.headers["idempotency-key"]);
+    if (k !== null && !/^[\w-]{8,64}$/.test(k)) return bad(reply, 400, "Idempotency-Key must be 8–64 letters, numbers, - or _");
+    const mode = test(req) ? "test" : "live";
+    if (k) {
+      const { rows: [prior] } = await db.query("SELECT * FROM api_ai_images WHERE customer_id = $1 AND idem_key = $2", [req.customer.id, k]);
+      if (prior) return reply.code(prior.status === "done" || prior.status === "partial" ? 201 : 200).send(ai.imageOut(prior, { repeated: true }));
+    }
+    const s = await ai.aiSettings(db);
+    const each = ai.priceEach(s, r.width, r.height), total = each * r.count;
+    const insert = (t, cost) => t.query(`INSERT INTO api_ai_images (customer_id, mode, idem_key, model, prompt, width, height, count, cost) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [req.customer.id, mode, k, r.model, r.prompt.slice(0, 3000), r.width, r.height, r.count, cost]);
+    if (mode === "test") {
+      const row = await db.tx(async (t) => {
+        await t.query("INSERT INTO api_sandbox_wallets (customer_id) VALUES ($1) ON CONFLICT DO NOTHING", [req.customer.id]);
+        const { rows: [w] } = await t.query("SELECT balance FROM api_sandbox_wallets WHERE customer_id = $1 FOR UPDATE", [req.customer.id]);
+        if (Number(w.balance) < total) return null;
+        await t.query("UPDATE api_sandbox_wallets SET balance = balance - $2 WHERE customer_id = $1", [req.customer.id, total]);
+        const { rows: [x] } = await insert(t, total);
+        const images = Array.from({ length: r.count }, () => ({ url: `${(cfg.portalUrl || "").replace(/\/$/, "")}/og-image.png` }));
+        return (await t.query("UPDATE api_ai_images SET status = 'done', images = $2 WHERE id = $1 RETURNING *", [x.id, JSON.stringify(images)])).rows[0];
+      });
+      if (!row) return bad(reply, 402, "not enough in your test balance — POST /api/v1/sandbox/reset");
+      return reply.code(201).send(ai.imageOut(row, { sandbox: true, note: "Sandbox: a sample picture, no image was made and no money moved.", wallet: { balance: await sbBalance(req.customer.id) } }));
+    }
+    if (!s.on_sale) return bad(reply, 503, "the AI API isn't open yet — build against your test key (rc_test_…) meanwhile");
+    if (!cfg.runware?.apiKey) return bad(reply, 503, "the AI API isn't ready just now — try again later");
+    const spent = await ai.spentToday(db, req.customer.id);
+    if (spent + total > Number(s.daily_cap_kobo)) return bad(reply, 429, `this would pass your daily AI limit of ₦${(Number(s.daily_cap_kobo) / 100).toLocaleString("en-NG")} — try again tomorrow or contact support to raise it`);
+    let row;
+    try {
+      row = await db.tx(async (t) => {
+        await walletMove(t, req.customer.id, -total, "charge", `AI images: ${r.count} × ${ai.MODELS[r.model].name} ${r.width}×${r.height}`);
+        return (await insert(t, total)).rows[0];
+      });
+    } catch (e) {
+      if (e.code === "23505" && k) { const { rows: [prior] } = await db.query("SELECT * FROM api_ai_images WHERE customer_id = $1 AND idem_key = $2", [req.customer.id, k]); if (prior) return reply.code(200).send(ai.imageOut(prior, { repeated: true })); }
+      return bad(reply, e.statusCode ?? 402, e.message);
+    }
+    const out = await (ctx.runwareImages ?? ai.runwareImages)(cfg, r); // ctx.runwareImages: tests only
+    const got = Math.min(out.images.length, r.count);
+    const refund = (r.count - got) * each;
+    if (refund > 0) await db.tx((t) => walletMove(t, req.customer.id, refund, "refund", got ? `Refund: ${r.count - got} AI image(s) not made` : "Refund: AI images not made"));
+    const status = got === r.count ? "done" : got ? "partial" : out.rejected ? "rejected" : "failed";
+    ({ rows: [row] } = await db.query("UPDATE api_ai_images SET status = $2, images = $3, cost = $4, provider_cost = $5, error = $6 WHERE id = $1 RETURNING *",
+      [row.id, status, JSON.stringify(out.images.slice(0, r.count)), total - refund, out.cost || null, out.error ?? null]));
+    const wallet = { balance: await balance(db, req.customer.id) };
+    if (status === "rejected") return reply.code(422).send({ ...ai.imageOut(row), error: "the prompt was refused by the safety check — you weren't charged", wallet });
+    if (status === "failed") return reply.code(424).send({ ...ai.imageOut(row), error: "the images couldn't be made just now — you weren't charged", wallet });
+    return reply.code(201).send(ai.imageOut(row, { wallet }));
   });
 
   // ---------- OTP / verification API ----------

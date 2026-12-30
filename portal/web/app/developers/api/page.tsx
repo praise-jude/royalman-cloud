@@ -31,6 +31,9 @@ const ENDPOINTS: [string, string, string][] = [
   ["GET", "/otp/prices", "Price of a code by SMS and by WhatsApp, in kobo."],
   ["POST", "/whatsapp", "Send a WhatsApp message. Body: { \"to\", \"from\", \"message\" }. Needs an Idempotency-Key header."],
   ["GET", "/whatsapp/{id}", "One WhatsApp message: sent or failed."],
+  ["GET", "/ai/models", "AI models you can use, their sizes and prices in kobo, and your daily limit."],
+  ["POST", "/ai/images", "Make 1–4 pictures from a prompt. Body: { \"prompt\", \"width\"?, \"height\"?, \"count\"?, \"format\"?, \"seed\"? }. Idempotency-Key recommended."],
+  ["GET", "/ai/images/{id}", "One image request: its status and picture links."],
   ["POST", "/sandbox/reset", "Test keys only: clear test domains and restore the ₦1,000,000 test balance."],
 ];
 
@@ -39,8 +42,8 @@ export default function ApiDocs() {
     <div className="wrap section stack" style={{ gap: 18, maxWidth: 900 }}>
       <span className="tag gold" style={{ alignSelf: "flex-start" }}>Developers</span>
       <h1 style={{ fontSize: 36 }}>Developer API</h1>
-      <p className="soft" style={{ fontSize: 17 }}>Register domains, manage DNS and check websites from your own app. SMS, one-time codes and WhatsApp messages are coming soon. Pay per use from a naira wallet — no monthly fee, no dollar card. One key works for everything.</p>
-      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}><a className="tag" href="#domains">Domains & DNS</a><a className="tag" href="#sms">SMS</a><a className="tag" href="#otp">OTP codes</a><a className="tag" href="#whatsapp">WhatsApp</a><a className="tag" href="#checks">Website checks</a><a className="tag" href="#sandbox">Sandbox</a></div>
+      <p className="soft" style={{ fontSize: 17 }}>Register domains, manage DNS and check websites from your own app. SMS, one-time codes, WhatsApp messages and AI images are coming soon. Pay per use from a naira wallet — no monthly fee, no dollar card. One key works for everything.</p>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}><a className="tag" href="#domains">Domains & DNS</a><a className="tag" href="#sms">SMS</a><a className="tag" href="#otp">OTP codes</a><a className="tag" href="#whatsapp">WhatsApp</a><a className="tag" href="#checks">Website checks</a><a className="tag" href="#ai">AI images</a><a className="tag" href="#sandbox">Sandbox</a></div>
 
       <h2 style={{ fontSize: 22 }}>1. Get a key</h2>
       <ol>
@@ -126,6 +129,19 @@ curl -X POST ${BASE}/otp/verify \\
 
 { "id": "9e2f…", "to": "08031234567", "status": "sent", "cost": 2500, "wallet": { "balance": 2442500 } }`}</Code>
       <p className="small muted">Send only to people who agreed to hear from you — WhatsApp blocks numbers that get reported as spam. No marketing blasts.</p>
+
+      <h2 id="ai" style={{ fontSize: 22 }}>7. AI images (coming soon)</h2>
+      <p>Make pictures from a text prompt in your own app, with <b>FLUX.1 [schnell]</b> (Black Forest Labs). Paid per image from your naira wallet, no dollar card. A picture that isn&apos;t made, or a prompt the safety check refuses, isn&apos;t charged. Send an <code>Idempotency-Key</code> so a retried request isn&apos;t charged twice.</p>
+      <Code>{`curl -X POST ${BASE}/ai/images \\
+  -H "Authorization: Bearer $ROYALMAN_KEY" \\
+  -H "Idempotency-Key: banner-2026-0001" \\
+  -H "Content-Type: application/json" \\
+  -d '{"prompt": "a modern solar-powered shop in Lagos at sunset, photo", "width": 1024, "height": 768, "count": 2}'
+
+{ "id": "5c1d…", "status": "done", "model": "flux-schnell", "width": 1024, "height": 768,
+  "images": [{ "url": "https://…/1.webp" }, { "url": "https://…/2.webp" }], "cost": 3000,
+  "note": "Image links work for 7 days: save the files you want to keep.", "wallet": { "balance": 2447000 } }`}</Code>
+      <p className="small muted">Options: <code>model</code> (<code>&quot;flux-schnell&quot;</code>), <code>width</code> and <code>height</code> 128–2048 in steps of 64 (default 1024), <code>count</code> 1–4, <code>format</code> <code>&quot;webp&quot;</code>, <code>&quot;png&quot;</code> or <code>&quot;jpg&quot;</code>, <code>seed</code> to repeat a picture. Prices and limits: <code>GET /ai/models</code>. Pictures over 1 megapixel cost more. Each account has a daily spending limit (ask support to raise it). Test keys get a sample picture and nothing is charged.</p>
 
       <h2 id="sandbox" style={{ fontSize: 22 }}>Sandbox (test mode)</h2>
       <p>Create a <b>test key</b> (<code>rc_test_…</code>) in Account → Developer and use it exactly like a live key — same URLs, same answers. Nothing is real: no domain is registered, no money moves, and you start with a <b>₦1,000,000 test balance</b>.</p>

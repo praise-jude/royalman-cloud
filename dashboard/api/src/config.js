@@ -132,6 +132,7 @@ export function loadConfig(overrides = {}) {
     // Customers' Telegram bot (lib/telegram-bot.js), separate from the owner's alert bot above.
     // SEO engine search data (lib/seo-data.js): Google Search Console service-account key file, Bing Webmaster API key.
     // Google Maps listing check (lib/reviews.js): Places API (New) key from Google Cloud; off when empty.
+    runware: { apiKey: env.RUNWARE_API_KEY || "" }, // Royalman AI API (lib/ai-api.js); never sent to customers
     google: { placesKey: env.GOOGLE_PLACES_API_KEY || "", apiKey: env.GOOGLE_API_KEY || env.GOOGLE_PLACES_API_KEY || "" },
     // LeadFinder autopilot (lib/leadfinder-autopilot.js) sends cold email only from its own address on a separate domain,
     // so it can never hurt the address that sends receipts and sign-ins. LEADFINDER_MAILGUN_DOMAIN when using Mailgun.

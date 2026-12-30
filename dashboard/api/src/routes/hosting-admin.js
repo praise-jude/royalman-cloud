@@ -155,13 +155,19 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     const otp = await get("otp_api", { on_sale: false, price_sms_kobo: 1200, price_wa_kobo: 2500, sender: "" });
     const wa = await get("wa_api", { on_sale: false, price_kobo: 2500, daily_cap: 1000, lang: "en", templates: {} });
     const rep = await get("agency_reports", { on_sale: false, price_kobo: 50000 });
+    const { AI_DEFAULTS } = await import("../lib/ai-api.js");
+    const aiS = await get("ai_api", AI_DEFAULTS);
+    const { rows: [aiU] } = await db.query(`SELECT count(*)::int AS requests, coalesce(sum(jsonb_array_length(images)), 0)::int AS images,
+      coalesce(sum(cost), 0)::bigint AS revenue, coalesce(sum(provider_cost), 0)::float AS provider_usd FROM api_ai_images WHERE mode = 'live' AND created_at > now() - interval '30 days'`).catch(() => ({ rows: [{}] }));
     const { rows: [u2] } = await db.query(`SELECT (SELECT count(*)::int FROM api_otps WHERE mode = 'live' AND status <> 'failed' AND created_at > now() - interval '30 days') AS otp30,
       (SELECT count(*)::int FROM api_wa_messages WHERE status = 'sent' AND created_at > now() - interval '30 days') AS wa30,
       (SELECT count(*)::int FROM agency_reports WHERE created_at > now() - interval '30 days') AS reports30`).catch(() => ({ rows: [{}] }));
     return { domain: { on: domain }, sms: { on: !!sms.on_sale, pricePage: Number(sms.price_kobo_per_page), provider: !!cfg.termii?.apiKey }, check: { on: !!check.on_sale, full: Number(check.price_full_kobo), quick: Number(check.price_quick_kobo) },
       otp: { on: !!otp.on_sale, sms: Number(otp.price_sms_kobo), whatsapp: Number(otp.price_wa_kobo), sender: otp.sender || cfg.termii?.defaultSender || "" },
       wa: { on: !!wa.on_sale, price: Number(wa.price_kobo), dailyCap: Number(wa.daily_cap), templates: wa.templates ?? {}, lang: wa.lang, connected: !!ctx.whatsapp?.configured },
-      reports: { on: !!rep.on_sale, price: Number(rep.price_kobo) }, usage: { ...u, ...u2 } };
+      reports: { on: !!rep.on_sale, price: Number(rep.price_kobo) },
+      ai: { on: !!aiS.on_sale, price: Number(aiS.price_kobo), priceLarge: Number(aiS.price_large_kobo), dailyCap: Number(aiS.daily_cap_kobo), ready: !!cfg.runware?.apiKey,
+        images30: Number(aiU.images ?? 0), revenue30: Number(aiU.revenue ?? 0), runwareUsd30: Number(aiU.provider_usd ?? 0) }, usage: { ...u, ...u2 } };
   });
   // The other products' switches and prices (portal/devapi.js, lib/agency-reports.js). Prices in kobo.
   const kobo = z.number().int().min(100).max(10_000_000);
@@ -172,6 +178,8 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     wa_api: z.object({ on_sale: z.boolean(), price_kobo: kobo, daily_cap: z.number().int().min(1).max(100_000), lang: z.string().regex(/^[a-z]{2}(_[A-Z]{2})?$/).default("en"),
       templates: z.object({ notice: z.string().regex(/^[a-z0-9_]{0,512}$/).default(""), otp: z.string().regex(/^[a-z0-9_]{0,512}$/).default("") }) }),
     agency_reports: z.object({ on_sale: z.boolean(), price_kobo: kobo }),
+    // AI API (lib/ai-api.js): price per image (up to 1 megapixel, and larger) and the most one account can spend a day.
+    ai_api: z.object({ on_sale: z.boolean(), price_kobo: kobo, price_large_kobo: kobo, daily_cap_kobo: z.number().int().min(10_000).max(1_000_000_000) }),
     // Payment links (lib/payment-links.js): our fee must stay above Korapay's (≈1.6% card, 1.5% transfer).
     payment_links: z.object({ on_sale: z.boolean(), fee_pct: z.number().min(2).max(15), fee_min_kobo: z.number().int().min(0).max(1_000_000),
       max_payment_kobo: z.number().int().min(100_000).max(500_000_000), withdraw_fee_kobo: z.number().int().min(5000).max(1_000_000), withdraw_min_kobo: z.number().int().min(10000).max(100_000_000) }),
