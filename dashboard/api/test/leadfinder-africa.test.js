@@ -247,3 +247,26 @@ test("LeadFinder Africa: Ghana search, CSV import, website-first preview, search
   assert.equal(ov.autopilot.plans.starter, 1);
   assert.ok(ov.countries.GH);
 });
+
+test("LeadFinder searches by itself when no saved search is due, and pauses a search that finds nothing new", async () => {
+  assert.equal((await staff("PUT", "/api/leadfinder/settings", { daily_searches: 10 })).statusCode, 200);
+  await db.query("UPDATE lf_searches SET last_run_at = now()"); // nothing saved is due
+  const asked = [];
+  const places = (list) => async (_u, o) => { asked.push(JSON.parse(o.body)); return new Response(JSON.stringify({ places: list }), { status: 200 }); };
+  const ctx = (list) => ({ db, cfg: { google: { placesKey: "k" } }, placesFetch: places(list) });
+  const a = await discover(ctx([{ id: "AUTO-1", websiteUri: "https://lagoslaw.com.ng/", businessStatus: "OPERATIONAL" }]));
+  assert.equal(a.added, 1);
+  assert.match(asked[0].textQuery, /^law firm in lagos, Nigeria$/);
+  const b = await discover(ctx([]));
+  assert.notEqual(asked[1].textQuery, asked[0].textQuery, "the next search is a new kind of business or city");
+  assert.equal(b.added, 0);
+  const { rows } = await db.query("SELECT industry, city, active, last_found FROM lf_searches WHERE city IN ('lagos', 'abuja') ORDER BY id");
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].active, true, "found something: stays on");
+  assert.equal(rows[1].active, false, "found nothing new: paused");
+  // Turned off: nothing runs and nothing is added.
+  assert.equal((await staff("PUT", "/api/leadfinder/settings", { auto_search: false })).statusCode, 200);
+  assert.deepEqual(await discover(ctx([])), { ran: false, added: 0 });
+  assert.equal(asked.length, 2);
+  assert.equal((await db.query("SELECT count(*)::int n FROM lf_searches WHERE city IN ('lagos', 'abuja')")).rows[0].n, 2);
+});

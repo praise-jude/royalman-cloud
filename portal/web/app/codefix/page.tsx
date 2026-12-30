@@ -9,8 +9,8 @@ const CHROME = "https://chromewebstore.google.com/detail/royalman-codefix/bomhjl
 const WINDOWS = "https://github.com/praise-jude/royalman-cloud/releases/download/codefix-desktop-v0.2.1/Royalman-CodeFix-Setup-0.2.1.exe";
 
 export const metadata = {
-  title: "CodeFix: free AI coding assistant to fix code errors in any language (VS Code, Chrome, web)",
-  description: "Paste your code and the error, or chat in VS Code. CodeFix finds the real cause, fixes it with every change shown, builds features and whole apps step by step, checks its own changes and reads your terminal. PHP, JavaScript, Python, WordPress and more. Free to start.",
+  title: { absolute: "CodeFix: free AI coding assistant that fixes code errors" },
+  description: "Free AI coding assistant for VS Code, Chrome and the web. CodeFix finds the real cause of an error, fixes it, builds features and checks its own work. Any language.",
   keywords: ["AI coding assistant", "fix code errors with AI", "AI code fixer", "free AI coding assistant", "VS Code AI extension", "AI for PHP JavaScript Python", "fix WordPress errors", "AI coding assistant Nigeria", "debug code online"],
   alternates: { canonical: `${BASE}/codefix` },
   openGraph: { title: "Royalman CodeFix: AI coding assistant", description: "Fix code errors, build features and whole apps, in every language. On the web, in VS Code, in Chrome and on GitHub.", url: `${BASE}/codefix`, type: "website", images: [{ url: "/og-image.png", width: 1200, height: 630 }] },

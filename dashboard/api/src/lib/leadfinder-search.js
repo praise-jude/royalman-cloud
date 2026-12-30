@@ -28,6 +28,19 @@ const AREAS = {
   nairobi: ["westlands", "kilimani", "karen", "upper hill"],
   johannesburg: ["sandton", "rosebank", "randburg"],
 };
+// Searches the engine runs by itself when no saved search is due: kinds of business that often need web work, in the
+// biggest cities first (Nigeria, then the rest of Africa). Ordered so each day tries different kinds and cities.
+export const AUTO_INDUSTRIES = ["law firm", "real estate company", "hotel", "private school", "hospital", "restaurant", "logistics company", "accounting firm",
+  "construction company", "solar company", "car dealer", "supermarket", "event centre", "travel agency", "fashion boutique", "beauty salon", "pharmacy",
+  "printing press", "gym", "insurance company", "dental clinic", "diagnostic centre", "architect", "furniture store", "estate agent"];
+export const AUTO_CITIES = [["lagos", "NG"], ["abuja", "NG"], ["port harcourt", "NG"], ["ibadan", "NG"], ["benin city", "NG"], ["enugu", "NG"], ["kano", "NG"],
+  ["kaduna", "NG"], ["owerri", "NG"], ["uyo", "NG"], ["abeokuta", "NG"], ["warri", "NG"], ["calabar", "NG"], ["ilorin", "NG"], ["asaba", "NG"], ["jos", "NG"],
+  ["onitsha", "NG"], ["accra", "GH"], ["nairobi", "KE"], ["johannesburg", "ZA"], ["kumasi", "GH"], ["cape town", "ZA"], ["kigali", "RW"], ["kampala", "UG"],
+  ["dar es salaam", "TZ"], ["mombasa", "KE"], ["lusaka", "ZM"], ["douala", "CM"], ["gaborone", "BW"], ["durban", "ZA"]];
+// Every pair, nearest the front first: the first days mix Lagos and Abuja with many kinds of business, then spread out.
+export const AUTO_SEARCHES = AUTO_CITIES.flatMap(([city, country], ci) => AUTO_INDUSTRIES.map((industry, ii) => ({ industry, city, country, rank: ci * 2 + ii })))
+  .sort((a, b) => a.rank - b.rank).map(({ rank, ...q }) => q);
+
 export const countryName = (code) => COUNTRIES[code]?.name ?? code;
 export const isCountry = (code) => Object.hasOwn(COUNTRIES, String(code ?? ""));
 

@@ -79,7 +79,7 @@ export default async function leadfinderAdminRoutes(app, { ctx }) {
   app.put("/api/leadfinder/settings", MANAGE, async (req) => {
     const int = (min, max) => z.number().int().min(min).max(max).optional();
     const b = z.object({
-      on: z.boolean().optional(), open: z.boolean().optional(), auto_approve: z.boolean().optional(),
+      on: z.boolean().optional(), open: z.boolean().optional(), auto_approve: z.boolean().optional(), auto_search: z.boolean().optional(),
       release_hours: int(1, 720), batch_size: int(1, 500), claims_per_cycle: int(0, 500), claim_days: int(1, 60), shared_max: int(1, 20),
       min_score: int(0, 100), daily_searches: int(0, 50), stale_days: int(3, 365), drafts_per_day: int(0, 500),
       free_claims: int(0, 100), claim_price: int(0, 100_000_000),

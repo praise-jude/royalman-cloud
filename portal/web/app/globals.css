@@ -105,6 +105,8 @@ table.t tr:last-child td { border-bottom: 0; }
 .foot { border-top: 1px solid var(--border); padding: 40px 0 28px; margin-top: 40px; font-size: 14px; }
 .foot h2 { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; }
 .foot a { color: var(--soft); display: block; padding: 3px 0; }
+/* Phones: footer links tall enough to tap without hitting the next one. */
+@media (max-width: 760px) { .foot a { padding: 9px 0; } }
 
 /* hero / search */
 .hero { padding-block: 64px 40px; text-align: center; }

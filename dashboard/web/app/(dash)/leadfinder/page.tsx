@@ -36,7 +36,7 @@ function Settings({ d, reload }: { d: Data; reload: () => void }) {
   return (
     <Card title="Settings" note="Every change is in the audit log.">
       <div style={{ display: "grid", gap: 10, marginBottom: 14 }}>
-        {([["on", "Engine on", "find, check and release leads by itself"], ["open", "Open to developers", "customers can apply and claim"], ["auto_approve", "Approve leads by themselves", "at or above the lowest score, without your review"],
+        {([["on", "Engine on", "find, check and release leads by itself"], ["open", "Open to developers", "customers can apply and claim"], ["auto_approve", "Approve leads by themselves", "at or above the lowest score, without your review"], ["auto_search", "Search by itself", "when no saved search is due, try the next kind of business and city (Nigeria first, then Africa)"],
           ["autopilot_on", "Autopilot sending", d.setup.sender ? `cold emails from ${d.setup.sender}, with opt-out and follow-ups` : `not ready: ${d.setup.senderWhy}`],
           ["warmup", "Warm-up", `new domain starts at 10 first emails a day, 25 from day 4, 50 from day 8, 100 from day 15 — today's limit: ${d.autopilot.limitToday}`]] as [string, string, string][]).map(([k, l, n]) => (
           <div key={k} className="row" style={{ gap: 10 }}><Toggle on={!!d.settings[k]} label={l} onClick={() => put({ [k]: !d.settings[k] })} /><span><b>{l}</b> <span className="note">· {n}</span></span></div>
@@ -214,7 +214,7 @@ export default function LeadFinderAdmin() {
         )}
       </Card>}
 
-      {tab === "searches" && <Card title="Saved searches" note={`The engine runs one search an hour, each at most once a day, up to ${d.settings.daily_searches} a day. From Google it keeps only the place id; names and contacts come from each business's own website.`}>
+      {tab === "searches" && <Card title="Saved searches" note={`The engine runs one search an hour, each at most once a day, up to ${d.settings.daily_searches} a day. With “Search by itself” on it adds new ones (kind of business + city) when none is due; a search that finds nothing new is paused. From Google it keeps only the place id; names and contacts come from each business's own website.`}>
         <div className="row" style={{ gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
           <input className="input" placeholder="Industry, e.g. law firms" value={srch.industry} onChange={(e) => setSrch({ ...srch, industry: e.target.value })} style={{ width: 220, height: 32 }} />
           <input className="input" placeholder="City, e.g. Abuja" value={srch.city} onChange={(e) => setSrch({ ...srch, city: e.target.value })} style={{ width: 160, height: 32 }} />

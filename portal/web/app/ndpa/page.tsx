@@ -3,8 +3,8 @@ import { Info } from "@/components/info";
 import { TierCalculator } from "./calculator";
 
 export const metadata = {
-  title: "NDPA kit: privacy policy, cookie banner and NDPC registration check for Nigerian businesses",
-  description: "Do you need to register with the NDPC? Free calculator from the GAID 2025 tiers (UHL, EHL, OHL) and fees, plus an NDPA 2023 kit: privacy policy, cookie banner with Accept and Reject, breach plan and deadline reminders.",
+  title: { absolute: "NDPA compliance kit for Nigerian businesses · Royalman Cloud" },
+  description: "Do you need to register with the NDPC? Free GAID 2025 tier and fee calculator, plus an NDPA kit: privacy policy, cookie banner, breach plan and deadline reminders.",
 };
 
 const BASE = "https://royalmancloud.com";

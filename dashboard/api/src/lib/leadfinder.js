@@ -16,7 +16,7 @@
 import { publicNet, runSeoScan, normaliseDomain } from "./seo-scan.js";
 import { emailIn, ownDomain } from "./leads.js";
 import { walletMove } from "./vtu.js";
-import { countryName, countryOf, isCountry, waNumber } from "./leadfinder-search.js";
+import { AUTO_SEARCHES, countryName, countryOf, isCountry, waNumber } from "./leadfinder-search.js";
 
 export const DEFAULTS = {
   on: false,              // the whole engine (finding, checking, releasing)
@@ -28,6 +28,7 @@ export const DEFAULTS = {
   shared_max: 3,          // developers per shared lead
   min_score: 50,          // leads below this aren't released
   auto_approve: false,    // approve leads at or above min_score without the owner's review
+  auto_search: true,      // when no saved search is due, start the next one from AUTO_SEARCHES (same daily Google allowance)
   daily_searches: 3,      // Google Maps searches a day (they cost money beyond Google's free allowance)
   stale_days: 30,         // released leads nobody claimed are archived after this
   drafts_per_day: 30,     // AI drafts per developer per day
@@ -88,17 +89,33 @@ async function takeSearch(db, max) {
   return rows.length > 0;
 }
 
-// Runs one saved search (the one waiting longest, at most once a day each). Returns how many new leads it added.
+// The next built-in search nobody has run yet (lib/leadfinder-search.js AUTO_SEARCHES), saved so the owner sees it.
+async function nextAutoSearch(db) {
+  const { rows } = await db.query("SELECT industry, city, country FROM lf_searches");
+  const seen = new Set(rows.map((r) => `${r.industry}|${r.city}|${r.country}`.toLowerCase()));
+  const q = AUTO_SEARCHES.find((a) => !seen.has(`${a.industry}|${a.city}|${a.country}`.toLowerCase()));
+  if (!q) return null;
+  const { rows: [r] } = await db.query("INSERT INTO lf_searches (industry, city, country) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING *", [q.industry, q.city, q.country]);
+  return r ?? null;
+}
+
+// Runs one saved search (the one waiting longest, at most once a day each), or the next built-in one when none is due.
+// A search that finds nothing new is paused: Google gives the same top 20 again, so running it daily only wastes the
+// allowance (the owner can turn it back on). Returns how many new leads it added.
 export async function discover(ctx, { searchId = null } = {}) {
   const { db } = ctx;
   const s = await lfSettings(db);
   const key = ctx.cfg?.google?.placesKey;
   if (!key) throw fail(409, "The Google key isn't set on the server (GOOGLE_PLACES_API_KEY)");
-  const { rows: [q] } = await db.query(searchId
+  let { rows: [q] } = await db.query(searchId
     ? "SELECT * FROM lf_searches WHERE id = $1"
     : "SELECT * FROM lf_searches WHERE active AND (last_run_at IS NULL OR last_run_at < now() - interval '1 day') ORDER BY last_run_at NULLS FIRST, id LIMIT 1", searchId ? [searchId] : []);
-  if (!q) return { ran: false, added: 0 };
-  if (!(await takeSearch(db, s.daily_searches))) throw fail(429, `Today's ${s.daily_searches} Google searches are used up — more tomorrow`);
+  if (!q && !searchId && s.auto_search) {
+    if (!(await takeSearch(db, s.daily_searches))) throw fail(429, `Today's ${s.daily_searches} Google searches are used up — more tomorrow`);
+    q = await nextAutoSearch(db);
+    if (!q) return { ran: false, added: 0 };
+  } else if (!q) return { ran: false, added: 0 };
+  else if (!(await takeSearch(db, s.daily_searches))) throw fail(429, `Today's ${s.daily_searches} Google searches are used up — more tomorrow`);
   const country = isCountry(q.country) ? q.country : "NG";
   const text = `${q.industry} in ${q.city}${q.state ? `, ${q.state}` : ""}, ${countryName(country)}`;
   const res = await (ctx.placesFetch ?? fetch)("https://places.googleapis.com/v1/places:searchText", {
@@ -116,7 +133,7 @@ export async function discover(ctx, { searchId = null } = {}) {
       ON CONFLICT DO NOTHING RETURNING id`, [p.id, domain, q.industry, q.city, q.state, text, country]);
     added += rows.length;
   }
-  await db.query("UPDATE lf_searches SET last_run_at = now(), last_found = $2 WHERE id = $1", [q.id, added]);
+  await db.query("UPDATE lf_searches SET last_run_at = now(), last_found = $2, active = active AND $2 > 0 WHERE id = $1", [q.id, added]);
   return { ran: true, added, search: text };
 }
 

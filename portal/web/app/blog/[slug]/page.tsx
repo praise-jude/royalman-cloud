@@ -17,7 +17,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const a = await get((await params).slug);
   if (!a) return { title: "Guide not found" };
   return {
-    title: a.title, description: a.description, alternates: { canonical: `/blog/${a.slug}` },
+    title: a.title.length > 43 ? { absolute: a.title } : a.title, description: a.description, alternates: { canonical: `/blog/${a.slug}` },
     openGraph: { type: "article", title: a.title, description: a.description, url: `${BASE}/blog/${a.slug}`, publishedTime: a.published_at, modifiedTime: a.updated_at, images: [{ url: `/blog/${a.slug}/opengraph-image`, width: 1200, height: 630, alt: a.title }] },
     twitter: { card: "summary_large_image", title: a.title, description: a.description, images: [`/blog/${a.slug}/opengraph-image`] },
   };

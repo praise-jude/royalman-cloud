@@ -10,7 +10,7 @@ export const revalidate = 600;
 const BASE = "https://royalmancloud.com";
 export const metadata: Metadata = {
   title: "UK phone number (+44) from Nigeria, paid in naira",
-  description: "Get a real +44 UK mobile number in your own name from Nigeria. Receive texts in your account and by email, voicemail and calls forwarded to your Nigerian phone. Pay monthly in naira.",
+  description: "A real +44 UK mobile number in your own name from Nigeria. Texts in your account and by email, calls forwarded to your Nigerian phone. Paid monthly in naira.",
   alternates: { canonical: "/uk-number" },
   openGraph: { title: "UK phone number (+44) from Nigeria", description: "A real +44 UK mobile number in your name. Texts, voicemail and call forwarding. Pay in naira.", url: `${BASE}/uk-number` },
 };

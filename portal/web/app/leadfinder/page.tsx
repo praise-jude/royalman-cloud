@@ -5,8 +5,8 @@ import { LeadPreview, Plans } from "./preview";
 const BASE = "https://royalmancloud.com";
 
 export const metadata = {
-  title: "LeadFinder AI: find clients for your web or app business in Nigeria and Africa",
-  description: "Get clients in Nigeria, Ghana, Kenya, South Africa and across Africa: businesses that need a website, SEO, an app or a fix, checked and scored. Search in plain English, let autopilot email them with follow-ups, or send on WhatsApp. 20 free leads a month, plans in naira.",
+  title: { absolute: "LeadFinder AI: find web design clients in Nigeria & Africa" },
+  description: "Find businesses in Nigeria and across Africa that need a website, SEO or an app, checked and scored. Autopilot emails with follow-ups. 20 free leads a month.",
   keywords: ["find clients in Nigeria", "leads for web developers", "web design clients Lagos", "B2B leads Nigeria", "business leads Africa", "get clients as a freelancer in Nigeria", "lead generation Nigeria", "digital agency leads Ghana Kenya South Africa"],
   alternates: { canonical: `${BASE}/leadfinder` },
   openGraph: { title: "LeadFinder AI: clients for web and app developers in Nigeria and Africa", description: "Checked businesses that need a website, SEO or an app. Plain-English search, autopilot emails and WhatsApp. 20 free leads a month.", url: `${BASE}/leadfinder`, type: "website", images: [{ url: "/og-image.png", width: 1200, height: 630 }] },

@@ -3,7 +3,7 @@ import { Info } from "@/components/info";
 
 export const metadata = {
   title: "Online bookings with deposits for Nigerian businesses",
-  description: "Your own booking page: clients pick a service, a day and a free time, and pay a deposit through Korapay so they turn up. Morning summaries, reminders the day before. Free — only a 3% fee on deposits.",
+  description: "Your own booking page: clients pick a service and time and pay a deposit so they turn up. Reminders the day before. Free, only a 3% fee on deposits.",
 };
 
 export default function Page() {

@@ -3,8 +3,8 @@ import { Info } from "@/components/info";
 import { WriterOpen } from "./open";
 
 export const metadata = {
-  title: "AI content writer for Nigerian businesses: blogs, ads, social posts",
-  description: "Drafts of blog posts, product listings, social posts, ads, WhatsApp and SMS messages in your voice, in English, Pidgin, Yoruba, Hausa, Igbo or French. 3 versions, rewrites, SEO pack and a month plan.",
+  title: "AI content writer for Nigerian businesses",
+  description: "Blog posts, product listings, social posts, ads and WhatsApp messages in your voice, in English, Pidgin, Yoruba, Hausa, Igbo or French. Free to start.",
 };
 
 export default function Page() {

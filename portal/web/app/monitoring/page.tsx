@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Info } from "@/components/info";
 import { DevPrice } from "@/components/dev-products";
 
-export const metadata = { title: "Website monitoring", description: "Free: we check your website every 5 minutes and email you when it goes down. Monitoring Pro: 1-minute checks, keyword checks, Slack/Discord/webhook alerts and public status pages, paid in naira." };
+export const metadata = { title: "Website monitoring", description: "Free: we check your website every 5 minutes and email you when it goes down. Pro adds 1-minute checks, Slack and webhook alerts and status pages, in naira." };
 
 export default function Page() {
   return (

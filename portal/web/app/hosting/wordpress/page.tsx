@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Info } from "@/components/info";
-export const metadata = { title: "WordPress hosting", description: "One-click WordPress on Royalman Cloud hosting, with free HTTPS, login protection and backups you can restore yourself." };
+export const metadata = { title: "WordPress hosting in Nigeria", description: "One-click WordPress on Royalman Cloud hosting, with free HTTPS, login protection and backups you can restore yourself." };
 export default function Page() {
   return (
     <Info title="WordPress hosting" lead="Install WordPress in one click on any of our hosting plans, with free HTTPS and backups you can restore yourself.">

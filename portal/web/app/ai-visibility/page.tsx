@@ -2,8 +2,8 @@ import Link from "next/link";
 import { Info } from "@/components/info";
 
 export const metadata = {
-  title: "AI Visibility (GEO & AEO): get recommended by ChatGPT, Gemini and Perplexity",
-  description: "Generative Engine Optimization and Answer Engine Optimization for Nigerian businesses: we check every week whether AI assistants recommend you, and fix what stops them. From ₦10,000 a month.",
+  title: { absolute: "AI Visibility: get recommended by ChatGPT and Gemini" },
+  description: "GEO and AEO for Nigerian businesses: we check every week whether ChatGPT, Gemini and Perplexity recommend you, and fix what stops them. From ₦10,000 a month.",
 };
 
 export default function Page() {
