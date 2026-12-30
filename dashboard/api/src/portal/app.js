@@ -51,6 +51,7 @@ import vtuRoutes from "./vtu.js";
 import smsRoutes from "./sms.js";
 import officeRoutes from "./office.js";
 import leadfinderRoutes from "./leadfinder.js";
+import vidoraRoutes from "./vidora.js";
 
 // Read-only public answers with nothing private in them: health ({ok:true}), prices, system status, the NDPC tier calculator.
 export const OPEN_DATA = new Set(["/api/health", "/api/public/status", "/api/public/catalog", "/api/public/ndpa/tier"]);
@@ -121,6 +122,7 @@ export async function buildPortalApp(cfg, deps = {}) {
   await app.register(smsRoutes, { ctx });
   await app.register(officeRoutes, { ctx });
   await app.register(leadfinderRoutes, { ctx });
+  await app.register(vidoraRoutes, { ctx });
   await app.register(walletRoutes, { ctx });
   await app.register(whatsappRoutes, { ctx });
   await app.register(xCallbackRoutes, { ctx });

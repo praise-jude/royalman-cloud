@@ -23,7 +23,7 @@ const PACKS: [string, string, string][] = [
 
 const FAQ: [string, string][] = [
   ["How do I make a video advert with AI in Nigeria?", "Open Vidora AI, type what you sell and who it's for, and choose how long the video should be. Vidora plans the scenes, films each one with AI, adds a voice-over, music, captions and your logo, and gives you a video to download for TikTok, Instagram Reels, YouTube Shorts or YouTube."],
-  ["How much does Vidora cost?", "You buy credits in naira by card, bank transfer or USSD, with no subscription. ₦3,000 gets 100 credits, about a 20-second video. Each 5-second scene costs 25 credits at standard quality. Vidora shows the cost before you make anything."],
+  ["How much does Vidora cost?", "You buy credits in naira from your Royalman Cloud wallet (top it up by card, bank transfer or USSD), with no subscription. ₦3,000 gets 100 credits, about a 20-second video. Each 5-second scene costs 25 credits at standard quality. Vidora shows the cost before you make anything."],
   ["Is it real video or a slideshow?", "Real AI video. Every scene is filmed by an AI video model from your description, then the scenes are joined with voice-over, music and captions."],
   ["Can I appear in the video myself?", "Yes. With \"You on camera\", upload a clear photo of yourself and Vidora makes it say your voice-over line in a scene. You must tick that it's your photo or that you have the person's permission."],
   ["What sizes does it make?", "Upright 9:16 for TikTok, Reels and Shorts, and wide 16:9 for YouTube and websites. Videos can be from 10 seconds to 2 minutes."],
@@ -61,7 +61,7 @@ export default function Page() {
         <li><b>Vidora Music</b>: original tracks you can use freely.</li>
       </ul>
       <h2>Price: credits in naira, no subscription</h2>
-      <p>Pay by card, bank transfer or USSD. Vidora shows what a video costs before you make it.</p>
+      <p>Paid from your Royalman Cloud wallet in My account (top it up by card, bank transfer or USSD). One account for everything: Open Vidora AI from My account signs you in. Vidora shows what a video costs before you make it.</p>
       <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(min(200px, 100%), 1fr))" }}>
         {PACKS.map(([name, price, note]) => (
           <div key={name} className="card stack" style={{ gap: 4 }}><b>{name}</b><span style={{ fontSize: 22, fontWeight: 700 }}>{price}</span><span className="small muted">{note}</span></div>
