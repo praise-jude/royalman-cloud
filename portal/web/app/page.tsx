@@ -78,6 +78,28 @@ export default function Home() {
         </div>
       </section>
 
+      <section className="section wrap" id="vidora">
+        <div className="card" style={{ display: "grid", gap: 22, gridTemplateColumns: "repeat(auto-fit, minmax(min(300px, 100%), 1fr))", alignItems: "center" }}>
+          <div className="stack">
+            <span className="tag gold" style={{ alignSelf: "flex-start" }}>New · AI video in naira</span>
+            <h2 style={{ margin: 0 }}>Video adverts from a prompt: <span className="grad">Vidora AI</span></h2>
+            <p className="soft" style={{ margin: 0 }}>Type what you sell, and Vidora makes a real video advert: AI-filmed scenes, a voice-over, music, captions and your logo, ready for TikTok, Reels, Shorts and YouTube.</p>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <Link className="btn primary" href="/vidora">See how it works</Link>
+              <a className="btn" href="https://vidora.royalmancloud.com">Open Vidora AI</a>
+            </div>
+            <p className="muted xs" style={{ margin: 0 }}>Credits from ₦3,000. No subscription, no dollar card.</p>
+          </div>
+          <ul className="soft" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 8 }}>
+            <li><b>Real AI video</b>, not a slideshow, from 10 seconds to 2 minutes.</li>
+            <li><b>Voice-over and music</b> added for you, with captions.</li>
+            <li><b>You on camera</b>: your photo says your line.</li>
+            <li><b>Your brand</b>: logo and colour on every advert.</li>
+            <li><b>Web and Android app.</b></li>
+          </ul>
+        </div>
+      </section>
+
       <section className="section wrap" id="codefix">
         <div className="card" style={{ display: "grid", gap: 22, gridTemplateColumns: "repeat(auto-fit, minmax(min(300px, 100%), 1fr))", alignItems: "center" }}>
           <div className="stack">

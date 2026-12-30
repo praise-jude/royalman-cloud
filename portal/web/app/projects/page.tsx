@@ -63,10 +63,10 @@ const PROJECTS: Project[] = [
     tech: ["Next.js", "TypeScript", "Supabase", "Expo"],
   },
   {
-    name: "VIDORA AI Director", initials: "VD", colors: ["var(--c4)", "var(--c1)"], status: "Design", started: "Sep 2026",
-    what: "A director mode for an AI video generator: plan a video scene by scene, keep characters consistent, and make ads.",
-    points: ["Storyboard and shot planning", "Character lock across scenes", "Ad studio"],
-    tech: ["Mobile web design"],
+    name: "VIDORA AI Director", initials: "VD", colors: ["var(--c4)", "var(--c1)"], status: "Live", started: "Sep 2026", link: ["https://vidora.royalmancloud.com", "vidora.royalmancloud.com"],
+    what: "AI video adverts from a prompt: scenes filmed by AI, voice-over, music, captions and the customer's logo, paid in naira.",
+    points: ["Director adverts from 10 seconds to 2 minutes", "Voice-over, Vidora Music and brand kit", "Web and Android app"],
+    tech: ["React", "Express", "Prisma", "AI video"],
   },
   {
     name: "Founder portfolio", initials: "JO", colors: ["var(--c2)", "var(--c5)"], status: "Live", started: "Aug 2026", link: ["https://jude-omini-ewah.com.ng", "jude-omini-ewah.com.ng"],
