@@ -57,6 +57,7 @@ export const PAGES = [
   ["/developers", "Developer API"],
   ["/leadfinder", "LeadFinder AI: find clients in Nigeria and across Africa (Ghana, Kenya, South Africa and more); businesses that need a website, SEO, an app or a fix, checked and scored; plain-English search, autopilot emails with follow-ups, WhatsApp messages, HubSpot, CSV import and an MCP server; 20 free leads a month, plans in naira"],
   ["/vidora", "Vidora AI: video adverts from a prompt (AI-filmed scenes, voice-over, music, captions, logo) for TikTok, Reels, Shorts and YouTube; credits in naira; web and Android app at vidora.royalmancloud.com"],
+  ["/ai-api", "Royalman AI API: AI image generation API for developers, text-to-image with FLUX.1, paid per image in naira from a wallet, no dollar card; free test key"],
   ["/leadfinder/results", "LeadFinder AI live results: replies, jobs won and real cost per lead"],
   ["/reviews", "Customer reviews of Royalman Cloud"],
   ["/kb", "Help: answers to common questions"],

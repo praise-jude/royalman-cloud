@@ -1840,4 +1840,56 @@ The quotation shows where the job is: **Approved and paid**, **In progress**, th
       { q: "What happens if a paid job is cancelled?", a: "The full amount goes back to your Royalman wallet straight away." },
     ],
   },
+  {
+    service: "Developers",
+    slug: "how-to-generate-ai-images-with-an-api-in-nigeria",
+    needs: "ai_api",
+    keyword: "ai image generation api nigeria",
+    title: "How to make AI images in your app with an API, paid in naira",
+    description: "Send a prompt, get 1 to 4 AI pictures back. Free test key, then pay per image from a naira wallet: no dollar card, refunds for pictures not made.",
+    page: "/ai-api",
+    body: `
+## Quick answer
+Create a free Royalman Cloud account, open **My account → Developer** and make a key. Send a prompt to \`POST https://royalmancloud.com/api/v1/ai/images\` and you get 1 to 4 AI pictures back. Each picture is paid from your naira wallet: ₦15 up to 1 megapixel (1024×1024), ₦30 for larger ones. No dollar card, no monthly fee, and pictures that aren't made are refunded.
+
+## Step 1: Get a test key (free)
+1. Sign in and open **My account → Developer**. Confirm your email first if asked.
+2. Choose **Test (sandbox)**, type a name like *My shop app* and press **Create key**.
+3. Copy the key (it starts \`rc_test_\`). It is shown once.
+
+A test key answers exactly like the real API, but returns a sample picture and costs nothing, so you can build and test your app first.
+
+## Step 2: Make your first picture
+\`\`\`
+curl -X POST https://royalmancloud.com/api/v1/ai/images \\
+  -H "Authorization: Bearer rc_test_..." \\
+  -H "Idempotency-Key: first-test-0001" \\
+  -H "Content-Type: application/json" \\
+  -d '{"prompt": "a bright fashion boutique in Lekki, product photo", "count": 2}'
+\`\`\`
+The answer has an \`images\` list with a link for each picture, the \`cost\` in kobo and your wallet balance.
+
+## Step 3: Choose the size and format
+- \`width\` and \`height\`: 128 to 2048, in steps of 64. The default is 1024×1024.
+- \`count\`: 1 to 4 pictures per call.
+- \`format\`: \`webp\` (smallest), \`png\` or \`jpg\`.
+- \`seed\`: send the same seed and prompt again to get the same picture.
+
+## Step 4: Go live
+1. Top up your wallet by card, bank transfer or USSD.
+2. Create a **Live** key in **My account → Developer** and use it in place of the test key.
+3. Save each picture to your own storage: links work for 7 days.
+
+## Good to know
+- Always send an \`Idempotency-Key\`. If your app retries a request, you get the first answer back and aren't charged twice.
+- A prompt the safety check refuses, or a picture that fails, isn't charged.
+- Each account has a daily spending limit so a bug or a stolen key can't empty your wallet. Ask support to raise it.
+- Keep live keys on your server only, never inside a phone app or website code people can download.
+`,
+    faq: [
+      { q: "Can I pay for an AI image API in naira?", a: "Yes. The Royalman AI API is paid per image from your Royalman Cloud wallet, topped up by card, bank transfer or USSD. No dollar card needed." },
+      { q: "Is there a free way to test it?", a: "Yes. A test key (rc_test_…) answers like the real API with a sample picture and costs nothing." },
+      { q: "Can I use the pictures commercially?", a: "Yes. The FLUX.1 [schnell] model is open source under the Apache 2.0 licence, which allows commercial use." },
+    ],
+  },
 ];

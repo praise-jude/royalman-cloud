@@ -9,6 +9,9 @@ export const metadata = {
 
 // Each tool shows its live price once the owner puts it on sale (GET /api/public/dev-products); until then "Coming soon".
 const TOOLS: { id: string; icon: string; name: string; text: string; points: string[]; href: string; account: string; free?: string }[] = [
+  { id: "ai_api", icon: "🎨", name: "AI image API", href: "/ai-api", account: "/account/developer",
+    text: "Make AI pictures from a text prompt in your own app, paid per image in naira.",
+    points: ["1 to 4 images per call, up to 2048×2048", "FLUX.1 model, allowed for commercial use", "Not charged for pictures that aren't made", "Free test key: sandbox answers, nothing charged"], free: "Free: test key with sample pictures" },
   { id: "monitoring_pro", icon: "📈", name: "Monitoring Pro", href: "/monitoring", account: "/account/monitoring",
     text: "Know your site or API is down before your users do.",
     points: ["50 monitors, checked every minute", "Keyword checks and response times", "Alerts to email, Slack, Discord or your webhook", "Public status pages"], free: "Free: 5 websites checked every 5 minutes" },
@@ -43,7 +46,7 @@ export default function Developers() {
               <p className="soft" style={{ margin: 0 }}>{t.text}</p>
               <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>{t.points.map((p) => <li key={p}>{p}</li>)}</ul>
               {t.free && <p className="small" style={{ margin: 0 }}><b>{t.free}</b> — <a href={`/register?next=${encodeURIComponent(t.account)}`}>start free</a></p>}
-              <div style={{ marginTop: "auto" }}><DevPrice id={t.id} account={t.account} /></div>
+              <div style={{ marginTop: "auto" }}>{t.id === "ai_api" ? <Link href="/ai-api" className="btn primary sm">Prices and how it works →</Link> : <DevPrice id={t.id} account={t.account} />}</div>
               {(t.id === "monitoring_pro" || t.id === "domain_api" || t.id === "cron_pro" || t.id === "postgres_starter") && <Link href={t.href} className="small">{t.id === "domain_api" ? "API docs →" : t.id === "cron_pro" ? "Open cron & webhooks →" : t.id === "postgres_starter" ? "Open databases →" : "Learn more →"}</Link>}
             </div>
           ))}

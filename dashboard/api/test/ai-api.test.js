@@ -69,6 +69,9 @@ test("AI API: sandbox, closed until on sale, wallet charge, refunds, daily limit
   assert.match(lk, /^rc_live_/);
   const api = (key, method, url, payload, headers = {}) => portal.inject({ method, url, payload, headers: { authorization: `Bearer ${key}`, ...headers } });
 
+  const pub = (await portal.inject({ method: "GET", url: "/api/public/ai-api" })).json();
+  assert.deepEqual([pub.open, pub.price, pub.priceLarge, pub.models[0].id], [true, 1500, 3000, "flux-schnell"]);
+  assert.ok(!JSON.stringify(pub).includes("runware"), "nothing about our supplier on the public page");
   const models = (await api(lk, "GET", "/api/v1/ai/models")).json();
   assert.equal(models.models[0].id, "flux-schnell");
   assert.equal(models.models[0].price.upTo1Megapixel, 1500);

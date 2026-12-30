@@ -1,8 +1,8 @@
 import Link from "next/link";
 
 export const metadata = {
-  title: "Developer API docs — domains, DNS and website checks",
-  description: "REST APIs paid in naira from a wallet: register and renew domains, and check any website for downtime, SSL, security and SEO problems.",
+  title: "Developer API docs: domains, AI images, website checks",
+  description: "REST APIs paid in naira from a wallet: register domains, make AI images from a prompt, and check websites for downtime, SSL and SEO problems.",
 };
 
 const BASE = "https://royalmancloud.com/api/v1";

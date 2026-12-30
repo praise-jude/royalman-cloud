@@ -361,6 +361,12 @@ export default async function devApiRoutes(app, { ctx }) {
   // Test keys get a sample picture and are charged the test balance; Runware isn't called.
   const ai = await import("../lib/ai-api.js");
   const aiRow = async (cid, id) => (await db.query("SELECT * FROM api_ai_images WHERE customer_id = $1 AND id::text = $2", [cid, String(id)])).rows[0];
+  // For the public AI API page (portal/web app/ai-api): open or not, and today's prices. Nothing private.
+  app.get("/api/public/ai-api", { config: { public: true } }, async () => {
+    const s = await ai.aiSettings(db);
+    return { open: !!s.on_sale, price: Number(s.price_kobo), priceLarge: Number(s.price_large_kobo), dailyLimit: Number(s.daily_cap_kobo),
+      models: Object.entries(ai.MODELS).map(([id, m]) => ({ id, name: m.name, by: m.by })), formats: Object.keys(ai.FORMATS), maxImages: ai.MAX_IMAGES };
+  });
   app.get("/api/v1/ai/models", v1, async () => {
     const s = await ai.aiSettings(db);
     return { models: Object.entries(ai.MODELS).map(([id, m]) => ({ id, name: m.name, by: m.by, type: "image", width: [m.min, m.max], height: [m.min, m.max], multipleOf: m.step,
