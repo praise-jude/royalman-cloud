@@ -19,6 +19,34 @@ const SENSITIVE = ["/.env", "/.git/HEAD", "/wp-config.php.bak", "/wp-config.php~
 const LOOKS = { "/.env": /^[A-Z0-9_]+=.+/m, "/.git/HEAD": /^ref: refs\//, "/.DS_Store": /Bud1/, "/phpinfo.php": /phpinfo\(\)|PHP Version/i };
 const sqlLike = /(CREATE TABLE|INSERT INTO|DROP TABLE)/i, zipLike = /^PK\x03\x04/;
 
+// No false alarms: a busy moment (a deploy, a traffic spike, a slow line) must not be reported as a broken website.
+// These errors mean "couldn't connect in time", never "the certificate is bad", so they are tried again; and a page
+// that opened over HTTPS already proved its certificate is accepted.
+export const NETWORK_ERROR = /^(timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ECONNABORTED|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|EPIPE|socket hang up|fetch failed|UND_ERR_[A-Z_]+)$/i;
+const pause = (net, n) => new Promise((r) => setTimeout(r, (net.retryMs ?? 2000) * n));
+export async function certOf(net, domain, tries = 3) {
+  let c = null;
+  for (let i = 0; i < tries; i++) {
+    if (i) await pause(net, i);
+    c = await Promise.resolve().then(() => net.tls(domain)).catch((e) => ({ validTo: null, issuer: null, error: e.code || e.message }));
+    if (!c?.error || !NETWORK_ERROR.test(c.error)) return c;
+  }
+  return { ...c, unreachable: true };
+}
+// The page tried again when the first try failed to connect or was slow: the best of up to 3 tries is what counts
+// (like PageSpeed's best of several runs), so one slow moment isn't called a slow website.
+export async function steady(net, first, again, { slowMs = 3000, tries = 3 } = {}) {
+  let best = first;
+  for (let i = 1; i < tries; i++) {
+    const shaky = best.error && NETWORK_ERROR.test(String(best.error));
+    if (!shaky && !(best.ms > slowMs && !best.error)) break;
+    await pause(net, i);
+    const next = await again();
+    if (shaky ? !next.error || next.ms < best.ms : !next.error && next.ms < best.ms) best = next;
+  }
+  return best;
+}
+
 export function defaultNet() {
   return {
     fetch: (url, opts) => fetch(url, opts),
@@ -96,7 +124,7 @@ export async function scan(domain, { full = true, allowPrivate = false, hosted =
   if (!dnsInfo.ok) return { status: "unknown", responseMs: null, issues: [{ code: "dns_private", severity: "medium", title: "The domain points to a private address", description: "The domain resolves to a private network address, so it can't be checked from the internet.", evidence: { dns: dnsInfo }, advice: "Point the domain at the website's public server." }], facts, health: 93 };
 
   // Availability over HTTPS (and whether plain HTTP is sent to HTTPS).
-  const home = await get(net, `https://${domain}/`);
+  const home = await steady(net, await get(net, `https://${domain}/`), () => get(net, `https://${domain}/`));
   facts.home = { status: home.status, ms: home.ms, chain: home.chain, error: home.error };
   let status = "online";
   if (home.loop) { status = "offline"; add({ code: "redirect_loop", severity: "critical", title: "The website redirects in a loop", description: "Visitors are sent from address to address and never reach a page — browsers show \"too many redirects\".", cause: "Two redirect rules (often HTTP→HTTPS at both the CDN and the server, or www↔non-www) undo each other.", evidence: { chain: home.chain.slice(0, 10) }, advice: "Keep one redirect rule only; with Cloudflare in front, don't also force HTTPS on the server." }); }
@@ -106,12 +134,12 @@ export async function scan(domain, { full = true, allowPrivate = false, hosted =
     else { status = "offline"; add({ code: "site_down", severity: "critical", title: "The website doesn't answer", description: `https://${domain} didn't answer (${home.error}).`, cause: home.error === "timeout" ? "The server took longer than 20 seconds — it may be overloaded or stopped." : "The server refused or dropped the connection.", evidence: { error: home.error, http: plain.error ?? plain.status }, repair: hosted ? "restart_app" : null, advice: hosted ? null : "Check with your hosting company that the server is running." }); }
   } else if (home.status >= 500) { status = "offline"; add({ code: "site_down", severity: "critical", title: `The website shows a server error (${home.status})`, description: `The home page answers with HTTP ${home.status}, so visitors see an error instead of the site.`, cause: home.status === 502 || home.status === 504 ? "The web server can't reach the application behind it (stopped, crashed or too slow)." : "The application failed while building the page.", evidence: { status: home.status, chain: home.chain }, repair: hosted ? "restart_app" : null }); }
   else if (home.status >= 400) { status = "degraded"; add({ code: "home_4xx", severity: "high", title: `The home page answers ${home.status}`, description: `Visitors opening ${domain} get "${home.status === 404 ? "not found" : home.status === 403 ? "forbidden" : "error " + home.status}".`, cause: home.status === 404 ? "There is no index page (index.html / index.php) in the website folder, or the app has no route for /." : "Access to the page is refused by the server's rules.", evidence: { status: home.status }, advice: "Upload an index page or fix the app's home route." }); }
-  else if (home.ms > 3000) add({ code: "slow_response", severity: home.ms > 8000 ? "high" : "medium", title: "The website is slow to answer", description: `The home page took ${(home.ms / 1000).toFixed(1)} seconds to arrive.`, cause: "The server or application is slow to build the page (heavy database queries, no caching, overloaded server).", evidence: { ms: home.ms }, repair: hosted?.cdn === false ? "enable_cdn" : null, advice: "Turn on caching or the CDN, and look for slow database queries." });
+  else if (home.ms > 3000) add({ code: "slow_response", severity: home.ms > 8000 ? "high" : "medium", title: "The website is slow to answer", description: `The home page took ${(home.ms / 1000).toFixed(1)} seconds to arrive (the fastest of 3 tries).`, cause: "The server or application is slow to build the page (heavy database queries, no caching, overloaded server).", evidence: { ms: home.ms }, repair: hosted?.cdn === false ? "enable_cdn" : null, advice: "Turn on caching or the CDN, and look for slow database queries." });
 
   // SSL certificate.
-  const cert = await net.tls(domain);
+  const cert = await certOf(net, domain);
   facts.ssl = cert;
-  if (cert.error && !home.error) add({ code: "ssl_invalid", severity: "critical", title: "The SSL certificate isn't valid", description: `Browsers reject the certificate (${cert.error}) and warn visitors away.`, cause: "The certificate is expired, self-signed, or for a different name.", evidence: cert, advice: "Renew or reissue the certificate for this exact domain." });
+  if (cert.error && !home.error && !cert.unreachable) add({ code: "ssl_invalid", severity: "critical", title: "The SSL certificate isn't valid", description: `Browsers reject the certificate (${cert.error}) and warn visitors away.`, cause: "The certificate is expired, self-signed, or for a different name.", evidence: cert, advice: "Renew or reissue the certificate for this exact domain." });
   else if (cert.validTo) {
     const days = Math.floor((Date.parse(cert.validTo) - Date.now()) / 86400_000);
     facts.ssl.daysLeft = days;

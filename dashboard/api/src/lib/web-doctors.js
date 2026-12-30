@@ -2,7 +2,7 @@
 // public pages, nothing is guessed, logged into or changed), so they are safe to run on any website. Every request goes
 // through publicNet, so a website can never send our server to a private address.
 import { publicNet, levelOf, scoreOf } from "./seo-scan.js";
-import { normaliseDomain } from "./doctor/scan.js";
+import { certOf, normaliseDomain, steady } from "./doctor/scan.js";
 import { measure, resources } from "./page-weight.js";
 
 const BROWSER = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36 RoyalmanDoctor/1.0";
@@ -60,7 +60,7 @@ export async function runWebGuard(input, { net = publicNet() } = {}) {
   const { issues, add } = collector(guardArea);
   const done = (facts, summary) => finish("security", domain, issues, GUARD_AREAS, facts, summary);
 
-  let home = await page(net, `https://${domain}/`);
+  let home = await steady(net, await page(net, `https://${domain}/`), () => page(net, `https://${domain}/`), { slowMs: Infinity });
   let secure = !home.error, certDays = null;
   if (home.error) {
     const plain = await page(net, `http://${domain}/`);
@@ -77,8 +77,9 @@ export async function runWebGuard(input, { net = publicNet() } = {}) {
   if (home.r.status >= 500) add("https_error", "critical", `The website shows a server error (${home.r.status})`, "Visitors see an error page instead of your business.", "Check the server's error log; a failed update or a full disk is the usual cause.");
 
   if (secure) {
-    const cert = await net.tls(domain).catch(() => null);
-    if (cert?.error) add("cert_invalid", "critical", "The security certificate isn't valid", `Browsers reject it (${cert.error}) and warn visitors away.`, "Reissue the certificate for this exact domain.");
+    // The page above opened over HTTPS, so only a real certificate fault counts, not a connection that timed out.
+    const cert = await certOf(net, domain);
+    if (cert?.error && !cert.unreachable) add("cert_invalid", "critical", "The security certificate isn't valid", `Browsers reject it (${cert.error}) and warn visitors away.`, "Reissue the certificate for this exact domain.");
     else if (cert?.validTo) {
       const days = certDays = Math.floor((new Date(cert.validTo) - Date.now()) / 86_400_000);
       if (days < 14) add("cert_expiring", days < 7 ? "critical" : "high", `The security certificate expires in ${days} day${days === 1 ? "" : "s"}`, "When it expires, browsers block the website.", "Renew it now and turn on automatic renewal.");
