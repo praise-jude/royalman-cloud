@@ -385,6 +385,7 @@ export default function LeadFinder() {
       </div>
       {tab === "market" && <Market data={data} reload={reload} />}
       {tab === "mine" && (!(data.mine ?? []).length ? <div className="card muted">No claimed leads yet — claim one from the marketplace.</div> : data.mine!.map((c) => <ClaimCard key={c.claimId + c.status} c={c} stages={data.stages} reload={reload} data={data} />))}
+      {tab === "mine" && (data.mine ?? []).length > 0 && <div className="banner">Won a client? Host their app or website close to their customers on a <Link href="/vps">VPS in Lagos, Nigeria</Link>, or on managed <Link href="/hosting">web hosting</Link>. Both are paid in naira from your wallet.</div>}
       {tab === "follow" && (!follow.length ? <div className="card muted">No follow-ups planned. Set a date on a lead under My leads.</div> : (
         <div className="card flush"><table style={{ width: "100%", fontSize: 14 }}><tbody>{follow.map((c) => (
           <tr key={c.claimId} style={{ borderTop: "1px solid var(--border)" }}>
