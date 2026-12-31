@@ -219,7 +219,8 @@ class Chat {
     this.view = view;
     view.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(this.ctx.extensionUri, "media")] };
     const logo = view.webview.asWebviewUri(vscode.Uri.joinPath(this.ctx.extensionUri, "media", "logo.png"));
-    view.webview.html = html(crypto.randomBytes(16).toString("hex"), String(logo), view.webview.cspSource);
+    const voice = view.webview.asWebviewUri(vscode.Uri.joinPath(this.ctx.extensionUri, "media", "voice.js"));
+    view.webview.html = html(crypto.randomBytes(16).toString("hex"), String(logo), view.webview.cspSource, String(voice));
     view.webview.onDidReceiveMessage((m) => this.onMessage(m).catch((e) => this.post({ type: "error", text: e.message })));
     view.onDidChangeVisibility(() => view.visible && this.pushContext());
   }
@@ -251,7 +252,7 @@ class Chat {
   }
 
   async onMessage(m) {
-    if (m.type === "ready") { this.post({ type: "auto", on: !!this.ctx.globalState.get("codefix.auto"), plan: !!this.ctx.globalState.get("codefix.planFirst") }); this.pushContext(); await this.pushAuth(); return this.restore(); }
+    if (m.type === "ready") { this.post({ type: "auto", on: !!this.ctx.globalState.get("codefix.auto"), plan: !!this.ctx.globalState.get("codefix.planFirst") }); this.post({ type: "readAloud", on: !!this.ctx.globalState.get("codefix.readAloud") }); this.pushContext(); await this.pushAuth(); return this.restore(); }
     if (m.type === "history") return this.history();
     if (m.type === "openChat") return this.restore(String(m.id ?? ""));
     if (m.type === "signIn") return this.signIn();
@@ -269,6 +270,7 @@ class Chat {
     if (m.type === "attach") return this.attach(m.picture ? "picture" : null);
     if (m.type === "problems") return this.fixProblems(m.mode === "teach" ? "teach" : "fix");
     if (m.type === "terminal") return this.readTerminal(String(m.text ?? ""), ["teach", "design"].includes(m.mode) ? m.mode : "fix", !!m.failed);
+    if (m.type === "readAloud") return this.ctx.globalState.update("codefix.readAloud", !!m.on);
     if (m.type === "auto") { await this.ctx.globalState.update("codefix.auto", !!m.on); await this.ctx.globalState.update("codefix.planFirst", !!m.plan); return; }
     if (m.type === "unattach") { this.attached.splice(Number(m.i), 1); return this.pushFiles(); }
     if (m.type === "toggleOpen") { this.useOpenFile = !this.useOpenFile; return this.pushContext(); }
@@ -1172,7 +1174,7 @@ class Chat {
   }
 }
 
-function html(nonce, logo = "", csp = "") {
+function html(nonce, logo = "", csp = "", voiceSrc = "") {
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${csp} data:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
@@ -1231,6 +1233,7 @@ function html(nonce, logo = "", csp = "") {
   .icon:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.2)); opacity: 1; }
   .pill { background: transparent; border: none; color: var(--vscode-foreground); font-size: 12px; padding: 3px 2px; border-radius: 6px; opacity: .85; max-width: 150px; cursor: pointer; flex: none; }
   .icon { flex: none; }
+  #readAloud[aria-pressed="true"] { opacity: 1; background: var(--vscode-button-secondaryBackground, rgba(127,127,127,.25)); }
   .pill:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.2)); opacity: 1; }
   .pill option { background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
   #send { width: 28px; height: 28px; border-radius: 50%; padding: 0; font-size: 15px; font-weight: 700; line-height: 28px; text-align: center; margin-left: 4px; }
@@ -1326,6 +1329,7 @@ function html(nonce, logo = "", csp = "") {
         <button id="plus" class="icon" title="Add files from your project or computer">+</button>
         <button id="term" class="icon" title="Read the terminal: send what it shows (with what you typed) to CodeFix">⌨</button>
         <button id="mic" class="icon" title="Speak instead of typing">🎤</button>
+        <button id="readAloud" class="icon" title="Read answers aloud" aria-pressed="false">🔊</button>
         <select id="mode" class="pill" title="Fix · Teach me also explains why · Design builds and restyles pages"><option value="fix">🔧 Fix</option><option value="teach">🎓 Teach me</option><option value="design">🎨 Design</option></select>
         <select id="kind" class="pill" title="What to design (each comes at the right size)" hidden><option value="">Anything</option><option value="website">Website</option><option value="landing">Landing page</option><option value="logo">Logo</option><option value="flyer">Flyer / poster</option><option value="card">Business card</option><option value="social">Social post</option><option value="banner">Banner / ad</option><option value="app">App screens</option><option value="email">Email</option><option value="dashboard">Dashboard</option><option value="invoice">Invoice</option><option value="certificate">Certificate</option><option value="menu">Menu</option></select>
         <select id="apply" class="pill" title="Ask before edits: you press Apply for each change and Continue for each step. Edit automatically: changes go into your files and CodeFix keeps going until the job is done (Ctrl+Z undoes). Plan first: for a big job CodeFix shows its plan (files, steps, commands) and waits for your OK before it builds."><option value="manual">✋ Ask before edits</option><option value="auto">⚡ Edit automatically</option><option value="plan">📋 Plan first</option></select>
@@ -1336,6 +1340,7 @@ function html(nonce, logo = "", csp = "") {
     </div>
   </div>
 </div>
+${voiceSrc ? '<script nonce="' + nonce + '" src="' + voiceSrc + '"></script>' : ""}
 <script nonce="${nonce}">
   const vs = acquireVsCodeApi();
   const $ = (id) => document.getElementById(id);
@@ -1516,6 +1521,7 @@ function html(nonce, logo = "", csp = "") {
   };
   const send = () => {
     const text = $("text").value; if (!text.trim() && busy && !pics.length) return;
+    window.CodefixVoice?.stop();
     if (slashRun(text)) { $("text").value = ""; closeSlash(); return; }
     if (!busy && !runningAll && !pics.length && wantsApp(text)) {
       $("text").value = ""; $("hello")?.remove(); add("me", fmt(text)); step("Starting your app and opening the preview…");
@@ -1576,7 +1582,17 @@ function html(nonce, logo = "", csp = "") {
   $("term").onclick = () => termAsk(false);
   $("termFail").onclick = () => termAsk(true);
   $("apply").onchange = () => vs.postMessage({ type: "auto", on: $("apply").value === "auto", plan: $("apply").value === "plan" });
-  $("mic").onclick = () => { $("text").focus(); add("muted", "🎤 To speak: the cursor is in the box — press <b>Windows + H</b> (on a Mac press <b>Fn</b> twice) and talk. Press <b>Send</b> when you're done."); };
+  // 🔊 Read answers aloud (saved) and a Listen button on each answer: the computer's own voice (voice.js), free, nothing sent anywhere.
+  const spoken = new Map(); let readAloud = false;
+  const sayLang = () => (acctReply && acctReply !== "auto" ? acctReply : "English");
+  const showRead = () => $("readAloud").setAttribute("aria-pressed", String(readAloud));
+  $("readAloud").onclick = () => {
+    if (!window.CodefixVoice?.available()) return add("muted", "🔊 This computer has no voice for reading aloud.");
+    readAloud = !readAloud; showRead(); vs.postMessage({ type: "readAloud", on: readAloud });
+    if (!readAloud) CodefixVoice.stop(); else CodefixVoice.say("I'll read my answers aloud.", { lang: sayLang() });
+  };
+  const listenBtn = (said) => { const id = "say-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6); spoken.set(id, said); return '<div class="row"><button class="ghost" data-say="' + id + '">🔊 Listen</button></div>'; };
+  $("mic").onclick = () => { window.CodefixVoice?.stop(); $("text").focus(); add("muted", "🎤 To speak: the cursor is in the box — press <b>Windows + H</b> (on a Mac press <b>Fn</b> twice) and talk. Press <b>Send</b> when you're done."); };
   let openLabel = "", openOn = true, extra = [], pics = [];
   // Pictures (screenshots, designs, photos of an error): pasted, dropped or added with +. Made smaller here
   // (longest side 1568 px, JPEG) so they send fast and cost less; at most 3 a message.
@@ -1616,6 +1632,13 @@ function html(nonce, logo = "", csp = "") {
     e.preventDefault(); files.forEach(readPicture);
   });
   log.addEventListener("click", (e) => {
+    const sp = e.target.closest("button[data-say]");
+    if (sp) {
+      if (sp.dataset.on) return CodefixVoice.stop();
+      for (const b of log.querySelectorAll("button[data-say][data-on]")) { delete b.dataset.on; b.textContent = "🔊 Listen"; }
+      sp.dataset.on = "1"; sp.textContent = "■ Stop";
+      return CodefixVoice.say(spoken.get(sp.dataset.say) ?? "", { lang: sayLang(), onend: () => { delete sp.dataset.on; sp.textContent = "🔊 Listen"; } });
+    }
     const pg = e.target.closest("a[data-page]"); if (pg) { e.preventDefault(); return vs.postMessage({ type: "page", path: pg.dataset.page }); }
     const oc = e.target.closest("button[data-openchat]"); if (oc) { if (busy) return; return vs.postMessage({ type: "openChat", id: oc.dataset.openchat }); }
     const l = e.target.closest("a[data-url]"); if (l) { e.preventDefault(); return vs.postMessage({ type: "openUrl", url: l.dataset.url }); }
@@ -1741,6 +1764,7 @@ function html(nonce, logo = "", csp = "") {
     if (m.type === "context") { openLabel = m.label; openOn = m.on !== false; chips(); }
     if (m.type === "files") { extra = m.files; chips(); }
     if (m.type === "picture") addPicture(m.name, "data:" + m.mime + ";base64," + m.data);
+    if (m.type === "readAloud") { readAloud = !!m.on; showRead(); }
     if (m.type === "auto") { $("apply").value = m.on ? "auto" : m.plan ? "plan" : "manual"; fitAll(); }
     if (m.type === "termFail") { $("termFail").hidden = !m.cmd; $("termFail").textContent = "⚠ Fix it: " + m.cmd + (m.live ? " shows an error in the terminal" : " failed in the terminal"); }
     if (m.type === "termAuto") step("Your app showed an error after " + m.cmd + " — reading the terminal to fix it", true);
@@ -1887,7 +1911,10 @@ function html(nonce, logo = "", csp = "") {
       if (pendingNext && !auto()) h += '<div class="next">↻ Next: ' + fmt(pendingNext) + ' <button data-next="' + esc(pendingNext) + '">Continue</button></div>';
       if (!h && a.need && a.need.length) h = "<p>I'd like to see <b>" + a.need.map(esc).join(", ") + "</b>. Press + to add " + (a.need.length > 1 ? "them" : "it") + ", then ask again.</p>";
       if ((m.fixes || []).some((f) => f.canApply)) jobChanged = true;
+      const words = h && window.CodefixVoice?.available() ? CodefixVoice.speakable({ ...a, files: m.fixes || [] }) : "";
+      if (words) h += listenBtn(words);
       const said = add("ai", h || "<p>Sorry, I lost my words on that one. Please ask again, maybe in other words.</p>");
+      if (words && readAloud) CodefixVoice.say(words, { lang: sayLang() });
       addRunButtons(said); autoRun(said, a);
       if (m.daily != null) { me.left = m.left; me.daily = m.daily; if (m.tokens) me.tokens = m.tokens; showLeft(); tokenWarn(); }
     }

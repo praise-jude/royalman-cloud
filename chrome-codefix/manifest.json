@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Royalman CodeFix",
   "short_name": "CodeFix",
-  "version": "0.4.9",
+  "version": "0.5.0",
   "description": "AI that fixes your website and code: reads the page, point at any part to fix it, phone view, speed, whole-site check.",
   "homepage_url": "https://royalmancloud.com/codefix",
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },

@@ -139,6 +139,7 @@ async function ask(body, label, shown, opts = {}) {
     for (const q of r.answer.searched ?? []) step(`Searched Google: ${q.q}${q.n ? "" : " (nothing found)"}`, !!q.n);
     step(`Thought for ${clock(Math.max(1000, Date.now() - startedAt))}`);
     render(r.answer, r.at);
+    voiceAfter(r.answer);
     // It asked to look around the website first: look (in the page, same website only), then ask again by itself, 4 times at most.
     if (canLook && r.answer.look?.length && !r.answer.files?.length && (opts.round ?? 0) < 4) {
       let seen = null;
@@ -157,6 +158,7 @@ async function ask(body, label, shown, opts = {}) {
   } catch (e) {
     if (e.status === 401) { await chrome.storage.local.remove("key"); return showAuth("Please sign in again."); }
     add("err", esc(e.message));
+    if (talking) setTimeout(() => voiceAfter({ problem: `Sorry, that didn't work. ${e.message}` }), 0);
   } finally { working(false); }
   if (again) return ask(...again);
 }
@@ -193,6 +195,9 @@ function render(a, at = null, worked = false) {
   // "It worked" teaches CodeFix (privately, and as a shared lesson unless sharing is switched off on the website).
   if (at != null && chatId && (a.fix || a.files?.length || a.steps)) h += worked ? `<div class="sure">✓ You said this worked — thank you</div>`
     : `<div class="row"><button class="ghost sm" data-worked="${at}" data-chat="${esc(chatId)}">👍 It worked</button></div>`;
+  // 🔊 Listen: the answer read aloud by the computer's own voice (voice.js).
+  const said = window.CodefixVoice?.available() ? CodefixVoice.speakable(a) : "";
+  if (said) { const sid = `say-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`; spoken.set(sid, said); h += `<div class="row"><button class="ghost sm" data-say="${sid}">🔊 Listen</button></div>`; }
   add("ai", h);
 }
 function save(blob, name) {
@@ -208,6 +213,14 @@ function zipAll({ zip, notes }) {
   save(makeZip([...zip.map((f) => ({ name: fileName(f), text: f.code })), { name: "CODEFIX-NOTES.txt", text: where + text + "\n" }]), `codefix-${host}-${new Date().toISOString().slice(0, 10)}.zip`);
 }
 log.addEventListener("click", async (e) => {
+  const sp = e.target.closest("button[data-say]");
+  if (sp) {
+    if (sp.dataset.on) { CodefixVoice.stop(); return; }
+    for (const b of log.querySelectorAll("button[data-say][data-on]")) { delete b.dataset.on; b.textContent = "🔊 Listen"; }
+    sp.dataset.on = "1"; sp.textContent = "■ Stop";
+    CodefixVoice.say(spoken.get(sp.dataset.say) ?? "", { lang: $("reply").value, onend: () => { delete sp.dataset.on; sp.textContent = "🔊 Listen"; } });
+    return;
+  }
   const rp = e.target.closest("button[data-reply]");
   if (rp) { if (busy) return; rp.closest(".row").querySelectorAll("button").forEach((b) => (b.disabled = true)); $("text").value = rp.dataset.reply; return sendTyped(); }
   const dt = e.target.closest("button[data-dothis]");
@@ -233,6 +246,7 @@ log.addEventListener("click", async (e) => {
 });
 
 async function sendTyped() {
+  window.CodefixVoice?.stop();
   if (agent?.running) { agent.stop = true; return; } // the send button is Stop while CodeFix works the page
   if (busy) return;
   const text = $("text").value.trim();
@@ -906,6 +920,7 @@ function openSettings() {
 // Voice: Chrome's speech recognition when it's allowed here, otherwise the computer's own dictation.
 const VOICE = { Yoruba: "yo-NG", Igbo: "ig-NG", Hausa: "ha-NG", French: "fr-FR" };
 $("mic").onclick = () => {
+  window.CodefixVoice?.stop();
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   $("text").focus();
   if (!SR) return add("muted", "🎤 Press <b>Windows + H</b> (Mac: <b>Fn</b> twice) and talk.");
@@ -915,6 +930,56 @@ $("mic").onclick = () => {
   r.onstart = () => { $("mic").classList.add("rec"); };
   r.onend = () => { $("mic").classList.remove("rec"); };
   try { r.start(); } catch { r.onerror(); }
+};
+
+// Read answers aloud (🔊, saved) and talk mode (〰: speak, CodeFix sends it, answers out loud, then listens again).
+// Both use only Chrome's own speech: nothing extra is sent anywhere and it costs nothing.
+const spoken = new Map();
+let readAloud = false, talking = false, hearing = null;
+const pressed = (id, on) => $(id).setAttribute("aria-pressed", String(on));
+chrome.storage.local.get("readAloud").then(({ readAloud: r }) => { readAloud = !!r; pressed("readAloud", readAloud); });
+$("readAloud").onclick = () => {
+  if (!window.CodefixVoice?.available()) return add("muted", "🔊 This computer has no voice for reading aloud.");
+  readAloud = !readAloud; pressed("readAloud", readAloud); chrome.storage.local.set({ readAloud });
+  if (!readAloud) CodefixVoice.stop();
+  else CodefixVoice.say("I'll read my answers aloud.", { lang: $("reply").value });
+};
+function voiceAfter(answer) {
+  if (!(readAloud || talking) || !window.CodefixVoice?.available()) return;
+  const said = CodefixVoice.speakable(answer);
+  CodefixVoice.say(said, { lang: $("reply").value, onend: () => { if (talking) setTimeout(listen, 300); } });
+  if (!said && talking) setTimeout(listen, 300);
+}
+function stopTalk(why) {
+  talking = false; pressed("talk", false); $("talk").classList.remove("listening");
+  try { hearing?.abort(); } catch {}
+  hearing = null; window.CodefixVoice?.stop();
+  if (why) add("muted", why);
+}
+function listen() {
+  if (!talking || busy) return;
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return stopTalk("🎤 Talk mode needs Chrome's speech recognition, which isn't available here. Press <b>Windows + H</b> (Mac: <b>Fn</b> twice) to speak, and switch on 🔊 to hear the answers.");
+  const r = new SR(); hearing = r;
+  r.lang = VOICE[$("reply").value] ?? "en-NG"; r.interimResults = false; r.maxAlternatives = 1;
+  let heard = "";
+  r.onresult = (e) => { heard = e.results[0][0].transcript.trim(); };
+  r.onerror = (e) => { if (e.error === "no-speech" || e.error === "aborted") return; stopTalk("🎤 Chrome couldn't use the microphone here, so talk mode is off. Allow the microphone for CodeFix, or press <b>Windows + H</b> to speak."); };
+  r.onstart = () => $("talk").classList.add("listening");
+  r.onend = () => {
+    $("talk").classList.remove("listening");
+    if (!talking || hearing !== r) return;
+    if (!heard) return setTimeout(listen, 200); // silence: keep listening
+    if (/^(stop|stop talking|that's all|thank you,? bye|bye)\.?$/i.test(heard)) return stopTalk("〰 Talk mode is off.");
+    $("text").value = heard; sendTyped();
+  };
+  try { r.start(); } catch { stopTalk("🎤 Chrome couldn't start the microphone. Press <b>Windows + H</b> to speak instead."); }
+}
+$("talk").onclick = () => {
+  if (talking) return stopTalk("〰 Talk mode is off.");
+  talking = true; pressed("talk", true);
+  add("muted", "〰 Talk mode is on: say what you need. CodeFix answers out loud, then listens again. Say <b>stop</b> or press 〰 to end.");
+  window.CodefixVoice?.stop(); listen();
 };
 
 // A right-click on a page left a job for the panel.

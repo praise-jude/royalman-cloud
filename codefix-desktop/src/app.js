@@ -52,6 +52,7 @@ $("ask").onsubmit = (e) => {
   e.preventDefault();
   const t = $("text").value.trim();
   if (!t || busy) return;
+  window.CodefixVoice?.stop();
   if (jobWaiting) return answerJob(t);
   if (mode === "computer") return askAllow(t);
   chat(t);
@@ -89,11 +90,22 @@ function render(a, ms) {
   if (a.recommend?.length) h += `<div class="recommend"><b>CodeFix recommends</b>${a.recommend.map((x) => `<div class="rec"><span>${esc(x)}</span><button class="ghost sm" data-say="${esc(x)}">Do this</button></div>`).join("")}</div>`;
   if (a.test) h += `<h4>How to test it</h4><p>${fmt(a.test)}</p>`;
   h += `<p class="muted small">Thought for ${clock(Math.max(1000, ms))}</p>`;
+  // 🔊 Listen: the answer read aloud by the computer's own voice (voice.js), free.
+  const words = window.CodefixVoice?.available() ? CodefixVoice.speakable(a) : "";
+  if (words) { const id = `say-${spoken.size}`; spoken.set(id, words); h += `<div class="row"><button class="ghost sm" data-listen="${id}">🔊 Listen</button></div>`; }
   add("cf", h);
+  if (words && readAloud) CodefixVoice.say(words, { lang: sayLang() });
 }
 $("log").addEventListener("click", async (e) => {
   const c = e.target.closest("[data-copy]");
   if (c) { await navigator.clipboard.writeText(files.get(c.dataset.copy)?.code ?? ""); c.textContent = "Copied ✓"; return; }
+  const sp = e.target.closest("[data-listen]");
+  if (sp) {
+    if (sp.dataset.on) return CodefixVoice.stop();
+    for (const b of $("log").querySelectorAll("[data-listen][data-on]")) { delete b.dataset.on; b.textContent = "🔊 Listen"; }
+    sp.dataset.on = "1"; sp.textContent = "■ Stop";
+    return CodefixVoice.say(spoken.get(sp.dataset.listen) ?? "", { lang: sayLang(), onend: () => { delete sp.dataset.on; sp.textContent = "🔊 Listen"; } });
+  }
   const s = e.target.closest("[data-say]");
   if (s) { $("text").value = s.dataset.say; $("text").focus(); }
 });
@@ -231,3 +243,15 @@ amenu.addEventListener("click", async (e) => {
   $("updateBtn").onclick = () => cf.open(u.url);
   $("updateLater").onclick = () => { localStorage.setItem("cfx.skipUpdate", u.version); $("updateBar").hidden = true; };
 })();
+
+// 🔊 Read answers aloud (saved on this computer). Only the computer's own voice: nothing is sent anywhere and it costs nothing.
+const spoken = new Map();
+let readAloud = localStorage.getItem("cfx.readAloud") === "1";
+const sayLang = () => { const l = replyLang(); return l === "auto" ? "English" : l; };
+const showRead = () => $("readAloud").setAttribute("aria-pressed", String(readAloud));
+showRead();
+$("readAloud").onclick = () => {
+  if (!window.CodefixVoice?.available()) return add("muted", "🔊 This computer has no voice for reading aloud.");
+  readAloud = !readAloud; showRead(); localStorage.setItem("cfx.readAloud", readAloud ? "1" : "0");
+  if (!readAloud) CodefixVoice.stop(); else CodefixVoice.say("I'll read my answers aloud.", { lang: sayLang() });
+};

@@ -18,6 +18,7 @@ button.ghost { background: transparent; }
 button.sm { padding: 4px 10px; font-size: 12px; }
 button.icon { border: none; background: transparent; color: var(--muted); width: 30px; height: 30px; padding: 0; font-size: 16px; }
 button.icon:hover { background: var(--soft); color: var(--fg); }
+button.icon[aria-pressed="true"] { background: var(--soft); color: var(--fg); }
 kbd { font: 11px/1 inherit; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; background: var(--soft); }
 
 .center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; gap: 8px; }

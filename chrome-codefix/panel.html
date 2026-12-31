@@ -115,6 +115,8 @@
       <div class="row">
         <label class="icon btnlike" title="Add files from your computer" aria-label="Add files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><input id="files" type="file" multiple hidden></label>
         <button id="mic" class="icon" title="Speak instead of typing" aria-label="Speak"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <button id="talk" class="icon" title="Talk mode: speak, CodeFix answers out loud, then listens again" aria-label="Talk mode" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></button>
+        <button id="readAloud" class="icon" title="Read answers aloud" aria-label="Read answers aloud" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
         <select id="mode" title="Teach me also explains why"><option value="fix">Fix</option><option value="teach">Fix and teach me</option><option value="design">Design / improve the look</option></select>
         <select id="kind" title="What to design (each comes at the right size)" hidden><option value="">Anything</option><option value="website">Website</option><option value="landing">Landing page</option><option value="logo">Logo</option><option value="flyer">Flyer / poster</option><option value="card">Business card</option><option value="social">Social post</option><option value="banner">Banner / ad</option><option value="app">App screens</option><option value="email">Email</option><option value="dashboard">Dashboard</option><option value="invoice">Invoice</option><option value="certificate">Certificate</option><option value="menu">Menu</option></select>
         <select id="reply" title="The language CodeFix answers in (Auto: the one you write in)"><option value="auto">🗣 Auto</option><option>English</option><option value="Nigerian Pidgin">Pidgin</option><option>Yoruba</option><option>Igbo</option><option>Hausa</option><option>French</option></select>
@@ -125,6 +127,7 @@
     </div>
   </section>
   <script src="zip.js"></script>
+  <script src="voice.js"></script>
   <script src="page-tools.js"></script>
   <script src="browser-actions.js"></script>
   <script src="page-agent.js"></script>

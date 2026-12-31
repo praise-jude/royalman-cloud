@@ -14,7 +14,9 @@ button.icon:hover, .btnlike.icon:hover, button.icon[aria-expanded="true"] { back
 #soundBtn.muted { color: var(--accent); }
 #soundBtn.muted .on { display: none; }
 #soundBtn.muted .off { display: inline; }
-#mic.rec { color: var(--accent); background: var(--soft); }
+#mic.rec, #talk[aria-pressed="true"], #readAloud[aria-pressed="true"] { color: var(--accent); background: var(--soft); }
+#talk.listening { animation: cfpulse 1.2s ease-in-out infinite; }
+@keyframes cfpulse { 50% { opacity: .45; } }
 .menu { position: absolute; right: 10px; top: 44px; z-index: 10; min-width: 210px; background: var(--menu); border: 1px solid var(--line); border-radius: 12px; padding: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.28); display: flex; flex-direction: column; gap: 2px; }
 .menu .who { display: flex; flex-direction: column; padding: 6px 10px; overflow-wrap: anywhere; font-size: 13px; }
 .menu .sep { height: 1px; background: var(--line); margin: 3px 6px; }
