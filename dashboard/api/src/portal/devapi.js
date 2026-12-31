@@ -383,6 +383,7 @@ export default async function devApiRoutes(app, { ctx }) {
     const s = await ai.aiSettings(db);
     return { open: !!s.on_sale, price: Number(s.price_kobo), priceLarge: Number(s.price_large_kobo), dailyLimit: Number(s.daily_cap_kobo),
       video: { open: !!(s.on_sale && s.video_on), perSecond: Number(s.video_kobo_per_second) },
+      voice: { open: !!(s.on_sale && s.voice_on), per1000Characters: Number(s.voice_kobo_per_1k ?? 10000), minimum: Number(s.voice_min_kobo ?? 500) },
       models: Object.entries(ai.MODELS).map(([id, m]) => ({ id, name: m.name, by: m.by })), formats: Object.keys(ai.FORMATS), maxImages: ai.MAX_IMAGES };
   });
   app.get("/api/v1/ai/models", v1, async () => {
@@ -552,6 +553,87 @@ export default async function devApiRoutes(app, { ctx }) {
     for (const h of ["content-length", "content-range"]) if (res.headers.get(h)) reply.header(h, res.headers.get(h));
     const { Readable } = await import("node:stream");
     return reply.send(Readable.fromWeb(res.body));
+  });
+
+  // ---------- AI API: voices (lib/ai-voice.js; Gemini voice models) ----------
+  // Text read aloud, paid per 1,000 characters from the wallet, under the same AI spending limits. The audio goes
+  // straight back (WAV) and isn't kept. The account page (Account → AI voice) uses the same path as the API.
+  const voice = await import("../lib/ai-voice.js");
+  const voiceInfo = (s) => ({ open: !!(s.on_sale && s.voice_on), per1000Characters: Number(s.voice_kobo_per_1k), minimum: Number(s.voice_min_kobo), maxCharacters: voice.MAX_CHARS,
+    voices: Object.entries(voice.VOICES).map(([id, v]) => ({ id, label: v.label })), languages: Object.entries(voice.LANGUAGES).map(([id, l]) => ({ id, name: l.name })), accents: Object.keys(voice.ACCENTS), format: "wav" });
+  // { code, error } or { code, row, wav, wallet }.
+  async function makeSpeech(customerId, mode, r, via) {
+    const s = await ai.aiSettings(db);
+    const total = voice.voicePrice(s, r.chars);
+    const insert = (t, status, cost, extra = {}) => t.query(`INSERT INTO api_ai_voices (customer_id, mode, via, voice, language, accent, chars, cost, status, seconds, model)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`, [customerId, mode, via, r.voice, r.language, r.accent, r.chars, cost, status, extra.seconds ?? null, extra.model ?? null]);
+    if (mode === "test") {
+      const row = await db.tx(async (t) => {
+        await t.query("INSERT INTO api_sandbox_wallets (customer_id) VALUES ($1) ON CONFLICT DO NOTHING", [customerId]);
+        const { rows: [w] } = await t.query("SELECT balance FROM api_sandbox_wallets WHERE customer_id = $1 FOR UPDATE", [customerId]);
+        if (Number(w.balance) < total) return null;
+        await t.query("UPDATE api_sandbox_wallets SET balance = balance - $2 WHERE customer_id = $1", [customerId, total]);
+        return (await insert(t, "done", total, { seconds: 0.5 })).rows[0];
+      });
+      if (!row) return { code: 402, error: "not enough in your test balance — POST /api/v1/sandbox/reset" };
+      return { code: 201, row, wav: voice.sampleWav(), wallet: await sbBalance(customerId), sandbox: true };
+    }
+    if (!s.on_sale || !s.voice_on) return { code: 503, error: "AI voices aren't open yet — build against your test key (rc_test_…) meanwhile" };
+    if (!cfg.aiVisibility?.geminiKey) return { code: 503, error: "AI voices aren't ready just now — try again later" };
+    const lim = await ai.checkLimits(db, s, customerId, total);
+    if (lim) {
+      if (lim.platform) await ai.limitAlerts(ctx, s, customerId, { blocked: true }).catch(() => {});
+      return { code: lim.status, error: lim.error };
+    }
+    let row;
+    try {
+      row = await db.tx(async (t) => {
+        await walletMove(t, customerId, -total, "charge", `AI voice: ${r.chars.toLocaleString("en-NG")} characters (${voice.VOICES[r.voice].label})`);
+        return (await insert(t, "working", total)).rows[0];
+      });
+    } catch (e) { return { code: e.statusCode ?? 402, error: e.message }; }
+    const out = await (ctx.speakVoice ?? voice.speak)(cfg, r); // ctx.speakVoice: tests only
+    if (!out.wav) {
+      await db.tx(async (t) => {
+        await t.query("UPDATE api_ai_voices SET status = 'failed', cost = 0, error = $2 WHERE id = $1", [row.id, out.error ?? "failed"]);
+        await walletMove(t, customerId, total, "refund", "Refund: AI voice not made");
+      });
+      if (out.quota) ctx.log?.warn?.({ err: out.error }, "AI voice: Gemini quota reached");
+      return { code: out.quota ? 503 : 424, error: out.quota ? "the voice service is busy just now — you weren't charged, please try again in a few minutes" : "the voice couldn't be made just now — you weren't charged" };
+    }
+    ({ rows: [row] } = await db.query("UPDATE api_ai_voices SET status = 'done', seconds = $2, model = $3 WHERE id = $1 RETURNING *", [row.id, out.seconds, out.model]));
+    await ai.limitAlerts(ctx, s, customerId).catch((e) => ctx.log?.warn?.({ err: e.message }, "ai limit alerts"));
+    return { code: 201, row, wav: out.wav, wallet: await balance(db, customerId) };
+  }
+  app.get("/api/v1/ai/voices", v1, async () => ({ ...voiceInfo(await ai.aiSettings(db)), currency: "NGN", unit: "kobo" }));
+  // The audio comes back as the answer itself (audio/wav); the cost and balance are in the headers.
+  app.post("/api/v1/ai/speech", v1, async (req, reply) => {
+    if (!(await limitBy(reply, `api-aiv-speech:${req.customer.id}`, 30))) return;
+    const r = voice.readVoiceRequest(req.body);
+    if (r.error) return bad(reply, 400, r.error);
+    const m = await makeSpeech(req.customer.id, test(req) ? "test" : "live", r, "api");
+    if (m.error) return bad(reply, m.code, m.error);
+    reply.code(201).header("content-type", "audio/wav").header("content-disposition", `attachment; filename="royalman-voice-${m.row.id.slice(0, 8)}.wav"`)
+      .header("x-royalman-id", m.row.id).header("x-royalman-cost", String(m.row.cost)).header("x-royalman-seconds", String(m.row.seconds ?? "")).header("x-royalman-balance", String(m.wallet));
+    if (m.sandbox) reply.header("x-royalman-sandbox", "true");
+    return reply.send(m.wav);
+  });
+  app.get("/api/v1/ai/speech/:id", v1, async (req, reply) => {
+    const row = (await db.query("SELECT * FROM api_ai_voices WHERE customer_id = $1 AND id::text = $2", [req.customer.id, String(req.params.id)]).catch(() => ({ rows: [] }))).rows[0];
+    return row ? voice.voiceOut(row, { note: "the audio is sent once, in the answer to POST /api/v1/ai/speech, and isn't kept" }) : bad(reply, 404, "no voice request with that id on your account");
+  });
+  // Account → AI voice (the website tool): the same, paid from the real wallet, with the audio as base64.
+  app.get("/api/account/voice", { config: { customer: true } }, async (req) => {
+    const { rows } = await db.query("SELECT * FROM api_ai_voices WHERE customer_id = $1 AND mode = 'live' ORDER BY created_at DESC LIMIT 10", [req.customer.id]);
+    return { ...voiceInfo(await ai.aiSettings(db)), balance: await balance(db, req.customer.id), recent: rows.map((x) => voice.voiceOut(x)) };
+  });
+  app.post("/api/account/voice", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limitBy(reply, `account-voice:${req.customer.id}`, 10))) return;
+    const r = voice.readVoiceRequest(req.body);
+    if (r.error) return bad(reply, 400, r.error);
+    const m = await makeSpeech(req.customer.id, "live", r, "account");
+    if (m.error) return bad(reply, m.code, m.error);
+    return reply.code(201).send({ ...voice.voiceOut(m.row), audio: m.wav.toString("base64"), mime: "audio/wav", balance: m.wallet });
   });
 
   // ---------- OTP / verification API ----------

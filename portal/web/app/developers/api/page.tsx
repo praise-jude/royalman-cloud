@@ -34,6 +34,9 @@ const ENDPOINTS: [string, string, string][] = [
   ["GET", "/ai/models", "AI models you can use, their sizes and prices in kobo, and your daily limit."],
   ["POST", "/ai/images", "Make 1–4 pictures from a prompt. Body: { \"prompt\", \"width\"?, \"height\"?, \"count\"?, \"format\"?, \"seed\"? }. Idempotency-Key recommended."],
   ["GET", "/ai/images/{id}", "One image request: its status and picture links."],
+  ["GET", "/ai/voices", "AI voices and languages you can use, and the price per 1,000 characters in kobo."],
+  ["POST", "/ai/speech", "Read text aloud. Body: { \"text\", \"voice\"?, \"language\"?, \"accent\"?, \"style\"? }. Answers with the audio itself (audio/wav)."],
+  ["GET", "/ai/speech/{id}", "One voice request: what was made and charged (the audio isn't kept)."],
   ["POST", "/sandbox/reset", "Test keys only: clear test domains and restore the ₦1,000,000 test balance."],
 ];
 
@@ -142,6 +145,15 @@ curl -X POST ${BASE}/otp/verify \\
   "images": [{ "url": "https://…/1.webp" }, { "url": "https://…/2.webp" }], "cost": 3000,
   "note": "Image links work for 7 days: save the files you want to keep.", "wallet": { "balance": 2447000 } }`}</Code>
       <p className="small muted">Options: <code>model</code> (<code>&quot;flux-schnell&quot;</code>), <code>width</code> and <code>height</code> 128–2048 in steps of 64 (default 1024), <code>count</code> 1–4, <code>format</code> <code>&quot;webp&quot;</code>, <code>&quot;png&quot;</code> or <code>&quot;jpg&quot;</code>, <code>seed</code> to repeat a picture. Prices and limits: <code>GET /ai/models</code>. Pictures over 1 megapixel cost more. Each account has a daily spending limit (ask support to raise it). Test keys get a sample picture and nothing is charged.</p>
+
+      <h2 id="voice" style={{ fontSize: 22 }}>AI voices (coming soon)</h2>
+      <p>Send text, get a voice-over. The answer is the audio file itself (WAV); the request id, cost (kobo), length in seconds and your new balance are in the <code>X-Royalman-Id</code>, <code>X-Royalman-Cost</code>, <code>X-Royalman-Seconds</code> and <code>X-Royalman-Balance</code> headers. Errors are JSON as usual.</p>
+      <Code>{`curl -X POST ${BASE}/ai/speech \\
+  -H "Authorization: Bearer rc_live_…" \\
+  -H "Content-Type: application/json" \\
+  -d '{"text": "Welcome to Mama Put Kitchen. Press 1 to order.", "voice": "warm-woman", "language": "en"}' \\
+  -o welcome.wav`}</Code>
+      <p className="small muted">Options: <code>voice</code> (see <code>GET /ai/voices</code>, default <code>&quot;deep-man&quot;</code>), <code>language</code> <code>&quot;en&quot;</code>, <code>&quot;pcm&quot;</code> (Pidgin), <code>&quot;yo&quot;</code>, <code>&quot;ig&quot;</code> or <code>&quot;ha&quot;</code>, <code>accent</code> <code>&quot;nigerian&quot;</code> (default) or <code>&quot;neutral&quot;</code>, <code>style</code> up to 80 characters (e.g. <code>&quot;excited, like a radio advert&quot;</code>). Up to 2,000 characters a request. Priced per 1,000 characters, with a small minimum; voices that can't be made are refunded. Voices count towards the same AI spending limits as images and videos. Test keys get half a second of silence and nothing is charged.</p>
 
       <h2 id="sandbox" style={{ fontSize: 22 }}>Sandbox (test mode)</h2>
       <p>Create a <b>test key</b> (<code>rc_test_…</code>) in Account → Developer and use it exactly like a live key — same URLs, same answers. Nothing is real: no domain is registered, no money moves, and you start with a <b>₦1,000,000 test balance</b>.</p>

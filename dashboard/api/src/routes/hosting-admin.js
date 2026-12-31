@@ -174,6 +174,8 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
       wa: { on: !!wa.on_sale, price: Number(wa.price_kobo), dailyCap: Number(wa.daily_cap), templates: wa.templates ?? {}, lang: wa.lang, connected: !!ctx.whatsapp?.configured },
       reports: { on: !!rep.on_sale, price: Number(rep.price_kobo) },
       ai: { on: !!aiS.on_sale, price: Number(aiS.price_kobo), priceLarge: Number(aiS.price_large_kobo), dailyCap: Number(aiS.daily_cap_kobo), platformCap: Number(aiS.platform_daily_kobo), videoOn: !!aiS.video_on, videoPerSecond: Number(aiS.video_kobo_per_second),
+        voiceOn: !!aiS.voice_on, voicePer1k: Number(aiS.voice_kobo_per_1k ?? 10000), voiceMin: Number(aiS.voice_min_kobo ?? 500), voiceReady: !!cfg.aiVisibility?.geminiKey,
+        voices30: Number((await db.query("SELECT count(*)::int AS n FROM api_ai_voices WHERE mode = 'live' AND status = 'done' AND created_at > now() - interval '30 days'").catch(() => ({ rows: [{ n: 0 }] }))).rows[0].n),
         videos30: Number((await db.query("SELECT count(*)::int AS n FROM api_ai_videos WHERE mode = 'live' AND status IN ('done', 'partial') AND created_at > now() - interval '30 days'").catch(() => ({ rows: [{ n: 0 }] }))).rows[0].n), todayAll: await platformSpentToday(db).catch(() => 0), ready: !!cfg.runware?.apiKey, runwareBalance: rwSaved ? Number(rwSaved.usd) : null, runwareCheckedAt: rwSaved?.checkedAt ?? null,
         images30: Number(aiU.images ?? 0), revenue30: Number(aiU.revenue ?? 0), runwareUsd30: Number(aiU.provider_usd ?? 0) }, usage: { ...u, ...u2 } };
   });
@@ -202,7 +204,9 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     ai_api: z.object({ on_sale: z.boolean(), price_kobo: kobo, price_large_kobo: kobo, daily_cap_kobo: z.number().int().min(10_000).max(1_000_000_000),
       platform_daily_kobo: z.number().int().min(0).max(10_000_000_000).default(AI_API_DEFAULTS.platform_daily_kobo),
       // AI video (lib/ai-video.js, filmed by Vidora): its own switch, priced per second at 480p (720p is twice that).
-      video_on: z.boolean().optional(), video_kobo_per_second: z.number().int().min(1000).max(1_000_000).optional() }),
+      video_on: z.boolean().optional(), video_kobo_per_second: z.number().int().min(1000).max(1_000_000).optional(),
+      // AI voices (lib/ai-voice.js, Gemini): their own switch, per 1,000 characters and the least a request costs.
+      voice_on: z.boolean().optional(), voice_kobo_per_1k: z.number().int().min(1000).max(1_000_000).optional(), voice_min_kobo: z.number().int().min(100).max(100_000).optional() }),
     // Payment links (lib/payment-links.js): our fee must stay above Korapay's (≈1.6% card, 1.5% transfer).
     payment_links: z.object({ on_sale: z.boolean(), fee_pct: z.number().min(2).max(15), fee_min_kobo: z.number().int().min(0).max(1_000_000),
       max_payment_kobo: z.number().int().min(100_000).max(500_000_000), withdraw_fee_kobo: z.number().int().min(5000).max(1_000_000), withdraw_min_kobo: z.number().int().min(10000).max(100_000_000) }),

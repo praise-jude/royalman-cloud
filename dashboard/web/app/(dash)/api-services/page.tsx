@@ -169,6 +169,9 @@ function CustomerApis() {
       {data.ai && row("AI API: video (filmed by Vidora)", data.ai.on && data.ai.videoOn, `${n(data.ai.videoPerSecond)} a second at 480p, ${n(data.ai.videoPerSecond * 2)} at 720p · 5–60 seconds · same wallet and limits as images · ${data.ai.videos30} videos in 30 days${data.ai.on ? "" : " · turn the AI API on first"}`)}
       {edit && data.ai && <ProductSettings k="ai_api" onKey="video_on" on={!!data.ai.videoOn} reload={reload} values={{ video_kobo_per_second: data.ai.videoPerSecond }} fields={[["video_kobo_per_second", "Per second at 480p ₦", "naira"]]}
         shape={(v) => ({ on_sale: data.ai.on, price_kobo: data.ai.price, price_large_kobo: data.ai.priceLarge, daily_cap_kobo: data.ai.dailyCap, platform_daily_kobo: data.ai.platformCap, video_kobo_per_second: v.video_kobo_per_second })} />}
+      {data.ai && row("AI API: voices (Gemini)", data.ai.on && data.ai.voiceOn, `${n(data.ai.voicePer1k)} per 1,000 characters (at least ${n(data.ai.voiceMin)}) · 10 voices, Nigerian accent, Pidgin, Yoruba, Igbo, Hausa · API and Account → AI voice · ${data.ai.voices30} in 30 days${data.ai.voiceReady ? "" : " · no Gemini key on the server"} · switch on only after pay-as-you-go billing is on for the Gemini key (the free tier allows about 10 a day)${data.ai.on ? "" : " · turn the AI API on first"}`)}
+      {edit && data.ai && <ProductSettings k="ai_api" onKey="voice_on" on={!!data.ai.voiceOn} reload={reload} values={{ voice_kobo_per_1k: data.ai.voicePer1k, voice_min_kobo: data.ai.voiceMin }} fields={[["voice_kobo_per_1k", "Per 1,000 characters ₦", "naira"], ["voice_min_kobo", "Least a request costs ₦", "naira"]]}
+        shape={(v) => ({ on_sale: data.ai.on, price_kobo: data.ai.price, price_large_kobo: data.ai.priceLarge, daily_cap_kobo: data.ai.dailyCap, platform_daily_kobo: data.ai.platformCap, voice_kobo_per_1k: v.voice_kobo_per_1k, voice_min_kobo: v.voice_min_kobo })} />}
     </Card>
   );
 }

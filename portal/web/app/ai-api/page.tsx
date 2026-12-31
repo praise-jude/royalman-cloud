@@ -15,7 +15,7 @@ export const metadata = {
   twitter: { card: "summary_large_image", title: "AI image API paid in naira", description: "Text-to-image for your app, pay per image, no dollar card.", images: ["/og-image.png"] },
 };
 
-type Pub = { open: boolean; price: number; priceLarge: number; dailyLimit: number; models: { id: string; name: string; by: string }[]; formats: string[]; maxImages: number; video?: { open: boolean; perSecond: number } };
+type Pub = { open: boolean; price: number; priceLarge: number; dailyLimit: number; models: { id: string; name: string; by: string }[]; formats: string[]; maxImages: number; video?: { open: boolean; perSecond: number }; voice?: { open: boolean; per1000Characters: number; minimum: number } };
 const naira = (k: number) => `₦${(k / 100).toLocaleString("en-NG")}`;
 
 const FAQ = (p: Pub): [string, string][] => [
@@ -63,6 +63,16 @@ export default async function Page() {
   -H "Content-Type: application/json" \\
   -d '{"prompt": "a 15 second advert for a small bakery in Abuja", "seconds": 15, "ratio": "9:16"}'
 # then GET /api/v1/ai/videos/{id} until "status" is "done", and download "url" with the same key`}</code></pre>
+      </>}
+      {p.voice?.open && <>
+        <h2>AI voice</h2>
+        <p>Send text and get a natural voice-over back as a WAV file: 10 voices with a Nigerian accent, in English, Pidgin, Yoruba, Igbo or Hausa. For adverts, IVR phone menus, audiobooks, lessons and apps. <b>{naira(p.voice.per1000Characters)} per 1,000 characters</b> (at least {naira(p.voice.minimum)} a request), paid from the same wallet. No API key needed to try it: open <Link href="/account/voice">My account → AI voice</Link>.</p>
+        <pre style={{ background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 10, padding: 14, overflowX: "auto", fontSize: 13, lineHeight: 1.5 }}><code>{`curl -X POST https://royalmancloud.com/api/v1/ai/speech \\
+  -H "Authorization: Bearer $ROYALMAN_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"text": "Welcome to Mama Put Kitchen. Press 1 to order.", "voice": "warm-woman", "language": "en"}' \\
+  -o welcome.wav
+# GET /api/v1/ai/voices lists the voices and languages`}</code></pre>
       </>}
       <h2>What you can build</h2>
       <ul>

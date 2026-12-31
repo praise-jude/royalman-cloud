@@ -15,7 +15,9 @@ export const MAX_IMAGES = 4;
 // Prices in kobo per image; "large" is anything over 1 megapixel (1024×1024). The owner sets them in admin.
 // platform_daily_kobo: all accounts together in a Lagos day, so a runaway app can't empty our Runware credit.
 // video_kobo_per_second: AI video (lib/ai-video.js, made by Vidora) at 480p; 720p costs twice as much.
-export const AI_DEFAULTS = { on_sale: false, price_kobo: 1500, price_large_kobo: 3000, daily_cap_kobo: 2_000_000, platform_daily_kobo: 10_000_000, video_on: false, video_kobo_per_second: 15000 };
+export const AI_DEFAULTS = { on_sale: false, price_kobo: 1500, price_large_kobo: 3000, daily_cap_kobo: 2_000_000, platform_daily_kobo: 10_000_000, video_on: false, video_kobo_per_second: 15000,
+  // Voices (lib/ai-voice.js): their own switch, per 1,000 characters, and the least one request costs.
+  voice_on: false, voice_kobo_per_1k: 10000, voice_min_kobo: 500 };
 
 export async function aiSettings(db) {
   return { ...AI_DEFAULTS, ...((await db.query("SELECT value FROM settings WHERE key = 'ai_api'")).rows[0]?.value ?? {}) };
@@ -77,10 +79,11 @@ export async function runwareImages(cfg, r, { fetchImpl = fetch } = {}) {
 
 // Spending limits. Days and months are Lagos time; only live images count (test keys spend pretend money).
 const since = (unit) => `(date_trunc('${unit}', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos')`;
-// Images and videos both count towards the limits.
+// Images, videos and voices all count towards the limits.
 const spent = async (db, unit, customerId) => {
   const where = `mode = 'live' AND created_at >= ${since(unit)}${customerId ? " AND customer_id = $1" : ""}`;
-  return Number((await db.query(`SELECT (SELECT coalesce(sum(cost), 0) FROM api_ai_images WHERE ${where}) + (SELECT coalesce(sum(cost), 0) FROM api_ai_videos WHERE ${where}) AS n`,
+  return Number((await db.query(`SELECT (SELECT coalesce(sum(cost), 0) FROM api_ai_images WHERE ${where}) + (SELECT coalesce(sum(cost), 0) FROM api_ai_videos WHERE ${where})
+    + (SELECT coalesce(sum(cost), 0) FROM api_ai_voices WHERE ${where}) AS n`,
     customerId ? [customerId] : [])).rows[0].n);
 };
 export const spentToday = (db, customerId) => spent(db, "day", customerId);
