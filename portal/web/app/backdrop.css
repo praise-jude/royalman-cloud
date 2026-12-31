@@ -200,7 +200,13 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
 
 /* CodeFix AI's spoken welcome: bottom-left (above Father Christmas while the season's greeting shows). */
 .vw { position: fixed; left: 16px; bottom: 16px; z-index: 56; display: flex; align-items: flex-end; }
-.vw.vw-up { bottom: 190px; }
+/* In the season it sits just above Father Christmas's head (84 px wide, 98 px tall), as a small round button. */
+.vw.vw-up { left: 36px; bottom: 114px; }
+.vw.vw-up .vw-btn { width: 44px; padding: 0; justify-content: center; }
+.vw.vw-up .vw-label { display: none; }
+.vw.vw-up .vw-bubble { bottom: calc(100% + 12px); }
+/* While the welcome bubble shows, Father Christmas's greeting waits (they share the corner); it comes back after. */
+body:has(.vw-bubble) .season-bubble { display: none; }
 .vw-bubble { position: absolute; left: 0; bottom: calc(100% + 8px); width: max-content; max-width: min(300px, calc(100vw - 40px)); display: flex; flex-direction: column; gap: 6px; padding: 12px 30px 12px 14px; font-size: 13.5px; line-height: 1.45;
   background: var(--surface, #fff); color: var(--text, #15171c); border: 1px solid var(--border, rgba(0,0,0,.1)); border-radius: 14px 14px 14px 4px; box-shadow: 0 10px 30px rgba(0,0,0,.22); animation: season-in .5s ease-out both; }
 .vw-bubble b { font-size: 15px; }
@@ -216,6 +222,6 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
 .vw-bars i { width: 3px; height: 100%; border-radius: 2px; background: var(--gold, #d4a017); animation: vw-bar .9s ease-in-out infinite; }
 .vw-bars i:nth-child(2) { animation-delay: .15s; } .vw-bars i:nth-child(3) { animation-delay: .3s; }
 @keyframes vw-bar { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
-@media (max-width: 560px) { .vw { left: 10px; bottom: 10px; } .vw.vw-up { bottom: 165px; } .vw-btn:not(.vw-on) { width: 44px; padding: 0; justify-content: center; } .vw-btn:not(.vw-on) .vw-label { display: none; } .vw-bubble { font-size: 12.5px; } }
+@media (max-width: 560px) { .vw { left: 10px; bottom: 10px; } .vw.vw-up { left: 19px; bottom: 84px; } .vw-btn:not(.vw-on) { width: 44px; padding: 0; justify-content: center; } .vw-btn:not(.vw-on) .vw-label { display: none; } .vw-bubble { font-size: 12.5px; } }
 @media (prefers-reduced-motion: reduce) { .vw-bubble { animation: none; } .vw-bars i { animation: none; } }
 @media print { .vw { display: none; } }
