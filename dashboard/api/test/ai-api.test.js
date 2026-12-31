@@ -169,3 +169,75 @@ test("Runware balance: read from Runware, shown to the owner, Telegram alert onc
   assert.equal(said.length, 3, "after a top-up, a new low warns again");
   assert.equal((await db.query("SELECT value FROM settings WHERE key = 'runware_balance'")).rows[0].value.usd, 3);
 });
+
+test("AI API spending limits: the developer's own daily and monthly limits, 80% emails, usage endpoint, and the limit for all accounts", async () => {
+  fake = async (_cfg, r) => ({ images: Array.from({ length: r.count }, (_, i) => ({ url: `https://im.runware.ai/fake-${i}.webp` })), cost: 0.002 * r.count });
+  const sent = [];
+  const realAuto = pctx.automation;
+  pctx.automation = { ...(realAuto ?? {}), notify: async (m) => { sent.push(m); } };
+  try {
+    assert.equal((await staff("POST", "/api/customer-apis/settings/ai_api", { on_sale: true, price_kobo: 1500, price_large_kobo: 3000, daily_cap_kobo: 1_000_000, platform_daily_kobo: 0 })).statusCode, 200);
+    const r = await portal.inject({ method: "POST", url: "/api/account/register", payload: { email: "ailim@example.com", password: "correct-horse-battery", name: "Limit Dev", acceptTerms: true } });
+    await db.query("UPDATE customers SET email_verified_at = now() WHERE email = 'ailim@example.com'");
+    const cookie = r.cookies.find((c) => c.name === "rc_customer").value;
+    const me = (method, url, payload) => portal.inject({ method, url, payload, headers: { cookie: `rc_customer=${cookie}` } });
+    const { rows: [c] } = await db.query("SELECT id FROM customers WHERE email = 'ailim@example.com'");
+    await db.tx((t) => walletMove(t, c.id, 100_000, "adjust", "test credit"));
+    const lk = (await me("POST", "/api/account/api-keys", { name: "Live" })).json().key;
+    const tk = (await me("POST", "/api/account/api-keys", { name: "Test", mode: "test" })).json().key;
+    const make = (count, key = lk) => portal.inject({ method: "POST", url: "/api/v1/ai/images", payload: { prompt: "a market at dawn", width: 512, height: 512, count }, headers: { authorization: `Bearer ${key}` } });
+    const mails = async (prefix) => (await db.query("SELECT count(*)::int AS n FROM notifications WHERE customer_id = $1 AND dedupe_key LIKE $2", [c.id, `${prefix}%`])).rows[0].n;
+
+    let u = (await me("GET", "/api/account/developer/ai-limits")).json();
+    assert.deepEqual([u.today, u.limits.daily, u.limits.yourDaily, u.limits.monthly], [0, 1_000_000, null, null]);
+    assert.match((await me("PUT", "/api/account/developer/ai-limits", { daily: 99, monthly: null })).json().error, /₦100/);
+    assert.match((await me("PUT", "/api/account/developer/ai-limits", { daily: 20_000, monthly: null })).json().error, /most an account/);
+    assert.match((await me("PUT", "/api/account/developer/ai-limits", { daily: 200, monthly: 100 })).json().error, /monthly/);
+    u = (await me("PUT", "/api/account/developer/ai-limits", { daily: 100, monthly: null })).json();
+    assert.equal(u.limits.daily, 10_000);
+
+    // ₦100 a day: 4 + 2 images (₦90) pass and the 80% email goes once; one more would pass the limit.
+    assert.equal((await make(4)).statusCode, 201);
+    assert.equal(await mails(`ai_limit:${c.id}`), 0);
+    assert.equal((await make(2)).statusCode, 201);
+    assert.equal(await mails(`ai_limit:${c.id}`), 1);
+    const over = await make(1);
+    assert.equal(over.statusCode, 429);
+    assert.match(over.json().error, /limit you set/);
+    assert.equal(await mails(`ai_limit:${c.id}`), 1, "one email a day");
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM api_ai_images WHERE customer_id = $1 AND mode = 'live'", [c.id])).rows[0].n, 2, "a refused request isn't charged or saved");
+    const usage = (await portal.inject({ method: "GET", url: "/api/v1/ai/usage", headers: { authorization: `Bearer ${lk}` } })).json();
+    assert.deepEqual([usage.today, usage.thisMonth, usage.limits.daily, usage.unit], [9000, 9000, 10_000, "kobo"]);
+    assert.equal((await portal.inject({ method: "GET", url: "/api/v1/ai/usage", headers: { authorization: `Bearer ${tk}` } })).json().today, 0);
+    assert.equal((await make(4, tk)).statusCode, 201, "test keys aren't held by the live limits");
+
+    // Monthly only (₦200): the daily limit goes back to ours.
+    u = (await me("PUT", "/api/account/developer/ai-limits", { daily: null, monthly: 200 })).json();
+    assert.deepEqual([u.limits.daily, u.limits.monthly], [1_000_000, 20_000]);
+    assert.equal((await make(4)).statusCode, 201); // ₦150 this month
+    assert.equal(await mails(`ai_limit_m:${c.id}`), 0);
+    assert.equal((await make(2)).statusCode, 201); // ₦180: past 80%
+    assert.equal(await mails(`ai_limit_m:${c.id}`), 1);
+    assert.match((await make(2)).json().error, /monthly AI limit you set/);
+
+    // All accounts together: 80% alert to the owner, then stopped for everyone with one alert.
+    await me("PUT", "/api/account/developer/ai-limits", { daily: null, monthly: null });
+    assert.equal((await db.query("SELECT 1 FROM api_ai_limits WHERE customer_id = $1", [c.id])).rows.length, 0);
+    await db.query("DELETE FROM settings WHERE key = 'ai_api_platform_alert'");
+    const { platformSpentToday } = await import("../src/lib/ai-api.js");
+    const all = await platformSpentToday(db);
+    assert.equal((await staff("POST", "/api/customer-apis/settings/ai_api", { on_sale: true, price_kobo: 1500, price_large_kobo: 3000, daily_cap_kobo: 1_000_000, platform_daily_kobo: all + 1600 })).statusCode, 200);
+    assert.equal((await make(1)).statusCode, 201);
+    assert.equal(sent.filter((m) => m.includes("80%")).length, 1);
+    const stop = await make(1);
+    assert.equal(stop.statusCode, 503);
+    assert.match(stop.json().error, /limit for today/);
+    await make(1);
+    assert.equal(sent.filter((m) => m.includes("stopped for today")).length, 1, "the owner is told once");
+    const adm = (await staff("GET", "/api/customer-apis")).json();
+    assert.equal(adm.ai.platformCap, all + 1600);
+  } finally {
+    pctx.automation = realAuto;
+    await staff("POST", "/api/customer-apis/settings/ai_api", { on_sale: false, price_kobo: 1500, price_large_kobo: 3000, daily_cap_kobo: 2_000_000, platform_daily_kobo: 10_000_000 });
+  }
+});

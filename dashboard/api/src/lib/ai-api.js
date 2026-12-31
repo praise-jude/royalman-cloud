@@ -13,7 +13,8 @@ export const DEFAULT_MODEL = "flux-schnell";
 export const FORMATS = { jpg: "JPG", png: "PNG", webp: "WEBP" };
 export const MAX_IMAGES = 4;
 // Prices in kobo per image; "large" is anything over 1 megapixel (1024×1024). The owner sets them in admin.
-export const AI_DEFAULTS = { on_sale: false, price_kobo: 1500, price_large_kobo: 3000, daily_cap_kobo: 2_000_000 };
+// platform_daily_kobo: all accounts together in a Lagos day, so a runaway app can't empty our Runware credit.
+export const AI_DEFAULTS = { on_sale: false, price_kobo: 1500, price_large_kobo: 3000, daily_cap_kobo: 2_000_000, platform_daily_kobo: 10_000_000 };
 
 export async function aiSettings(db) {
   return { ...AI_DEFAULTS, ...((await db.query("SELECT value FROM settings WHERE key = 'ai_api'")).rows[0]?.value ?? {}) };
@@ -73,11 +74,75 @@ export async function runwareImages(cfg, r, { fetchImpl = fetch } = {}) {
   }
 }
 
-// Kobo charged today (Lagos day) to a customer's live AI images, for the daily safety limit.
-export async function spentToday(db, customerId) {
-  const { rows: [r] } = await db.query(`SELECT coalesce(sum(cost), 0)::bigint AS n FROM api_ai_images WHERE customer_id = $1 AND mode = 'live'
-    AND created_at >= (date_trunc('day', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos')`, [customerId]);
-  return Number(r.n);
+// Spending limits. Days and months are Lagos time; only live images count (test keys spend pretend money).
+const since = (unit) => `(date_trunc('${unit}', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos')`;
+const spent = async (db, unit, customerId) => Number((await db.query(
+  `SELECT coalesce(sum(cost), 0)::bigint AS n FROM api_ai_images WHERE mode = 'live' AND created_at >= ${since(unit)}${customerId ? " AND customer_id = $1" : ""}`,
+  customerId ? [customerId] : [])).rows[0].n);
+export const spentToday = (db, customerId) => spent(db, "day", customerId);
+export const spentThisMonth = (db, customerId) => spent(db, "month", customerId);
+export const platformSpentToday = (db) => spent(db, "day", null);
+export const lagosDay = () => new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
+
+// The limits on one account: its own daily limit (if lower) under ours, and its own monthly limit.
+export async function accountLimits(db, s, customerId) {
+  const { rows: [own] } = await db.query("SELECT daily_kobo, monthly_kobo FROM api_ai_limits WHERE customer_id = $1", [customerId]);
+  const max = Number(s.daily_cap_kobo);
+  const ownDaily = own?.daily_kobo != null ? Number(own.daily_kobo) : null;
+  return { maxDaily: max, ownDaily, daily: ownDaily != null ? Math.min(ownDaily, max) : max, monthly: own?.monthly_kobo != null ? Number(own.monthly_kobo) : null };
+}
+
+// Before charging `total` kobo: null if it may go ahead, else { status, error, platform? }.
+export async function checkLimits(db, s, customerId, total) {
+  const naira = (k) => `₦${(k / 100).toLocaleString("en-NG")}`;
+  const l = await accountLimits(db, s, customerId);
+  const today = await spentToday(db, customerId);
+  if (today + total > l.daily) return { status: 429, error: l.ownDaily != null && l.ownDaily < l.maxDaily
+    ? `this would pass the daily AI limit you set (${naira(l.daily)}, ${naira(today)} used today) — raise it in your account under Developer → AI spending limits, or try again tomorrow`
+    : `this would pass your daily AI limit of ${naira(l.daily)} — try again tomorrow or contact support to raise it` };
+  if (l.monthly != null) {
+    const month = await spentThisMonth(db, customerId);
+    if (month + total > l.monthly) return { status: 429, error: `this would pass the monthly AI limit you set (${naira(l.monthly)}, ${naira(month)} used this month) — raise it in your account under Developer → AI spending limits` };
+  }
+  const cap = Number(s.platform_daily_kobo);
+  if (cap > 0 && (await platformSpentToday(db)) + total > cap) return { status: 503, platform: true, error: "the AI API has reached its limit for today — please try again tomorrow" };
+  return null;
+}
+
+// After a charge: email the developer once when they pass 80% of a limit (per day or month), and tell the owner
+// once a day when all accounts together pass 80% or reach the platform limit (blocked: a request was just refused for it).
+export async function limitAlerts(ctx, s, customerId, { blocked = false } = {}) {
+  const { db } = ctx;
+  const naira = (k) => `₦${(k / 100).toLocaleString("en-NG")}`;
+  const l = await accountLimits(db, s, customerId);
+  const day = lagosDay();
+  const mail = async (key, subject, body) => {
+    const { rows } = await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1,'ai_limit',$2,$3,$4) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id", [customerId, subject, body, key]);
+    if (rows.length) await ctx.mailer?.deliver(rows[0].id).catch(() => {});
+  };
+  const page = `${(ctx.cfg.portalUrl || "").replace(/\/$/, "")}/account/developer`;
+  const today = await spentToday(db, customerId);
+  if (today >= 0.8 * l.daily) await mail(`ai_limit:${customerId}:${day}`, "Your AI API spending is near today's limit",
+    `Your apps have spent ${naira(today)} on AI images today, out of a daily limit of ${naira(l.daily)}. When the limit is reached, new image requests are refused until tomorrow (Lagos time), so nothing more is charged.\n\nIf this is more than you expected, check your apps and keys. You can change your own limits here: ${page}`);
+  if (l.monthly != null) {
+    const month = await spentThisMonth(db, customerId);
+    if (month >= 0.8 * l.monthly) await mail(`ai_limit_m:${customerId}:${day.slice(0, 7)}`, "Your AI API spending is near your monthly limit",
+      `Your apps have spent ${naira(month)} on AI images this month, out of the monthly limit you set of ${naira(l.monthly)}. When it's reached, new image requests are refused until next month.\n\nChange your limits here: ${page}`);
+  }
+  const cap = Number(s.platform_daily_kobo);
+  if (cap > 0) {
+    const all = await platformSpentToday(db);
+    const level = blocked || all >= cap ? 2 : all >= 0.8 * cap ? 1 : 0;
+    if (level) {
+      const prev = (await db.query("SELECT value FROM settings WHERE key = 'ai_api_platform_alert'")).rows[0]?.value ?? {};
+      if (prev.day !== day || Number(prev.level) < level) {
+        await db.query("INSERT INTO settings (key, value) VALUES ('ai_api_platform_alert', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ day, level })]);
+        await ctx.automation?.notify?.(level === 2
+          ? `🔴 AI API stopped for today: all accounts together have spent ${naira(all)} (your limit is ${naira(cap)} a day). If this is real demand, raise it in Admin → API services; it starts again at midnight.`
+          : `🟡 AI API: all accounts together have spent ${naira(all)} today, 80% of your ${naira(cap)} daily limit. Check Admin → API services if that's unexpected.`)?.catch?.(() => {});
+      }
+    }
+  }
 }
 
 export const imageOut = (row, extra = {}) => ({ id: row.id, status: row.status, model: row.model, width: row.width, height: row.height,

@@ -60,6 +60,23 @@ export default async function devApiRoutes(app, { ctx }) {
     };
   });
 
+  // AI API spending limits the developer sets for their own account (lib/ai-api.js). Naira in, kobo stored; empty = none.
+  app.get("/api/account/developer/ai-limits", { config: { customer: true } }, async (req) => aiUsage(req.customer.id));
+  app.put("/api/account/developer/ai-limits", { config: { customer: true } }, async (req, reply) => {
+    if (!(await limitBy(reply, `ai-limits:${req.customer.id}`, 20))) return;
+    const amount = z.number().int().min(100, "a limit is at least ₦100").max(10_000_000).nullable();
+    const b = z.object({ daily: amount, monthly: amount }).safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, b.error.issues[0]?.message?.includes("₦") ? b.error.issues[0].message : "send { daily: naira or null, monthly: naira or null }");
+    const s = await ai.aiSettings(db);
+    const daily = b.data.daily == null ? null : b.data.daily * 100, monthly = b.data.monthly == null ? null : b.data.monthly * 100;
+    if (daily != null && daily > Number(s.daily_cap_kobo)) return bad(reply, 400, `the most an account can spend a day is ₦${(Number(s.daily_cap_kobo) / 100).toLocaleString("en-NG")} — contact support to raise it`);
+    if (daily != null && monthly != null && monthly < daily) return bad(reply, 400, "the monthly limit can't be lower than the daily one");
+    if (daily == null && monthly == null) await db.query("DELETE FROM api_ai_limits WHERE customer_id = $1", [req.customer.id]);
+    else await db.query(`INSERT INTO api_ai_limits (customer_id, daily_kobo, monthly_kobo) VALUES ($1,$2,$3)
+      ON CONFLICT (customer_id) DO UPDATE SET daily_kobo = EXCLUDED.daily_kobo, monthly_kobo = EXCLUDED.monthly_kobo, updated_at = now()`, [req.customer.id, daily, monthly]);
+    return aiUsage(req.customer.id);
+  });
+
   app.post("/api/account/api-keys", { config: { customer: true } }, async (req, reply) => {
     if (!(await limitBy(reply, `apikey:${req.customer.id}`, 5))) return;
     const { name, mode } = z.object({ name: z.string().trim().min(2).max(40), mode: z.enum(["live", "test"]).default("live") }).parse(req.body);
@@ -373,6 +390,15 @@ export default async function devApiRoutes(app, { ctx }) {
       price: { upTo1Megapixel: Number(s.price_kobo), larger: Number(s.price_large_kobo) } })), formats: Object.keys(ai.FORMATS), maxImages: ai.MAX_IMAGES,
       dailyLimit: Number(s.daily_cap_kobo), currency: "NGN", unit: "kobo", open: !!s.on_sale };
   });
+  // What this account has spent on AI images and its limits (kobo). Test keys spend pretend money, so they see zeros.
+  app.get("/api/v1/ai/usage", v1, async (req) => aiUsage(req.customer.id, test(req)));
+  async function aiUsage(customerId, sandbox = false) {
+    const s = await ai.aiSettings(db);
+    const l = await ai.accountLimits(db, s, customerId);
+    return { currency: "NGN", unit: "kobo", today: sandbox ? 0 : await ai.spentToday(db, customerId), thisMonth: sandbox ? 0 : await ai.spentThisMonth(db, customerId),
+      limits: { daily: l.daily, monthly: l.monthly, yourDaily: l.ownDaily, maxDaily: l.maxDaily }, resets: "midnight Lagos time (WAT)" };
+  }
+
   app.get("/api/v1/ai/images/:id", v1, async (req, reply) => {
     const row = await aiRow(req.customer.id, req.params.id).catch(() => null);
     return row ? ai.imageOut(row) : bad(reply, 404, "no image request with that id on your account");
@@ -407,8 +433,12 @@ export default async function devApiRoutes(app, { ctx }) {
     }
     if (!s.on_sale) return bad(reply, 503, "the AI API isn't open yet — build against your test key (rc_test_…) meanwhile");
     if (!cfg.runware?.apiKey) return bad(reply, 503, "the AI API isn't ready just now — try again later");
-    const spent = await ai.spentToday(db, req.customer.id);
-    if (spent + total > Number(s.daily_cap_kobo)) return bad(reply, 429, `this would pass your daily AI limit of ₦${(Number(s.daily_cap_kobo) / 100).toLocaleString("en-NG")} — try again tomorrow or contact support to raise it`);
+    // Spending limits: the developer's own (day/month), ours per account, and ours for everyone together.
+    const lim = await ai.checkLimits(db, s, req.customer.id, total);
+    if (lim) {
+      if (lim.platform) await ai.limitAlerts(ctx, s, req.customer.id, { blocked: true }).catch(() => {});
+      return bad(reply, lim.status, lim.error);
+    }
     let row;
     try {
       row = await db.tx(async (t) => {
@@ -427,6 +457,7 @@ export default async function devApiRoutes(app, { ctx }) {
     ({ rows: [row] } = await db.query("UPDATE api_ai_images SET status = $2, images = $3, cost = $4, provider_cost = $5, error = $6 WHERE id = $1 RETURNING *",
       [row.id, status, JSON.stringify(out.images.slice(0, r.count)), total - refund, out.cost || null, out.error ?? null]));
     const wallet = { balance: await balance(db, req.customer.id) };
+    if (total - refund > 0) await ai.limitAlerts(ctx, s, req.customer.id).catch((e) => req.log.warn({ err: e.message }, "ai limit alerts"));
     if (status === "rejected") return reply.code(422).send({ ...ai.imageOut(row), error: "the prompt was refused by the safety check — you weren't charged", wallet });
     if (status === "failed") return reply.code(424).send({ ...ai.imageOut(row), error: "the images couldn't be made just now — you weren't charged", wallet });
     return reply.code(201).send(ai.imageOut(row, { wallet }));

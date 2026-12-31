@@ -10,6 +10,7 @@ type Data = { open: boolean; emailVerified: boolean; hasContact: boolean;
   sandbox: { balance: number; domains: number };
   wallet: { balance: number; tx: { amount: number; kind: string; description: string; balanceAfter: number; at: string }[] } };
 
+type AiUsage = { today: number; thisMonth: number; limits: { daily: number; monthly: number | null; yourDaily: number | null; maxDaily: number } };
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "never");
 const AMOUNTS = [5000, 10000, 25000, 50000, 100000];
 
@@ -71,6 +72,8 @@ export default function Developer() {
         )}
       </div>
 
+      <AiLimits />
+
       <div className="card stack" style={{ gap: 10 }}>
         <h2 style={{ fontSize: 18, margin: 0 }}>API keys</h2>
         {fresh && (
@@ -102,5 +105,46 @@ export default function Developer() {
         </div>
       </div>
     </>
+  );
+}
+
+// AI API spending limits: the developer caps what their live keys can spend on AI images a day and a month.
+function AiLimits() {
+  const { data, reload } = useApi<AiUsage>("/api/account/developer/ai-limits");
+  const toast = useToast();
+  const [daily, setDaily] = useState<string | null>(null);
+  const [monthly, setMonthly] = useState<string | null>(null);
+  if (!data) return null;
+  const l = data.limits;
+  const d = daily ?? (l.yourDaily != null ? String(l.yourDaily / 100) : "");
+  const m = monthly ?? (l.monthly != null ? String(l.monthly / 100) : "");
+  const num = (s: string) => (s.trim() === "" ? null : Math.round(Number(s)));
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try { await api("PUT", "/api/account/developer/ai-limits", { daily: num(d), monthly: num(m) }); setDaily(null); setMonthly(null); await reload(); toast("Limits saved"); }
+    catch (x: any) { toast(x.message); }
+  };
+  const bar = (used: number, cap: number) => (
+    <div style={{ height: 6, borderRadius: 3, background: "var(--surface-2)", overflow: "hidden", marginTop: 4 }}>
+      <div style={{ width: `${Math.min(100, (used / cap) * 100)}%`, height: "100%", background: used >= cap * 0.8 ? "var(--bad)" : "var(--gold)" }} />
+    </div>
+  );
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <h2 style={{ fontSize: 18, margin: 0 }}>AI spending limits</h2>
+      <p className="muted small" style={{ margin: 0 }}>Stop a bug or a leaked key from spending your wallet on AI images. When a limit is reached, new image requests are refused (nothing is charged) until it resets at midnight Lagos time. We email you at 80%.</p>
+      <div className="grid" style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
+        <div className="small">Today: <b>{ngn(data.today)}</b> of {ngn(l.daily)}{bar(data.today, l.daily)}</div>
+        <div className="small">This month: <b>{ngn(data.thisMonth)}</b>{l.monthly != null ? <> of {ngn(l.monthly)}{bar(data.thisMonth, l.monthly)}</> : " · no monthly limit"}</div>
+      </div>
+      <form onSubmit={save} className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <label className="small" style={{ display: "grid", gap: 2 }}>Daily limit (₦)
+          <input className="input" inputMode="numeric" style={{ width: 140 }} placeholder={`up to ${(l.maxDaily / 100).toLocaleString("en-NG")}`} value={d} onChange={(e) => setDaily(e.target.value.replace(/[^\d]/g, ""))} /></label>
+        <label className="small" style={{ display: "grid", gap: 2 }}>Monthly limit (₦)
+          <input className="input" inputMode="numeric" style={{ width: 140 }} placeholder="none" value={m} onChange={(e) => setMonthly(e.target.value.replace(/[^\d]/g, ""))} /></label>
+        <button className="btn primary">Save limits</button>
+      </form>
+      <p className="muted xs" style={{ margin: 0 }}>Leave a box empty for no limit of your own. The most any account can spend a day is {ngn(l.maxDaily)}. Your apps can read this with <code>GET /api/v1/ai/usage</code>.</p>
+    </div>
   );
 }

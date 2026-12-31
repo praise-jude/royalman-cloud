@@ -23,7 +23,7 @@ const FAQ = (p: Pub): [string, string][] => [
   ["Which AI model does it use?", `${p.models.map((m) => `${m.name} by ${m.by}`).join(", ")}: fast, sharp pictures, allowed for commercial use, so you can use the images in your products and adverts.`],
   ["How do I start?", "Create a free Royalman Cloud account, open My account → Developer and make a test key (rc_test_…). Test keys answer like the real API with a sample picture and cost nothing. When you're ready, top up your wallet and use a live key."],
   ["What if a picture isn't made?", "You aren't charged for it. If the service is down, a picture fails, or the safety check refuses a prompt, the money goes straight back to your wallet."],
-  ["Can someone empty my wallet with my key?", `Each account has a daily spending limit (${naira(p.dailyLimit)} to start), and you can revoke a key at any time in My account → Developer. Keep keys on your server, never in an app or website people can download.`],
+  ["Can someone empty my wallet with my key?", `Each account has a daily spending limit (${naira(p.dailyLimit)} to start). In My account → Developer you can set your own lower daily and monthly limits (we email you at 80%, and requests stop at the limit, so nothing more is charged), check spending with GET /api/v1/ai/usage, and revoke a key at any time. Keep keys on your server, never in an app or website people can download.`],
   ["How long do the image links work?", "7 days. Save the files you want to keep to your own storage."],
 ];
 
@@ -48,7 +48,7 @@ export default async function Page() {
         <div className="card stack" style={{ gap: 4 }}><b>Up to 1 megapixel</b><span style={{ fontSize: 24, fontWeight: 700 }}>{naira(p.price)}</span><span className="small muted">per image, e.g. 1024×1024 or 1024×768</span></div>
         <div className="card stack" style={{ gap: 4 }}><b>Larger, up to 2048×2048</b><span style={{ fontSize: 24, fontWeight: 700 }}>{naira(p.priceLarge)}</span><span className="small muted">per image</span></div>
       </div>
-      <p className="small muted">Pictures that aren&apos;t made are refunded. Daily limit per account: {naira(p.dailyLimit)}, and support can raise it.</p>
+      <p className="small muted">Pictures that aren&apos;t made are refunded. Daily limit per account: {naira(p.dailyLimit)}, and support can raise it. Set your own lower daily and monthly limits in My account → Developer.</p>
       <h2>One call</h2>
       <pre style={{ background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 10, padding: 14, overflowX: "auto", fontSize: 13, lineHeight: 1.5 }}><code>{`curl -X POST https://royalmancloud.com/api/v1/ai/images \\
   -H "Authorization: Bearer $ROYALMAN_KEY" \\
