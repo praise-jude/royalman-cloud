@@ -46,22 +46,24 @@ export function VoiceWelcome() {
     let first = true;
     try { first = localStorage.getItem(KEY) !== "1"; } catch { /* private mode: treat as first */ }
     if (!first || hidden) return;
+    // Straight away: browsers that allow sound for this visitor (e.g. Chrome for sites they use often) play it now.
+    void play();
     const t = setTimeout(() => {
       setRaised(!!document.querySelector(".season"));
-      setBubble(true);
-      void play(); // allowed only on some browsers; otherwise the first tap starts it
-    }, 1200);
-    // The first tap or key anywhere on the page (not on this widget) starts the welcome.
+      if (audio.current?.paused !== false) setBubble(true);
+    }, 600);
+    // Otherwise the visitor's first tap, click, touch (a finger scroll counts) or key anywhere on the page starts it.
+    // iPhones only allow sound from some of these events, so it keeps listening until the voice has really started
+    // (play() removes the listeners once it plays).
+    const EVENTS = ["pointerdown", "pointerup", "touchend", "click", "keydown"] as const;
     const start = (e: Event) => {
       if ((e.target as Element | null)?.closest?.(".vw")) return;
-      off();
       if (audio.current && !audio.current.paused) return;
       void play();
     };
-    const off = () => { document.removeEventListener("pointerdown", start, true); document.removeEventListener("keydown", start, true); };
+    const off = () => EVENTS.forEach((n) => document.removeEventListener(n, start, true));
     unlisten.current = off;
-    document.addEventListener("pointerdown", start, true);
-    document.addEventListener("keydown", start, true);
+    EVENTS.forEach((n) => document.addEventListener(n, start, true));
     return () => { clearTimeout(t); off(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
