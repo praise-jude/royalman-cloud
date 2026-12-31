@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 // season; closing it leaves just Father Christmas, who opens it again when tapped. Kept out of checkout and payment.
 const KEY = "rc_season_closed";
 
-function season(now = new Date()) {
+export function season(now = new Date()) {
   const lagos = new Date(now.toLocaleString("en-US", { timeZone: "Africa/Lagos" }));
   const m = lagos.getMonth(), d = lagos.getDate(), y = lagos.getFullYear();
   if (m === 11 && d >= 15 && d <= 31) return { id: `xmas-${y}`, title: "Merry Christmas! 🎄", text: "From all of us at Royalman Cloud, thank you for growing with us this year. Wishing you joy, peace and a great new year." };

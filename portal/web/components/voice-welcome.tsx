@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import { season } from "./season-greeting";
 
 // CodeFix AI's spoken welcome (about a minute): who Royalman Cloud is and what we offer, in a warm Nigerian voice.
 // Browsers don't let a page talk before the visitor has tapped or pressed a key, so on a first visit a welcome
@@ -42,6 +43,9 @@ export function VoiceWelcome() {
   const stop = () => { unlisten.current(); audio.current?.pause(); setBubble(false); remember(); };
 
   useEffect(() => {
+    // Placed once, before it first shows (above Father Christmas in the season), so it never moves while the page
+    // loads; Google counts a moving element against the website's speed score.
+    setRaised(!!season());
     setMounted(true);
     let first = true;
     try { first = localStorage.getItem(KEY) !== "1"; } catch { /* private mode: treat as first */ }
@@ -49,7 +53,6 @@ export function VoiceWelcome() {
     // Straight away: browsers that allow sound for this visitor (e.g. Chrome for sites they use often) play it now.
     void play();
     const t = setTimeout(() => {
-      setRaised(!!document.querySelector(".season"));
       if (audio.current?.paused !== false) setBubble(true);
     }, 600);
     // Otherwise the visitor's first tap, click, touch (a finger scroll counts) or key anywhere on the page starts it.
@@ -68,11 +71,6 @@ export function VoiceWelcome() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { if (hidden) audio.current?.pause(); }, [hidden]);
-  useEffect(() => {
-    const check = () => setRaised(!!document.querySelector(".season"));
-    const t = setInterval(check, 4000);
-    return () => clearInterval(t);
-  }, []);
   useEffect(() => () => audio.current?.pause(), []);
 
   if (!mounted || hidden) return null;
