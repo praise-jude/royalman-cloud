@@ -24,7 +24,7 @@ export default async function accountRoutes(app, { ctx, key, bad, tokenState, co
       web: `${base}/account/codefix`,
       vscode: "https://marketplace.visualstudio.com/items?itemName=royalmancloud.royalman-codefix",
       chrome: "https://chromewebstore.google.com/detail/royalman-codefix/bomhjlgchmmhhnegglglohmijgepoaih",
-      windows: "https://github.com/praise-jude/royalman-cloud/releases/download/codefix-desktop-v0.2.1/Royalman-CodeFix-Setup-0.2.1.exe",
+      windows: "https://github.com/praise-jude/royalman-cloud/releases/download/codefix-desktop-v0.2.2/Royalman-CodeFix-Setup-0.2.2.exe",
     },
   };
   const paying = (plan) => (plan.plan === "pro" || plan.plan === "student") && !plan.guest;
