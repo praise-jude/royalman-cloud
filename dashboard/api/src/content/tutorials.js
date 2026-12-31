@@ -1579,6 +1579,62 @@ Use must follow our [acceptable use policy](/legal/aup): no spam, attacks or cry
   },
   {
     service: "Developers",
+    slug: "how-to-get-a-vps-in-lagos-nigeria",
+    keyword: "vps in nigeria",
+    title: "How to get a VPS in Lagos, Nigeria, paid in naira",
+    description: "Rent a Linux server in a Lagos data centre from ₦33,500 a month, paid in naira with no dollar card. Plans, set-up time, login and renewal.",
+    page: "/vps",
+    body: `
+## Quick answer
+Open [Cloud VPS](/vps), pick one of the **Lagos VPS** plans, choose the operating system and pay from your naira wallet. **Lagos VPS 1 is ₦33,500 a month** for 1 vCPU, 1 GB RAM and 30 GB SSD. Our team sets the server up by hand, usually within 24 hours on weekdays (up to 48 hours at weekends and on public holidays). When it's ready we email you, and the IP address and login are in **My account → Servers (VPS)**.
+
+## Why host in Nigeria?
+If the people using your app, bot or website are in Nigeria, a server in Lagos is closer to them than one in Europe or America, so pages and API calls answer faster. You also pay in naira from your Royalman Cloud wallet: no dollar card, and no surprise when the exchange rate moves.
+
+## The Lagos plans
+All prices are per month, in naira:
+
+- **Lagos VPS 1**: 1 vCPU, 1 GB RAM, 30 GB SSD, ₦33,500
+- **Lagos VPS 2**: 2 vCPU, 2 GB RAM, 40 GB SSD, ₦45,500
+- **Lagos VPS 3**: 3 vCPU, 3 GB RAM, 60 GB SSD, ₦66,500
+- **Lagos VPS 4**: 4 vCPU, 4 GB RAM, 80 GB SSD, ₦95,000
+
+Need a server today, or lots of traffic? Our servers in Germany and Finland are ready about 2 minutes after you pay: see [how to get a cloud VPS](/blog/how-to-get-a-cloud-vps-in-nigeria).
+
+## Step 1: Order
+1. Open [Cloud VPS](/vps) and find the **Lagos, Nigeria** plans.
+2. Choose the **Operating system**: Ubuntu 24.04, Debian 12 or Rocky 9.
+3. Choose how many months to **Pay for**.
+4. Add it to your cart and pay from your wallet, by card or by bank transfer.
+
+Your server shows **Our team is setting it up** in your account until it is ready.
+
+## Step 2: Log in
+1. When the email arrives, open **My account → Servers (VPS)**. Your server shows its **IP address** and **User** (the login name).
+2. Press **Show password** to see the password.
+3. On your computer, open a terminal (PowerShell on Windows) and type: ssh your-login@your-IP
+4. Change the password as soon as you're in, then press **Remove saved copy**.
+
+## Step 3: First things to do
+1. Update the system: apt update && apt upgrade (on Ubuntu or Debian).
+2. Add your SSH key and switch password logins off.
+3. Turn on a firewall that allows only what you need (for example ports 22, 80 and 443).
+
+To restart a Lagos server, run sudo reboot on the server itself.
+
+## Renewal
+We email you 10 days before each renewal. Tick **Renew automatically from my wallet** in your account and we renew it for you, as long as there's enough in your wallet. If a payment is missed, the server is switched off after 3 days (your files stay) and deleted 14 days after that.
+
+A VPS is **unmanaged**: you look after the software. For WordPress or a normal business website, [managed hosting](/blog/how-to-host-a-website-or-wordpress-on-royalman-cloud) is easier. Use must follow our [acceptable use policy](/legal/aup): no spam, attacks or crypto-mining.
+`,
+    faq: [
+      { q: "Can I get a VPS hosted in Nigeria?", a: "Yes. Royalman Cloud's Lagos VPS plans run in a Lagos data centre, from ₦33,500 a month, paid in naira." },
+      { q: "How long does a Lagos VPS take to set up?", a: "Usually within 24 hours on weekdays, or up to 48 hours at weekends and on public holidays. We email you when it's ready." },
+      { q: "Can I pay for a Nigerian VPS without a dollar card?", a: "Yes. You pay from your naira wallet, topped up by card, bank transfer or USSD." },
+    ],
+  },
+  {
+    service: "Developers",
     slug: "how-to-create-a-postgresql-database",
     keyword: "managed postgresql nigeria",
     title: "How to create a managed PostgreSQL database for your app",
