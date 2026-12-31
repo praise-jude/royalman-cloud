@@ -197,3 +197,25 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
 @media (max-width: 560px) { .season { left: 10px; bottom: 10px; } .season-santa { width: 62px; height: 72px; } .season-bubble { max-width: calc(100vw - 170px); margin-bottom: 40px; font-size: 12.5px; } }
 @media (prefers-reduced-motion: reduce) { .season-wave, .season-santa, .season-bubble { animation: none; } }
 @media print { .season { display: none; } }
+
+/* CodeFix AI's spoken welcome: bottom-left (above Father Christmas while the season's greeting shows). */
+.vw { position: fixed; left: 16px; bottom: 16px; z-index: 56; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: min(300px, calc(100vw - 100px)); }
+.vw.vw-up { bottom: 190px; }
+.vw-bubble { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 12px 30px 12px 14px; font-size: 13.5px; line-height: 1.45;
+  background: var(--surface, #fff); color: var(--text, #15171c); border: 1px solid var(--border, rgba(0,0,0,.1)); border-radius: 14px 14px 14px 4px; box-shadow: 0 10px 30px rgba(0,0,0,.22); animation: season-in .5s ease-out both; }
+.vw-bubble b { font-size: 15px; }
+.vw-x { position: absolute; top: 4px; right: 6px; width: 26px; height: 26px; border: 0; background: none; color: inherit; opacity: .6; font-size: 20px; line-height: 1; cursor: pointer; }
+.vw-x:hover { opacity: 1; }
+.vw-play { align-self: flex-start; margin-top: 2px; padding: 7px 14px; border: 0; border-radius: 999px; background: var(--gold, #d4a017); color: var(--on-gold, #111); font: inherit; font-weight: 700; cursor: pointer; }
+.vw-btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px 0 12px; border: 1px solid var(--border, rgba(0,0,0,.1)); border-radius: 999px;
+  background: var(--surface, #fff); color: var(--text, #15171c); font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,.18); transition: transform .18s ease; }
+.vw-btn:hover { transform: translateY(-2px); }
+.vw-on { border-color: var(--gold, #d4a017); }
+.vw-progress { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--gold, #d4a017); transform-origin: left; }
+.vw-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 16px; }
+.vw-bars i { width: 3px; height: 100%; border-radius: 2px; background: var(--gold, #d4a017); animation: vw-bar .9s ease-in-out infinite; }
+.vw-bars i:nth-child(2) { animation-delay: .15s; } .vw-bars i:nth-child(3) { animation-delay: .3s; }
+@keyframes vw-bar { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
+@media (max-width: 560px) { .vw { left: 10px; bottom: 10px; } .vw.vw-up { bottom: 165px; } .vw-btn:not(.vw-on) { width: 44px; padding: 0; justify-content: center; } .vw-btn:not(.vw-on) .vw-label { display: none; } .vw-bubble { font-size: 12.5px; } }
+@media (prefers-reduced-motion: reduce) { .vw-bubble { animation: none; } .vw-bars i { animation: none; } }
+@media print { .vw { display: none; } }

@@ -7,6 +7,7 @@ import { WhatsAppButton } from "@/components/whatsapp-button";
 import { ChatWidget } from "@/components/chat-widget";
 import { VisitTracker } from "@/components/visit-tracker";
 import { SeasonGreeting } from "@/components/season-greeting";
+import { VoiceWelcome } from "@/components/voice-welcome";
 import { COMPANY, followLinks } from "@/lib/company";
 import { FEATURES } from "@/lib/features";
 
@@ -50,6 +51,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <WhatsAppButton />
           <ChatWidget />
           <SeasonGreeting />
+          <VoiceWelcome />
           <VisitTracker />
         </ToastProvider>
       </body>
