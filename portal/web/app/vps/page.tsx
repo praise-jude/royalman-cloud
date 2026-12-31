@@ -3,20 +3,20 @@ import { Info } from "@/components/info";
 import VpsOrder from "@/components/vps-order";
 
 export const metadata = {
-  title: "Cloud VPS in naira",
-  description: "Your own Linux cloud server with full root access: 2 vCPU, 4 GB RAM, 40 GB SSD, ready in minutes. Pay monthly in naira by card or bank transfer.",
+  title: "Cloud VPS in Lagos, Nigeria and Europe — pay in naira",
+  description: "Your own Linux server with full root access, hosted in Lagos, Nigeria (fastest for Nigerian visitors) or in Germany and Finland. Pay monthly in naira from your wallet, by card or bank transfer.",
 };
 
 export default function Page() {
   return (
-    <Info title="Cloud VPS" badge="New" lead="Your own Linux server with full root access — ready about 2 minutes after you pay, billed monthly in naira.">
+    <Info title="Cloud VPS" badge="New" lead="Your own Linux server with full root access, in Lagos or Europe — billed monthly in naira.">
       <VpsOrder />
       <h2>What you get</h2>
       <ul>
         <li>Root access over SSH with Ubuntu, Debian or Rocky Linux — install anything.</li>
-        <li>Fast SSD storage, a public IPv4 address and 20 TB of traffic a month.</li>
-        <li>Data centres in Germany and Finland on enterprise hardware.</li>
-        <li>Reboot and power buttons in your account; the root password is kept safe there for you.</li>
+        <li>Fast SSD storage and a public IPv4 address (European servers include 20 TB of traffic a month).</li>
+        <li>Lagos, Nigeria for the fastest speed in Nigeria (set up by our team within 24 hours), or Germany and Finland (ready in about 2 minutes).</li>
+        <li>Your login details are kept safe in your account; European servers also have reboot and power buttons there.</li>
         <li>We email you before each renewal. If a payment is missed, the server is switched off after 3 days (your files stay) and deleted after 14 more.</li>
       </ul>
       <h2>Good for</h2>

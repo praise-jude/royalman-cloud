@@ -5,7 +5,7 @@ import { audit } from "../lib/audit.js";
 import { randomToken } from "../lib/crypto.js";
 import { POOLS } from "../adapters/vps.js";
 import { getSetting } from "./overview.js";
-import { createVpsSales } from "../lib/vps-sale.js";
+import { createVpsSales, IPV4_RE } from "../lib/vps-sale.js";
 
 const OSES = ["Ubuntu 24.04", "Debian 12", "Rocky 9", "Windows Server 2022"];
 const naira = (n) => "₦" + Number(n).toLocaleString("en-NG");
@@ -40,7 +40,8 @@ export default async function vpsRoutes(app, { ctx }) {
     const { rows: plans } = await db.query(
       "SELECT p.*, (SELECT count(*)::int FROM vps v WHERE v.plan_id = p.id AND v.deleted_at IS NULL AND v.status <> 'pending_payment') AS active_count FROM vps_plans p WHERE p.active ORDER BY p.price_ngn");
     const { rows: list } = await db.query(
-      "SELECT v.*, p.name AS plan_name FROM vps v JOIN vps_plans p ON p.id = v.plan_id WHERE v.deleted_at IS NULL ORDER BY v.owner, v.created_at");
+      `SELECT v.*, p.name AS plan_name, p.supplier, p.supplier_cost, c.email AS customer_email FROM vps v JOIN vps_plans p ON p.id = v.plan_id
+       LEFT JOIN customers c ON c.id = v.customer_id WHERE v.deleted_at IS NULL ORDER BY (v.status = 'setup') DESC, v.owner, v.created_at`);
     // Only locations you can actually use: a provider with its API token set. "Hetzner · Frankfurt" is an old
     // name for Falkenstein (fsn1), kept so older servers still resolve, but not offered again.
     const usable = Object.keys(POOLS).filter((name) => providers[POOLS[name].provider] && name !== "Hetzner · Frankfurt");
@@ -48,8 +49,12 @@ export default async function vpsRoutes(app, { ctx }) {
       pools: await getSetting(db, "vps_pools", usable.map((name) => ({ name, kind: `${POOLS[name].provider} · ${POOLS[name].location ?? "own hardware"}`, tag: POOLS[name].provider === "proxmox" ? "OWN" : "RESELL", configured: true }))),
       poolNames: usable,
       oses: OSES,
-      plans: plans.map((p) => ({ id: p.id, name: p.name, spec: `${p.vcpu} vCPU · ${p.ram_gb} GB${p.extra ? ` · ${p.extra}` : ` · ${p.disk_gb} GB NVMe · ${p.transfer_tb} TB`}`, price: naira(p.price_ngn), priceNgn: p.price_ngn, count: `${p.active_count} active` })),
-      list: list.map((v) => ({ id: v.id, name: v.name, ip: v.ipv4 ?? "—", os: v.os, plan: v.plan_name, where: v.pool, owner: v.owner, status: v.status })),
+      plans: plans.map((p) => ({ id: p.id, name: p.name, spec: `${p.vcpu} vCPU · ${p.ram_gb} GB${p.extra ? ` · ${p.extra}` : ` · ${p.disk_gb} GB NVMe · ${p.transfer_tb} TB`}`, price: naira(p.price_ngn), priceNgn: p.price_ngn, count: `${p.active_count} active`, manual: !!p.supplier, supplier: p.supplier, supplierCost: p.supplier_cost, onSale: p.on_sale })),
+      list: list.map((v) => ({
+        id: v.id, name: v.name, ip: v.ipv4 ?? "—", os: v.os, plan: v.plan_name, where: v.pool, owner: v.owner, status: v.status,
+        manual: v.provider === "manual", supplier: v.supplier, supplierCost: v.supplier_cost, supplierRef: v.supplier_ref, supplierRenewsAt: v.supplier_renews_at,
+        paidUntil: v.paid_until, customer: v.customer_email, user: v.login_user,
+      })),
     };
   });
 
@@ -92,11 +97,17 @@ export default async function vpsRoutes(app, { ctx }) {
   });
   ctx.automation.register("vps.reinstall", async ({ vpsId, os }) => runAction(await getVps(vpsId), "reinstall", { os }));
   ctx.automation.register("vps.delete", async ({ vpsId }) => runAction(await getVps(vpsId), "delete", {}));
-  ctx.automation.register("vps.delete_unpaid", async ({ vpsId }) => runAction(await getVps(vpsId), "delete", {}));
+  ctx.automation.register("vps.delete_unpaid", async ({ vpsId }) => {
+    const v = await getVps(vpsId);
+    if (v.provider !== "manual") return runAction(v, "delete", {});
+    await db.query("UPDATE vps SET status = 'deleted', deleted_at = now(), supplier_renews_at = NULL WHERE id = $1", [v.id]);
+    return { ok: true, auditDetail: { vps: v.name, manual: true } };
+  });
   ctx.automation.register("vps.suspend_unpaid", async ({ vpsId }) => {
     const v = await getVps(vpsId);
     if (v.provider_id) await providerFor(v.provider).powerOff(v.provider_id);
     await db.query("UPDATE vps SET status = 'suspended', suspended_at = now() WHERE id = $1", [v.id]);
+    if (v.provider === "manual") await ctx.automation.notify(`🔴 ${v.name} (${v.ipv4 ?? "Lagos"}) wasn't renewed — switch it off in the supplier's panel now, and cancel it there if you don't want to pay for another month.`).catch(() => {});
     if (v.customer_id) {
       const { rows } = await db.query("INSERT INTO notifications (customer_id, kind, subject, body, dedupe_key) VALUES ($1,'vps_suspended',$2,$3,$4) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id",
         [v.customer_id, `Your server ${v.name} has been switched off`, `${v.name} was not renewed, so it has been switched off. Your files are still there. Renew at ${cfg.portalUrl}/account/vps within 14 days and it comes straight back on; after that the server is deleted.`, `vps_suspended:${v.id}:${new Date(v.paid_until).toISOString()}`]);
@@ -109,9 +120,9 @@ export default async function vpsRoutes(app, { ctx }) {
   ctx.automation.addCheck(async () => {
     const out = [];
     const { rows: overdue } = await db.query("SELECT * FROM vps WHERE owner = 'customer' AND deleted_at IS NULL AND status IN ('running', 'stopped') AND paid_until < now() - interval '3 days'");
-    for (const v of overdue) out.push({ kind: "vps.suspend_unpaid", dedupeKey: `vps.suspend:${v.id}`, title: `Suspend unpaid VPS ${v.name}`, summary: `Payment overdue since ${new Date(v.paid_until).toDateString()} (3-day grace over). The server is powered off, not deleted.`, payload: { vpsId: v.id } });
+    for (const v of overdue) out.push({ kind: "vps.suspend_unpaid", dedupeKey: `vps.suspend:${v.id}`, title: `Suspend unpaid VPS ${v.name}`, summary: `Payment overdue since ${new Date(v.paid_until).toDateString()} (3-day grace over). ${v.provider === "manual" ? "Lagos server: switch it off in the supplier's panel too." : "The server is powered off, not deleted."}`, payload: { vpsId: v.id } });
     const { rows: stale } = await db.query("SELECT * FROM vps WHERE owner = 'customer' AND deleted_at IS NULL AND status = 'suspended' AND paid_until < now() - interval '14 days'");
-    for (const v of stale) out.push({ kind: "vps.delete_unpaid", dedupeKey: `vps.delete_unpaid:${v.id}`, title: `Delete unpaid VPS ${v.name}`, summary: `Unpaid for 14+ days and suspended since ${new Date(v.suspended_at).toDateString()}. A final snapshot is kept 7 days.`, payload: { vpsId: v.id } });
+    for (const v of stale) out.push({ kind: "vps.delete_unpaid", dedupeKey: `vps.delete_unpaid:${v.id}`, title: `Delete unpaid VPS ${v.name}`, summary: `Unpaid for 14+ days and suspended since ${new Date(v.suspended_at).toDateString()}. ${v.provider === "manual" ? "Lagos server: cancel it with the supplier, then approve to remove it here." : "A final snapshot is kept 7 days."}`, payload: { vpsId: v.id } });
     return out;
   });
 
@@ -120,6 +131,13 @@ export default async function vpsRoutes(app, { ctx }) {
     const action = z.enum(["reboot", "snapshot", "resize", "reinstall", "delete", "console"]).parse(req.params.action);
     const b = z.object({ confirm: z.string().optional(), planId: z.string().optional(), os: z.enum(OSES).optional() }).parse(req.body ?? {});
     if (["reinstall", "delete"].includes(action) && b.confirm !== v.name) return reply.code(400).send({ error: `type ${v.name} to confirm` });
+    if (v.provider === "manual") {
+      // Lagos servers live in the supplier's panel; here we only take them off our books.
+      if (action !== "delete") return reply.code(409).send({ error: "this Lagos server is managed in the supplier's panel — do that there" });
+      await db.query("UPDATE vps SET status = 'deleted', deleted_at = now(), supplier_renews_at = NULL WHERE id = $1", [v.id]);
+      await audit(db, req, "vps.delete", v.name, { manual: true });
+      return { ok: true, note: "Removed here. Make sure it's cancelled with the supplier too, or they keep charging you." };
+    }
     if (!v.provider_id) return reply.code(409).send({ error: `VPS is ${v.status}` });
     if (action === "reinstall" || action === "delete") {
       const r = await ctx.automation.request({
@@ -132,6 +150,29 @@ export default async function vpsRoutes(app, { ctx }) {
     const result = await runAction(v, action, b);
     await audit(db, req, `vps.${action}`, v.name, action === "resize" ? { plan: b.planId } : undefined);
     return result;
+  });
+
+  // Lagos VPS: the owner bought it from the supplier and pastes the details here. Sent again later, it corrects them.
+  app.post("/api/vps/:id/fulfil", { config: { perm: "vps.manage" } }, async (req, reply) => {
+    const v = await getVps(req.params.id);
+    if (v.provider !== "manual") return reply.code(409).send({ error: "only Lagos servers are set up by hand" });
+    if (!["setup", "running", "stopped", "suspended"].includes(v.status)) return reply.code(409).send({ error: `the server is ${v.status}` });
+    const b = z.object({
+      ip: z.string().trim().regex(IPV4_RE, "that isn't an IPv4 address (like 169.255.57.45)"),
+      user: z.string().trim().regex(/^[a-z_][a-z0-9_-]{0,31}$/i, "the login user is one word, like root").optional().or(z.literal("")),
+      password: z.string().max(200).optional().or(z.literal("")),
+      supplierRef: z.string().trim().max(100).optional().or(z.literal("")),
+      supplierRenewsAt: z.string().trim().optional().or(z.literal("")),
+    }).parse(req.body ?? {});
+    if (v.status === "setup" && !b.password) return reply.code(400).send({ error: "paste the login password the supplier gave you (the customer sees it in their account)" });
+    let renews = null;
+    if (b.supplierRenewsAt) {
+      renews = new Date(b.supplierRenewsAt);
+      if (Number.isNaN(+renews) || renews < new Date() || renews > new Date(Date.now() + 400 * 86400e3)) return reply.code(400).send({ error: "the supplier's renewal date must be a date in the next year" });
+    }
+    await ctx.vpsSales.fulfil(v, { ip: b.ip, user: b.user, password: b.password, supplierRef: b.supplierRef, supplierRenewsAt: renews });
+    await audit(db, req, v.status === "setup" ? "vps.fulfil" : "vps.update_details", v.name, { ip: b.ip });
+    return { ok: true, status: "running" };
   });
 
   async function runAction(v, action, b) {
@@ -175,6 +216,7 @@ export default async function vpsRoutes(app, { ctx }) {
     const { rows: [v] } = await db.query("SELECT * FROM vps WHERE id = $1 AND customer_id = $2 AND owner = 'customer' AND deleted_at IS NULL", [b.vpsId, b.customerId]);
     if (!v) return reply.code(404).send({ error: "server not found" });
     if (v.status === "suspended") return reply.code(409).send({ error: "this server is switched off for non-payment — renew it and it comes back on within a minute" });
+    if (v.provider === "manual") return reply.code(409).send({ error: "restart this server from inside it (sudo reboot), or open a support ticket and we'll do it for you" });
     if (!v.provider_id || !["running", "stopped"].includes(v.status)) return reply.code(409).send({ error: `the server is ${v.status}` });
     const p = providerFor(v.provider);
     if (b.op === "reboot") await p.reboot(v.provider_id);

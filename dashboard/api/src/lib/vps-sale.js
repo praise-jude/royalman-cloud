@@ -9,7 +9,12 @@ export const VPS_LOCATIONS = {
   nbg1: { label: "Nuremberg, Germany", pool: "Hetzner · Nuremberg" },
   fsn1: { label: "Falkenstein, Germany", pool: "Hetzner · Falkenstein" },
   hel1: { label: "Helsinki, Finland", pool: "Hetzner · Helsinki" },
+  // Resold by hand: only Lagos plans are sold here, and the owner sets each server up (see fulfil below).
+  lagos: { label: "Lagos, Nigeria", pool: "Lagos (set up by hand)", manual: true },
 };
+// Locations a customer picks for the automatic (Hetzner) plans.
+export const AUTO_LOCATIONS = Object.fromEntries(Object.entries(VPS_LOCATIONS).filter(([, l]) => !l.manual));
+export const IPV4_RE = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 export const SSH_KEY_RE = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/]{40,}={0,3}( [^\r\n]{0,100})?$/;
 
 const fmtDate = (d) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
@@ -59,7 +64,7 @@ export function createVpsSales(ctx) {
   }
 
   async function tick() {
-    const { rows: queued } = await db.query("SELECT * FROM vps WHERE owner = 'customer' AND status = 'queued' AND deleted_at IS NULL ORDER BY created_at LIMIT 3");
+    const { rows: queued } = await db.query("SELECT * FROM vps WHERE owner = 'customer' AND status = 'queued' AND provider <> 'manual' AND deleted_at IS NULL ORDER BY created_at LIMIT 3");
     for (const v of queued) await provisionOne(v).catch((e) => log?.warn?.({ err: e.message }, "vps provision pass"));
 
     // Paid again after a suspension: power back on.
@@ -72,20 +77,87 @@ export function createVpsSales(ctx) {
       } catch (e) { log?.warn?.({ vps: v.name, err: e.message }, "vps power on after renewal"); }
     }
 
-    // Renewal reminder 5 days before the end, once per period.
+    // Renewal reminder 5 days before the end (10 for Lagos servers, so they pay before the supplier charges us), once per period.
     const { rows: soon } = await db.query(
       `SELECT v.*, p.name AS plan_name, p.price_ngn FROM vps v JOIN vps_plans p ON p.id = v.plan_id
-       WHERE v.owner = 'customer' AND v.deleted_at IS NULL AND v.status = 'running' AND v.paid_until > now() AND v.paid_until <= now() + interval '5 days'
+       WHERE v.owner = 'customer' AND v.deleted_at IS NULL AND v.status = 'running' AND v.paid_until > now()
+         AND v.paid_until <= now() + CASE WHEN v.provider = 'manual' THEN interval '10 days' ELSE interval '5 days' END
          AND (v.reminded_for IS NULL OR v.reminded_for <> v.paid_until)`);
     for (const v of soon) {
       await db.query("UPDATE vps SET reminded_for = paid_until WHERE id = $1", [v.id]);
       await notify(v.customer_id, "vps_renewal", `Renew your server ${v.name} before ${fmtDate(v.paid_until)}`,
         `Your ${v.plan_name} server ${v.name} (${v.ipv4 ?? ""}) is paid until ${fmtDate(v.paid_until)}. Renew for ₦${Number(v.price_ngn).toLocaleString("en-NG")} a month here: ${portalUrl}/account/vps\n\nIf it isn't renewed, the server is switched off 3 days after that date and deleted 14 days later.`, `vps_renewal:${v.id}:${new Date(v.paid_until).toISOString()}`);
     }
+
+    await manualPass();
     return [];
   }
 
-  return { tick, provisionOne };
+  // ---- Lagos servers, resold by hand (no supplier API) ----
+
+  // New paid orders: tell the owner what to buy (again every 12 hours until it's done), and tell the customer it's coming.
+  async function manualPass() {
+    const { rows: waiting } = await db.query(
+      `SELECT v.*, p.name AS plan_name, p.vcpu, p.ram_gb, p.disk_gb, p.supplier, p.supplier_cost, c.email FROM vps v
+       JOIN vps_plans p ON p.id = v.plan_id JOIN customers c ON c.id = v.customer_id
+       WHERE v.provider = 'manual' AND v.status = 'setup' AND v.deleted_at IS NULL AND (v.owner_alerted_at IS NULL OR v.owner_alerted_at < now() - interval '12 hours')`);
+    for (const v of waiting) {
+      const first = !v.owner_alerted_at;
+      await db.query("UPDATE vps SET owner_alerted_at = now() WHERE id = $1", [v.id]);
+      await telegram(`${first ? "🇳🇬 New Lagos VPS order — the customer has paid." : "⏰ Still waiting: Lagos VPS not set up yet."}\n${v.plan_name} (${v.vcpu} vCPU · ${v.ram_gb} GB · ${v.disk_gb} GB) · ${v.os} · ${v.name}\nBuy it from ${v.supplier ?? "the supplier"} (${v.supplier_cost ?? "see price list"}), then open Admin → VPS → ${v.name} → "Set up" and paste the IP and login.`);
+      if (first) await notify(v.customer_id, "vps_setup", `We're setting up your Lagos server ${v.name}`,
+        `Thank you for your order. Our team is setting up your ${v.plan_name} server in Lagos now. This usually takes a few hours (at most 24).\n\nWe'll email you the IP address as soon as it's ready, and the login will be in your account: ${portalUrl}/account/vps`, `vps_setup:${v.id}`);
+    }
+
+    // Renewed after a suspension: the owner switches it back on in the supplier's panel.
+    const { rows: back } = await db.query("SELECT * FROM vps WHERE provider = 'manual' AND owner = 'customer' AND status = 'suspended' AND deleted_at IS NULL AND paid_until > now()");
+    for (const v of back) {
+      await db.query("UPDATE vps SET status = 'running', suspended_at = NULL WHERE id = $1", [v.id]);
+      await telegram(`🟢 ${v.name} (${v.ipv4 ?? "Lagos"}) was renewed — switch it back on in the supplier's panel now.`);
+      await notify(v.customer_id, "vps_resumed", `Your server ${v.name} is coming back on`, `Thank you for renewing. ${v.name} is being switched back on (within a few hours) and is paid until ${fmtDate(v.paid_until)}.`, `vps_resumed:${v.id}:${new Date(v.paid_until).toISOString()}`);
+    }
+
+    // The supplier renews by itself each month. Once its date has passed, it has charged us: move on a month.
+    await db.query("UPDATE vps SET supplier_renews_at = supplier_renews_at + interval '1 month' WHERE provider = 'manual' AND deleted_at IS NULL AND supplier_renews_at IS NOT NULL AND supplier_renews_at < now()");
+
+    // 8 days before the supplier charges us (and again 2 days before): warn if the customer hasn't paid past that date.
+    const { rows: due } = await db.query(
+      `SELECT v.*, p.name AS plan_name, p.supplier, p.supplier_cost FROM vps v JOIN vps_plans p ON p.id = v.plan_id
+       WHERE v.provider = 'manual' AND v.owner = 'customer' AND v.deleted_at IS NULL AND v.supplier_renews_at IS NOT NULL
+         AND v.supplier_renews_at <= now() + interval '8 days' AND (v.paid_until IS NULL OR v.paid_until < v.supplier_renews_at + interval '15 days')`);
+    for (const v of due) {
+      const when = new Date(v.supplier_renews_at).toISOString();
+      const stage = new Date(v.supplier_renews_at) - Date.now() <= 2 * 86400e3 ? 2 : 1;
+      const done = v.supplier_alerted?.startsWith(when) ? Number(v.supplier_alerted.split("|")[1]) : 0;
+      if (done >= stage) continue;
+      await db.query("UPDATE vps SET supplier_alerted = $2 WHERE id = $1", [v.id, `${when}|${stage}`]);
+      await telegram(`${stage === 2 ? "🔴 Cancel now" : "🟠 Heads up"}: ${v.supplier ?? "the supplier"} will charge you ${v.supplier_cost ?? ""} for ${v.name} (${v.ipv4 ?? ""}${v.supplier_ref ? `, their ref ${v.supplier_ref}` : ""}) on ${fmtDate(v.supplier_renews_at)}, but the customer has only paid until ${v.paid_until ? fmtDate(v.paid_until) : "—"}.\n${stage === 2 ? "If they haven't renewed by tomorrow, cancel it with the supplier, then delete it in Admin → VPS." : "We've emailed the customer to renew. If they don't, cancel it with the supplier before that date."}`);
+    }
+  }
+
+  // Owner pasted the details from the supplier: the server is ready for the customer. Also used to correct details later.
+  async function fulfil(v, { ip, user, password, supplierRef, supplierRenewsAt }) {
+    const first = v.status === "setup";
+    // The customer's month starts when they can log in, not when they paid.
+    await db.query(
+      `UPDATE vps SET ipv4 = $2, login_user = $3, root_password_enc = COALESCE($4, root_password_enc), supplier_ref = COALESCE($5, supplier_ref),
+         supplier_renews_at = COALESCE($6, supplier_renews_at, now() + interval '1 month'), status = CASE WHEN status = 'setup' THEN 'running' ELSE status END,
+         paid_until = CASE WHEN status = 'setup' THEN paid_until + (now() - created_at) ELSE paid_until END, error = NULL
+       WHERE id = $1`,
+      [v.id, ip, user || "root", password ? await sealer.seal(password) : null, supplierRef || null, supplierRenewsAt || null]);
+    if (!first) return;
+    if (v.order_item_id) {
+      await db.query("UPDATE order_items SET status = 'done', result = $2 WHERE id = $1", [v.order_item_id, JSON.stringify({ vpsId: v.id, ip })]);
+      const { rows: [it] } = await db.query("SELECT order_id FROM order_items WHERE id = $1", [v.order_item_id]);
+      if (it) await ctx.billing?.refreshOrderStatus?.(it.order_id).catch(() => {});
+    }
+    const { rows: [n] } = await db.query("SELECT v.paid_until, p.name FROM vps v JOIN vps_plans p ON p.id = v.plan_id WHERE v.id = $1", [v.id]);
+    const u = user || "root";
+    await notify(v.customer_id, "vps_ready", `Your server ${v.name} is ready`,
+      `Your ${n.name} server in Lagos is running.\n\nIP address: ${ip}\nUser: ${u}\nPassword: open ${portalUrl}/account/vps and press "Show password".\n\nConnect with: ssh ${u}@${ip}\nPlease change the password after your first login. Paid until ${fmtDate(n.paid_until)}.`, `vps_ready:${v.id}`);
+  }
+
+  return { tick, provisionOne, fulfil };
 }
 
 // Unique, readable server names: vps-<8 hex>.

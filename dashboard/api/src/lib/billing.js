@@ -207,11 +207,14 @@ export function createBilling(ctx) {
           lines.push({ kind: "vps", description: `Renew ${plan.name} · ${renew.name} · ${months} month${per}`, ref: { planId: plan.id, renewOf: renew.id, months }, amount: plan.price_ngn * 100 * months, wholesale: null, tax: 0 });
         } else {
           if (!VPS_OSES.includes(it.os)) throw bad("choose Ubuntu 24.04, Debian 12 or Rocky 9");
-          if (!VPS_LOCATIONS[it.location]) throw bad("choose a server location");
+          // Lagos plans are only in Lagos (set up by hand); the other plans only in the automatic locations.
+          const location = plan.location || it.location;
+          if (!VPS_LOCATIONS[location] || (!plan.location && VPS_LOCATIONS[location].manual)) throw bad("choose a server location");
+          const manual = !!VPS_LOCATIONS[location].manual;
           const sshKey = it.sshKey ? String(it.sshKey).trim() : null;
           if (sshKey && !SSH_KEY_RE.test(sshKey)) throw bad("that doesn't look like an SSH public key (it starts with ssh-ed25519 or ssh-rsa)");
-          lines.push({ kind: "vps", description: `${plan.name} · ${it.os} · ${VPS_LOCATIONS[it.location].label} · ${months} month${per}`,
-            ref: { planId: plan.id, os: it.os, location: it.location, sshKey, months }, amount: plan.price_ngn * 100 * months, wholesale: null, tax: 0 });
+          lines.push({ kind: "vps", description: `${plan.name} · ${it.os} · ${VPS_LOCATIONS[location].label} · ${months} month${per}`,
+            ref: { planId: plan.id, os: it.os, location, sshKey, months, ...(manual ? { manual: true } : {}) }, amount: plan.price_ngn * 100 * months, wholesale: null, tax: 0 });
         }
       } else if (it.kind === "number") {
         // Virtual phone number, monthly. New ones only while on sale; the owner of a number can always renew it.
@@ -362,7 +365,8 @@ export function createBilling(ctx) {
             await t.query("UPDATE order_items SET ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ serviceId: svc.id })]);
           }
           // Cloud VPS: a renewal adds paid time (a server switched off for non-payment is turned back on by the
-          // admin service); a new one is queued and created at Hetzner by lib/vps-sale.js.
+          // admin service); a new one is queued and created at Hetzner by lib/vps-sale.js
+          // (a Lagos one waits for the owner to set it up by hand).
           if (it.kind === "vps") {
             services = true;
             const iv = `${Number(it.ref.months || 1)} months`;
@@ -370,11 +374,13 @@ export function createBilling(ctx) {
               const { rows: [v] } = await t.query(`UPDATE vps SET paid_until = GREATEST(COALESCE(paid_until, now()), now()) + $3::interval WHERE id = $1 AND customer_id = $2 RETURNING paid_until`, [it.ref.renewOf, it.customer_id, iv]);
               await t.query("UPDATE order_items SET status = $2, result = $3 WHERE id = $1", [it.id, v ? "done" : "failed", JSON.stringify(v ? { paidUntil: v.paid_until } : { error: "server was deleted" })]);
             } else {
+              // A Lagos server waits as 'setup' for the owner to buy it from the supplier (lib/vps-sale.js tells them).
               const loc = VPS_LOCATIONS[it.ref.location];
+              const manual = !!loc.manual;
               const { rows: [v] } = await t.query(
                 `INSERT INTO vps (name, provider, pool, plan_id, customer_id, owner, os, status, location, order_item_id, ssh_key, paid_until)
-                 VALUES ($1, 'hetzner', $2, $3, $4, 'customer', $5, 'queued', $6, $7, $8, now() + $9::interval) ON CONFLICT (order_item_id) DO NOTHING RETURNING id`,
-                [vpsName(), loc.pool, it.ref.planId, it.customer_id, it.ref.os, it.ref.location, it.id, it.ref.sshKey ?? null, iv]);
+                 VALUES ($1, $10, $2, $3, $4, 'customer', $5, $11, $6, $7, $8, now() + $9::interval) ON CONFLICT (order_item_id) DO NOTHING RETURNING id`,
+                [vpsName(), loc.pool, it.ref.planId, it.customer_id, it.ref.os, it.ref.location, it.id, it.ref.sshKey ?? null, iv, manual ? "manual" : "hetzner", manual ? "setup" : "queued"]);
               if (v) await t.query("UPDATE order_items SET status = 'provisioning', ref = ref || $2 WHERE id = $1", [it.id, JSON.stringify({ vpsId: v.id })]);
             }
             continue;

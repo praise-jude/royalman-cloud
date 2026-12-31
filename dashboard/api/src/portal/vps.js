@@ -1,8 +1,8 @@
-// Cloud VPS — what's on sale (public) and the customer's own servers. Buying goes through the cart (billing.js,
+// Cloud VPS — what's on sale (public) and the customer's own servers (Lagos ones are set up by hand, see lib/vps-sale.js). Buying goes through the cart (billing.js,
 // kind 'vps'); servers are created by the admin service (lib/vps-sale.js), which also does the power buttons,
 // because only it holds the Hetzner token.
 import { z } from "zod";
-import { VPS_OSES, VPS_LOCATIONS } from "../lib/vps-sale.js";
+import { VPS_OSES, VPS_LOCATIONS, AUTO_LOCATIONS } from "../lib/vps-sale.js";
 
 export default async function vpsPortalRoutes(app, { ctx }) {
   const { db, cfg, limiter, sealer } = ctx;
@@ -22,12 +22,14 @@ export default async function vpsPortalRoutes(app, { ctx }) {
 
   const plansOnSale = async () => (await db.query("SELECT * FROM vps_plans WHERE active AND on_sale ORDER BY price_ngn")).rows.map((p) => ({
     id: p.id, name: p.name, vcpu: p.vcpu, ramGb: p.ram_gb, diskGb: p.disk_gb, transferTb: p.transfer_tb, price: p.price_ngn * 100,
+    // Lagos plans: fixed location, set up by our team (not in 2 minutes).
+    location: p.location ?? null, manual: !!(p.location && VPS_LOCATIONS[p.location]?.manual),
   }));
 
   app.get("/api/vps/plans", { config: { public: true } }, async () => ({
     plans: await plansOnSale(),
     oses: VPS_OSES,
-    locations: Object.entries(VPS_LOCATIONS).map(([id, l]) => ({ id, label: l.label })),
+    locations: Object.entries(AUTO_LOCATIONS).map(([id, l]) => ({ id, label: l.label })),
   }));
 
   app.get("/api/account/vps", { config: { customer: true } }, async (req) => {
@@ -39,6 +41,7 @@ export default async function vpsPortalRoutes(app, { ctx }) {
         id: v.id, name: v.name, plan: v.plan_name, spec: `${v.vcpu} vCPU · ${v.ram_gb} GB RAM · ${v.disk_gb} GB disk`, os: v.os,
         location: VPS_LOCATIONS[v.location]?.label ?? v.pool, ip: v.ipv4, status: v.status, paidUntil: v.paid_until,
         price: v.price_ngn * 100, hasPassword: !!v.root_password_enc, sshKey: !!v.ssh_key,
+        manual: v.provider === "manual", user: v.login_user || "root",
       })),
       onSale: (await plansOnSale()).length > 0,
     };
@@ -70,6 +73,7 @@ export default async function vpsPortalRoutes(app, { ctx }) {
     if (!r.ok) return bad(reply, 429, "too many requests, slow down");
     const v = await own(req);
     if (!v) return bad(reply, 404, "server not found");
+    if (v.provider === "manual") return bad(reply, 409, "restart this server from inside it (sudo reboot), or open a support ticket and we'll do it for you");
     try { return await bridge(op.data, v.id, req.customer.id); }
     catch (e) { return bad(reply, e.statusCode ?? 502, e.message); }
   });

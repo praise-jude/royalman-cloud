@@ -5,11 +5,11 @@ import { api, date, daysUntil, ngn, useApi } from "@/lib/api";
 import { cart } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
-type Server = { id: string; name: string; plan: string; spec: string; os: string; location: string; ip: string | null; status: string; paidUntil: string | null; price: number; hasPassword: boolean; sshKey: boolean };
+type Server = { id: string; name: string; plan: string; spec: string; os: string; location: string; ip: string | null; status: string; paidUntil: string | null; price: number; hasPassword: boolean; sshKey: boolean; manual?: boolean; user?: string };
 type Data = { servers: Server[]; onSale: boolean };
 
 const STATUS: Record<string, [string, string]> = {
-  queued: ["Setting up…", "gold"], provisioning: ["Setting up…", "gold"], running: ["Running", "ok"], stopped: ["Powered off", ""],
+  queued: ["Setting up…", "gold"], setup: ["Our team is setting it up (within 24 hours)", "gold"], provisioning: ["Setting up…", "gold"], running: ["Running", "ok"], stopped: ["Powered off", ""],
   suspended: ["Switched off — renew", "bad"], failed: ["Setup problem — we're on it", "bad"],
 };
 
@@ -39,7 +39,7 @@ export default function Servers() {
     <>
       <div className="stack" style={{ gap: 6 }}>
         <h1 style={{ fontSize: 30 }}>Servers (VPS)</h1>
-        <p className="soft small">Your Linux cloud servers. Log in with <code>ssh root@IP</code>.</p>
+        <p className="soft small">Your Linux cloud servers. Log in with <code>ssh root@IP</code> (or the user shown below).</p>
       </div>
       {!data.servers.length && (
         <div className="card">You have no servers yet. {data.onSale ? <Link href="/vps">Order a Cloud VPS</Link> : "Cloud VPS is coming back soon."}</div>
@@ -57,23 +57,24 @@ export default function Servers() {
             {s.ip && (
               <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                 <span className="small">IP address</span> <code>{s.ip}</code> <button className="btn sm ghost" onClick={() => copy(s.ip!)}>Copy</button>
-                <span className="small" style={{ marginLeft: 12 }}>User</span> <code>root</code>
+                <span className="small" style={{ marginLeft: 12 }}>User</span> <code>{s.user ?? "root"}</code>
               </div>
             )}
             {ready && s.hasPassword && (
               <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                <span className="small">Root password</span>
+                <span className="small">{(s.user ?? "root") === "root" ? "Root password" : "Password"}</span>
                 {shown[s.id] ? <><code style={{ overflowWrap: "anywhere" }}>{shown[s.id]}</code><button className="btn sm ghost" onClick={() => copy(shown[s.id])}>Copy</button></> : <button className="btn sm ghost" onClick={() => reveal(s)}>Show password</button>}
                 <button className="btn sm ghost" onClick={() => forget(s)} title="After you change it on the server">Remove saved copy</button>
               </div>
             )}
             {ready && !s.hasPassword && <p className="muted xs" style={{ margin: 0 }}>{s.sshKey ? "Log in with your SSH key." : "Password removed from your account — use the one you set on the server."}</p>}
             <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-              {s.status === "running" && <><button className="btn sm" disabled={!!busy} onClick={() => act(s, "reboot")}>Restart</button><button className="btn sm ghost" disabled={!!busy} onClick={() => act(s, "poweroff")}>Power off</button></>}
-              {s.status === "stopped" && <button className="btn sm primary" disabled={!!busy} onClick={() => act(s, "poweron")}>Power on</button>}
+              {s.status === "running" && !s.manual && <><button className="btn sm" disabled={!!busy} onClick={() => act(s, "reboot")}>Restart</button><button className="btn sm ghost" disabled={!!busy} onClick={() => act(s, "poweroff")}>Power off</button></>}
+              {s.status === "stopped" && !s.manual && <button className="btn sm primary" disabled={!!busy} onClick={() => act(s, "poweron")}>Power on</button>}
               {s.status !== "failed" && <><button className="btn sm primary" onClick={() => renew(s)}>Renew 1 month · {ngn(s.price)}</button><button className="btn sm ghost" onClick={() => renew(s, 3)}>3 months · {ngn(s.price * 3)}</button></>}
             </div>
-            {s.status === "suspended" && <div className="banner warn">This server was switched off because it wasn't renewed. Your files are still there — renew and it comes back on within a minute. Unpaid servers are deleted 14 days after switching off.</div>}
+            {s.manual && s.status === "running" && <p className="muted xs" style={{ margin: 0 }}>To restart, run <code>sudo reboot</code> on the server, or <Link href="/account/tickets">open a support ticket</Link> and we'll do it.</p>}
+            {s.status === "suspended" && <div className="banner warn">This server was switched off because it wasn't renewed. Your files are still there — renew and it comes back on {s.manual ? "within a few hours" : "within a minute"}. Unpaid servers are deleted 14 days after switching off.</div>}
             {s.status === "failed" && <div className="banner warn">We couldn't finish setting up this server. Our team has been alerted and will fix it or refund you — <Link href="/account/tickets">contact support</Link> if you need it sooner.</div>}
           </div>
         );
