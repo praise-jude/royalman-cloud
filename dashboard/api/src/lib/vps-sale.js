@@ -3,6 +3,7 @@
 // password sealed for the customer's account page, and runs the monthly cycle:
 //   reminder 5 days before paid_until → 3-day grace → powered off ('suspended', routes/vps.js) → paid again: back on.
 import crypto from "node:crypto";
+import { walletMove } from "./vtu.js";
 
 export const VPS_OSES = ["Ubuntu 24.04", "Debian 12", "Rocky 9"];
 export const VPS_LOCATIONS = {
@@ -85,12 +86,50 @@ export function createVpsSales(ctx) {
          AND (v.reminded_for IS NULL OR v.reminded_for <> v.paid_until)`);
     for (const v of soon) {
       await db.query("UPDATE vps SET reminded_for = paid_until WHERE id = $1", [v.id]);
+      if (v.auto_renew) {
+        await notify(v.customer_id, "vps_renewal", `${v.name} renews from your wallet soon`,
+          `Your ${v.plan_name} server ${v.name} is paid until ${fmtDate(v.paid_until)}. Automatic renewal is on, so ₦${Number(v.price_ngn).toLocaleString("en-NG")} for the next month will be taken from your Royalman wallet a few days before that date.\n\nPlease make sure your wallet has enough: ${portalUrl}/account/wallet\nYou can switch automatic renewal off here: ${portalUrl}/account/vps`, `vps_renewal:${v.id}:${new Date(v.paid_until).toISOString()}`);
+        continue;
+      }
       await notify(v.customer_id, "vps_renewal", `Renew your server ${v.name} before ${fmtDate(v.paid_until)}`,
         `Your ${v.plan_name} server ${v.name} (${v.ipv4 ?? ""}) is paid until ${fmtDate(v.paid_until)}. Renew for ₦${Number(v.price_ngn).toLocaleString("en-NG")} a month here: ${portalUrl}/account/vps\n\nIf it isn't renewed, the server is switched off 3 days after that date and deleted 14 days later.`, `vps_renewal:${v.id}:${new Date(v.paid_until).toISOString()}`);
     }
 
+    await autoRenewPass();
     await manualPass();
     return [];
+  }
+
+  // Automatic renewal from the wallet, one month at a time, a few days before the end (9 for Lagos servers, so the
+  // customer has paid before the supplier charges us). A server switched off for non-payment comes back on as usual.
+  async function autoRenewPass() {
+    const { rows } = await db.query(
+      `SELECT v.*, p.name AS plan_name, p.price_ngn FROM vps v JOIN vps_plans p ON p.id = v.plan_id
+       WHERE v.owner = 'customer' AND v.auto_renew AND v.deleted_at IS NULL AND v.status IN ('running', 'stopped', 'suspended') AND v.paid_until IS NOT NULL
+         AND v.paid_until <= now() + CASE WHEN v.provider = 'manual' THEN interval '9 days' ELSE interval '3 days' END
+         AND v.paid_until > now() - interval '14 days' AND (v.auto_renewed_for IS NULL OR v.auto_renewed_for <> v.paid_until)`);
+    for (const v of rows) {
+      const price = Number(v.price_ngn) * 100;
+      try {
+        const done = await db.tx(async (t) => {
+          // Claim this period first, so two passes can't both charge it.
+          const { rowCount } = await t.query("UPDATE vps SET auto_renewed_for = paid_until WHERE id = $1 AND paid_until = $2 AND (auto_renewed_for IS NULL OR auto_renewed_for <> paid_until)", [v.id, v.paid_until]);
+          if (!rowCount) return null;
+          await walletMove(t, v.customer_id, -price, "charge", `Server ${v.name} (${v.plan_name}): automatic renewal, 1 month`);
+          return (await t.query("UPDATE vps SET paid_until = GREATEST(paid_until, now()) + interval '1 month', low_balance_for = NULL WHERE id = $1 RETURNING paid_until", [v.id])).rows[0];
+        });
+        if (!done) continue;
+        await notify(v.customer_id, "vps_auto_renewed", `${v.name} renewed from your wallet`,
+          `₦${Number(v.price_ngn).toLocaleString("en-NG")} was taken from your Royalman wallet to renew ${v.name} (${v.plan_name}) for one month. It is now paid until ${fmtDate(done.paid_until)}.\n\nManage your server: ${portalUrl}/account/vps`, `vps_auto_renewed:${v.id}:${new Date(done.paid_until).toISOString()}`);
+      } catch (e) {
+        if (e.statusCode !== 402) { log?.warn?.({ vps: v.name, err: e.message }, "vps auto renew"); continue; }
+        // Not enough in the wallet: ask once for this period (the next pass tries again after a top-up).
+        if (v.low_balance_for && +new Date(v.low_balance_for) === +new Date(v.paid_until)) continue;
+        await db.query("UPDATE vps SET low_balance_for = paid_until WHERE id = $1", [v.id]);
+        await notify(v.customer_id, "vps_renewal", `Top up your wallet to renew ${v.name}`,
+          `We tried to renew ${v.name} (${v.plan_name}) automatically, but your Royalman wallet doesn't have ₦${Number(v.price_ngn).toLocaleString("en-NG")}. Top up here and it renews by itself within the hour: ${portalUrl}/account/wallet\n\nIt is paid until ${fmtDate(v.paid_until)}. If it isn't renewed, the server is switched off 3 days after that date.`, `vps_low_balance:${v.id}:${new Date(v.paid_until).toISOString()}`);
+      }
+    }
   }
 
   // ---- Lagos servers, resold by hand (no supplier API) ----

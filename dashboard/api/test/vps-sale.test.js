@@ -221,3 +221,45 @@ test("Lagos VPS: sold in Lagos only, waits for the owner to set it up, then the 
     admin.ctx.automation.notify = realNotify;
   }
 });
+
+test("VPS automatic renewal: from the wallet once per period, a top-up email when short, only the owner switches it", async () => {
+  const { db } = admin.ctx;
+  const { walletMove } = await import("../src/lib/vtu.js");
+  const me = await customer("vpsauto@example.com");
+  const { rows: [c] } = await db.query("SELECT id FROM customers WHERE email = 'vpsauto@example.com'");
+  await db.query("UPDATE vps_plans SET on_sale = true WHERE id = 'cloud-2'");
+  await pay(me, (await order(me, [NEW])).json());
+  await admin.ctx.vpsSales.tick();
+  let [v] = (await db.query("SELECT * FROM vps WHERE customer_id = $1", [c.id])).rows;
+  assert.equal(v.status, "running");
+
+  const other = await customer("vpsauto2@example.com");
+  assert.equal((await other("PUT", `/api/account/vps/${v.id}/auto-renew`, { on: true })).statusCode, 404);
+  assert.equal((await me("PUT", `/api/account/vps/${v.id}/auto-renew`, { on: true })).json().autoRenew, true);
+  assert.equal((await me("GET", "/api/account/vps")).json().servers[0].autoRenew, true);
+
+  // 2 days before the end with an empty wallet: one "top up" email, nothing charged.
+  await db.query("UPDATE vps SET paid_until = now() + interval '2 days' WHERE id = $1", [v.id]);
+  await admin.ctx.vpsSales.tick();
+  await admin.ctx.vpsSales.tick();
+  [v] = (await db.query("SELECT * FROM vps WHERE id = $1", [v.id])).rows;
+  assert.ok(new Date(v.paid_until) - Date.now() < 3 * 86400e3, "not renewed");
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM notifications WHERE dedupe_key LIKE $1", [`vps_low_balance:${v.id}:%`])).rows[0].n, 1);
+
+  // After a top-up: one month is paid from the wallet, once.
+  await db.tx((t) => walletMove(t, c.id, 5_000_000, "adjust", "test credit"));
+  await admin.ctx.vpsSales.tick();
+  await admin.ctx.vpsSales.tick();
+  [v] = (await db.query("SELECT * FROM vps WHERE id = $1", [v.id])).rows;
+  assert.ok(new Date(v.paid_until) - Date.now() > 28 * 86400e3, "renewed a month");
+  const { rows: [w] } = await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [c.id]);
+  assert.equal(Number(w.balance), 5_000_000 - 1_800_000, "charged once");
+  assert.ok((await db.query("SELECT 1 FROM notifications WHERE dedupe_key LIKE $1", [`vps_auto_renewed:${v.id}:%`])).rows.length);
+
+  // Switched off: no charge.
+  assert.equal((await me("PUT", `/api/account/vps/${v.id}/auto-renew`, { on: false })).statusCode, 200);
+  await db.query("UPDATE vps SET paid_until = now() + interval '1 day' WHERE id = $1", [v.id]);
+  await admin.ctx.vpsSales.tick();
+  assert.equal(Number((await db.query("SELECT balance FROM wallets WHERE customer_id = $1", [c.id])).rows[0].balance), 3_200_000);
+  await db.query("UPDATE vps_plans SET on_sale = false WHERE id = 'cloud-2'");
+});

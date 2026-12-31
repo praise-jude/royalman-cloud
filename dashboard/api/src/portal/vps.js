@@ -41,7 +41,7 @@ export default async function vpsPortalRoutes(app, { ctx }) {
         id: v.id, name: v.name, plan: v.plan_name, spec: `${v.vcpu} vCPU · ${v.ram_gb} GB RAM · ${v.disk_gb} GB disk`, os: v.os,
         location: VPS_LOCATIONS[v.location]?.label ?? v.pool, ip: v.ipv4, status: v.status, paidUntil: v.paid_until,
         price: v.price_ngn * 100, hasPassword: !!v.root_password_enc, sshKey: !!v.ssh_key,
-        manual: v.provider === "manual", user: v.login_user || "root",
+        manual: v.provider === "manual", user: v.login_user || "root", autoRenew: !!v.auto_renew,
       })),
       onSale: (await plansOnSale()).length > 0,
     };
@@ -56,6 +56,17 @@ export default async function vpsPortalRoutes(app, { ctx }) {
     if (!v) return bad(reply, 404, "server not found");
     if (!v.root_password_enc) return bad(reply, 404, "no password stored for this server (you chose to log in with your SSH key, or removed it)");
     return { password: await sealer.open(v.root_password_enc) };
+  });
+
+  // Automatic renewal from the wallet (lib/vps-sale.js), on or off per server.
+  app.put("/api/account/vps/:id/auto-renew", { config: { customer: true } }, async (req, reply) => {
+    const b = z.object({ on: z.boolean() }).safeParse(req.body ?? {});
+    if (!b.success) return bad(reply, 400, "send { on: true } or { on: false }");
+    const v = await own(req);
+    if (!v) return bad(reply, 404, "server not found");
+    if (["failed", "deleted"].includes(v.status)) return bad(reply, 409, `the server is ${v.status}`);
+    await db.query("UPDATE vps SET auto_renew = $2 WHERE id = $1", [v.id, b.data.on]);
+    return { ok: true, autoRenew: b.data.on };
   });
 
   // Once they have changed it on the server, the customer can remove our copy.

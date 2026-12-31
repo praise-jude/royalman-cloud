@@ -9,6 +9,7 @@ import { createReportWorker } from "../lib/agency-reports.js";
 import { createSecurityReportWorker } from "../lib/security-reports.js";
 import { createSslBalanceAlert } from "../lib/ssl-orders.js";
 import { createRunwareBalanceAlert, runwareBalance, platformSpentToday, AI_DEFAULTS as AI_API_DEFAULTS } from "../lib/ai-api.js";
+import { createVideoSweep } from "../lib/ai-video.js";
 
 const MIN_CPUS = 2; // the VPS has 2 CPU / 3.8 GB (owner, 2026-11-18); plans are sized to it at H4
 const isActive = (unit) => new Promise((resolve) => execFile("systemctl", ["is-active", unit], { timeout: 5000 }, (e, out) => resolve(String(out || "").trim() === "active")));
@@ -19,6 +20,7 @@ export default async function hostingAdminRoutes(app, { ctx }) {
   const cdn = ctx.cdn ?? createCdn(cfg, { db, log: app.log });
   ctx.automation?.addCheck?.(createReportWorker(ctx)); // agencies' monthly client reports (lib/agency-reports.js)
   ctx.automation?.addCheck?.(createRunwareBalanceAlert(ctx)); // Runware credit for the AI API: saved, Telegram alert when low (lib/ai-api.js)
+  ctx.automation?.addCheck?.(createVideoSweep(ctx)); // AI API videos: settles ones nobody asked about, refunding unfilmed scenes (lib/ai-video.js)
   ctx.automation?.addCheck?.(createSecurityReportWorker(ctx)); // monthly security report for monitored websites (lib/security-reports.js)
   ctx.automation?.addCheck?.(createSslBalanceAlert(ctx)); // Telegram alert when the GoGetSSL balance runs low
   const salesOpen = async () => (await db.query("SELECT value FROM settings WHERE key = 'hosting_sales_open'")).rows[0]?.value === true;
@@ -171,7 +173,8 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
       otp: { on: !!otp.on_sale, sms: Number(otp.price_sms_kobo), whatsapp: Number(otp.price_wa_kobo), sender: otp.sender || cfg.termii?.defaultSender || "" },
       wa: { on: !!wa.on_sale, price: Number(wa.price_kobo), dailyCap: Number(wa.daily_cap), templates: wa.templates ?? {}, lang: wa.lang, connected: !!ctx.whatsapp?.configured },
       reports: { on: !!rep.on_sale, price: Number(rep.price_kobo) },
-      ai: { on: !!aiS.on_sale, price: Number(aiS.price_kobo), priceLarge: Number(aiS.price_large_kobo), dailyCap: Number(aiS.daily_cap_kobo), platformCap: Number(aiS.platform_daily_kobo), todayAll: await platformSpentToday(db).catch(() => 0), ready: !!cfg.runware?.apiKey, runwareBalance: rwSaved ? Number(rwSaved.usd) : null, runwareCheckedAt: rwSaved?.checkedAt ?? null,
+      ai: { on: !!aiS.on_sale, price: Number(aiS.price_kobo), priceLarge: Number(aiS.price_large_kobo), dailyCap: Number(aiS.daily_cap_kobo), platformCap: Number(aiS.platform_daily_kobo), videoOn: !!aiS.video_on, videoPerSecond: Number(aiS.video_kobo_per_second),
+        videos30: Number((await db.query("SELECT count(*)::int AS n FROM api_ai_videos WHERE mode = 'live' AND status IN ('done', 'partial') AND created_at > now() - interval '30 days'").catch(() => ({ rows: [{ n: 0 }] }))).rows[0].n), todayAll: await platformSpentToday(db).catch(() => 0), ready: !!cfg.runware?.apiKey, runwareBalance: rwSaved ? Number(rwSaved.usd) : null, runwareCheckedAt: rwSaved?.checkedAt ?? null,
         images30: Number(aiU.images ?? 0), revenue30: Number(aiU.revenue ?? 0), runwareUsd30: Number(aiU.provider_usd ?? 0) }, usage: { ...u, ...u2 } };
   });
   // Vidora AI video (its own app on this server): a read-only summary for the admin Vidora page (Vidora routes/service.ts).
@@ -197,7 +200,9 @@ Clients who sign up there are yours. When they pay, your markup goes into your R
     // AI API (lib/ai-api.js): price per image (up to 1 megapixel, and larger) and the most one account can spend a day.
     // platform_daily_kobo: all accounts together a day (0 = no limit), so a runaway app can't empty our Runware credit.
     ai_api: z.object({ on_sale: z.boolean(), price_kobo: kobo, price_large_kobo: kobo, daily_cap_kobo: z.number().int().min(10_000).max(1_000_000_000),
-      platform_daily_kobo: z.number().int().min(0).max(10_000_000_000).default(AI_API_DEFAULTS.platform_daily_kobo) }),
+      platform_daily_kobo: z.number().int().min(0).max(10_000_000_000).default(AI_API_DEFAULTS.platform_daily_kobo),
+      // AI video (lib/ai-video.js, filmed by Vidora): its own switch, priced per second at 480p (720p is twice that).
+      video_on: z.boolean().optional(), video_kobo_per_second: z.number().int().min(1000).max(1_000_000).optional() }),
     // Payment links (lib/payment-links.js): our fee must stay above Korapay's (≈1.6% card, 1.5% transfer).
     payment_links: z.object({ on_sale: z.boolean(), fee_pct: z.number().min(2).max(15), fee_min_kobo: z.number().int().min(0).max(1_000_000),
       max_payment_kobo: z.number().int().min(100_000).max(500_000_000), withdraw_fee_kobo: z.number().int().min(5000).max(1_000_000), withdraw_min_kobo: z.number().int().min(10000).max(100_000_000) }),

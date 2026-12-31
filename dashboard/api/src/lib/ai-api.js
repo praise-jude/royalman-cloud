@@ -14,7 +14,8 @@ export const FORMATS = { jpg: "JPG", png: "PNG", webp: "WEBP" };
 export const MAX_IMAGES = 4;
 // Prices in kobo per image; "large" is anything over 1 megapixel (1024×1024). The owner sets them in admin.
 // platform_daily_kobo: all accounts together in a Lagos day, so a runaway app can't empty our Runware credit.
-export const AI_DEFAULTS = { on_sale: false, price_kobo: 1500, price_large_kobo: 3000, daily_cap_kobo: 2_000_000, platform_daily_kobo: 10_000_000 };
+// video_kobo_per_second: AI video (lib/ai-video.js, made by Vidora) at 480p; 720p costs twice as much.
+export const AI_DEFAULTS = { on_sale: false, price_kobo: 1500, price_large_kobo: 3000, daily_cap_kobo: 2_000_000, platform_daily_kobo: 10_000_000, video_on: false, video_kobo_per_second: 15000 };
 
 export async function aiSettings(db) {
   return { ...AI_DEFAULTS, ...((await db.query("SELECT value FROM settings WHERE key = 'ai_api'")).rows[0]?.value ?? {}) };
@@ -76,9 +77,12 @@ export async function runwareImages(cfg, r, { fetchImpl = fetch } = {}) {
 
 // Spending limits. Days and months are Lagos time; only live images count (test keys spend pretend money).
 const since = (unit) => `(date_trunc('${unit}', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos')`;
-const spent = async (db, unit, customerId) => Number((await db.query(
-  `SELECT coalesce(sum(cost), 0)::bigint AS n FROM api_ai_images WHERE mode = 'live' AND created_at >= ${since(unit)}${customerId ? " AND customer_id = $1" : ""}`,
-  customerId ? [customerId] : [])).rows[0].n);
+// Images and videos both count towards the limits.
+const spent = async (db, unit, customerId) => {
+  const where = `mode = 'live' AND created_at >= ${since(unit)}${customerId ? " AND customer_id = $1" : ""}`;
+  return Number((await db.query(`SELECT (SELECT coalesce(sum(cost), 0) FROM api_ai_images WHERE ${where}) + (SELECT coalesce(sum(cost), 0) FROM api_ai_videos WHERE ${where}) AS n`,
+    customerId ? [customerId] : [])).rows[0].n);
+};
 export const spentToday = (db, customerId) => spent(db, "day", customerId);
 export const spentThisMonth = (db, customerId) => spent(db, "month", customerId);
 export const platformSpentToday = (db) => spent(db, "day", null);
@@ -123,11 +127,11 @@ export async function limitAlerts(ctx, s, customerId, { blocked = false } = {}) 
   const page = `${(ctx.cfg.portalUrl || "").replace(/\/$/, "")}/account/developer`;
   const today = await spentToday(db, customerId);
   if (today >= 0.8 * l.daily) await mail(`ai_limit:${customerId}:${day}`, "Your AI API spending is near today's limit",
-    `Your apps have spent ${naira(today)} on AI images today, out of a daily limit of ${naira(l.daily)}. When the limit is reached, new image requests are refused until tomorrow (Lagos time), so nothing more is charged.\n\nIf this is more than you expected, check your apps and keys. You can change your own limits here: ${page}`);
+    `Your apps have spent ${naira(today)} on AI images and videos today, out of a daily limit of ${naira(l.daily)}. When the limit is reached, new image requests are refused until tomorrow (Lagos time), so nothing more is charged.\n\nIf this is more than you expected, check your apps and keys. You can change your own limits here: ${page}`);
   if (l.monthly != null) {
     const month = await spentThisMonth(db, customerId);
     if (month >= 0.8 * l.monthly) await mail(`ai_limit_m:${customerId}:${day.slice(0, 7)}`, "Your AI API spending is near your monthly limit",
-      `Your apps have spent ${naira(month)} on AI images this month, out of the monthly limit you set of ${naira(l.monthly)}. When it's reached, new image requests are refused until next month.\n\nChange your limits here: ${page}`);
+      `Your apps have spent ${naira(month)} on AI images and videos this month, out of the monthly limit you set of ${naira(l.monthly)}. When it's reached, new image requests are refused until next month.\n\nChange your limits here: ${page}`);
   }
   const cap = Number(s.platform_daily_kobo);
   if (cap > 0) {

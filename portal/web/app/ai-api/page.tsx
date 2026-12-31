@@ -15,7 +15,7 @@ export const metadata = {
   twitter: { card: "summary_large_image", title: "AI image API paid in naira", description: "Text-to-image for your app, pay per image, no dollar card.", images: ["/og-image.png"] },
 };
 
-type Pub = { open: boolean; price: number; priceLarge: number; dailyLimit: number; models: { id: string; name: string; by: string }[]; formats: string[]; maxImages: number };
+type Pub = { open: boolean; price: number; priceLarge: number; dailyLimit: number; models: { id: string; name: string; by: string }[]; formats: string[]; maxImages: number; video?: { open: boolean; perSecond: number } };
 const naira = (k: number) => `₦${(k / 100).toLocaleString("en-NG")}`;
 
 const FAQ = (p: Pub): [string, string][] => [
@@ -55,6 +55,15 @@ export default async function Page() {
   -H "Idempotency-Key: banner-0001" \\
   -H "Content-Type: application/json" \\
   -d '{"prompt": "a bright fashion boutique in Lekki, product photo", "count": 2}'`}</code></pre>
+      {p.video?.open && <>
+        <h2>AI video</h2>
+        <p>Send a prompt and get a finished video: 5 to 60 seconds, with scenes, captions and a voice-over (English, Pidgin, Yoruba, Igbo or Hausa), in 9:16 for TikTok, Reels and Shorts, 16:9 for YouTube, or 1:1. <b>{naira(p.video.perSecond)} a second</b> at 480p, twice that at 720p, from the same wallet and spending limits. Scenes that can&apos;t be filmed are refunded.</p>
+        <pre style={{ background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 10, padding: 14, overflowX: "auto", fontSize: 13, lineHeight: 1.5 }}><code>{`curl -X POST https://royalmancloud.com/api/v1/ai/videos \\
+  -H "Authorization: Bearer $ROYALMAN_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"prompt": "a 15 second advert for a small bakery in Abuja", "seconds": 15, "ratio": "9:16"}'
+# then GET /api/v1/ai/videos/{id} until "status" is "done", and download "url" with the same key`}</code></pre>
+      </>}
       <h2>What you can build</h2>
       <ul>
         <li>Product photos and banners for online shops and Jumia or Instagram listings.</li>

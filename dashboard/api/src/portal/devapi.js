@@ -382,13 +382,15 @@ export default async function devApiRoutes(app, { ctx }) {
   app.get("/api/public/ai-api", { config: { public: true } }, async () => {
     const s = await ai.aiSettings(db);
     return { open: !!s.on_sale, price: Number(s.price_kobo), priceLarge: Number(s.price_large_kobo), dailyLimit: Number(s.daily_cap_kobo),
+      video: { open: !!(s.on_sale && s.video_on), perSecond: Number(s.video_kobo_per_second) },
       models: Object.entries(ai.MODELS).map(([id, m]) => ({ id, name: m.name, by: m.by })), formats: Object.keys(ai.FORMATS), maxImages: ai.MAX_IMAGES };
   });
   app.get("/api/v1/ai/models", v1, async () => {
     const s = await ai.aiSettings(db);
     return { models: Object.entries(ai.MODELS).map(([id, m]) => ({ id, name: m.name, by: m.by, type: "image", width: [m.min, m.max], height: [m.min, m.max], multipleOf: m.step,
       price: { upTo1Megapixel: Number(s.price_kobo), larger: Number(s.price_large_kobo) } })), formats: Object.keys(ai.FORMATS), maxImages: ai.MAX_IMAGES,
-      dailyLimit: Number(s.daily_cap_kobo), currency: "NGN", unit: "kobo", open: !!s.on_sale };
+      dailyLimit: Number(s.daily_cap_kobo), currency: "NGN", unit: "kobo", open: !!s.on_sale,
+      video: { open: !!(s.on_sale && s.video_on), perSecond: { "480p": Number(s.video_kobo_per_second), "720p": Number(s.video_kobo_per_second) * 2 }, seconds: [5, 60], stepSeconds: 5, ratios: ["9:16", "16:9", "1:1"], languages: ["en", "pcm", "yo", "ig", "ha"] } };
   });
   // What this account has spent on AI images and its limits (kobo). Test keys spend pretend money, so they see zeros.
   app.get("/api/v1/ai/usage", v1, async (req) => aiUsage(req.customer.id, test(req)));
@@ -461,6 +463,95 @@ export default async function devApiRoutes(app, { ctx }) {
     if (status === "rejected") return reply.code(422).send({ ...ai.imageOut(row), error: "the prompt was refused by the safety check — you weren't charged", wallet });
     if (status === "failed") return reply.code(424).send({ ...ai.imageOut(row), error: "the images couldn't be made just now — you weren't charged", wallet });
     return reply.code(201).send(ai.imageOut(row, { wallet }));
+  });
+
+  // ---------- AI API: videos (lib/ai-video.js; Vidora films them) ----------
+  const av = await import("../lib/ai-video.js");
+  const vidRow = async (cid, id) => (await db.query("SELECT * FROM api_ai_videos WHERE customer_id = $1 AND id::text = $2", [cid, String(id)])).rows[0];
+  const vOut = (row, extra) => av.videoOut(row, cfg.portalUrl, extra);
+  app.post("/api/v1/ai/videos", v1, async (req, reply) => {
+    if (!(await limitBy(reply, `api-aiv:${req.customer.id}`, 10))) return;
+    const r = av.readVideoRequest(req.body);
+    if (r.error) return bad(reply, 400, r.error);
+    const k = req.headers["idempotency-key"] === undefined ? null : String(req.headers["idempotency-key"]);
+    if (k !== null && !/^[\w-]{8,64}$/.test(k)) return bad(reply, 400, "Idempotency-Key must be 8–64 letters, numbers, - or _");
+    const mode = test(req) ? "test" : "live";
+    if (k) {
+      const { rows: [prior] } = await db.query("SELECT * FROM api_ai_videos WHERE customer_id = $1 AND idem_key = $2", [req.customer.id, k]);
+      if (prior) return reply.code(200).send(vOut(prior, { repeated: true }));
+    }
+    const s = await ai.aiSettings(db);
+    const total = av.videoPrice(s, r.seconds, r.resolution);
+    const reference = av.newReference();
+    const insert = (t, status) => t.query(`INSERT INTO api_ai_videos (customer_id, mode, idem_key, prompt, seconds, ratio, resolution, language, voice, cost, reference, status, progress, finished_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+      [req.customer.id, mode, k, r.prompt, r.seconds, r.ratio, r.resolution, r.language, r.voice, total, reference, status, status === "done" ? 100 : 0, status === "done" ? new Date() : null]);
+    // Sandbox: pretend money, nothing filmed.
+    if (mode === "test") {
+      const row = await db.tx(async (t) => {
+        await t.query("INSERT INTO api_sandbox_wallets (customer_id) VALUES ($1) ON CONFLICT DO NOTHING", [req.customer.id]);
+        const { rows: [w] } = await t.query("SELECT balance FROM api_sandbox_wallets WHERE customer_id = $1 FOR UPDATE", [req.customer.id]);
+        if (Number(w.balance) < total) return null;
+        await t.query("UPDATE api_sandbox_wallets SET balance = balance - $2 WHERE customer_id = $1", [req.customer.id, total]);
+        return (await insert(t, "done")).rows[0];
+      });
+      if (!row) return bad(reply, 402, "not enough in your test balance — POST /api/v1/sandbox/reset");
+      return reply.code(202).send(vOut(row, { sandbox: true, note: "Sandbox: no video was made and no money moved. Live keys return a download url when the video is ready.", wallet: { balance: await sbBalance(req.customer.id) } }));
+    }
+    if (!s.on_sale || !s.video_on) return bad(reply, 503, "AI video isn't open yet — build against your test key (rc_test_…) meanwhile");
+    if (!cfg.vidora?.token) return bad(reply, 503, "AI video isn't ready just now — try again later");
+    const lim = await ai.checkLimits(db, s, req.customer.id, total);
+    if (lim) {
+      if (lim.platform) await ai.limitAlerts(ctx, s, req.customer.id, { blocked: true }).catch(() => {});
+      return bad(reply, lim.status, lim.error);
+    }
+    let row;
+    try {
+      row = await db.tx(async (t) => {
+        await walletMove(t, req.customer.id, -total, "charge", `AI video: ${r.seconds} s, ${r.resolution}, ${r.ratio}`);
+        return (await insert(t, "working")).rows[0];
+      });
+    } catch (e) {
+      if (e.code === "23505" && k) { const { rows: [prior] } = await db.query("SELECT * FROM api_ai_videos WHERE customer_id = $1 AND idem_key = $2", [req.customer.id, k]); if (prior) return reply.code(200).send(vOut(prior, { repeated: true })); }
+      return bad(reply, e.statusCode ?? 402, e.message);
+    }
+    const { rows: [cust] } = await db.query("SELECT email, name FROM customers WHERE id = $1", [req.customer.id]);
+    const v = await av.vidora(ctx, "POST", "/video", { email: cust.email, name: cust.name ?? "", reference, idea: r.prompt, seconds: r.seconds, ratio: r.ratio, resolution: r.resolution, language: r.language, voice: r.voice });
+    if (!v.ok) {
+      // Not started: give the money back. A lost answer (timeout) is left working: the sweep asks Vidora and settles it.
+      if (v.status === 0) return reply.code(202).send(vOut(row, { wallet: { balance: await balance(db, req.customer.id) } }));
+      const refused = v.status === 422;
+      await db.tx(async (t) => {
+        const { rowCount } = await t.query("UPDATE api_ai_videos SET status = $2, error = $3, cost = 0, finished_at = now() WHERE id = $1 AND status = 'working'", [row.id, refused ? "rejected" : "failed", refused ? "the prompt was refused by the safety check — you weren't charged" : "the video couldn't be started — you weren't charged"]);
+        if (rowCount) await walletMove(t, req.customer.id, total, "refund", "Refund: AI video not made");
+      });
+      row = await vidRow(req.customer.id, row.id);
+      const wallet = { balance: await balance(db, req.customer.id) };
+      return reply.code(refused ? 422 : 424).send({ ...vOut(row), error: row.error, wallet });
+    }
+    await ai.limitAlerts(ctx, s, req.customer.id).catch((e) => req.log.warn({ err: e.message }, "ai limit alerts"));
+    return reply.code(202).send(vOut(row, { wallet: { balance: await balance(db, req.customer.id) }, note: "Filming takes a few minutes. Ask GET /api/v1/ai/videos/{id} every 15 seconds or so." }));
+  });
+  app.get("/api/v1/ai/videos/:id", v1, async (req, reply) => {
+    let row = await vidRow(req.customer.id, req.params.id).catch(() => null);
+    if (!row) return bad(reply, 404, "no video request with that id on your account");
+    row = await av.syncVideo(ctx, row);
+    return vOut(row);
+  });
+  app.get("/api/v1/ai/videos/:id/file", v1, async (req, reply) => {
+    const row = await vidRow(req.customer.id, req.params.id).catch(() => null);
+    if (!row || !["done", "partial"].includes(row.status) || row.mode !== "live") return bad(reply, 404, "no finished video with that id on your account");
+    const v = cfg.vidora ?? {};
+    let res;
+    try {
+      res = await (ctx.vidoraFetch ?? fetch)(`${v.url}/api/service/video/${row.reference}/file`, { headers: { "x-royalman-token": v.token, ...(req.headers.range ? { range: String(req.headers.range) } : {}) }, signal: AbortSignal.timeout(120_000) });
+    } catch { return bad(reply, 424, "the video file can't be fetched just now — try again in a minute"); }
+    if (!res.ok || !res.body) return bad(reply, res.status === 404 ? 404 : 424, res.status === 404 ? "the video file is no longer available" : "the video file can't be fetched just now — try again in a minute");
+    reply.code(res.status).header("content-type", res.headers.get("content-type") || "video/mp4").header("accept-ranges", "bytes")
+      .header("content-disposition", `attachment; filename="royalman-ai-video-${row.id.slice(0, 8)}.mp4"`);
+    for (const h of ["content-length", "content-range"]) if (res.headers.get(h)) reply.header(h, res.headers.get(h));
+    const { Readable } = await import("node:stream");
+    return reply.send(Readable.fromWeb(res.body));
   });
 
   // ---------- OTP / verification API ----------

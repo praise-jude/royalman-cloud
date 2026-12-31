@@ -5,7 +5,7 @@ import { api, date, daysUntil, ngn, useApi } from "@/lib/api";
 import { cart } from "@/lib/cart";
 import { useToast } from "@/components/site";
 
-type Server = { id: string; name: string; plan: string; spec: string; os: string; location: string; ip: string | null; status: string; paidUntil: string | null; price: number; hasPassword: boolean; sshKey: boolean; manual?: boolean; user?: string };
+type Server = { id: string; name: string; plan: string; spec: string; os: string; location: string; ip: string | null; status: string; paidUntil: string | null; price: number; hasPassword: boolean; sshKey: boolean; manual?: boolean; user?: string; autoRenew?: boolean };
 type Data = { servers: Server[]; onSale: boolean };
 
 const STATUS: Record<string, [string, string]> = {
@@ -32,6 +32,10 @@ export default function Servers() {
     setBusy(s.id + op);
     try { await api("POST", `/api/account/vps/${s.id}/${op}`); toast(op === "reboot" ? "Restarting — back in about a minute" : op === "poweroff" ? "Powered off" : "Powering on"); await reload(); }
     catch (x: any) { toast(x.message); } finally { setBusy(""); }
+  };
+  const auto = async (s: Server, on: boolean) => {
+    try { await api("PUT", `/api/account/vps/${s.id}/auto-renew`, { on }); toast(on ? "Automatic renewal on — paid from your wallet each month" : "Automatic renewal off"); await reload(); }
+    catch (x: any) { toast(x.message); }
   };
   const renew = (s: Server, months = 1) => { cart.add({ kind: "vps", renewOf: s.id, months, price: s.price * months, label: `Renew ${s.plan} · ${s.name} · ${months} month${months > 1 ? "s" : ""}` }); toast("Added to cart"); };
 
@@ -73,6 +77,12 @@ export default function Servers() {
               {s.status === "stopped" && !s.manual && <button className="btn sm primary" disabled={!!busy} onClick={() => act(s, "poweron")}>Power on</button>}
               {s.status !== "failed" && <><button className="btn sm primary" onClick={() => renew(s)}>Renew 1 month · {ngn(s.price)}</button><button className="btn sm ghost" onClick={() => renew(s, 3)}>3 months · {ngn(s.price * 3)}</button></>}
             </div>
+            {s.status !== "failed" && (
+              <label className="row small" style={{ gap: 8, alignItems: "center", cursor: "pointer" }}>
+                <input type="checkbox" checked={!!s.autoRenew} onChange={(e) => auto(s, e.target.checked)} />
+                <span>Renew automatically from my <Link href="/account/wallet">wallet</Link> each month{s.autoRenew ? " — keep enough in your wallet before the renewal date" : ""}</span>
+              </label>
+            )}
             {s.manual && s.status === "running" && <p className="muted xs" style={{ margin: 0 }}>To restart, run <code>sudo reboot</code> on the server, or <Link href="/account/tickets">open a support ticket</Link> and we'll do it.</p>}
             {s.status === "suspended" && <div className="banner warn">This server was switched off because it wasn't renewed. Your files are still there — renew and it comes back on {s.manual ? "within a few hours" : "within a minute"}. Unpaid servers are deleted 14 days after switching off.</div>}
             {s.status === "failed" && <div className="banner warn">We couldn't finish setting up this server. Our team has been alerted and will fix it or refund you — <Link href="/account/tickets">contact support</Link> if you need it sooner.</div>}
