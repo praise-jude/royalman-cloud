@@ -44,7 +44,7 @@ export default function VpsOrder() {
       </details>
       {lagos.length > 0 && <>
         <h3 style={{ margin: "8px 0 0" }}>🇳🇬 Lagos, Nigeria</h3>
-        <p className="muted small" style={{ margin: 0 }}>Hosted in Lagos — the fastest for visitors and customers in Nigeria. Our team sets it up for you within 24 hours of payment.</p>
+        <p className="muted small" style={{ margin: 0 }}>Hosted in Lagos — the fastest for visitors and customers in Nigeria. Our team sets it up for you within 24 hours of payment on weekdays (up to 48 hours at weekends and on public holidays).</p>
         {lagos.map((p) => <PlanRow key={p.id} p={p} months={months} onAdd={add} />)}
       </>}
       {europe.length > 0 && <>

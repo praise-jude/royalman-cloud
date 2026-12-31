@@ -143,9 +143,9 @@ export function createVpsSales(ctx) {
     for (const v of waiting) {
       const first = !v.owner_alerted_at;
       await db.query("UPDATE vps SET owner_alerted_at = now() WHERE id = $1", [v.id]);
-      await telegram(`${first ? "🇳🇬 New Lagos VPS order — the customer has paid." : "⏰ Still waiting: Lagos VPS not set up yet."}\n${v.plan_name} (${v.vcpu} vCPU · ${v.ram_gb} GB · ${v.disk_gb} GB) · ${v.os} · ${v.name}\nBuy it from ${v.supplier ?? "the supplier"} (${v.supplier_cost ?? "see price list"}), then open Admin → VPS → ${v.name} → "Set up" and paste the IP and login.`);
+      await telegram(`${first ? "🇳🇬 New Lagos VPS order — the customer has paid." : "⏰ Still waiting: Lagos VPS not set up yet."}\n${v.plan_name} (${v.vcpu} vCPU · ${v.ram_gb} GB · ${v.disk_gb} GB) · ${v.os} · ${v.name}\nBuy it from ${v.supplier ?? "the supplier"} (${v.supplier_cost ?? "see price list"})${v.supplier === "Consolutech" ? " at https://www.consolutech.co.th/vps/nigeria/ (choose this OS when ordering)" : ""}, then open Admin → VPS → ${v.name} → "Set up" and paste the IP and login.`);
       if (first) await notify(v.customer_id, "vps_setup", `We're setting up your Lagos server ${v.name}`,
-        `Thank you for your order. Our team is setting up your ${v.plan_name} server in Lagos now. This usually takes a few hours (at most 24).\n\nWe'll email you the IP address as soon as it's ready, and the login will be in your account: ${portalUrl}/account/vps`, `vps_setup:${v.id}`);
+        `Thank you for your order. Our team is setting up your ${v.plan_name} server in Lagos now. It's usually ready within 24 hours on weekdays, or up to 48 hours at weekends and on public holidays.\n\nWe'll email you the IP address as soon as it's ready, and the login will be in your account: ${portalUrl}/account/vps`, `vps_setup:${v.id}`);
     }
 
     // Renewed after a suspension: the owner switches it back on in the supplier's panel.

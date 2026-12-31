@@ -9,7 +9,7 @@ type Server = { id: string; name: string; plan: string; spec: string; os: string
 type Data = { servers: Server[]; onSale: boolean };
 
 const STATUS: Record<string, [string, string]> = {
-  queued: ["Setting up…", "gold"], setup: ["Our team is setting it up (within 24 hours)", "gold"], provisioning: ["Setting up…", "gold"], running: ["Running", "ok"], stopped: ["Powered off", ""],
+  queued: ["Setting up…", "gold"], setup: ["Our team is setting it up (within 24 hours on weekdays, 48 at weekends)", "gold"], provisioning: ["Setting up…", "gold"], running: ["Running", "ok"], stopped: ["Powered off", ""],
   suspended: ["Switched off — renew", "bad"], failed: ["Setup problem — we're on it", "bad"],
 };
 

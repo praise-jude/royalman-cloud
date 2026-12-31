@@ -15,7 +15,7 @@ export default function Page() {
       <ul>
         <li>Root access over SSH with Ubuntu, Debian or Rocky Linux — install anything.</li>
         <li>Fast SSD storage and a public IPv4 address (European servers include 20 TB of traffic a month).</li>
-        <li>Lagos, Nigeria for the fastest speed in Nigeria (set up by our team within 24 hours), or Germany and Finland (ready in about 2 minutes).</li>
+        <li>Lagos, Nigeria for the fastest speed in Nigeria (set up by our team within 24 hours on weekdays, up to 48 at weekends and holidays), or Germany and Finland (ready in about 2 minutes).</li>
         <li>Your login details are kept safe in your account; European servers also have reboot and power buttons there.</li>
         <li>We email you before each renewal. If a payment is missed, the server is switched off after 3 days (your files stay) and deleted after 14 more.</li>
       </ul>
