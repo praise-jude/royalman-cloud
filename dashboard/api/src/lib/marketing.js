@@ -7,7 +7,7 @@
 
 import crypto from "node:crypto";
 
-export const PLATFORMS = { facebook: { auto: true, name: "Facebook" }, linkedin: { auto: true, name: "LinkedIn" }, x: { auto: true, name: "X" }, telegram: { auto: true, name: "Telegram" }, threads: { auto: true, name: "Threads" }, whatsapp: { auto: false, name: "WhatsApp" }, tiktok: { auto: false, name: "TikTok" } };
+export const PLATFORMS = { facebook: { auto: true, name: "Facebook" }, linkedin: { auto: true, name: "LinkedIn" }, x: { auto: true, name: "X" }, telegram: { auto: true, name: "Telegram" }, threads: { auto: true, name: "Threads" }, discord: { auto: true, name: "Discord" }, whatsapp: { auto: false, name: "WhatsApp" }, tiktok: { auto: false, name: "TikTok" } };
 const GRAPH = "https://graph.facebook.com/v21.0";
 const WINDOW_MIN = 180; // a scheduled time is still posted up to 3 hours late (the server may have been restarting), never later
 
@@ -17,6 +17,7 @@ const DEFAULTS = {
   x: { enabled: false, times: ["12:00"], brands: ["royalman", "inventra"] },
   telegram: { enabled: false, times: ["11:00", "19:00"], brands: ["royalman", "inventra"] },
   threads: { enabled: false, times: ["13:00"], brands: ["royalman", "inventra"] },
+  discord: { enabled: false, times: ["10:00", "18:00"], brands: ["royalman", "inventra"] },
   // WhatsApp Status and TikTok can't be posted by software (no official way; unofficial tools get numbers banned), so
   // at these times the next card is sent to the owner on Telegram, ready to share from the phone in a few taps.
   whatsapp: { enabled: true, times: ["08:00"] },
@@ -27,7 +28,7 @@ const THREADS = "https://graph.threads.net/v1.0";
 
 export async function marketingSettings(db) {
   const v = (await db.query("SELECT value FROM settings WHERE key = 'marketing'")).rows[0]?.value ?? {};
-  return { facebook: { ...DEFAULTS.facebook, ...(v.facebook ?? {}) }, linkedin: { ...DEFAULTS.linkedin, ...(v.linkedin ?? {}) }, x: { ...DEFAULTS.x, ...(v.x ?? {}) }, telegram: { ...DEFAULTS.telegram, ...(v.telegram ?? {}) }, threads: { ...DEFAULTS.threads, ...(v.threads ?? {}) },
+  return { facebook: { ...DEFAULTS.facebook, ...(v.facebook ?? {}) }, linkedin: { ...DEFAULTS.linkedin, ...(v.linkedin ?? {}) }, x: { ...DEFAULTS.x, ...(v.x ?? {}) }, telegram: { ...DEFAULTS.telegram, ...(v.telegram ?? {}) }, threads: { ...DEFAULTS.threads, ...(v.threads ?? {}) }, discord: { ...DEFAULTS.discord, ...(v.discord ?? {}) },
     whatsapp: { ...DEFAULTS.whatsapp, ...(v.whatsapp ?? {}) }, tiktok: { ...DEFAULTS.tiktok, ...(v.tiktok ?? {}) } };
 }
 
@@ -222,6 +223,35 @@ async function postTelegram(ctx, acct, token, card) {
   return String(sent.message_id ?? "");
 }
 
+// ---- Discord: a channel's webhook address (Channel settings → Integrations → Webhooks) is the only secret; whoever
+// has it can post in that channel, so it's kept sealed like the other keys. The picture goes with the write-up
+// (Discord allows 2,000 characters a message; a longer write-up follows in more messages). Nobody is pinged
+// (@everyone in a card does nothing) and the link preview is left off, so the card's picture is what shows.
+export const DISCORD_HOOK = /^https:\/\/(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/(\d+)\/([\w-]+)$/;
+const NO_PINGS = { parse: [] }, NO_PREVIEW = 4; // message flag SUPPRESS_EMBEDS
+async function discordCall(ctx, hook, body) {
+  const r = await fetcher(ctx)(`${hook}?wait=true`, { method: "POST", body, signal: AbortSignal.timeout(60000), ...(typeof body === "string" ? { headers: { "content-type": "application/json" } } : {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) fail("Discord", r, j);
+  return j;
+}
+async function postDiscord(ctx, token, card) {
+  const hook = token.trim().split("?")[0];
+  const text = String(card.caption ?? "").trim();
+  const parts = [];
+  for (let rest = text; rest; ) {
+    if (rest.length <= 2000) { parts.push(rest); break; }
+    const cut = Math.max(rest.lastIndexOf("\n", 2000), rest.lastIndexOf(" ", 2000));
+    parts.push(rest.slice(0, cut > 1000 ? cut : 2000).trim()); rest = rest.slice(cut > 1000 ? cut : 2000).trim();
+  }
+  const fd = new FormData();
+  fd.set("payload_json", JSON.stringify({ content: parts[0] ?? "", allowed_mentions: NO_PINGS, flags: NO_PREVIEW }));
+  fd.set("files[0]", new Blob([card.image], { type: card.mime }), `card.${ext(card.mime)}`);
+  const sent = await discordCall(ctx, hook, fd);
+  for (const more of parts.slice(1, 3)) await discordCall(ctx, hook, JSON.stringify({ content: more, allowed_mentions: NO_PINGS, flags: NO_PREVIEW }));
+  return String(sent.id ?? "");
+}
+
 // Threads takes the picture from a web address, so the card's image is served at a public link (portal/routes.js), then
 // published in two steps: make the post (a "container"), wait until Threads has the picture, publish it. Text up to 500.
 export const cardImageUrl = (cfg, id) => `${String(cfg?.portalUrl ?? "").replace(/\/$/, "")}/api/public/marketing-card/${id}`;
@@ -266,6 +296,14 @@ export async function verifyAccount(ctx, platform, token, accountId) {
     const m = await tgCall(ctx, token, "getChatMember", { chat_id: chat.id, user_id: me.id });
     if (!["administrator", "creator"].includes(m.status) || m.can_post_messages === false) throw new Error(`Add @${me.username} to the channel as an administrator who can post messages.`);
     return { id: String(chat.id), name: chat.title ?? chat.username ?? "" };
+  }
+  if (platform === "discord") { // the webhook address itself; asking Discord about it shows it works and names it
+    const hook = token.trim().split("?")[0];
+    if (!DISCORD_HOOK.test(hook)) throw new Error("That isn't a Discord webhook address. In the channel: Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL.");
+    const r = await f(hook, { signal: AbortSignal.timeout(20000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.id) fail("Discord", r, j);
+    return { id: String(j.channel_id ?? j.id), name: j.name ? `webhook "${j.name}"` : "" };
   }
   if (platform === "threads") {
     const r = await f(`${THREADS}/me?fields=id,username&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(20000) });
@@ -357,7 +395,7 @@ export async function brokenPlatforms(db) {
 // Our own links in a post get ?via=<platform>-<post title> (e.g. ?via=fb-lagos-vps-offer), so the admin funnel shows
 // which posts bring visitors who sign up and buy (portal/visits.js). Only royalmancloud.com and www.royalmancloud.com
 // (the storefront, where the visit counter runs); a link that already says where it came from is left alone.
-const VIA = { facebook: "fb", linkedin: "li", x: "x", telegram: "tg", threads: "th", whatsapp: "wa", tiktok: "tt" };
+const VIA = { facebook: "fb", linkedin: "li", x: "x", telegram: "tg", threads: "th", discord: "dc", whatsapp: "wa", tiktok: "tt" };
 export function tagLinks(text, platform, title) {
   const slug = `${VIA[platform] ?? platform}-${String(title ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`.slice(0, 50).replace(/-+$/, "");
   return String(text ?? "").replace(/https:\/\/(?:www\.)?royalmancloud\.com(?:\/[^\s]*)?/g, (m) => {
@@ -385,6 +423,7 @@ export async function postNow(ctx, platform, cardId, { slot = null } = {}) {
     const id = platform === "x" ? await postX(ctx, acct, card)
       : platform === "telegram" ? await postTelegram(ctx, acct, token, card)
       : platform === "threads" ? await postThreads(ctx, acct, token, card)
+      : platform === "discord" ? await postDiscord(ctx, token, card)
       : platform === "facebook" ? await postFacebook(ctx, acct, token, card) : await postLinkedIn(ctx, acct, token, card);
     await db.query("UPDATE marketing_posts SET status = 'posted', external_id = $2, at = now() WHERE id = $1", [row.id, id]);
     return { ok: true, id };
@@ -440,7 +479,7 @@ export function createMarketingCheck(ctx) {
   return async () => {
     const s = await marketingSettings(ctx.db), now = lagosNow();
     await renewThreads(ctx).catch((e) => ctx.log?.warn?.({ err: e.message }, "threads key renewal"));
-    for (const platform of ["facebook", "linkedin", "x", "telegram", "threads"]) {
+    for (const platform of ["facebook", "linkedin", "x", "telegram", "threads", "discord"]) {
       const cfg = s[platform];
       if (!cfg.enabled) continue;
       const { rows: [acct] } = await ctx.db.query("SELECT 1 FROM marketing_accounts WHERE platform = $1", [platform]);

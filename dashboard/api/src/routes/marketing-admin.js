@@ -6,8 +6,8 @@ import { PLATFORMS, REMINDED, createMarketingCheck, remindNow, lagosNow, markPos
 
 const IMAGE = { png: [[0x89, 0x50, 0x4e, 0x47], "image/png"], jpg: [[0xff, 0xd8, 0xff], "image/jpeg"], webp: [[0x52, 0x49, 0x46, 0x46], "image/webp"] };
 const mimeOf = (buf) => Object.values(IMAGE).find(([sig]) => sig.every((b, i) => buf[i] === b))?.[1] ?? null;
-const platform = z.enum(["facebook", "linkedin", "x", "telegram", "threads", "whatsapp", "tiktok"]);
-const auto = z.enum(["facebook", "linkedin", "x", "telegram", "threads"]);
+const platform = z.enum(["facebook", "linkedin", "x", "telegram", "threads", "discord", "whatsapp", "tiktok"]);
+const auto = z.enum(["facebook", "linkedin", "x", "telegram", "threads", "discord"]);
 const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 export default async function marketingAdminRoutes(app, { ctx }) {
@@ -24,7 +24,7 @@ export default async function marketingAdminRoutes(app, { ctx }) {
     const { rows: brands } = await db.query("SELECT brand, count(*)::int AS cards, count(*) FILTER (WHERE auto AND active)::int AS auto FROM marketing_cards GROUP BY brand ORDER BY brand");
     const { rows: recent } = await db.query(`SELECT p.id, p.platform, p.how, p.status, p.error, p.at, c.title, c.brand, p.card_id FROM marketing_posts p JOIN marketing_cards c ON c.id = p.card_id ORDER BY p.at DESC LIMIT 40`);
     const broken = await brokenPlatforms(db);
-    return { xApp: await xView(), settings, accounts, next, brands, recent, broken, nextAt: { facebook: nextSlot(settings.facebook.times, now), linkedin: nextSlot(settings.linkedin.times, now), x: nextSlot(settings.x.times, now), threads: nextSlot(settings.threads.times, now), telegram: nextSlot(settings.telegram.times, now),
+    return { xApp: await xView(), settings, accounts, next, brands, recent, broken, nextAt: { facebook: nextSlot(settings.facebook.times, now), linkedin: nextSlot(settings.linkedin.times, now), x: nextSlot(settings.x.times, now), threads: nextSlot(settings.threads.times, now), telegram: nextSlot(settings.telegram.times, now), discord: nextSlot(settings.discord.times, now),
       whatsapp: settings.whatsapp.enabled ? nextSlot(settings.whatsapp.times, now) : null, tiktok: settings.tiktok.enabled ? nextSlot(settings.tiktok.times, now) : null },
       telegramAlerts: !!(ctx.cfg?.telegram?.token && ctx.cfg?.telegram?.chatId) };
   });
@@ -69,7 +69,7 @@ export default async function marketingAdminRoutes(app, { ctx }) {
   app.post("/api/marketing/settings", WRITE, async (req) => {
     const one = z.object({ enabled: z.boolean(), times: z.array(hm).max(4), brands: z.array(z.string().trim().toLowerCase().max(30)).min(1).max(10) });
     const remind = z.object({ enabled: z.boolean(), times: z.array(hm).min(1).max(4) });
-    const b = z.object({ facebook: one.optional(), linkedin: one.optional(), x: one.optional(), telegram: one.optional(), threads: one.optional(), whatsapp: remind.optional(), tiktok: remind.optional() }).parse(req.body);
+    const b = z.object({ facebook: one.optional(), linkedin: one.optional(), x: one.optional(), telegram: one.optional(), threads: one.optional(), discord: one.optional(), whatsapp: remind.optional(), tiktok: remind.optional() }).parse(req.body);
     const next = { ...(await marketingSettings(db)), ...b };
     await db.query("INSERT INTO settings (key, value) VALUES ('marketing', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(next)]);
     await audit(db, req, "marketing.settings", "settings", b);

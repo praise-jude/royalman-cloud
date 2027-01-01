@@ -10,17 +10,17 @@ type Remind = { enabled: boolean; times: string[] };
 type XApp = { configured: boolean; clientId: string; hasSecret: boolean; source: string | null; callbackUrl: string };
 type Data = {
   xApp: XApp;
-  settings: { facebook: Cfg; linkedin: Cfg; x: Cfg; telegram: Cfg; threads: Cfg; whatsapp: Remind; tiktok: Remind };
+  settings: { facebook: Cfg; linkedin: Cfg; x: Cfg; telegram: Cfg; threads: Cfg; discord: Cfg; whatsapp: Remind; tiktok: Remind };
   telegramAlerts: boolean;
   accounts: Record<string, { name: string; id: string; expiresAt: string | null } | undefined>;
-  next: Record<"facebook" | "linkedin" | "x" | "telegram" | "threads" | "whatsapp" | "tiktok", Next>;
-  nextAt: { facebook: string | null; linkedin: string | null; x: string | null; telegram: string | null; threads: string | null; whatsapp: string | null; tiktok: string | null };
+  next: Record<"facebook" | "linkedin" | "x" | "telegram" | "threads" | "discord" | "whatsapp" | "tiktok", Next>;
+  nextAt: { facebook: string | null; linkedin: string | null; x: string | null; telegram: string | null; threads: string | null; discord: string | null; whatsapp: string | null; tiktok: string | null };
   brands: { brand: string; cards: number; auto: number }[];
   broken?: Record<string, { error: string | null; at: string }>;
   recent: { id: string; platform: string; how: string; status: string; error: string | null; at: string; title: string; brand: string }[];
 };
 type CardRow = { id: string; brand: string; title: string; caption: string; auto: boolean; active: boolean; posts: Record<string, number> | null };
-const NAME: Record<string, string> = { facebook: "Facebook", linkedin: "LinkedIn", x: "X", telegram: "Telegram", threads: "Threads", whatsapp: "WhatsApp", tiktok: "TikTok" };
+const NAME: Record<string, string> = { facebook: "Facebook", linkedin: "LinkedIn", x: "X", telegram: "Telegram", threads: "Threads", discord: "Discord", whatsapp: "WhatsApp", tiktok: "TikTok" };
 const img = (id: string) => `/api/marketing/cards/${id}/image`;
 const daysLeft = (iso: string | null) => (iso ? Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000) : null);
 
@@ -145,6 +145,11 @@ const HELP: Record<string, string[]> = {
     "App roles → Roles → Add people → Threads Tester: add your Threads account (@royalmandigital). Then on threads.com → Settings → Account → Website permissions → Invites, accept it.",
     "Back in the app: Use cases → Threads API → Settings → User Token Generator → Generate access token for @royalmandigital. Paste it below. It lasts 60 days and we renew it by ourselves every week.",
   ],
+  discord: [
+    "In Discord, make a server for Royalman Cloud (or use yours) and a channel for the posts, like #announcements. Turn it into an Announcement channel if you like, so other servers can follow it.",
+    "Open the channel's settings (the gear next to its name) → Integrations → Webhooks → New Webhook. Name it Royalman Cloud and give it our logo.",
+    "Press Copy Webhook URL and paste it below (here only, never in a chat). It works like a password for that channel. We check it with Discord before saving.",
+  ],
   linkedin: [
     "Go to linkedin.com/developers → Create app. Link it to your company Page (LinkedIn asks for one).",
     "On the Products tab add “Share on LinkedIn” and “Sign In with LinkedIn using OpenID Connect”.",
@@ -153,7 +158,7 @@ const HELP: Record<string, string[]> = {
   ],
 };
 
-function Autopilot({ platform, data, reload }: { platform: "facebook" | "linkedin" | "x" | "telegram" | "threads"; data: Data; reload: () => void }) {
+function Autopilot({ platform, data, reload }: { platform: "facebook" | "linkedin" | "x" | "telegram" | "threads" | "discord"; data: Data; reload: () => void }) {
   const { run, toast } = useActions();
   const cfg = data.settings[platform], acct = data.accounts[platform];
   const [token, setToken] = useState(""), [pageId, setPageId] = useState("");
@@ -220,7 +225,7 @@ function Autopilot({ platform, data, reload }: { platform: "facebook" | "linkedi
                 <button className="btn sm primary" disabled={!xApp.configured} onClick={connectX}>Connect X</button>
               </div>
             </> : <>
-              <input className="input" name={`${platform}-token`} type="text" autoComplete="off" spellCheck={false} data-lpignore="true" data-1p-ignore style={{ WebkitTextSecurity: "disc" } as React.CSSProperties} placeholder={`${NAME[platform]} access token`} value={token} onChange={(e) => setToken(e.target.value.trim())} />
+              <input className="input" name={`${platform}-token`} type="text" autoComplete="off" spellCheck={false} data-lpignore="true" data-1p-ignore style={{ WebkitTextSecurity: "disc" } as React.CSSProperties} placeholder={platform === "discord" ? "Discord webhook URL (https://discord.com/api/webhooks/…)" : `${NAME[platform]} access token`} value={token} onChange={(e) => setToken(e.target.value.trim())} />
               <div><button className="btn sm primary" disabled={token.length < 20 || ((platform === "facebook" || platform === "telegram") && !pageId)} onClick={connect}>Connect {NAME[platform]}</button></div>
             </>}
           </div>
@@ -303,7 +308,7 @@ export default function Marketing() {
   if (!data) return <Loading error={error} />;
   return (
     <div className="screen">
-      <div className="note">Facebook, LinkedIn, X, Telegram and Threads post your cards by themselves once connected. WhatsApp Status and TikTok can&apos;t be posted by software, so each day the next card comes to your Telegram at the time you set (or use the <b>Share</b> button here on your phone, then tap <b>I posted it</b>).</div>
+      <div className="note">Facebook, LinkedIn, X, Telegram, Threads and Discord post your cards by themselves once connected. WhatsApp Status and TikTok can&apos;t be posted by software, so each day the next card comes to your Telegram at the time you set (or use the <b>Share</b> button here on your phone, then tap <b>I posted it</b>).</div>
       <div className="grid g2">
         <ByHand platform="whatsapp" card={data.next.whatsapp} reload={reload} data={data} />
         <ByHand platform="tiktok" card={data.next.tiktok} reload={reload} data={data} />
@@ -318,6 +323,7 @@ export default function Marketing() {
       </div>
       <div className="grid g2">
         <Autopilot platform="threads" data={data} reload={reload} />
+        <Autopilot platform="discord" data={data} reload={reload} />
       </div>
       <Library data={data} reload={reload} />
       <Card title="What was posted" flush>
