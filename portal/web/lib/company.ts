@@ -13,7 +13,7 @@ export const COMPANY = {
   telegramHref: "https://t.me/royalmancloud" as string,
   // Our Discord server's invite link ("https://discord.gg/…", one that never expires). Empty = not shown anywhere yet; once
   // set it appears in the footer, on the Contact and /links pages, and in Google's company details.
-  discordHref: "https://discord.gg/3rr7SfSXB" as string,
+  discordHref: "https://discord.gg/pFzY8fZCc5" as string,
   // Social media pages: shown under "Follow us" in the footer and on the Contact page, and given to Google as the company's
   // own profiles. An empty link is not shown. Add the Facebook page's link once known (facebook.com/<page>).
   social: [
