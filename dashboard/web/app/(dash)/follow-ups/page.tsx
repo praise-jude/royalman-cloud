@@ -67,6 +67,42 @@ function ReportLeads() {
   );
 }
 
+type Funnel = { offer: { enabled: boolean; code: string; percent: number; maxOff: number; uses: number }; emails: boolean; report: boolean; sent30: number; preview: { subject: string; text: string }[] };
+
+// The sales funnel's automatic parts (API: /api/followups/funnel).
+function FunnelAutomation() {
+  const toast = useToast();
+  const { data, reload } = useApi<Funnel>("/api/followups/funnel", { interval: 60000 });
+  const [show, setShow] = useState(false);
+  if (!data) return null;
+  const set = async (body: Record<string, boolean>, ok: string) => { try { await api("PUT", "/api/followups/funnel/settings", body); toast(ok); reload(); } catch (e: any) { toast(e.message, true); } };
+  const o = data.offer;
+  return (
+    <Card title="Sales funnel: automatic" note={`${data.sent30} new-customer email${data.sent30 === 1 ? "" : "s"} in the last 30 days · ${o.code} used ${o.uses} time${o.uses === 1 ? "" : "s"}`}>
+      <div className="stack" style={{ gap: 10 }}>
+        <label className="row" style={{ gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={data.emails} onChange={(e) => set({ emails: e.target.checked }, e.target.checked ? "New-customer emails switched on" : "New-customer emails switched off")} />
+          <b>Three emails to new customers who haven&apos;t bought yet</b>
+        </label>
+        <div className="note">About a day, 3 days and a week after they sign up. Only to customers who accept news and offers, never after they&apos;ve paid an order, and each email has an unsubscribe link. <button className="btn sm" onClick={() => setShow(!show)}>{show ? "Hide" : "Show"} the emails</button></div>
+        {show && data.preview.map((m, i) => (
+          <div key={i} className="card" style={{ whiteSpace: "pre-wrap", fontSize: 13 }}><b>{["After 1 day", "After 3 days", "After 7 days"][i]}: {m.subject}</b>{"\n\n"}{m.text}</div>
+        ))}
+        <label className="row" style={{ gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={o.enabled} onChange={(e) => set({ offer: e.target.checked }, e.target.checked ? `${o.code} switched on` : `${o.code} switched off`)} />
+          <b>Welcome offer: {o.code}, {o.percent}% off the first order, up to ₦{(o.maxOff / 100).toLocaleString("en-NG")}</b>
+        </label>
+        <div className="note">Named in the third email, and put in the cart of visitors who come from one of our post links (they see a slim bar under the header). Switching it off also stops the code at checkout.</div>
+        <label className="row" style={{ gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={data.report} onChange={(e) => set({ report: e.target.checked }, e.target.checked ? "Weekly report switched on" : "Weekly report switched off")} />
+          <b>Funnel report on Telegram every Monday morning</b>
+        </label>
+        <div className="note">Last week&apos;s visitors, carts, orders and payments, the biggest drop and what to look at, and which sources brought buyers. Our post links show in Analytics as &quot;campaign: …&quot;.</div>
+      </div>
+    </Card>
+  );
+}
+
 export default function FollowUps() {
   const toast = useToast();
   const { data, error, reload } = useApi<{ promo: { code: string; percent: number } | null; unpaid: Item[]; cart?: Item[]; noOrder: Item[] }>("/api/followups", { interval: 60000 });
@@ -85,6 +121,7 @@ export default function FollowUps() {
         {!data.cart?.length ? <div className="empty">No carts left behind.</div> : data.cart.map((it) => <Row key={it.id + it.kind} it={it} done={done} />)}
       </Card>
       <ReportLeads />
+      <FunnelAutomation />
       <Card flush title={`Signed up but never ordered (${data.noOrder.length})`} note="Last 30 days">
         {!data.noOrder.length ? <div className="empty">Nobody to follow up.</div> : data.noOrder.map((it) => <Row key={it.id + it.kind} it={it} done={done} />)}
       </Card>

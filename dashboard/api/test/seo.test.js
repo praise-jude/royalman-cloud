@@ -142,8 +142,18 @@ test("free SEO scan: score out of 100 with Critical / Important / Minor; never r
   assert.equal((await portal.inject({ method: "POST", url: "/api/public/seo-scan", payload: { url: "shop-example.com.ng" } })).statusCode, 202);
   assert.equal((await portal.inject({ method: "POST", url: "/api/public/seo-scan", payload: { url: "www.shop-example.com.ng" } })).json().id, r.json().id, "same site within 30 minutes: the same result");
 
-  assert.equal((await portal.inject({ method: "POST", url: `/api/public/seo-scan/${r.json().id}/lead`, payload: { name: "Funke", email: "funke@example.com", phone: "0803" } })).statusCode, 200);
-  assert.equal((await portal.inject({ method: "POST", url: `/api/public/seo-scan/${r.json().id}/lead`, payload: { name: "Funke", email: "funke@example.com" } })).statusCode, 404, "once");
+  const sent = await portal.inject({ method: "POST", url: `/api/public/seo-scan/${r.json().id}/lead`, payload: { name: "Funke", email: "funke@example.com", phone: "0803" } });
+  assert.equal(sent.statusCode, 200);
+  // Leaving details opens what each problem is, but not how to fix it.
+  const det = (await portal.inject({ method: "GET", url: `/api/public/seo-scan/${r.json().id}?key=${sent.json().key}` })).json();
+  assert.equal(det.access, "details");
+  assert.equal(det.locked, false);
+  assert.ok(det.result.issues.length > 0 && det.result.issues.every((i) => i.title && i.advice === null), "titles without advice");
+  const again = await portal.inject({ method: "POST", url: `/api/public/seo-scan/${r.json().id}/lead`, payload: { name: "Bisi", email: "bisi@example.com" } });
+  assert.equal(again.json().key, sent.json().key, "a second visitor gets the problems opened too");
+  assert.equal((await portal.ctx.db.query("SELECT email FROM seo_scans WHERE id = $1", [r.json().id])).rows[0].email, "funke@example.com", "the first details are kept");
+  assert.equal((await portal.ctx.db.query("SELECT count(*)::int AS n FROM notifications WHERE kind = 'seo_lead' AND body LIKE '%shop-example%'")).rows[0].n, 1, "the team is told once");
+  assert.equal((await portal.inject({ method: "GET", url: `/api/public/seo-scan/${r.json().id}?key=wrong` })).json().access, "locked");
   const g = (await staff("GET", "/api/seo")).json();
   const lead = g.scans.find((x) => x.email === "funke@example.com");
   assert.equal(lead.domain, "www.shop-example.com.ng");

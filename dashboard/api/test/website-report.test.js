@@ -65,8 +65,16 @@ test("website report: SEO, AI, NDPA, security and speed in one score; problems l
   assert.equal(area(part, "seo").locked, true);
 
   // Leaving details reaches the team once, with the full-report link.
-  assert.equal((await pub("POST", `/api/public/website-check/${id}/lead`, { name: "Amaka", email: "amaka@example.com" })).statusCode, 200);
-  assert.equal((await pub("POST", `/api/public/website-check/${id}/lead`, { name: "Amaka", email: "amaka@example.com" })).statusCode, 404);
+  const sent = await pub("POST", `/api/public/website-check/${id}/lead`, { name: "Amaka", email: "amaka@example.com" });
+  assert.equal(sent.statusCode, 200);
+  assert.equal((await pub("POST", `/api/public/website-check/${id}/lead`, { name: "Amaka", email: "amaka@example.com" })).json().key, sent.json().key, "asked again: the same key, nothing new saved");
+  // Their key opens what each problem is, without how to fix it; the fix is still offered.
+  const det = (await pub("GET", `/api/public/website-check/${id}?key=${sent.json().key}`)).json();
+  assert.equal(det.access, "details");
+  assert.equal(area(det, "seo").locked, false);
+  assert.ok(area(det, "seo").issues.every((i) => i.title && i.advice === null), "titles without advice");
+  assert.ok(area(det, "seo").fix, "the fix is still offered");
+  assert.equal((await pub("GET", `/api/public/website-check/${id}`)).json().access, "locked");
   const { rows: [n] } = await admin.ctx.db.query("SELECT body FROM notifications WHERE subject LIKE 'Website report lead: www.amaka.ng%' OR subject LIKE 'Website report lead: amaka.ng%'");
   assert.match(n.body, new RegExp(`website-report\\?id=${id}&key=${owner_key}`));
   assert.equal((await pub("GET", "/api/public/website-check/00000000-0000-0000-0000-000000000000")).statusCode, 404);

@@ -7,6 +7,7 @@ import { burnPasswordCheck, hashPassword, newTotpSecret, otpauthUrl, randomToken
 import { isDomainItem, parseDomain, promoActive } from "../lib/billing.js";
 import { receiptData, receiptPdf } from "../lib/receipts.js";
 import { sendWelcome } from "../lib/customer-emails.js";
+import { welcomeOffer } from "../lib/welcome-offer.js";
 import { sendConfirmationLink } from "../lib/confirm-email.js";
 import { balance as walletBalance, payOrderFromWallet } from "../lib/wallet.js";
 
@@ -409,8 +410,15 @@ export default async function portalRoutes(app, { ctx }) {
     if (!(await limit(req, reply, "discount", 20))) return;
     try {
       const d = await findDiscount(db, req.customer.id, req.body?.code);
-      return { code: d.code, percent: d.percent, firstOrderOnly: d.first_order_only };
+      return { code: d.code, percent: d.percent, firstOrderOnly: d.first_order_only, maxOff: d.max_off ?? null };
     } catch (e) { return reply.code(e.statusCode ?? 400).send({ error: e.message }); }
+  });
+
+  // The welcome offer (lib/welcome-offer.js), for the bar shown to visitors who came from a tracked post link.
+  app.get("/api/public/welcome-offer", { config: { public: true } }, async (req, reply) => {
+    const o = await welcomeOffer(db);
+    reply.header("cache-control", "public, max-age=300");
+    return o.enabled ? { enabled: true, code: o.code, percent: o.percent, maxOff: o.maxKobo > 0 ? o.maxKobo : null } : { enabled: false };
   });
 
   app.get("/api/account/orders", { config: { customer: true } }, async (req) =>

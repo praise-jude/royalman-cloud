@@ -80,7 +80,7 @@ test("marketing: the autopilot posts the next card once for a scheduled time, ro
   await check();
   const fb = calls.filter((c) => c.url.includes("/photos"));
   assert.equal(fb.length, 1, "one post for one scheduled time");
-  assert.equal(fb[0].init.body.get("caption"), "Hello #Tag (see) _this_ https://royalmancloud.com");
+  assert.equal(fb[0].init.body.get("caption"), "Hello #Tag (see) _this_ https://royalmancloud.com?via=fb-r1", "our link says which post it came from");
   assert.equal(fb[0].init.body.get("access_token"), "SECRET-FB-TOKEN-1234567890");
   await check(); await check();
   assert.equal(calls.filter((c) => c.url.includes("/photos")).length, 1, "the same time is never tried twice");
@@ -124,7 +124,7 @@ test("marketing: LinkedIn goes in three steps with the formatting characters esc
   assert.equal(admin.ctx.liVersion, linkedInVersions()[2], "remembered for next time");
   const body = JSON.parse(calls[4].init.body);
   assert.equal(body.author, "urn:li:person:abc123");
-  assert.equal(body.commentary, "Hello #Tag \\(see\\) \\_this\\_ https://royalmancloud.com");
+  assert.equal(body.commentary, "Hello #Tag \\(see\\) \\_this\\_ https://royalmancloud.com?via=li-r2");
   assert.equal(body.content.media.id, "urn:li:image:1");
   assert.equal((await staff("POST", "/api/marketing/post", { cardId: id, platform: "whatsapp" })).statusCode, 200);
   assert.equal((await staff("POST", "/api/marketing/post", { cardId: id, platform: "tiktok" })).statusCode, 200);

@@ -12,7 +12,7 @@ type Result = { score: number; status: string; issues: Issue[]; counts: { critic
   facts: { responseMs: number | null; weight: { grade: string; bytes: number; seconds: number } | null; sslDaysLeft: number | null };
   ai?: { score: number; bots: { name: string; who: string; kind: "search" | "training"; allowed: boolean }[]; issues: (Issue & { severity?: string })[] } | null;
   ndpa?: { score: number; facts: { trackers?: string[] }; issues: Issue[] } | null };
-type Scan = { id: string; domain: string; status: "running" | "done" | "failed"; score: number | null; result: Result | null; error: string | null; lead: boolean; locked: boolean; fix: ServicePackage | null };
+type Scan = { id: string; domain: string; status: "running" | "done" | "failed"; score: number | null; result: Result | null; error: string | null; lead: boolean; locked: boolean; access?: "full" | "details" | "locked"; fix: ServicePackage | null };
 
 const LEVEL: Record<string, [string, string]> = { critical: ["Critical", "bad"], important: ["Important", "warn"], minor: ["Minor", "gold"] };
 const colour = (n: number) => (n >= 80 ? "var(--ok)" : n >= 50 ? "var(--warn)" : "var(--bad)");
@@ -47,7 +47,7 @@ function Scanner() {
       try {
         const s = await api<Scan>("GET", `/api/public/seo-scan/${id}${key ? `?key=${encodeURIComponent(key)}` : ""}`);
         if (stop) return;
-        setScan(s); setSent(s.lead);
+        setScan(s); setSent(s.lead && s.access !== "locked");
         if (s.status === "running" && n++ < 120) { setStep((x) => Math.min(STEPS.length - 1, x + (n % 3 === 0 ? 1 : 0))); timer.current = setTimeout(poll, 2000); }
       } catch (e: any) { if (!stop) setErr(e.message); }
     };
@@ -62,9 +62,21 @@ function Scanner() {
   };
   const sendLead = async (e: React.FormEvent) => {
     e.preventDefault(); setLeadErr("");
-    try { await api("POST", `/api/public/seo-scan/${id}/lead`, { name: lead.name, email: lead.email, phone: lead.phone || undefined }); setSent(true); }
-    catch (x: any) { setLeadErr(x.message); }
+    try {
+      const r = await api<{ key?: string }>("POST", `/api/public/seo-scan/${id}/lead`, { name: lead.name, email: lead.email, phone: lead.phone || undefined });
+      setSent(true);
+      if (r.key && !key) router.replace(`/seo-scan?id=${id}&key=${encodeURIComponent(r.key)}`, { scroll: false }); // opens the problems
+    } catch (x: any) { setLeadErr(x.message); }
   };
+  const leadForm = (label: string) => (
+    <form className="stack" style={{ gap: 8 }} onSubmit={sendLead}>
+      <input className="input" required minLength={2} placeholder="Your name" autoComplete="name" value={lead.name} onChange={(e) => setLead({ ...lead, name: e.target.value })} />
+      <input className="input" required type="email" placeholder="Email" autoComplete="email" value={lead.email} onChange={(e) => setLead({ ...lead, email: e.target.value })} />
+      <input className="input" inputMode="tel" placeholder="WhatsApp number (optional)" autoComplete="tel" value={lead.phone} onChange={(e) => setLead({ ...lead, phone: e.target.value })} />
+      <button className="btn primary">{label}</button>
+      {leadErr && <span className="small" style={{ color: "var(--bad)" }}>{leadErr}</span>}
+    </form>
+  );
 
   const res = scan?.status === "done" ? scan.result : null;
   const list = res ? res.issues.filter((i) => filter === "all" || i.level === filter) : [];
@@ -127,8 +139,12 @@ function Scanner() {
             {scan.locked && res.issues.length > 0 && (
               <div className="card stack" style={{ gap: 6, borderColor: "var(--gold)" }}>
                 <b>🔒 We found {res.issues.length} problem{res.issues.length === 1 ? "" : "s"} on {scan.domain}</b>
-                <span className="soft small">Pay to have {res.issues.length === 1 ? "it" : "them"} fixed. The full report opens as soon as your payment is confirmed.</span>
+                <span className="soft small">See what {res.issues.length === 1 ? "it is" : "each one is"}, free: enter your name and email. To have {res.issues.length === 1 ? "it" : "them"} fixed for you, order the fix; step-by-step instructions come with it. Our team may get in touch about fixing it.</span>
+                {leadForm(`Show me the ${res.issues.length === 1 ? "problem" : "problems"}`)}
               </div>
+            )}
+            {scan.access === "details" && res.issues.length > 0 && (
+              <div className="banner">🔓 Here {res.issues.length === 1 ? "is the problem" : `are all ${res.issues.length} problems`} we found. The step-by-step fixes come with the fix, or our team does it all for you.</div>
             )}
             {list.map((i) => i.locked ? (
               <div key={i.code} className="card stack" style={{ gap: 8 }}>
@@ -156,15 +172,7 @@ function Scanner() {
                 : <button className="btn primary" onClick={() => setPaying(true)}>Pay to fix — ₦{(Number(scan.fix.price) / 100).toLocaleString("en-NG")}</button>)}
               {scan.fix && <Link className="small" href="/cart">Go to cart and pay →</Link>}
               {scan.fix && <span className="xs muted">Or leave your details and we&apos;ll contact you first.</span>}
-              {sent ? <div className="banner">Thank you. We&apos;ve got your details and will contact you shortly.</div> : (
-                <form className="stack" style={{ gap: 8 }} onSubmit={sendLead}>
-                  <input className="input" required minLength={2} placeholder="Your name" value={lead.name} onChange={(e) => setLead({ ...lead, name: e.target.value })} />
-                  <input className="input" required type="email" placeholder="Email" value={lead.email} onChange={(e) => setLead({ ...lead, email: e.target.value })} />
-                  <input className="input" inputMode="tel" placeholder="WhatsApp number (optional)" value={lead.phone} onChange={(e) => setLead({ ...lead, phone: e.target.value })} />
-                  <button className="btn primary">Fix my website</button>
-                  {leadErr && <span className="small" style={{ color: "var(--bad)" }}>{leadErr}</span>}
-                </form>
-              )}
+              {sent ? <div className="banner">Thank you. We&apos;ve got your details and will contact you shortly.</div> : leadForm("Fix my website")}
               <a className="btn" href={wa} target="_blank" rel="noopener noreferrer">Or chat on WhatsApp</a>
             </div>
             <div className="card stack" style={{ gap: 8 }}>

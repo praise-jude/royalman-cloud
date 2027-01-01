@@ -11,7 +11,7 @@ type Level = "critical" | "important" | "minor";
 type Issue = { code: string; level: Level; locked?: boolean; title?: string | null; description?: string | null; advice?: string | null };
 type Area = { key: string; label: string; score: number | null; error?: string; counts: Record<Level, number>; issues: Issue[]; locked: boolean; fix: ServicePackage | null; parts?: Record<string, number | null>; vitals?: Vitals };
 type Vitals = { field: { lcp: number | null; inp: number | null; cls: number | null; passed: boolean | null } | null; lab: { score: number | null; lcp: number | null; cls: number | null; tbt: number | null } | null; url?: string };
-type Report = { id: string; domain: string; status: "running" | "done" | "failed"; score: number | null; error: string | null; lead: boolean; createdAt?: string;
+type Report = { id: string; domain: string; status: "running" | "done" | "failed"; score: number | null; error: string | null; lead: boolean; access?: "full" | "details" | "locked"; createdAt?: string;
   result: { score: number; counts: Record<Level, number>; areas: Area[]; priorities: string[] } | null; history?: { at: string; score: number }[] };
 const PART: Record<string, string> = { google: "Google", mobile: "Mobile", health: "Website health", images: "Images & sharing", local: "Local SEO", aeo: "AEO (answers)", geo: "GEO (AI recommendations)" };
 // How the score is worked out (the same words as in the PDF: METHOD in the API's website-report.js).
@@ -59,7 +59,7 @@ function ReportPage() {
       try {
         const r = await api<Report>("GET", `/api/public/website-check/${id}${key ? `?key=${encodeURIComponent(key)}` : ""}`);
         if (stop) return;
-        setRep(r); setSent(r.lead);
+        setRep(r); setSent(r.lead && r.access !== "locked");
         if (r.status === "running" && n++ < 120) { setStep((x) => Math.min(STEPS.length - 1, x + (n % 3 === 0 ? 1 : 0))); timer.current = setTimeout(poll, 2500); }
       } catch (e: any) { if (!stop) setErr(e.message); }
     };
@@ -77,13 +77,26 @@ function ReportPage() {
   };
   const sendLead = async (e: React.FormEvent) => {
     e.preventDefault(); setLeadErr("");
-    try { await api("POST", `/api/public/website-check/${id}/lead`, { name: lead.name, email: lead.email, phone: lead.phone || undefined }); setSent(true); }
-    catch (x: any) { setLeadErr(x.message); }
+    try {
+      const r = await api<{ key?: string }>("POST", `/api/public/website-check/${id}/lead`, { name: lead.name, email: lead.email, phone: lead.phone || undefined });
+      setSent(true);
+      if (r.key && !key) router.replace(`/website-report?id=${id}&key=${encodeURIComponent(r.key)}`, { scroll: false }); // opens the problems
+    } catch (x: any) { setLeadErr(x.message); }
   };
+  const leadForm = (label: string) => (
+    <form className="stack" style={{ gap: 8 }} onSubmit={sendLead}>
+      <input className="input" required minLength={2} placeholder="Your name" autoComplete="name" value={lead.name} onChange={(e) => setLead({ ...lead, name: e.target.value })} />
+      <input className="input" required type="email" placeholder="Email" autoComplete="email" value={lead.email} onChange={(e) => setLead({ ...lead, email: e.target.value })} />
+      <input className="input" inputMode="tel" placeholder="WhatsApp number (optional)" autoComplete="tel" value={lead.phone} onChange={(e) => setLead({ ...lead, phone: e.target.value })} />
+      <button className="btn primary">{label}</button>
+      {leadErr && <span className="small" style={{ color: "var(--bad)" }}>{leadErr}</span>}
+    </form>
+  );
 
   const res = rep?.status === "done" ? rep.result : null;
   const wa = res && rep ? `${COMPANY.whatsappHref}?text=${encodeURIComponent(`Hello Royalman Cloud, I checked ${rep.domain} (website score ${res.score}/100). Please help me fix it.`)}` : COMPANY.whatsappHref;
   const byKey = (k: string) => res?.areas.find((a) => a.key === k);
+  const lockedCount = res ? res.areas.filter((a) => a.locked).reduce((s, a) => s + a.issues.length, 0) : 0;
 
   return (
     <div className="wrap section stack" style={{ gap: 26 }}>
@@ -138,6 +151,15 @@ function ReportPage() {
           </div>
         )}
 
+        {lockedCount > 0 && !sent && (
+          <div className="card stack" style={{ gap: 8, borderColor: "var(--gold)", maxWidth: 780 }}>
+            <b>🔒 See all {lockedCount} problem{lockedCount === 1 ? "" : "s"} on {rep.domain}, free</b>
+            <span className="soft small">Enter your name and email and the report opens below, in the PDF too. We&apos;ll also email you what to fix first (two short emails, each with a stop link). Step-by-step fixes come with each fix, or our team does it all for you.</span>
+            {leadForm(`Show me the ${lockedCount === 1 ? "problem" : "problems"}`)}
+          </div>
+        )}
+        {rep.access === "details" && <div className="banner" style={{ maxWidth: 780 }}>🔓 Here is every problem we found. The step-by-step fixes come with the fix for each area, or our team does it all for you.</div>}
+
         <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
           <div className="stack" style={{ gap: 14, flex: "999 1 480px", minWidth: 0 }}>
             {res.areas.map((a) => (
@@ -158,7 +180,7 @@ function ReportPage() {
                 </div>
                 {a.fix && paying === a.key && <ServiceOrderForm pkg={a.fix} defaultDomain={rep.domain.replace(/^www\./, "")} onDone={() => setPaying(null)} onCancel={() => setPaying(null)} />}
                 {a.locked && a.issues.length > 0 ? (
-                  <span className="soft small">🔒 The {a.issues.length} problem{a.issues.length === 1 ? "" : "s"} and how to fix {a.issues.length === 1 ? "it" : "them"} open once you order the fix{a.fix ? ` (${a.fix.name})` : ""}, or leave your details and we&apos;ll go through them with you.</span>
+                  <span className="soft small">🔒 The {a.issues.length} problem{a.issues.length === 1 ? "" : "s"} and how to fix {a.issues.length === 1 ? "it" : "them"} open once you order the fix{a.fix ? ` (${a.fix.name})` : ""}. To see what they are free, enter your name and email above.</span>
                 ) : a.issues.map((i) => (
                   <div key={i.code} className="stack" style={{ gap: 4, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
                     <div className="row" style={{ gap: 8 }}><span className={`tag ${LEVEL[i.level][1]}`}>{LEVEL[i.level][0]}</span><b>{i.title}</b></div>
@@ -174,15 +196,7 @@ function ReportPage() {
             <div className="card stack" style={{ gap: 10 }}>
               <b style={{ fontSize: 18 }}>Want us to fix everything?</b>
               <span className="soft small">Leave your details and our team will go through this report with you and give you one plan and one price. Or press &quot;Fix it for me&quot; on any area.</span>
-              {sent ? <div className="banner">Thank you. We&apos;ve got your details and will contact you shortly.</div> : (
-                <form className="stack" style={{ gap: 8 }} onSubmit={sendLead}>
-                  <input className="input" required minLength={2} placeholder="Your name" value={lead.name} onChange={(e) => setLead({ ...lead, name: e.target.value })} />
-                  <input className="input" required type="email" placeholder="Email" value={lead.email} onChange={(e) => setLead({ ...lead, email: e.target.value })} />
-                  <input className="input" inputMode="tel" placeholder="WhatsApp number (optional)" value={lead.phone} onChange={(e) => setLead({ ...lead, phone: e.target.value })} />
-                  <button className="btn primary">Fix my website</button>
-                  {leadErr && <span className="small" style={{ color: "var(--bad)" }}>{leadErr}</span>}
-                </form>
-              )}
+              {sent ? <div className="banner">Thank you. We&apos;ve got your details and will contact you shortly.</div> : leadForm("Fix my website")}
               <a className="btn" href={wa} target="_blank" rel="noopener noreferrer">Or chat on WhatsApp</a>
               <Link className="small" href="/cart">Go to cart and pay →</Link>
             </div>

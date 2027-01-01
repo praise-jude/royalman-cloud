@@ -112,13 +112,13 @@ export default function Analytics() {
           <Card title="US & Canada numbers" note="New numbers only (renewals not counted)">
             <Funnel steps={f.numbers} />
           </Card>
-          <Card title="Which source brings buyers" note="Visitors from each source, and how many reached the cart">
+          <Card title="Which source brings buyers" note="Visitors from each source (campaign: … is one of our tracked post links), how many reached the cart, and the customers among them who paid in this period">
             {!f.sources.length ? <div className="empty">No visits in this period.</div> : (
               <table className="table" style={{ width: "100%", fontSize: 12.5 }}>
-                <thead><tr><th style={{ textAlign: "left" }}>Source</th><th>Visitors</th><th>Product</th><th>Cart</th><th>Signed in</th></tr></thead>
+                <thead><tr><th style={{ textAlign: "left" }}>Source</th><th>Visitors</th><th>Product</th><th>Cart</th><th>Signed in</th><th>Paid</th></tr></thead>
                 <tbody>{f.sources.map((s: any) => (
                   <tr key={s.source}><td>{s.source}</td><td className="mono" style={{ textAlign: "center" }}>{s.visitors}</td><td className="mono" style={{ textAlign: "center" }}>{s.product}</td>
-                    <td className="mono" style={{ textAlign: "center" }}>{s.cart} <span className="note">({pct(s.cart, s.visitors)})</span></td><td className="mono" style={{ textAlign: "center" }}>{s.signed_in}</td></tr>
+                    <td className="mono" style={{ textAlign: "center" }}>{s.cart} <span className="note">({pct(s.cart, s.visitors)})</span></td><td className="mono" style={{ textAlign: "center" }}>{s.signed_in}</td><td className="mono" style={{ textAlign: "center" }}>{s.buyers ?? 0}</td></tr>
                 ))}</tbody>
               </table>
             )}

@@ -30,6 +30,13 @@ export function stepsFor(path, event) {
   return s;
 }
 
+// A tracked link (?via=fb-lagos-vps-offer, added to our own post links by lib/marketing.js, or utm_source/utm_campaign
+// in an ad) becomes the visitor's source for the day: "campaign: fb-lagos-vps-offer". Letters, digits and - _ . only.
+export function campaignOf(v) {
+  const c = String(v ?? "").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+  return c ? `campaign: ${c}` : null;
+}
+
 export default async function visitRoutes(app, { ctx }) {
   const { db, cfg, limiter } = ctx;
   let salt = null;
@@ -60,6 +67,7 @@ export default async function visitRoutes(app, { ctx }) {
     const steps = heartbeat && !event ? [] : stepsFor(path, event);
     let referrer = null;
     try { const h = new URL(String(b.ref || "")).hostname.replace(/^www\./, ""); if (h && !h.endsWith("royalmancloud.com")) referrer = h.slice(0, 80); } catch { /* none */ }
+    referrer = campaignOf(b.via) ?? referrer;
     const country = String(req.headers["cf-ipcountry"] || "").slice(0, 2).toUpperCase() || null;
     let customerId = null;
     const token = req.cookies?.[cfg.portalCookieName];
@@ -70,6 +78,8 @@ export default async function visitRoutes(app, { ctx }) {
       `INSERT INTO site_visitors (day, visitor, pages, country, referrer, landing, customer_id, steps) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
        ON CONFLICT (day, visitor) DO UPDATE SET last_seen = now(), pages = site_visitors.pages + $3,
          customer_id = COALESCE(EXCLUDED.customer_id, site_visitors.customer_id), country = COALESCE(site_visitors.country, EXCLUDED.country),
+         referrer = CASE WHEN EXCLUDED.referrer LIKE 'campaign: %' AND COALESCE(site_visitors.referrer, '') NOT LIKE 'campaign: %' THEN EXCLUDED.referrer
+                         ELSE COALESCE(site_visitors.referrer, EXCLUDED.referrer) END,
          steps = CASE WHEN EXCLUDED.steps <@ site_visitors.steps THEN site_visitors.steps
                       ELSE ARRAY(SELECT DISTINCT unnest(site_visitors.steps || EXCLUDED.steps)) END`,
       [day, visitor, heartbeat ? 0 : 1, country, referrer, path, customerId, steps]);

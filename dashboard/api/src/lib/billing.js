@@ -272,7 +272,7 @@ export function createBilling(ctx) {
       for (const l of lines) if (l.kind !== "wallet_topup") { discount += l.amount + l.tax; l.amount = 0; l.tax = 0; }
     } else if (rawCode) {
       const d = await findDiscount(db, customer.id, rawCode);
-      discount = applyDiscount(lines, d.percent);
+      discount = applyDiscount(lines, d.percent, d.max_off ?? Infinity);
       if (!discount) throw bad(`the code ${d.code} doesn't apply to these items`);
       discountCode = d.code;
     } else if (isBox(lines)) {

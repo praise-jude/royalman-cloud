@@ -6,6 +6,7 @@ import { Backdrop } from "@/components/backdrop";
 import { WhatsAppButton } from "@/components/whatsapp-button";
 import { ChatWidget } from "@/components/chat-widget";
 import { VisitTracker } from "@/components/visit-tracker";
+import { OfferBar } from "@/components/offer-bar";
 import { SeasonGreeting } from "@/components/season-greeting";
 import { VoiceWelcome } from "@/components/voice-welcome";
 import { COMPANY, followLinks } from "@/lib/company";
@@ -46,6 +47,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ToastProvider>
           <a href="#main" className="sr-skip" style={{ position: "absolute", left: -9999 }}>Skip to content</a>
           <Header />
+          <OfferBar />
           <main id="main">{children}</main>
           <Footer />
           <WhatsAppButton />

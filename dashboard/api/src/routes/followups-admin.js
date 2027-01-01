@@ -3,6 +3,8 @@
 // hides it for 7 days.
 import { audit } from "../lib/audit.js";
 import { followupEmail, followupsOn } from "../lib/report-followups.js";
+import { newCustomerPreview } from "../lib/customer-emails.js";
+import { ensureWelcomeCode, welcomeOffer } from "../lib/welcome-offer.js";
 
 const naira = (kobo) => `₦${(Number(kobo) / 100).toLocaleString("en-NG")}`;
 
@@ -98,6 +100,33 @@ export default async function followupsAdminRoutes(app, { ctx }) {
     await db.query("INSERT INTO settings (key, value) VALUES ('report_followups', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ enabled })]);
     await audit(db, req, "followup.report_emails", null, { enabled });
     return { enabled };
+  });
+
+  // The sales funnel's automatic parts: the three emails to new customers who haven't bought yet, the welcome offer
+  // (its code in the third email and the bar for visitors from our post links), and Monday's funnel report on Telegram.
+  app.get("/api/followups/funnel", { config: { perm: "read" } }, async () => {
+    const offer = await welcomeOffer(db);
+    const report = (await db.query("SELECT value FROM settings WHERE key = 'funnel_report'")).rows[0]?.value ?? {};
+    const { rows: [n] } = await db.query(`SELECT count(*) FILTER (WHERE kind = 'new_customer')::int AS emails FROM notifications WHERE created_at > now() - interval '30 days'`);
+    const { rows: [used] } = await db.query("SELECT uses FROM discount_codes WHERE code = $1", [offer.code]);
+    return { offer: { enabled: offer.enabled, code: offer.code, percent: offer.percent, maxOff: offer.maxKobo, uses: used?.uses ?? 0 },
+      emails: offer.emails !== false, report: report.enabled !== false, sent30: n.emails, preview: newCustomerPreview(site, offer) };
+  });
+
+  app.put("/api/followups/funnel/settings", { config: { perm: "ai.manage" } }, async (req) => {
+    const b = req.body ?? {};
+    const offer = await welcomeOffer(db);
+    if (typeof b.offer === "boolean") offer.enabled = b.offer;
+    if (typeof b.emails === "boolean") offer.emails = b.emails;
+    await db.query("INSERT INTO settings (key, value) VALUES ('welcome_offer', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(offer)]);
+    await ensureWelcomeCode(db, offer);
+    // The code follows the switch, so WELCOME10 stops working at checkout too when the offer is off.
+    await db.query("UPDATE discount_codes SET active = $2 WHERE code = $1", [offer.code, offer.enabled]);
+    if (typeof b.report === "boolean") {
+      await db.query("INSERT INTO settings (key, value) VALUES ('funnel_report', $1) ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value", [JSON.stringify({ enabled: b.report })]);
+    }
+    await audit(db, req, "followup.funnel_settings", null, { offer: offer.enabled, emails: offer.emails, report: b.report });
+    return { ok: true };
   });
 
   // Stop the emails for one lead (e.g. after a phone call).

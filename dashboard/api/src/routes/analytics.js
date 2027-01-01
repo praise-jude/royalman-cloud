@@ -1,5 +1,7 @@
 // "Visitors & usage": who is on the website today and right now (portal/visits.js), and how many customers are
 // using each service. Visitor rows older than 120 days are removed.
+import { startFunnelReport } from "../lib/funnel-report.js";
+
 const VPN_SERVERS_URL = "https://vpn.royalmancloud.com/api/servers";
 
 export default async function analyticsRoutes(app, { ctx }) {
@@ -47,8 +49,9 @@ export default async function analyticsRoutes(app, { ctx }) {
       `SELECT coalesce(referrer, 'direct / typed') AS source, count(*)::int AS visitors,
          count(*) FILTER (WHERE 'product' = ANY(steps))::int AS product,
          count(*) FILTER (WHERE 'cart' = ANY(steps))::int AS cart,
-         count(*) FILTER (WHERE customer_id IS NOT NULL)::int AS signed_in
-       FROM site_visitors WHERE day >= ${since} GROUP BY 1 ORDER BY visitors DESC LIMIT 8`);
+         count(*) FILTER (WHERE customer_id IS NOT NULL)::int AS signed_in,
+         count(DISTINCT customer_id) FILTER (WHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = site_visitors.customer_id AND o.paid_at >= ${since}))::int AS buyers
+       FROM site_visitors WHERE day >= ${since} GROUP BY 1 ORDER BY buyers DESC, visitors DESC LIMIT 12`);
     return {
       days,
       steps: [
@@ -106,6 +109,7 @@ export default async function analyticsRoutes(app, { ctx }) {
     return { today: { ...t, online: o.online, onlineCustomers: o.customers }, days, pages, countries, referrers: refs, services, vpn: await vpnNow(), funnel: await funnel(range) };
   });
 
+  startFunnelReport(ctx); // Monday's funnel report on Telegram (lib/funnel-report.js)
   ctx.automation?.addCheck(async () => {
     await db.query("DELETE FROM site_visitors WHERE day < current_date - 120").catch(() => {});
     await db.query("DELETE FROM site_page_views WHERE day < current_date - 120").catch(() => {});

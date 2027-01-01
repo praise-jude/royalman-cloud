@@ -2,6 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { makeApp, login } from "./helpers.js";
 import { seedCatalog } from "../src/seed.js";
+import { tagLinks } from "../src/lib/marketing.js";
 
 const TOKEN = "123456789:AAFakeBotTokenForTestsOnly_abcdefghij";
 let admin, staff, botIsAdmin = true;
@@ -57,7 +58,7 @@ test("Telegram: connect keeps the token sealed; a card goes out as a picture wit
   assert.equal(r.statusCode, 200, r.body);
   assert.deepEqual(calls.map((c) => c.method), ["sendPhoto"]);
   assert.equal(calls[0].init.body.get("chat_id"), "-100123");
-  assert.equal(calls[0].init.body.get("caption"), "Short text with link https://royalmancloud.com");
+  assert.equal(calls[0].init.body.get("caption"), "Short text with link https://royalmancloud.com?via=tg-doctor");
   assert.ok(calls[0].init.body.get("photo") instanceof Blob);
 
   // a long text does not fit under the picture: it follows as a message
@@ -100,8 +101,8 @@ test("WhatsApp Status / TikTok reminder: the next card goes to the owner's Teleg
     assert.deepEqual(calls.map((c) => c.method), ["sendPhoto", "sendMessage"]);
     assert.equal(calls[0].init.body.get("chat_id"), "555");
     assert.match(calls[0].init.body.get("caption"), /WhatsApp Status for today.*My status/s);
-    const { rows: [card] } = await db.query("SELECT caption FROM marketing_cards WHERE id = $1", [first]);
-    assert.equal(JSON.parse(calls[1].init.body).text, card.caption.trim(), "the write-up on its own, to copy");
+    const { rows: [card] } = await db.query("SELECT caption, title FROM marketing_cards WHERE id = $1", [first]);
+    assert.equal(JSON.parse(calls[1].init.body).text, tagLinks(card.caption.trim(), "whatsapp", card.title), "the write-up on its own, to copy (our links tagged)");
     assert.notEqual((await staff("GET", "/api/marketing")).json().next.whatsapp?.id, first, "the next card comes up");
 
     // Scheduled: a TikTok time that is now → sent once, not twice.

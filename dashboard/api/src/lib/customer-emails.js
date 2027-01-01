@@ -4,9 +4,11 @@
 //                   after 1 day and a last one after 3 days (up to a week); none once they've paid another order since;
 //   left cart       one reminder 1 hour after a signed-in customer left items in the cart without checking out
 //                   (email, Messages and Telegram; at most one every 3 days);
-//   review request  once, 7 days after their first paid order, if they haven't reviewed us yet.
+//   review request  once, 7 days after their first paid order, if they haven't reviewed us yet;
+//   new customer    three short emails in their first two weeks if they haven't bought anything (sweepNewCustomers).
 // Each goes through billing.notify, whose dedupe key makes sure nobody gets the same email twice, however often this runs.
 import { naira } from "./billing.js";
+import { ensureWelcomeCode, offerWords, welcomeOffer } from "./welcome-offer.js";
 
 const WHATSAPP = "+234 803 630 5562";
 const first = (name) => String(name ?? "").trim().split(/\s+/)[0] || "there";
@@ -101,8 +103,95 @@ export async function sweepCustomerEmails(ctx) {
     ].join("\n"), `review_ask:${c.id}`);
     n++;
   }
+  n += await sweepNewCustomers(ctx);
   return n;
 }
+
+// New customers who haven't bought anything yet: three short emails, about a day, three days and a week after they
+// signed up (the welcome email comes first, when they confirm their email). Only to customers who accept news and
+// offers (each email has the one-click unsubscribe link), never to anyone who has paid an order, and not while an
+// order of theirs is less than 3 days old (the unpaid-order reminders cover that). Each step has a window (day 1-3,
+// 3-7, 7-14), so someone who signed up long ago never gets them, and nobody gets two of them within 36 hours.
+// The third names the welcome offer's code (lib/welcome-offer.js). Switched off by welcome_offer.emails = false.
+export async function sweepNewCustomers(ctx) {
+  const { db, billing, cfg } = ctx;
+  const o = await welcomeOffer(db);
+  if (o.emails === false) return 0;
+  await ensureWelcomeCode(db, o);
+  const url = cfg.portalUrl || "";
+  const { rows } = await db.query(
+    `SELECT c.id, c.name, c.unsubscribe_token,
+            CASE WHEN c.created_at < now() - interval '7 days' THEN 3 WHEN c.created_at < now() - interval '3 days' THEN 2 ELSE 1 END AS step
+     FROM customers c
+     WHERE c.status = 'active' AND c.email_verified_at IS NOT NULL AND c.email_news AND NOT COALESCE(c.owner_free, false)
+       AND c.created_at < now() - interval '1 day' AND c.created_at > now() - interval '14 days'
+       AND NOT EXISTS (SELECT 1 FROM orders p WHERE p.customer_id = c.id AND p.paid_at IS NOT NULL)
+       AND NOT EXISTS (SELECT 1 FROM orders r WHERE r.customer_id = c.id AND r.created_at > now() - interval '3 days')
+       AND NOT EXISTS (SELECT 1 FROM notifications x WHERE x.customer_id = c.id AND x.kind = 'new_customer' AND x.created_at > now() - interval '36 hours')
+     ORDER BY c.created_at LIMIT 50`);
+  let n = 0;
+  for (const c of rows) {
+    const step = Number(c.step);
+    if (step === 3 && !o.enabled) continue; // the third one is the offer
+    const mail = NEW_CUSTOMER[step](first(c.name), url, o);
+    const unsubscribe = `\n—\nDon't want tips and offers from Royalman Cloud? Unsubscribe: ${url}/unsubscribe?t=${c.unsubscribe_token}`;
+    const { rows: [done] } = await db.query("SELECT 1 FROM notifications WHERE dedupe_key = $1", [`new_customer:${c.id}:${step}`]);
+    if (done) continue;
+    await billing.notify(c.id, "new_customer", mail.subject, `${mail.body.join("\n")}\n${unsubscribe}`, `new_customer:${c.id}:${step}`);
+    n++;
+  }
+  return n;
+}
+
+// The three emails as the admin preview shows them (Admin → Follow-ups).
+export const newCustomerPreview = (url, o) => [1, 2, 3].map((n) => { const m = NEW_CUSTOMER[n]("Ada", url, o); return { subject: m.subject, text: m.body.join("\n") }; });
+
+const NEW_CUSTOMER = {
+  1: (name, url) => ({
+    subject: "What would help your business most this month?",
+    body: [
+      `Hello ${name}, thanks for opening a Royalman Cloud account.`,
+      "",
+      "Most business owners come to us for one of these:",
+      `• To be found on Google: see what's stopping you, free, in about a minute: ${url}/website-report`,
+      `• A website of their own, built for them: ${url}/website-builder`,
+      `• A business name online (a domain like yourbusiness.com.ng): ${url}/domains`,
+      `• Business email, hosting or a server in Lagos: ${url}/services`,
+      "",
+      "Not sure which one you need? Reply with one line about your business and we'll tell you honestly, even if the answer is \"you don't need us yet\".",
+      `Or WhatsApp ${WHATSAPP}.`,
+    ],
+  }),
+  2: (name, url) => ({
+    subject: "How it works when you order from Royalman Cloud",
+    body: [
+      `Hello ${name}, a quick note on what happens when you order from us, so there are no surprises:`,
+      "",
+      "• You pay in naira: by card, bank transfer or from your Royalman wallet.",
+      "• We set things up for you. You don't need to know anything technical.",
+      "• A real person answers on WhatsApp and email, and we're in Karu, Nasarawa State.",
+      "• If something we set up doesn't work, tell us and we fix it.",
+      "",
+      `See everything we do: ${url}/services`,
+      `Your account: ${url}/account`,
+      "",
+      `Questions before you start? Reply to this email or WhatsApp ${WHATSAPP}.`,
+    ],
+  }),
+  3: (name, url, o) => ({
+    subject: `${o.percent}% off your first order at Royalman Cloud`,
+    body: [
+      `Hello ${name}, you opened your Royalman Cloud account a week ago, so here's a small thank-you:`,
+      "",
+      `${offerWords(o)}, with the code ${o.code}.`,
+      "",
+      `This link puts the code in your cart for you: ${url}/services?code=${o.code}`,
+      "It works on domains, hosting, websites and our other services (not wallet top-ups).",
+      "",
+      `Want help choosing? Reply to this email or WhatsApp ${WHATSAPP}.`,
+    ],
+  }),
+};
 
 export function startCustomerEmails(ctx) {
   const { automation } = ctx;

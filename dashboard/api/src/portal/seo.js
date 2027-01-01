@@ -4,9 +4,20 @@ import { z } from "zod";
 import { llmsTxt, seoSettings } from "../lib/seo-engine.js";
 import { lockResult, normaliseDomain, runSeoScan } from "../lib/seo-scan.js";
 import { sha256 } from "../lib/crypto.js";
+import { leadKey } from "../lib/report-followups.js";
 import { recordCrawl } from "../lib/seo-data.js";
 import { renderSample } from "../lib/sample-site.js";
 import { DANGEROUS, paid, renderClientReport, safetyCheck } from "../lib/client-reports.js";
+
+// The scan with every problem shown but no how-to-fix: facts (the raw measurements) stay out too.
+const bare = (list) => (list ?? []).map((i) => ({ ...i, advice: null }));
+function withoutAdvice(r) {
+  if (!r) return r;
+  return { ...r, facts: {}, issues: bare(r.issues),
+    ai: r.ai ? { ...r.ai, issues: bare(r.ai.issues) } : r.ai,
+    ndpa: r.ndpa ? { ...r.ndpa, issues: bare(r.ndpa.issues) } : r.ndpa ?? null,
+    access: r.access ? { ...r.access, issues: bare(r.access.issues) } : r.access ?? null };
+}
 
 export default async function seoRoutes(app, { ctx }) {
   const { db } = ctx;
@@ -109,8 +120,11 @@ export default async function seoRoutes(app, { ctx }) {
         AND regexp_replace(lower(domain_name), '^www\\.', '') = $1 LIMIT 1`, [s.domain.replace(/^www\./, "")]);
       unlocked = rows.length > 0;
     }
+    // Left their name and email: each problem is shown, without the how-to-fix (that comes with the fix).
+    const lead = !unlocked && Boolean(req.query?.key) && req.query.key === leadKey(s.id, s.owner_key);
     const { rows: [fix] } = unlocked ? { rows: [] } : await db.query("SELECT id, name, tagline, description, features, price, billing, needs_domain, delivery_days, category FROM service_packages WHERE id = 'seo-setup' AND active");
-    return { id: s.id, domain: s.domain, status: s.status, score: s.score, result: unlocked ? s.result : lockResult(s.result), locked: !unlocked,
+    const result = unlocked ? s.result : lead ? withoutAdvice(s.result) : lockResult(s.result);
+    return { id: s.id, domain: s.domain, status: s.status, score: s.score, result, locked: !unlocked && !lead, access: unlocked ? "full" : lead ? "details" : "locked",
       fix: fix ? { ...fix, price: Number(fix.price) } : null, error: s.error, lead: Boolean(s.lead_at), createdAt: s.created_at };
   });
 
@@ -118,11 +132,15 @@ export default async function seoRoutes(app, { ctx }) {
   app.post("/api/public/seo-scan/:id/lead", { config: { public: true } }, async (req, reply) => {
     const id = z.string().uuid().parse(req.params.id);
     const b = z.object({ name: z.string().trim().min(2).max(80), email: z.string().trim().email().max(200), phone: z.string().trim().max(30).optional() }).parse(req.body ?? {});
-    const { rows: [s] } = await db.query("UPDATE seo_scans SET name = $2, email = lower($3), phone = $4, lead_at = now() WHERE id = $1 AND status = 'done' AND lead_at IS NULL RETURNING domain, score", [id, b.name, b.email, b.phone || null]);
-    if (!s) return reply.code(404).send({ error: "Scan not found, or details already sent" });
+    const { rows: [s] } = await db.query("UPDATE seo_scans SET name = $2, email = lower($3), phone = $4, lead_at = now() WHERE id = $1 AND status = 'done' AND lead_at IS NULL RETURNING domain, score, owner_key", [id, b.name, b.email, b.phone || null]);
+    if (!s) {
+      // Someone already left details for this scan: this visitor still gets the problems opened (no second alert).
+      const { rows: [w] } = await db.query("SELECT owner_key FROM seo_scans WHERE id = $1 AND status = 'done'", [id]);
+      return w ? { ok: true, key: leadKey(id, w.owner_key) } : reply.code(404).send({ error: "Scan not found" });
+    }
     await db.query("INSERT INTO notifications (kind, subject, body, channel) VALUES ('seo_lead', $1, $2, 'staff')",
       [`SEO scan lead: ${s.domain} (${s.score}/100)`, `${b.name} <${b.email}>${b.phone ? `, ${b.phone}` : ""} wants help with ${s.domain}, which scored ${s.score}/100. See Admin → SEO engine → Free scans.`]);
     await ctx.automation?.notify?.(`🟢 New lead from the free SEO scan: ${b.name}, ${b.email}${b.phone ? `, ${b.phone}` : ""} — ${s.domain} scored ${s.score}/100. Admin → SEO engine.`)?.catch?.(() => {});
-    return { ok: true };
+    return { ok: true, key: leadKey(id, s.owner_key) };
   });
 }

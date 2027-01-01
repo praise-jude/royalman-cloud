@@ -7,6 +7,9 @@ import { sha256 } from "./crypto.js";
 const FIXES = ["seo-setup", "seo-monthly", "ai-visibility", "ai-visibility-business", "ndpa-kit", "webguard-fix", "speed-booster-fix", "accessibility-fix", "website-audit", "website-care"];
 
 export const stopToken = (id, ownerKey) => sha256(`report-followup-stop:${id}:${ownerKey}`).slice(0, 24);
+// A free report (Website Report or SEO scan) opened with this key shows what each problem is, but not how to fix it:
+// what a visitor gets for leaving their name and email. The owner's key (owner_key itself) shows everything.
+export const leadKey = (id, ownerKey) => sha256(`report-lead:${id}:${ownerKey}`).slice(0, 24);
 export const followupsOn = async (db) => Boolean((await db.query("SELECT value FROM settings WHERE key = 'report_followups'")).rows[0]?.value?.enabled);
 
 const first = (n) => String(n || "").trim().split(/\s+/)[0] || "there";

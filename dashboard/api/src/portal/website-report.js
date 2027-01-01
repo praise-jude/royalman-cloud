@@ -8,7 +8,7 @@ import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
 import { runDoctor } from "../lib/doctors.js";
 import { normaliseDomain, publicNet, runSeoScan } from "../lib/seo-scan.js";
-import { stopToken } from "../lib/report-followups.js";
+import { leadKey, stopToken } from "../lib/report-followups.js";
 
 // The areas, in the order shown, each with the service that fixes it.
 export const AREAS = [
@@ -127,6 +127,7 @@ export default async function websiteReportRoutes(app, { ctx }) {
     const base = { id: s.id, domain: s.domain, status: s.status, score: s.score, error: s.error, lead: Boolean(s.lead_at), createdAt: s.created_at };
     if (s.status !== "done") return { ...base, result: null };
     const owner = Boolean(key) && key === s.owner_key;
+    const lead = !owner && Boolean(key) && key === leadKey(s.id, s.owner_key);
     const host = s.domain.replace(/^www\./, "");
     const { rows: ordered } = owner ? { rows: [] } : await db.query(`SELECT DISTINCT package_id FROM service_requests WHERE package_id = ANY($1) AND status <> 'cancelled'
       AND regexp_replace(lower(domain_name), '^www\\.', '') = $2`, [AREAS.map((a) => a.fix).concat(["seo-monthly", "ai-visibility-business"]), host]);
@@ -138,12 +139,14 @@ export default async function websiteReportRoutes(app, { ctx }) {
     const areas = s.result.areas.map((a) => {
       const fix = AREAS.find((x) => x.key === a.key)?.fix;
       const open = owner || paid.has(fix);
-      return { ...a, locked: !open, issues: open ? a.issues : a.issues.map((i, n) => ({ code: `locked-${a.key}-${n}`, level: i.level, locked: true })),
-        fix: !open && a.issues.length && fixes[fix] ? fixes[fix] : null };
+      // Left their details: each problem is shown, without the how-to-fix (that comes with the fix).
+      const issues = open ? a.issues : lead ? a.issues.map((i) => ({ ...i, advice: null }))
+        : a.issues.map((i, n) => ({ code: `locked-${a.key}-${n}`, level: i.level, locked: true }));
+      return { ...a, locked: !open && !lead, issues, fix: !open && a.issues.length && fixes[fix] ? fixes[fix] : null };
     });
     const { rows: history } = await db.query(`SELECT created_at AS at, score FROM website_checks WHERE regexp_replace(domain, '^www\\.', '') = $1
       AND status = 'done' AND score IS NOT NULL AND created_at < $2 ORDER BY created_at DESC LIMIT 6`, [host, s.created_at]);
-    return { ...base, result: { ...s.result, areas }, history: history.map((h) => ({ at: h.at, score: Number(h.score) })) };
+    return { ...base, access: owner ? "full" : lead ? "details" : "locked", result: { ...s.result, areas }, history: history.map((h) => ({ at: h.at, score: Number(h.score) })) };
   }
 
   app.get("/api/public/website-check/:id", { config: { public: true } }, async (req, reply) => {
@@ -184,12 +187,17 @@ export default async function websiteReportRoutes(app, { ctx }) {
     const id = z.string().uuid().parse(req.params.id);
     const b = z.object({ name: z.string().trim().min(2).max(80), email: z.string().trim().email().max(200), phone: z.string().trim().max(30).optional() }).parse(req.body ?? {});
     const { rows: [c] } = await db.query("UPDATE website_checks SET name = $2, email = lower($3), phone = $4, lead_at = now() WHERE id = $1 AND lead_at IS NULL AND status = 'done' RETURNING domain, score, owner_key", [id, b.name, b.email, b.phone || null]);
-    if (!c) return reply.code(404).send({ error: "Report not found, or details already sent" });
+    if (!c) {
+      // Someone already left details for this report: this visitor still gets the problems opened (the first person's
+      // details are kept, and the team isn't told twice).
+      const { rows: [w] } = await db.query("SELECT owner_key FROM website_checks WHERE id = $1 AND status = 'done'", [id]);
+      return w ? { ok: true, key: leadKey(id, w.owner_key) } : reply.code(404).send({ error: "Report not found" });
+    }
     const link = `${String(ctx.cfg.portalUrl ?? "").replace(/\/$/, "")}/website-report?id=${id}&key=${c.owner_key}`;
     const line = `Website report lead: ${b.name} <${b.email}>${b.phone ? `, ${b.phone}` : ""} wants help with ${c.domain}, which scored ${c.score}/100. Full report: ${link}`;
     await db.query("INSERT INTO notifications (kind, subject, body, channel) VALUES ('doctor_lead', $1, $2, 'staff')", [`Website report lead: ${c.domain} (${c.score}/100)`, line]);
     await ctx.automation?.notify?.(`🟢 ${line}`)?.catch?.(() => {});
-    return { ok: true };
+    return { ok: true, key: leadKey(id, c.owner_key) };
   });
 }
 

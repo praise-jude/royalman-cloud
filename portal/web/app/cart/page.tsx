@@ -17,7 +17,7 @@ export default function Cart() {
   const [busy, setBusy] = useState(false);
   // Discount code: typed here, or carried from an ad link like royalmancloud.com/numbers?code=FIRST10.
   const [code, setCode] = useState("");
-  const [promo, setPromo] = useState<{ code: string; percent: number } | null>(null);
+  const [promo, setPromo] = useState<{ code: string; percent: number; maxOff?: number | null } | null>(null);
   const [codeErr, setCodeErr] = useState<string | null>(null);
   // A client of an agency pays the agency's price (our price + its service fee), shown before checkout.
   const [agency, setAgency] = useState<{ name: string; markupPct: number } | null>(null);
@@ -29,7 +29,7 @@ export default function Cart() {
   const applyCode = async (c = code) => {
     setCodeErr(null);
     if (!c.trim()) { setPromo(null); try { localStorage.removeItem("rc_discount"); } catch { /* none */ } return; }
-    try { const d = await api<{ code: string; percent: number }>("POST", "/api/account/discount", { code: c }); setPromo(d); setCode(d.code); try { localStorage.setItem("rc_discount", d.code); } catch { /* none */ } }
+    try { const d = await api<{ code: string; percent: number; maxOff?: number | null }>("POST", "/api/account/discount", { code: c }); setPromo(d); setCode(d.code); try { localStorage.setItem("rc_discount", d.code); } catch { /* none */ } }
     catch (x: any) { setPromo(null); setCodeErr(x.message); }
   };
   useEffect(() => { if (me && code && !promo && !codeErr) void applyCode(code); }, [me, code]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -46,7 +46,7 @@ export default function Cart() {
     return { ...i, t, pkg, amount };
   }), [items, cat, svc]);
   const gross = priced.reduce((s, i) => s + (i.amount ?? 0), 0);
-  const off = promo ? priced.reduce((s, i) => s + (i.kind === "wallet_topup" ? 0 : Math.round((i.amount ?? 0) * promo.percent / 100)), 0) : 0;
+  const off = promo ? Math.min(promo.maxOff ?? Infinity, priced.reduce((s, i) => s + (i.kind === "wallet_topup" ? 0 : Math.round((i.amount ?? 0) * promo.percent / 100)), 0)) : 0;
   const total = gross - off;
   // Signed in: bring back a cart saved with the account, and keep the saved one up to date with this total.
   useEffect(() => { if (me) void cart.restore(); }, [me]);
@@ -104,7 +104,7 @@ export default function Cart() {
                 <button className="btn sm ghost danger" onClick={() => cart.remove(idx)} aria-label={`Remove ${i.label}`}>Remove</button>
               </div>
             ))}
-            {promo && off > 0 && <div className="result"><span className="name">Discount <span className="tag ok">{promo.code} · {promo.percent}% off</span></span><span className="price" style={{ color: "var(--ok)" }}>−{ngn(off)}</span></div>}
+            {promo && off > 0 && <div className="result"><span className="name">Discount <span className="tag ok">{promo.code} · {promo.percent}% off{promo.maxOff ? `, up to ${ngn(promo.maxOff)}` : ""}</span></span><span className="price" style={{ color: "var(--ok)" }}>−{ngn(off)}</span></div>}
             <div className="result" style={{ background: "var(--surface-2)" }}><span className="name">Estimated total</span><span className="price" style={{ fontSize: 20 }}>{ngn(total)}</span></div>
           </div>
           {me && (

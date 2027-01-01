@@ -354,6 +354,20 @@ export async function brokenPlatforms(db) {
 
 // Posts one card to Facebook or LinkedIn now. `slot` ("2026-12-15 09:00") makes a scheduled try happen only once.
 // Returns {ok, error?, skipped?}.
+// Our own links in a post get ?via=<platform>-<post title> (e.g. ?via=fb-lagos-vps-offer), so the admin funnel shows
+// which posts bring visitors who sign up and buy (portal/visits.js). Only royalmancloud.com and www.royalmancloud.com
+// (the storefront, where the visit counter runs); a link that already says where it came from is left alone.
+const VIA = { facebook: "fb", linkedin: "li", x: "x", telegram: "tg", threads: "th", whatsapp: "wa", tiktok: "tt" };
+export function tagLinks(text, platform, title) {
+  const slug = `${VIA[platform] ?? platform}-${String(title ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`.slice(0, 50).replace(/-+$/, "");
+  return String(text ?? "").replace(/https:\/\/(?:www\.)?royalmancloud\.com(?:\/[^\s]*)?/g, (m) => {
+    const [, link, tail] = m.match(/^(.*?)([.,!?;:)\]]*)$/);
+    if (/[?&](via|utm_source)=/.test(link)) return m;
+    const [base, hash] = [link.split("#")[0], link.includes("#") ? link.slice(link.indexOf("#")) : ""];
+    return `${base}${base.includes("?") ? "&" : "?"}via=${slug}${hash}${tail}`;
+  });
+}
+
 export async function postNow(ctx, platform, cardId, { slot = null } = {}) {
   const { db } = ctx;
   if (!PLATFORMS[platform]?.auto) throw new Error("This one is posted by hand.");
@@ -361,6 +375,7 @@ export async function postNow(ctx, platform, cardId, { slot = null } = {}) {
   if (!acct) throw new Error(`${PLATFORMS[platform].name} isn't connected yet.`);
   const { rows: [card] } = await db.query("SELECT id, title, caption, image, mime FROM marketing_cards WHERE id = $1", [cardId]);
   if (!card) throw new Error("Card not found.");
+  card.caption = tagLinks(card.caption, platform, card.title);
   const { rows: [row] } = await db.query("INSERT INTO marketing_posts (card_id, platform, how, status, slot) VALUES ($1, $2, $3, 'posting', $4) ON CONFLICT DO NOTHING RETURNING id",
     [cardId, platform, slot ? "auto" : "manual", slot]);
   if (!row) return { ok: false, skipped: true };
@@ -394,6 +409,7 @@ export async function remindNow(ctx, platform, cardId, { slot = null } = {}) {
   if (!t?.token || !t?.chatId) throw new Error("Telegram alerts aren't set up on the server (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID).");
   const { rows: [card] } = await db.query("SELECT id, title, caption, image, mime FROM marketing_cards WHERE id = $1", [cardId]);
   if (!card) throw new Error("Card not found.");
+  card.caption = tagLinks(card.caption, platform, card.title);
   const { rows: [row] } = await db.query("INSERT INTO marketing_posts (card_id, platform, how, status, slot) VALUES ($1, $2, $3, 'posting', $4) ON CONFLICT DO NOTHING RETURNING id",
     [cardId, platform, slot ? "auto" : "manual", slot]);
   if (!row) return { ok: false, skipped: true };
