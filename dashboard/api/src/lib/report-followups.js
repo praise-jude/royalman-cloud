@@ -2,6 +2,9 @@
 // with me") gets two short emails if they haven't ordered a fix for that website: one a day later with what to fix
 // first, one a week after the report. Off until the owner switches it on (Admin → Follow-ups). Every email has a stop
 // link; a stop covers every report for that email address. Nothing is sent to anyone who never left their details.
+// The free SEO scan's leads get the same two emails (seoFollowupsRound), under the same switch. They're counted in the
+// scan's own follow_ups / last_contact_at / outcome columns, which otherwise only the owner's "Find clients" scans
+// (ip_hash 'owner') use; those and LeadFinder's scans ('finder') are never touched here.
 import { sha256 } from "./crypto.js";
 
 const FIXES = ["seo-setup", "seo-monthly", "ai-visibility", "ai-visibility-business", "ndpa-kit", "webguard-fix", "speed-booster-fix", "accessibility-fix", "website-audit", "website-care"];
@@ -79,6 +82,73 @@ export async function reportFollowupsRound(ctx) {
     const m = followupEmail(row, which, site);
     const r = await ctx.mailer.sendNow({ to: row.email, subject: m.subject, text: m.text }).catch((e) => ({ ok: false, error: e.message }));
     if (r?.ok === false) ctx.log?.warn?.({ id: row.id, err: r.error }, "report follow-up not sent");
+    else sent++;
+  }
+  sent += (await seoFollowupsRound(ctx, site)).sent;
+  return { sent };
+}
+
+const SEO_FIXES = ["seo-setup", "seo-monthly"];
+const LEVEL_ORDER = { critical: 0, important: 1, minor: 2 };
+
+export function seoFollowupEmail(row, which, site) {
+  const link = `${site}/seo-scan?id=${row.id}&key=${leadKey(row.id, row.owner_key)}`;
+  const stop = `${site}/api/public/seo-scan/${row.id}/stop?t=${stopToken(row.id, row.owner_key)}`;
+  const issues = [...(row.result?.issues ?? [])].sort((a, b) => (LEVEL_ORDER[a.level] ?? 3) - (LEVEL_ORDER[b.level] ?? 3));
+  const top = issues.slice(0, 3).filter((i) => i.title).map((i) => `- ${i.title} (${i.level})`).join("\n");
+  const foot = `\nIf you'd rather not get these emails, open this link and we'll stop: ${stop}\n\nRoyalman Cloud\n${site}`;
+  if (which === 1) {
+    return {
+      subject: `${row.domain} scored ${row.score}/100 on Google: what to fix first`,
+      text: `Hello ${first(row.name)},
+
+Thank you for scanning ${row.domain} with our free SEO scan. It scored ${row.score}/100${issues.length ? `, with ${levels(row.result?.counts)} problem${issues.length === 1 ? "" : "s"}` : ""}.
+${top ? `\nWhat to fix first:\n${top}\n` : ""}
+Your scan: ${link}
+
+We can fix these for you so more customers find you on Google. Reply to this email and we'll go through the scan with you, free, and give you one price.
+${foot}`,
+    };
+  }
+  return {
+    subject: `${row.domain}: shall we get you higher on Google this week?`,
+    text: `Hello ${first(row.name)},
+
+A week ago ${row.domain} scored ${row.score}/100 on our SEO scan.${issues[0]?.title ? ` The most important problem was: ${issues[0].title}.` : ""}
+
+Scan it again for free to see where it stands now: ${site}/seo-scan
+
+If you'd like us to fix it, reply to this email with a good time to talk, and we'll take it from there.
+${foot}`,
+  };
+}
+
+export async function seoFollowupsRound(ctx, site) {
+  const { db } = ctx;
+  const { rows } = await db.query(`
+    SELECT s.id, s.domain, s.score, s.result, s.name, s.email, s.owner_key, s.follow_ups,
+      EXISTS (SELECT 1 FROM service_requests r WHERE r.package_id = ANY($1) AND r.status <> 'cancelled'
+        AND regexp_replace(lower(r.domain_name), '^www\\.', '') = regexp_replace(s.domain, '^www\\.', '')) AS ordered
+    FROM seo_scans s
+    WHERE s.lead_at IS NOT NULL AND s.status = 'done' AND s.email IS NOT NULL AND s.outcome IS NULL AND NOT s.contacted
+      AND COALESCE(s.ip_hash, '') NOT IN ('owner', 'finder')
+      AND ((s.follow_ups = 0 AND s.lead_at < now() - interval '1 day' AND s.lead_at > now() - interval '6 days')
+        OR (s.follow_ups = 1 AND s.last_contact_at < now() - interval '3 days' AND s.lead_at < now() - interval '7 days' AND s.lead_at > now() - interval '14 days'))
+      AND NOT EXISTS (SELECT 1 FROM seo_scans o WHERE o.email = s.email AND o.domain = s.domain AND o.lead_at > s.lead_at)
+      AND NOT EXISTS (SELECT 1 FROM seo_scans o WHERE o.email = s.email AND o.outcome IS NOT NULL)
+      -- Also left details on a Website Report lately: those follow-ups cover them.
+      AND NOT EXISTS (SELECT 1 FROM website_checks w WHERE w.email = s.email AND w.lead_at > now() - interval '14 days')
+    ORDER BY s.lead_at LIMIT 20`, [SEO_FIXES]);
+  let sent = 0;
+  for (const row of rows) {
+    if (row.ordered) { await db.query("UPDATE seo_scans SET follow_ups = 2, last_contact_at = now() WHERE id = $1", [row.id]); continue; }
+    const which = row.follow_ups + 1;
+    // Claim it first, so two rounds can never send the same email twice.
+    const { rowCount } = await db.query("UPDATE seo_scans SET follow_ups = follow_ups + 1, last_contact_at = now() WHERE id = $1 AND follow_ups = $2", [row.id, row.follow_ups]);
+    if (!rowCount) continue;
+    const m = seoFollowupEmail(row, which, site);
+    const r = await ctx.mailer.sendNow({ to: row.email, subject: m.subject, text: m.text }).catch((e) => ({ ok: false, error: e.message }));
+    if (r?.ok === false) ctx.log?.warn?.({ id: row.id, err: r.error }, "seo scan follow-up not sent");
     else sent++;
   }
   return { sent };

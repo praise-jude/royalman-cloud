@@ -96,3 +96,51 @@ test("website badge: latest score in the last 90 days as an SVG any website may 
   const bad = await portal.inject({ method: "GET", url: "/api/public/website-badge/%3Cscript%3E.svg" });
   assert.doesNotMatch(bad.body, /<script/);
 });
+
+test("SEO scan follow-ups: same two emails for free-scan leads; never to the owner's or LeadFinder's scans, after a stop, a contact or a Website Report lead", async () => {
+  const db = admin.ctx.db;
+  await db.query("INSERT INTO settings (key, value) VALUES ('report_followups', '{\"enabled\": true}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const sent = [];
+  admin.ctx.mailer = { ...admin.ctx.mailer, sendNow: async (m) => { sent.push(m); return { ok: true }; } };
+  const scanResult = { score: 61, counts: { critical: 1, important: 2, minor: 0 }, areas: {}, issues: [
+    { code: "a", level: "important", area: "Google", title: "The page has no description" },
+    { code: "b", level: "critical", area: "Security", title: "No padlock (SSL)" },
+    { code: "c", level: "important", area: "Google", title: "No main heading" }] };
+  const scan = async (domain, email, daysAgo, ipHash = "v1") => (await db.query(`INSERT INTO seo_scans (domain, ip_hash, status, score, result, name, email, lead_at, created_at)
+    VALUES ($1, $2, 'done', 61, $3, 'Tunde Bello', $4, now() - make_interval(days => $5), now() - make_interval(days => $5)) RETURNING id, owner_key`, [domain, ipHash, JSON.stringify(scanResult), email, daysAgo])).rows[0];
+  const a = await scan("tunde-shop.ng", "tunde@example.com", 2);
+  await scan("mine.ng", "owner-scan@example.com", 2, "owner");
+  await scan("finder.ng", "finder-scan@example.com", 2, "finder");
+  const talked = await scan("talked.ng", "talked@example.com", 2);
+  await db.query("UPDATE seo_scans SET contacted = true WHERE id = $1", [talked.id]);
+  await scan("both.ng", "both@example.com", 2);
+  await lead("both.ng", "both@example.com", 2); // a Website Report lead too: those emails cover them
+
+  await reportFollowupsRound(admin.ctx);
+  const mine = () => sent.filter((m) => /SEO scan/.test(m.text));
+  assert.deepEqual(mine().map((m) => m.to), ["tunde@example.com"]);
+  const [m1] = mine();
+  assert.match(m1.subject, /tunde-shop\.ng scored 61\/100 on Google/);
+  assert.match(m1.text, /Hello Tunde/);
+  assert.match(m1.text, /- No padlock \(SSL\) \(critical\)\n- The page has no description/, "critical first");
+  assert.match(m1.text, new RegExp(`/seo-scan\\?id=${a.id}&key=[0-9a-f]{24}`), "their link opens the problems");
+  const stop = m1.text.match(/http:\/\/portal\.test(\/api\/public\/seo-scan\/[^\s]+\/stop\?t=[0-9a-f]+)/)[1];
+
+  await reportFollowupsRound(admin.ctx);
+  assert.equal(mine().length, 1, "once");
+  // A week on: the second one.
+  await db.query("UPDATE seo_scans SET lead_at = lead_at - interval '6 days', last_contact_at = last_contact_at - interval '4 days' WHERE id = $1", [a.id]);
+  await reportFollowupsRound(admin.ctx);
+  assert.equal(mine().length, 2);
+  assert.match(mine()[1].subject, /shall we get you higher on Google/);
+
+  // The stop link covers every scan with that email.
+  const b = await scan("tunde-other.ng", "tunde@example.com", 2);
+  assert.equal((await portal.inject({ method: "GET", url: `/api/public/seo-scan/${b.id}/stop?t=wrong` })).statusCode, 404);
+  const s = await portal.inject({ method: "GET", url: stop });
+  assert.equal(s.statusCode, 200);
+  assert.match(s.body, /no more emails/);
+  await reportFollowupsRound(admin.ctx);
+  assert.equal(mine().length, 2, "nothing after a stop");
+  assert.equal((await db.query("SELECT outcome FROM seo_scans WHERE id = $1", [b.id])).rows[0].outcome, "no");
+});

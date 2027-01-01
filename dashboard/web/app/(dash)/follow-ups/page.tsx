@@ -43,9 +43,9 @@ function ReportLeads() {
       <div style={{ padding: "12px 16px" }} className="stack">
         <label className="row" style={{ gap: 8, alignItems: "center" }}>
           <input type="checkbox" checked={data.enabled} onChange={(e) => act(() => api("PUT", "/api/followups/report-leads/settings", { enabled: e.target.checked }), e.target.checked ? "Follow-up emails switched on" : "Follow-up emails switched off")} />
-          <b>Send two follow-up emails automatically</b>
+          <b>Send two follow-up emails automatically (Website Report and SEO scan leads)</b>
         </label>
-        <div className="note">One a day after the report (score and what to fix first), one a week after it. Not sent if they ordered a fix for that website, and every email has a stop link. <button className="btn sm" onClick={() => setShow(!show)}>{show ? "Hide" : "Show"} the emails</button></div>
+        <div className="note">One a day after the report or scan (score and what to fix first), one a week after it. Not sent if they ordered a fix for that website, and every email has a stop link. SEO scan leads are listed in SEO engine → Free scans; one marked as contacted there gets no more emails. <button className="btn sm" onClick={() => setShow(!show)}>{show ? "Hide" : "Show"} the emails</button></div>
         {show && data.preview.map((m, i) => (
           <div key={i} className="card" style={{ whiteSpace: "pre-wrap", fontSize: 13 }}><b>{i === 0 ? "After 1 day" : "After 7 days"}: {m.subject}</b>{"\n\n"}{m.text}</div>
         ))}

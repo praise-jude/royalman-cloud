@@ -139,7 +139,7 @@ function Scanner() {
             {scan.locked && res.issues.length > 0 && (
               <div className="card stack" style={{ gap: 6, borderColor: "var(--gold)" }}>
                 <b>🔒 We found {res.issues.length} problem{res.issues.length === 1 ? "" : "s"} on {scan.domain}</b>
-                <span className="soft small">See what {res.issues.length === 1 ? "it is" : "each one is"}, free: enter your name and email. To have {res.issues.length === 1 ? "it" : "them"} fixed for you, order the fix; step-by-step instructions come with it. Our team may get in touch about fixing it.</span>
+                <span className="soft small">See what {res.issues.length === 1 ? "it is" : "each one is"}, free: enter your name and email. To have {res.issues.length === 1 ? "it" : "them"} fixed for you, order the fix; step-by-step instructions come with it. We&apos;ll also email you what to fix first (two short emails, each with a stop link).</span>
                 {leadForm(`Show me the ${res.issues.length === 1 ? "problem" : "problems"}`)}
               </div>
             )}

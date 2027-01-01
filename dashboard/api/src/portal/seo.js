@@ -4,7 +4,7 @@ import { z } from "zod";
 import { llmsTxt, seoSettings } from "../lib/seo-engine.js";
 import { lockResult, normaliseDomain, runSeoScan } from "../lib/seo-scan.js";
 import { sha256 } from "../lib/crypto.js";
-import { leadKey } from "../lib/report-followups.js";
+import { leadKey, stopToken } from "../lib/report-followups.js";
 import { recordCrawl } from "../lib/seo-data.js";
 import { renderSample } from "../lib/sample-site.js";
 import { DANGEROUS, paid, renderClientReport, safetyCheck } from "../lib/client-reports.js";
@@ -129,6 +129,16 @@ export default async function seoRoutes(app, { ctx }) {
   });
 
   // "Help me fix it": the visitor's details reach the team (Admin → SEO engine → Free scans).
+  // The stop link in a follow-up email (lib/report-followups.js): no more follow-ups to that email address.
+  app.get("/api/public/seo-scan/:id/stop", { config: { public: true } }, async (req, reply) => {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const { rows: [w] } = id.success ? await db.query("SELECT id, email, owner_key FROM seo_scans WHERE id = $1", [id.data]) : { rows: [] };
+    const ok = w && w.email && String(req.query?.t ?? "") === stopToken(w.id, w.owner_key);
+    if (ok) await db.query("UPDATE seo_scans SET outcome = COALESCE(outcome, 'no') WHERE email = $1", [w.email]);
+    reply.code(ok ? 200 : 404).type("text/html; charset=utf-8");
+    return `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Royalman Cloud</title><body style="font-family:system-ui,sans-serif;max-width:520px;margin:60px auto;padding:0 20px;line-height:1.5"><h1 style="font-size:22px">${ok ? "Done: no more emails about your SEO scan." : "This link doesn't work."}</h1><p>${ok ? "You won't get any more follow-up emails from us about it." : "It may have been copied wrongly. Reply to our email and we'll stop them for you."}</p><p><a href="/">Royalman Cloud</a></p></body>`;
+  });
+
   app.post("/api/public/seo-scan/:id/lead", { config: { public: true } }, async (req, reply) => {
     const id = z.string().uuid().parse(req.params.id);
     const b = z.object({ name: z.string().trim().min(2).max(80), email: z.string().trim().email().max(200), phone: z.string().trim().max(30).optional() }).parse(req.body ?? {});
