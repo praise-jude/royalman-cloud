@@ -27,6 +27,7 @@ export async function sendWelcome(ctx, customerId) {
     `• Keep your website healthy and fixed automatically: ${url}/website-doctor`,
     "",
     `Your account: ${url}/account`,
+    `All our products, and our community where you can ask questions and see what's new: ${url}/links`,
     `Questions? Reply to this email or WhatsApp ${WHATSAPP}. A real person will answer.`,
   ].join("\n"), `welcome:${c.id}`);
 }
@@ -173,6 +174,7 @@ const NEW_CUSTOMER = {
       "• If something we set up doesn't work, tell us and we fix it.",
       "",
       `See everything we do: ${url}/services`,
+      `All our products and our community in one place: ${url}/links`,
       `Your account: ${url}/account`,
       "",
       `Questions before you start? Reply to this email or WhatsApp ${WHATSAPP}.`,

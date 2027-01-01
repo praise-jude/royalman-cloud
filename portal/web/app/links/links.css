@@ -1,0 +1,27 @@
+/* /links: every product and every place to follow us, one column, made for a phone opened from a bio link. */
+.ln { max-width: 640px; padding-block: 40px 56px; }
+.ln-head { text-align: center; display: grid; justify-items: center; gap: 8px; }
+.ln-head img { border-radius: 14px; }
+.ln-head h1 { font-size: clamp(24px, 5vw, 32px); line-height: 1.2; }
+.ln-head p { max-width: 46ch; }
+.ln-join { display: grid; justify-items: center; gap: 8px; margin: 24px 0 8px; text-align: center; }
+.ln-big { height: 50px; padding: 0 24px; font-size: 15px; width: 100%; max-width: 420px; }
+.ln-h { font-size: 15px; font-weight: 700; margin: 32px 0 10px; color: var(--soft); }
+.ln-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.ln-row { display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 4px 12px 4px 4px; }
+.ln-row:hover, .ln-row:focus-within { border-color: var(--gold-strong); }
+.ln-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 10px; color: var(--text); text-decoration: none !important; border-radius: 10px; }
+.ln-main:focus-visible { outline: 2px solid var(--gold-strong); outline-offset: 2px; }
+.ln-mark { flex: none; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; font-size: 14px; color: #fff; background: var(--m); }
+.ln-text { min-width: 0; display: grid; gap: 2px; }
+.ln-what { font-size: 13px; color: var(--soft); }
+.ln-url { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.ln-note { font-size: 12px; font-weight: 650; color: var(--warn, #F5A524); }
+.ln-also { flex: none; }
+.ln-follow { display: flex; justify-content: flex-start; }
+.ln-foot { margin-top: 32px; text-align: center; }
+@media (max-width: 480px) {
+  .ln-row { flex-wrap: wrap; padding: 4px; }
+  .ln-main { flex-basis: 100%; }
+  .ln-also { margin: 0 0 10px 68px; }
+}
