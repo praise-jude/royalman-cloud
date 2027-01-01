@@ -9,6 +9,7 @@
 // Each goes through billing.notify, whose dedupe key makes sure nobody gets the same email twice, however often this runs.
 import { naira } from "./billing.js";
 import { ensureWelcomeCode, offerWords, welcomeOffer } from "./welcome-offer.js";
+import { sweepUnconfirmed } from "./confirm-email.js";
 
 const WHATSAPP = "+234 803 630 5562";
 const first = (name) => String(name ?? "").trim().split(/\s+/)[0] || "there";
@@ -105,6 +106,7 @@ export async function sweepCustomerEmails(ctx) {
     n++;
   }
   n += await sweepNewCustomers(ctx);
+  n += await sweepUnconfirmed(ctx); // signed up but never confirmed their email: two reminders naming their cart
   return n;
 }
 

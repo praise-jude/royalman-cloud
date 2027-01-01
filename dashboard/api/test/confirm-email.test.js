@@ -4,6 +4,7 @@ import { makeApp, login } from "./helpers.js";
 import { buildPortalApp } from "../src/portal/app.js";
 import { createContext } from "../src/context.js";
 import { randomToken, sha256 } from "../src/lib/crypto.js";
+import { sweepUnconfirmed } from "../src/lib/confirm-email.js";
 
 // "Resend the confirm-your-email link": staff (one customer or everyone unconfirmed) and the customer's own button.
 let admin, portal, adminCall;
@@ -81,4 +82,38 @@ test("a customer can ask for a new link themselves", async () => {
   assert.match(again.json().error, /spam/);
   assert.equal((await (await session(done))("POST", "/api/account/resend-confirmation", {})).statusCode, 400, "already confirmed");
   assert.equal((await portal.inject({ method: "POST", url: "/api/account/resend-confirmation", payload: {} })).statusCode, 401, "signed out");
+});
+
+test("unconfirmed customers get two automatic reminders that name what's in their cart, then nothing more", async () => {
+  const signedUp = async (email, ago, opts) => { const id = await mk(email, opts); await db().query(`UPDATE customers SET created_at = now() - interval '${ago}' WHERE id = $1`, [id]); return id; };
+  const cart = (id, labels, kobo) => db().query("INSERT INTO saved_carts (customer_id, items, labels, estimate_kobo, updated_at) VALUES ($1, '[]', $2, $3, now() - interval '20 hours')", [id, labels, kobo]);
+  // other tests' customers are brand new, so they are not due; park them anyway
+  await db().query("UPDATE customers SET email_verified_at = now() WHERE email LIKE 'ce-%' AND email_verified_at IS NULL");
+  const withCart = await signedUp("cr-cart@example.com", "26 hours"), plain = await signedUp("cr-plain@example.com", "30 hours");
+  const fresh = await signedUp("cr-fresh@example.com", "2 hours"), old = await signedUp("cr-old@example.com", "12 days");
+  const done = await signedUp("cr-done@example.com", "2 days", { verified: true }), spoke = await signedUp("cr-spoke@example.com", "2 days");
+  await cart(withCart, ["uniqueembellish.com.ng"], 1_600_000);
+  await db().query("INSERT INTO notifications (customer_id, kind, subject, body) VALUES ($1, 'staff_message', 'Hello', 'A note from us')", [spoke]);
+
+  assert.equal(await sweepUnconfirmed(admin.ctx), 2);
+  const [m] = (await db().query("SELECT subject, body, dedupe_key FROM notifications WHERE customer_id = $1 AND kind = 'verify_email'", [withCart])).rows;
+  assert.equal(m.subject, "Confirm your email to finish getting uniqueembellish.com.ng");
+  assert.match(m.body, /• uniqueembellish\.com\.ng/);
+  assert.match(m.body, /about ₦16,000/);
+  assert.match(m.body, /verify-email\?token=/);
+  assert.match(m.body, /Domain names can be taken/);
+  assert.equal(m.dedupe_key, `verify_remind:${withCart}:1`);
+  const [p] = (await db().query("SELECT subject, body FROM notifications WHERE customer_id = $1 AND kind = 'verify_email'", [plain])).rows;
+  assert.equal(p.subject, "Confirm your email for Royalman Cloud");
+  for (const id of [fresh, old, done, spoke]) assert.equal((await links(id)).length, 0, "too new, too old, confirmed, or we just wrote to them");
+
+  assert.equal(await sweepUnconfirmed(admin.ctx), 0, "not twice");
+  // four days in: the second and last reminder
+  await db().query("UPDATE customers SET created_at = now() - interval '5 days' WHERE id = $1", [withCart]);
+  await db().query("UPDATE notifications SET created_at = now() - interval '3 days' WHERE customer_id = $1", [withCart]);
+  assert.equal(await sweepUnconfirmed(admin.ctx), 1);
+  assert.equal((await links(withCart)).length, 2);
+  await db().query("UPDATE notifications SET created_at = now() - interval '3 days' WHERE customer_id = $1", [withCart]);
+  assert.equal(await sweepUnconfirmed(admin.ctx), 0, "no third reminder");
+
 });
