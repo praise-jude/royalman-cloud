@@ -58,7 +58,7 @@ export function parseBrowse(text) {
   }
 }
 
-export default async function browseRoutes(app, { ctx, key, bad, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI }) {
+export default async function browseRoutes(app, { ctx, key, bad, limit, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI }) {
   const { db } = ctx;
   app.post("/api/codefix/v1/browse", { ...key, bodyLimit: 1024 * 1024 }, async (req, reply) => {
     const p = BROWSE.safeParse(req.body ?? {});
@@ -69,11 +69,11 @@ export default async function browseRoutes(app, { ctx, key, bad, take, tokenStat
     if (!settings.on_sale) return bad(reply, 403, "CodeFix isn't open yet");
     const plan = await codefixPlan(db, req.customer.id, settings);
     const stop = await sessionGate(req.customer.id, plan);
-    if (stop) return bad(reply, 429, stop);
+    if (stop) return limit(reply, plan, stop, "session");
     const useId = await take(req.customer.id, plan.daily);
-    if (!useId) return bad(reply, 429, `you've used today's ${plan.daily} CodeFix answers — try again tomorrow`);
+    if (!useId) return limit(reply, plan, `you've used today's ${plan.daily} CodeFix answers — try again tomorrow`, "repairs");
     const tk = await tokenState(req.customer.id, plan, settings);
-    if (tk.left !== null && tk.left <= 0) { await giveBack(useId); return bad(reply, 429, outOfTokens(tk, plan)); }
+    if (tk.left !== null && tk.left <= 0) { await giveBack(useId); return limit(reply, plan, outOfTokens(tk, plan), "tokens"); }
     try {
       const ai = await codefixAI(ctx);
       let used = null;

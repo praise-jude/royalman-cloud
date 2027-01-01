@@ -53,7 +53,7 @@ async function api(method, route, body) {
     body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(300_000) }).catch(() => { throw new Error("can't reach CodeFix — check your internet"); });
   const j = await res.json().catch(() => ({}));
   if (res.status === 401) saveKey(null);
-  if (!res.ok) throw Object.assign(new Error(j.error || `CodeFix answered ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(j.error || `CodeFix answered ${res.status}`), { status: res.status, limit: j.limit, upgrade: j.upgrade });
   return j;
 }
 
@@ -155,7 +155,7 @@ async function runJob(first) {
       body = { job: job.id, results: results.map((x) => ({ id: x.id, ok: x.ok, ...(x.text ? { text: x.text } : {}), ...(x.image ? { image: x.image } : {}) })) };
     }
   } catch (e) {
-    if (job && !job.stopped) { job.stopped = true; endJob({ type: "error", text: e.message, status: e.status }); }
+    if (job && !job.stopped) { job.stopped = true; endJob({ type: "error", text: e.message, status: e.status, limit: e.limit, upgrade: e.upgrade }); }
   }
 }
 
@@ -202,7 +202,7 @@ ipcMain.handle("api", async (_e, method, route, body) => {
   if (!/^\/api\/codefix\/v1\/(me|fix|chats|account|feedback|guest-passes)(\/|$|\?)/.test(route)) throw new Error("not allowed");
   // Feedback says which version of the app sent it.
   if (/^\/api\/codefix\/v1\/feedback$/.test(route) && body && typeof body === "object") body = { ...body, version: app.getVersion() };
-  try { return { ok: true, data: await api(method, route, body) }; } catch (e) { return { ok: false, error: e.message, status: e.status }; }
+  try { return { ok: true, data: await api(method, route, body) }; } catch (e) { return { ok: false, error: e.message, status: e.status, limit: e.limit, upgrade: e.upgrade }; }
 });
 const REPLY_LANGS = ["auto", "English", "Nigerian Pidgin", "Yoruba", "Igbo", "Hausa", "French"];
 ipcMain.handle("job-start", (_e, goal, reply) => {

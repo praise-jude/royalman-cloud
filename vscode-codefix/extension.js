@@ -118,7 +118,7 @@ function call(method, route, key, body, onReq, onLine) {
         let json = {};
         try { json = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { /* not JSON */ }
         if (res.statusCode >= 200 && res.statusCode < 300) resolve(json);
-        else reject(Object.assign(new Error(json.error || `CodeFix answered ${res.statusCode}`), { status: res.statusCode }));
+        else reject(Object.assign(new Error(json.error || `CodeFix answered ${res.statusCode}`), { status: res.statusCode, limit: json.limit, upgrade: json.upgrade }));
       });
     });
     req.on("timeout", () => req.destroy(new Error("CodeFix took too long — try again with less code")));
@@ -475,6 +475,8 @@ class Chat {
     } catch (e) {
       if (e.status === 401) { await this.ctx.secrets.delete(KEY); this.post({ type: "auth", signedIn: false, note: "Please sign in again." }); }
       else if (e.stopped) this.post({ type: "stopped" });
+      // Out of tokens, repairs or session minutes (402): no point asking again; say when it comes back and offer the plans.
+      else if (e.status === 402 || e.limit) this.post({ type: "limit", text: e.message, upgrade: e.upgrade !== false });
       // The AI is at its limit for the minute (429): like Claude Code, CodeFix waits and asks again by itself (3 times).
       else if (e.status === 429 && (opts.busyTries ?? 0) < 3) retry = (opts.busyTries ?? 0) + 1;
       else this.post({ type: "error", text: e.message + (e.status === 429 ? " (I tried again 3 times over 2 minutes. Try again in a few minutes, or send fewer files at a time.)" : "") });
@@ -1852,6 +1854,7 @@ ${voiceSrc ? '<script nonce="' + nonce + '" src="' + voiceSrc + '"></script>' : 
     if (m.type === "stopped") { liveEnd(); }
     if (m.type === "stopped") { add("muted", "Stopped. Tell CodeFix what to do next, or say <b>continue</b>."); pendingNext = ""; }
     if (m.type === "error") { liveEnd(); add("err", esc(m.text)); }
+    if (m.type === "limit") { liveEnd(); add("err", "⛔ " + esc(m.text.charAt(0).toUpperCase() + m.text.slice(1)) + "." + (m.upgrade ? ' <br><a data-page="/account/codefix?tab=plans"><b>Upgrade to CodeFix Student or Pro</b></a> to keep going now.' : "")); }
     if (m.type === "applied") { const b = document.querySelector('button[data-do="apply"][data-id="' + m.id + '"]'); if (b) { b.textContent = m.created ? "Created ✓" : (m.auto ? "Applied automatically ✓" : "Applied ✓") + "  (Ctrl+Z undoes it)"; b.disabled = true; } }
     // A conversation from before (after VS Code restarts or CodeFix updates), shown read-only: nothing in it runs again.
     if (m.type === "restore") {

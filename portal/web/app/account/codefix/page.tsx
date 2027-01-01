@@ -79,6 +79,12 @@ type Pasted = { path: string; code: string };
 
 const MAX_UPLOAD = 200_000;
 const copyText = (t: string) => navigator.clipboard?.writeText(t).catch(() => {});
+// Out of tokens, repairs or session minutes (the server answers 402 with limit + upgrade): say so and offer the plans,
+// instead of a message that disappears. Other errors stay a toast.
+const failed = (x: any, toast: (m: string) => void) => {
+  if (x?.body?.limit && x.body.upgrade && window.confirm(`${x.message}.\n\nSee the Student and Pro plans now?`)) window.location.href = "/account/codefix?tab=plans";
+  else toast(x.message);
+};
 const download = (name: string, code: string) => {
   const url = URL.createObjectURL(new Blob([code], { type: /\.svg$/i.test(name) ? "image/svg+xml" : "text/plain" }));
   const a = Object.assign(document.createElement("a"), { href: url, download: name.split("/").pop() || "fixed.txt" });
@@ -310,7 +316,7 @@ function AskForm({ mode, data, onDone, chatId, github = false }: { mode: "fix" |
       if (r.continued) toast("That conversation was full, so CodeFix carried on in a new one");
       onDone(await lookLoop(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`)));
       setFiles([]); setText(""); setPictures([]);
-    } catch (x: any) { toast(x.message); } finally { setBusy(false); }
+    } catch (x: any) { failed(x, toast); } finally { setBusy(false); }
   };
   const examples = mode === "design" && KIND_HINT[kind] ? KIND_HINT[kind] : mode === "design" ? "e.g. Build a website for my restaurant in Karu with a menu and WhatsApp orders — or paste your page and say: make it look professional on phones"
     : mode === "teach" ? "e.g. Paste your code and the error, and ask why it happens"
@@ -356,7 +362,7 @@ function SiteForm({ data, onDone, chatId, domain }: { data: Data; onDone: (c: Ch
       const r = await api<{ chatId: string }>("POST", "/api/account/codefix", { mode: "site", chatId, question, reply: replyLang(), ...where });
       onDone(await api<Chat>("GET", `/api/account/codefix/chats/${r.chatId}`));
       setQuestion("");
-    } catch (x: any) { toast(x.message); } finally { setBusy(false); }
+    } catch (x: any) { failed(x, toast); } finally { setBusy(false); }
   };
   return (
     <form onSubmit={send} className="card stack" style={{ gap: 10 }}>
@@ -560,14 +566,14 @@ function ChatView({ chat, data, onNew, onUpdate }: { chat: Chat; data: Data; onN
   const figma = async () => {
     setBusy(true);
     try { await api("POST", "/api/account/codefix", { mode: "design", chatId: chat.id, question: "Make this design as an editable SVG file for Figma and Adobe XD (design.svg), the same size, layout, colours and text." }); onUpdate(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`)); }
-    catch (x: any) { toast(x.message); } finally { setBusy(false); }
+    catch (x: any) { failed(x, toast); } finally { setBusy(false); }
   };
   // "Do this" on one of CodeFix's recommendations asks for it in this chat.
   const doThis = async (question: string) => {
     if (busy) return;
     setBusy(true);
     try { await api("POST", "/api/account/codefix", { mode: chat.mode, chatId: chat.id, question, reply: replyLang(), features: feats(!!chat.github && !chat.github.build) }); onUpdate(await lookLoop(await api<Chat>("GET", `/api/account/codefix/chats/${chat.id}`))); }
-    catch (x: any) { toast(x.message); } finally { setBusy(false); }
+    catch (x: any) { failed(x, toast); } finally { setBusy(false); }
   };
   const lastAt = chat.messages.length - 1;
   const siteDomain = chat.messages.find((m) => m.role === "user" && m.site)?.role === "user" ? (chat.messages.find((m) => m.role === "user" && m.site) as any).site.domain : undefined;

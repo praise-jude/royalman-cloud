@@ -42,7 +42,7 @@ test("Admin → CodeFix: usage, top users, money and per-account controls (extra
   assert.equal(found.length, 1); assert.equal(found[0].plan.name, "Free"); assert.equal(found[0].plan.tokens, 1000); assert.equal(found[0].today.repairs, 1);
   // Extra tokens: an account out of today's tokens can carry on.
   await db.query("UPDATE codefix_uses SET tokens = 1000 WHERE customer_id = $1", [n.id]);
-  assert.equal((await n.me("POST", "/api/account/codefix", { files: [{ path: "a.js", code: "let a = 1" }] })).statusCode, 429);
+  assert.equal((await n.me("POST", "/api/account/codefix", { files: [{ path: "a.js", code: "let a = 1" }] })).statusCode, 402);
   assert.equal((await dev("POST", `/api/codefix-admin/customers/${n.id}`, { addTokens: 5000 })).statusCode, 403);
   const add = await owner("POST", `/api/codefix-admin/customers/${n.id}`, { addTokens: 5000 });
   assert.equal(add.statusCode, 200, add.body); assert.equal(add.json().bonus, 5000);

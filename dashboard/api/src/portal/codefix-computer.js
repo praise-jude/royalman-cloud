@@ -62,7 +62,7 @@ export function resultBlocks(pending, results) {
   });
 }
 
-export default async function computerRoutes(app, { ctx, key, bad, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI }) {
+export default async function computerRoutes(app, { ctx, key, bad, limit, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI }) {
   const { db } = ctx;
   const jobs = ctx.codefixJobs ??= new Map();
   const sweep = () => { const now = Date.now(); for (const [k, j] of jobs) if (now - j.touched > IDLE) jobs.delete(k); };
@@ -105,11 +105,11 @@ export default async function computerRoutes(app, { ctx, key, bad, take, tokenSt
     if (job.turns >= MAX_TURNS) { jobs.delete(id); return { job: id, say: `I've taken ${MAX_TURNS} turns on this job, so I've stopped here. Tell me what's left and I'll start again.`, actions: [], done: true }; }
 
     const stop = await sessionGate(cid, plan);
-    if (stop) return bad(reply, 429, stop);
+    if (stop) return limit(reply, plan, stop, "session");
     const useId = await take(cid, plan.daily);
-    if (!useId) return bad(reply, 429, `you've used today's ${plan.daily} CodeFix answers — try again tomorrow`);
+    if (!useId) return limit(reply, plan, `you've used today's ${plan.daily} CodeFix answers — try again tomorrow`, "repairs");
     const tk = await tokenState(cid, plan, settings);
-    if (tk.left !== null && tk.left <= 0) { await giveBack(useId); return bad(reply, 429, outOfTokens(tk, plan)); }
+    if (tk.left !== null && tk.left <= 0) { await giveBack(useId); return limit(reply, plan, outOfTokens(tk, plan), "tokens"); }
     try {
       const messages = [...job.messages, { role: "user", content: add }];
       const r = await ai.computer(COMPUTER_SYSTEM, messages, { model: plan.model, effort: "medium" });

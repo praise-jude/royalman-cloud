@@ -70,7 +70,7 @@ export function parseSummary(text) {
   return out;
 }
 
-export default async function studyRoutes(app, { ctx, bad, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI, BODY }) {
+export default async function studyRoutes(app, { ctx, bad, limit: planLimit, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI, BODY }) {
   const { db, cfg, limiter } = ctx;
   const limit = async (reply, key, n) => { const r = await limiter.take(key, cfg.env === "test" ? n * 100 : n); if (!r.ok) { reply.code(429).send({ error: "too many tries — wait a minute" }); return false; } return true; };
   const link = (code) => `${cfg.portalUrl}/codefix/test/${code}`;
@@ -123,11 +123,11 @@ export default async function studyRoutes(app, { ctx, bad, take, tokenState, spe
     const plan = await codefixPlan(db, req.customer.id, settings);
     const ai = await codefixAI(ctx);
     const stop = await sessionGate(req.customer.id, plan);
-    if (stop) return bad(reply, 429, stop);
+    if (stop) return planLimit(reply, plan, stop, "session");
     const useId = await take(req.customer.id, plan.daily);
-    if (!useId) return bad(reply, 429, `you've used today's ${plan.daily} CodeFix answers — try again tomorrow`);
+    if (!useId) return planLimit(reply, plan, `you've used today's ${plan.daily} CodeFix answers — try again tomorrow`, "repairs");
     const tk = await tokenState(req.customer.id, plan, settings);
-    if (tk.left !== null && tk.left <= 0) { await giveBack(useId); return bad(reply, 429, outOfTokens(tk, plan)); }
+    if (tk.left !== null && tk.left <= 0) { await giveBack(useId); return planLimit(reply, plan, outOfTokens(tk, plan), "tokens"); }
     try {
       let used = null;
       const content = studyText(s, rows);

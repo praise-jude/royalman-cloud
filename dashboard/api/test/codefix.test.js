@@ -148,7 +148,8 @@ test("CodeFix on the website: closed until switched on; fix with before/after; p
   const ov = (await t.me("GET", "/api/account/codefix")).json();
   assert.equal(ov.used, 3); assert.equal(ov.plan.daily, 3); assert.equal(ov.chats.length, 2);
   const over = await t.me("POST", "/api/account/codefix", { question: "help", error: "x" });
-  assert.equal(over.statusCode, 429); assert.match(over.json().error, /today's 3 repairs/);
+  assert.equal(over.statusCode, 402); assert.match(over.json().error, /today's 3 repairs/);
+  assert.equal(over.json().limit, "repairs"); assert.equal(over.json().upgrade, true); assert.match(over.json().plansUrl, /\/account\/codefix\?tab=plans$/);
   // Plans: Student gives 40 a day and 10 files.
   await db.query("INSERT INTO dev_subscriptions (customer_id, product_id, paid_until) VALUES ($1, 'codefix_student', now() + interval '30 days')", [t.id]);
   assert.equal((await t.me("GET", "/api/account/codefix")).json().plan.daily, 40);
@@ -341,7 +342,8 @@ test("CodeFix tokens, like Claude Code: each answer's tokens count against the d
   await db.query("UPDATE customers SET codefix_bonus = 0 WHERE email = 'tokens@example.ng'");
   await db.query("UPDATE codefix_uses SET tokens = 300 WHERE customer_id = $1", [t.id]);
   const out = await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }] });
-  assert.equal(out.statusCode, 429);
+  assert.equal(out.statusCode, 402, "limit reached, not 'busy': the apps must not retry");
+  assert.equal(out.json().limit, "tokens"); assert.equal(out.json().upgrade, true);
   assert.match(out.json().error, /today's CodeFix allowance \(300 tokens\).*midnight, Lagos time.*Student gives 500,000 tokens a day and Pro 2,000,000/);
   assert.equal((await t.me("GET", "/api/account/codefix")).json().used, 1, "a refused request isn't counted");
   // Unlimited accounts have no token limit and no gift.
@@ -373,7 +375,7 @@ test("CodeFix sessions and weekly tokens, like Claude Code: active minutes per 4
   const mid = (await t.me("GET", "/api/account/codefix")).json().usage.session;
   assert.equal(mid.used, 10, "1 + 3 + 3 + 3 minutes; the 2 hours since don't count");
   const stop = await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }] });
-  assert.equal(stop.statusCode, 429);
+  assert.equal(stop.statusCode, 402); assert.equal(stop.json().limit, "session");
   assert.match(stop.json().error, /this session's 10 minutes of CodeFix\. It comes back at .+, Lagos time \(4 hours after your session started\).*Student and Pro/);
   const before = (await db.query("SELECT count(*)::int AS n FROM codefix_uses WHERE customer_id = $1", [t.id])).rows[0].n;
   assert.equal(before, 4, "a refused message isn't counted");
@@ -391,7 +393,7 @@ test("CodeFix sessions and weekly tokens, like Claude Code: active minutes per 4
   const wk = (await t.me("GET", "/api/account/codefix")).json().usage;
   assert.equal(wk.weekFull, true); assert.equal(wk.left, 0);
   const full = await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }] });
-  assert.equal(full.statusCode, 429);
+  assert.equal(full.statusCode, 402); assert.equal(full.json().limit, "tokens");
   assert.match(full.json().error, /this week's CodeFix allowance \(150,000 tokens\)\. It comes back on Monday at midnight, Lagos time/);
   await db.query("UPDATE customers SET codefix_bonus = 5000 WHERE id = $1", [t.id]);
   assert.equal((await t.me("POST", "/api/account/codefix", { files: [{ path: "cart.php", code: BUGGY }] })).statusCode, 200, "gift tokens go past the weekly cap, like extra usage");

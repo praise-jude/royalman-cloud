@@ -53,6 +53,11 @@ export function sameFile(a, b) {
 export default async function codefixRoutes(app, { ctx }) {
   const { db, cfg, limiter, sealer } = ctx;
   const bad = (reply, code, error) => reply.code(code).send({ error });
+  // Out of today's/this week's tokens, repairs or session minutes: 402, not 429 (which means "the AI is busy, try again"),
+  // so the apps stop and show the message with an Upgrade button instead of retrying. upgrade: a bigger plan would help.
+  const plansUrl = `${String(cfg.portalUrl || "https://royalmancloud.com").replace(/\/$/, "")}/account/codefix?tab=plans`;
+  const limit = (reply, plan, error, kind) =>
+    reply.code(402).send({ error, limit: kind, upgrade: !(plan?.plan === "pro" && !plan?.guest), plansUrl });
   const usedToday = async (id) => (await db.query(`SELECT count(*)::int AS n FROM codefix_uses WHERE customer_id = $1 AND repair AND created_at >= ${DAY_START}`, [id])).rows[0].n;
   // One use of today's allowance, inserted first so many clicks at once can't pass the limit; given back if the AI fails.
   const take = async (id, limit) => (await db.query(`INSERT INTO codefix_uses (customer_id) SELECT $1
@@ -128,7 +133,7 @@ export default async function codefixRoutes(app, { ctx }) {
     : `you've used today's CodeFix allowance (${num(tk.daily)} tokens). It comes back at midnight, Lagos time${plan.plan === "pro" ? "" : ` — or upgrade: Student gives ${num(500_000)} tokens a day and Pro ${num(2_000_000)}`}`;
   const num = (x) => Number(x).toLocaleString("en");
   // Usability tests with real people (their own file).
-  await studyRoutes(app, { ctx, bad, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI, BODY });
+  await studyRoutes(app, { ctx, bad, limit, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI, BODY });
   const ghOf = async (customerId) => {
     const { rows: [g] } = await db.query("SELECT * FROM codefix_github WHERE customer_id = $1", [customerId]);
     if (!g) throw Object.assign(new Error("connect GitHub first"), { statusCode: 400 });
@@ -183,13 +188,13 @@ export default async function codefixRoutes(app, { ctx }) {
       if (chat.messages.length >= 40) { carried = chat.messages.slice(-6); chat = null; }
     }
     const stop = await sessionGate(customer.id, plan);
-    if (stop) return bad(reply, 429, stop);
+    if (stop) return limit(reply, plan, stop, "session");
     const useId = await take(customer.id, plan.daily);
-    if (!useId) return bad(reply, 429, `you've used today's ${plan.daily} repairs${plan.plan === "pro" ? "" : " — CodeFix Student gives 40 a day and Pro 150"}. More tomorrow`);
+    if (!useId) return limit(reply, plan, `you've used today's ${plan.daily} repairs${plan.plan === "pro" ? "" : " — CodeFix Student gives 40 a day and Pro 150"}. More tomorrow`, "repairs");
     const tk = await tokenState(customer.id, plan, s);
     if (tk.left !== null && tk.left <= 0) {
       await giveBack(useId);
-      return bad(reply, 429, outOfTokens(tk, plan));
+      return limit(reply, plan, outOfTokens(tk, plan), "tokens");
     }
     try {
       const secrets = new Map();
@@ -548,9 +553,9 @@ export default async function codefixRoutes(app, { ctx }) {
   });
   const key = { config: { public: true, codefixKey: true } };
   // CodeFix works the browser for the customer (Chrome), one step at a time.
-  await browseRoutes(app, { ctx, key, bad, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI });
+  await browseRoutes(app, { ctx, key, bad, limit, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI });
   // CodeFix works the customer's computer (the Windows desktop app), Student and Pro only.
-  await computerRoutes(app, { ctx, key, bad, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI });
+  await computerRoutes(app, { ctx, key, bad, limit, take, tokenState, spend, sessionGate, outOfTokens, giveBack, notARepair, codefixPlan, codefixSettings, codefixAI });
   // The account menu (who, plan, usage, links, feedback, guest passes), the same in every app.
   await accountRoutes(app, { ctx, key, bad, tokenState, codefixPlan, codefixSettings });
   app.get("/api/codefix/v1/me", key, async (req) => {

@@ -12,9 +12,18 @@ const files = new Map();
 
 async function api(method, route, body) {
   const r = await cf.api(method, route, body);
-  if (!r.ok) { if (r.status === 401) showSignIn("Please sign in again."); throw Object.assign(new Error(r.error), { status: r.status }); }
+  if (!r.ok) { if (r.status === 401) showSignIn("Please sign in again."); throw Object.assign(new Error(r.error), { status: r.status, limit: r.limit, upgrade: r.upgrade }); }
   return r.data;
 }
+// An error for the chat. Out of tokens, repairs or session minutes (402 with limit): when it comes back, plus the plans.
+const errHtml = (e) => e.limit
+  ? "⛔ " + esc(e.message.charAt(0).toUpperCase() + e.message.slice(1)) + "." + (e.upgrade !== false ? ' <br><a href="#" data-plans><b>Upgrade to CodeFix Student or Pro</b></a> to keep going now.' : "")
+  : esc(e.message);
+document.addEventListener("click", (ev) => {
+  if (!ev.target.closest?.("[data-plans]")) return;
+  ev.preventDefault();
+  cf.open("https://royalmancloud.com/account/codefix?tab=plans");
+});
 function add(cls, html) { $("hello")?.remove(); const d = document.createElement("div"); d.className = "msg " + cls; d.innerHTML = html; $("log").appendChild(d); $("log").scrollTop = $("log").scrollHeight; return d; }
 const scroll = () => { $("log").scrollTop = $("log").scrollHeight; };
 
@@ -69,7 +78,7 @@ async function chat(t) {
     wait.remove();
     render(r.answer, Date.now() - at);
     if (r.usage) showLeft(r.usage); else api("GET", "/api/codefix/v1/me").then((m) => { me = m; showLeft(m.usage); }).catch(() => {});
-  } catch (e) { wait.remove(); add("err", esc(e.message)); }
+  } catch (e) { wait.remove(); add("err", errHtml(e)); }
   finally { busy = false; setMode(mode); }
 }
 
@@ -164,8 +173,9 @@ function finish(ev) {
   else if (ev.type === "stopped") { jobWaiting = false; endLine(`Stopped · ${ev.why}`); }
   else if (ev.type === "error") {
     jobWaiting = false;
-    if (ev.status === 402) { $("upgrade").hidden = false; }
-    add("err", esc(ev.text));
+    // 402 without limit: working the computer needs Student or Pro (the box); with limit: out of tokens or minutes.
+    if (ev.status === 402 && !ev.limit) { $("upgrade").hidden = false; }
+    add("err", ev.limit ? errHtml({ message: ev.text, limit: ev.limit, upgrade: ev.upgrade }) : esc(ev.text));
   }
   jobView = null;
   setMode(mode);

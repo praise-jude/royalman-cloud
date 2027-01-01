@@ -18,9 +18,18 @@ async function api(method, route, body) {
   const res = await fetch(SERVER + route, { method, headers: { authorization: `Bearer ${key}`, "x-codefix-client": "chrome", ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined })
     .catch(() => { throw new Error("can't reach CodeFix — check your internet"); });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(j.error || `CodeFix answered ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(j.error || `CodeFix answered ${res.status}`), { status: res.status, limit: j.limit, upgrade: j.upgrade });
   return j;
 }
+// An error for the chat. Out of tokens, repairs or session minutes (402 with limit): when it comes back, plus the plans.
+const errHtml = (e) => e.limit
+  ? "⛔ " + esc(e.message.charAt(0).toUpperCase() + e.message.slice(1)) + "." + (e.upgrade !== false ? ' <br><a href="#" data-plans><b>Upgrade to CodeFix Student or Pro</b></a> to keep going now.' : "")
+  : esc(e.message);
+document.addEventListener("click", (ev) => {
+  if (!ev.target.closest?.("[data-plans]")) return;
+  ev.preventDefault();
+  chrome.tabs.create({ url: `${SERVER}/account/codefix?tab=plans` });
+});
 
 function add(cls, inner) { $("hello")?.remove(); const d = document.createElement("div"); d.className = "msg " + cls; d.innerHTML = inner; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }
 const showLeft = (left, daily) => { if (daily != null) $("left").textContent = `${left} of ${daily} left today`; };
@@ -157,7 +166,7 @@ async function ask(body, label, shown, opts = {}) {
     showLeft(Math.max(0, r.daily - r.used), r.daily);
   } catch (e) {
     if (e.status === 401) { await chrome.storage.local.remove("key"); return showAuth("Please sign in again."); }
-    add("err", esc(e.message));
+    add("err", errHtml(e));
     if (talking) setTimeout(() => voiceAfter({ problem: `Sorry, that didn't work. ${e.message}` }), 0);
   } finally { working(false); }
   if (again) return ask(...again);
@@ -413,7 +422,7 @@ async function runAgent() {
       chrome.scripting.executeScript({ target: { tabId }, func: agentLook }).catch(() => {});
       let r;
       try { r = await api("POST", "/api/codefix/v1/browse", { goal: A.goal, ...page, steps: A.steps.slice(-15), reply: $("reply").value, ...(shot ? { screenshot: shot.split(",")[1] } : {}) }); }
-      catch (e) { if (e.status === 401) { await chrome.storage.local.remove("key"); showAuth("Please sign in again."); } else add("err", esc(e.message)); break; }
+      catch (e) { if (e.status === 401) { await chrome.storage.local.remove("key"); showAuth("Please sign in again."); } else add("err", errHtml(e)); break; }
       if (A.stop) break;
       const a = r.action;
       // A longer job starts with CodeFix's plan, like Claude: what it is going to do, in order.
