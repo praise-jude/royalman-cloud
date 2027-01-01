@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Amara dating sample</title>
+<meta name="claude:search" content="A working sample of a dating website called Amara. You create a profile, swipe through singles, like, pass, super like or send a compliment, match when both people like each other, and chat. It also has membership plans, safety tools (block, report, selfie verification) and an admin dashboard. Looks like a premium dating app, similar to Tinder, Bumble or Hinge.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff6f4,#170c10);--card:light-dark(#fff,#24141a);--ink:light-dark(#2a1017,#fbe9ec);--dim:light-dark(#7a5a62,#c4a3ab);--line:light-dark(#f1d9dc,#3d242c);--soft:light-dark(#ffe6ea,#3a1822);--rose:#e8355a;--deep:light-dark(#b81d43,#ff7a95);--gold:#f5b53d;--teal:light-dark(#0f8a72,#3fd1b0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"DM Serif Display",Georgia,serif;font-weight:400;line-height:1.05;margin:0}
+h2{font-size:clamp(28px,4vw,40px)}h3{font-size:22px}
+p{margin:.4em 0}a{color:var(--deep)}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:999px;min-height:44px;padding:0 18px;font-weight:700;background:var(--soft);color:var(--ink)}
+button.main{background:var(--rose);color:#fff}button.ghost{background:transparent;border:1.5px solid var(--line)}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+input,select,textarea{width:100%;min-height:44px;font-size:16px;padding:10px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--card)}
+textarea{min-height:90px;resize:vertical}
+label{display:block;font-weight:700;font-size:14px;margin:12px 0 4px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+.scroll{overflow-x:auto}
+.muted{color:var(--dim)}.small{font-size:13px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.grow{flex:1}
+/* top bar */
+header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+header .wrap{display:flex;align-items:center;gap:14px;min-height:64px}
+.logo{display:flex;align-items:center;gap:8px;font-family:"DM Serif Display",serif;font-size:28px;text-decoration:none;color:var(--ink)}
+nav{display:flex;gap:4px;overflow-x:auto;flex:1}
+nav a{flex:none;text-decoration:none;color:var(--dim);font-weight:700;padding:10px 14px;border-radius:999px;min-height:44px;display:flex;align-items:center;gap:6px}
+nav a.on{background:var(--soft);color:var(--deep)}
+.badge{background:var(--rose);color:#fff;border-radius:999px;font-size:12px;padding:1px 7px;font-weight:800}
+.bell{position:relative;padding:0 12px}
+.bell .badge{position:absolute;top:2px;right:0}
+.note{font-size:13px;color:var(--dim);text-align:center;padding:8px 16px;border-bottom:1px solid var(--line)}
+main{min-height:70vh}
+/* welcome */
+.hero{background:var(--rose);color:#fff}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:center;padding-block:48px}
+.hero h1{font-size:clamp(40px,6vw,64px)}
+.hero p{font-size:18px;max-width:34em;opacity:.95}
+.hero button.main{background:#fff;color:var(--rose)}
+.fan{position:relative;height:420px}
+.fan .pc{position:absolute;width:230px;left:50%;top:20px;border-radius:22px;overflow:hidden;box-shadow:0 20px 50px #0004;background:#fff;color:#2a1017}
+.fan .pc svg{display:block;width:100%;height:auto}
+.fan .pc b{display:block;padding:10px 14px;font-size:17px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding-block:36px}
+.step{display:flex;gap:12px;align-items:flex-start}
+.step i{flex:none;width:44px;height:44px;border-radius:50%;background:var(--soft);color:var(--deep);display:grid;place-items:center;font-style:normal;font-weight:800}
+.join{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:24px;max-width:720px;margin:0 auto 48px}
+.prog{height:8px;border-radius:9px;background:var(--soft);overflow:hidden;margin:12px 0}
+.prog i{display:block;height:100%;background:var(--rose);transition:width .3s}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:40px;padding:0 14px;font-weight:600;background:transparent;border:1.5px solid var(--line)}
+.chip[aria-pressed=true]{background:var(--rose);border-color:var(--rose);color:#fff}
+.err{color:var(--deep);font-weight:700;font-size:14px;min-height:1.4em}
+/* discover */
+.disc{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px;padding-block:24px}
+.stack{position:relative;height:600px;max-width:420px;margin:0 auto;width:100%}
+.card{position:absolute;inset:0;border-radius:26px;overflow:hidden;background:var(--card);box-shadow:0 18px 40px #3a0a1a30;touch-action:none;user-select:none;transition:transform .3s ease;display:flex;flex-direction:column}
+.card.back{transform:scale(.95) translateY(14px);filter:brightness(.97)}
+.card .ph{position:relative;flex:1;min-height:0;overflow:hidden}
+.card .ph svg,.card .ph img{width:100%;height:100%;object-fit:cover;display:block}
+.card .info{position:absolute;left:0;right:0;bottom:0;padding:70px 18px 16px;background:linear-gradient(transparent,#1a0610e6);color:#fff}
+.card .info h3{font-size:30px}
+.pct{display:inline-block;background:var(--gold);color:#2a1017;font-weight:800;border-radius:999px;padding:2px 10px;font-size:14px}
+.ver{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#2f8cff;color:#fff;font-size:13px;vertical-align:middle}
+.onl{display:inline-block;width:10px;height:10px;border-radius:50%;background:#2ecc71;margin-right:4px}
+.stamp{position:absolute;top:26px;font:800 30px Manrope;padding:4px 14px;border:4px solid;border-radius:10px;opacity:0;pointer-events:none}
+.stamp.yes{left:20px;color:#2ecc71;transform:rotate(-14deg)}.stamp.no{right:20px;color:#ff4d6d;transform:rotate(14deg)}.stamp.sup{left:50%;translate:-50%;top:auto;bottom:180px;color:#2f8cff}
+.acts{display:flex;justify-content:center;gap:12px;margin-top:18px;flex-wrap:wrap}
+.acts button{width:58px;height:58px;padding:0;border-radius:50%;background:var(--card);border:1.5px solid var(--line);box-shadow:0 6px 16px #3a0a1a1a;display:grid;place-items:center}
+.acts button.big{width:68px;height:68px}
+.acts svg{width:26px;height:26px}
+.side{display:flex;flex-direction:column;gap:16px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px}
+.panel h3{font-size:20px;margin-bottom:6px}
+.why{margin:6px 0 0;padding-left:18px;font-size:14px}
+.faces{display:flex;gap:8px;flex-wrap:wrap}
+.face{width:52px;height:52px;border-radius:50%;overflow:hidden;flex:none;border:2px solid var(--card);box-shadow:0 0 0 2px var(--line);padding:0;min-height:0;background:none}
+.face svg,.face img{width:100%;height:100%;display:block;object-fit:cover}
+.lock{font-size:13px;color:var(--deep);font-weight:700}
+.empty{text-align:center;padding:60px 20px}
+/* matches */
+.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px}
+.mc{background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;text-align:left;padding:0;min-height:0;font-weight:600;display:block;width:100%}
+.mc .pic{aspect-ratio:4/5;overflow:hidden}.mc .pic svg,.mc .pic img{width:100%;height:100%;display:block;object-fit:cover}
+.mc .t{padding:10px 12px}
+.blur .pic{filter:blur(12px)}
+.exp{display:inline-block;font-size:12px;background:var(--soft);color:var(--deep);border-radius:999px;padding:1px 8px;font-weight:800}
+section.pad{padding-block:28px}
+/* chats */
+.chat{display:grid;grid-template-columns:300px minmax(0,1fr);gap:0;border:1px solid var(--line);border-radius:22px;overflow:hidden;background:var(--card);height:min(72vh,680px);margin-block:24px}
+.clist{border-right:1px solid var(--line);overflow-y:auto}
+.ci{display:flex;gap:10px;align-items:center;width:100%;border-radius:0;padding:12px 14px;min-height:68px;background:transparent;text-align:left;font-weight:600;border-bottom:1px solid var(--line)}
+.ci.on{background:var(--soft)}
+.ci .face{width:44px;height:44px}
+.ci .l{display:block;font-weight:400;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conv{display:flex;flex-direction:column;min-height:0}
+.ch{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.ch .face{width:40px;height:40px}
+.msgs{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:8px}
+.b{max-width:75%;padding:9px 13px;border-radius:18px;background:var(--soft);align-self:flex-start;overflow-wrap:anywhere}
+.b.me{align-self:flex-end;background:var(--rose);color:#fff}
+.b img{max-width:220px;border-radius:12px;display:block}
+.b .s{display:block;font-size:12px;opacity:.75;margin-top:2px}
+.gift{font-size:34px;line-height:1}
+.typing{align-self:flex-start;color:var(--dim);font-size:14px}
+.compose{border-top:1px solid var(--line);padding:10px}
+.emo{display:flex;gap:2px;overflow-x:auto;margin-bottom:6px}
+.emo button{min-height:40px;padding:0 8px;background:transparent;font-size:20px}
+.compose form{display:flex;gap:8px}
+.compose input[type=text]{flex:1}
+.ib{width:44px;padding:0;display:grid;place-items:center;flex:none}
+.ib svg{width:22px;height:22px}
+.back-btn{display:none}
+/* plans */
+.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding-block:24px}
+.plan{background:var(--card);border:1.5px solid var(--line);border-radius:24px;padding:22px;display:flex;flex-direction:column;gap:8px}
+.plan.hot{border-color:var(--rose);box-shadow:0 14px 36px #e8355a33}
+.plan .price{font-size:36px;font-family:"DM Serif Display",serif}
+.plan ul{padding-left:20px;margin:6px 0 12px;flex:1}
+.plan li{margin:4px 0}
+/* profile & admin */
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;padding-block:24px}
+.meter{height:12px;border-radius:9px;background:var(--soft);overflow:hidden}.meter i{display:block;height:100%;background:var(--teal)}
+.tog{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.tog input{width:24px;height:24px;min-height:0;flex:none;accent-color:var(--rose)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;padding-block:20px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px}
+.kpi b{display:block;font-size:34px;font-family:"DM Serif Display",serif;line-height:1.1}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--dim)}
+.tag{font-size:12px;font-weight:800;border-radius:999px;padding:2px 8px;background:var(--soft)}
+/* modal, toast */
+#modal{position:fixed;inset:0;background:#1a061099;display:none;place-items:center;z-index:50;padding:16px}
+#modal.show{display:grid}
+#modal .box{background:var(--card);border-radius:24px;max-width:480px;width:100%;max-height:90vh;overflow-y:auto;padding:22px}
+.matchbox{text-align:center}
+.matchbox .pair{display:flex;justify-content:center;margin:18px 0}
+.matchbox .pair .face{width:110px;height:110px;border:4px solid var(--card)}
+.matchbox .pair .face+.face{margin-left:-22px}
+.matchbox h2{color:var(--rose);font-size:44px}
+#toast{position:fixed;left:50%;bottom:22px;translate:-50%;background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:14px;font-weight:700;z-index:60;opacity:0;transition:opacity .25s;pointer-events:none;max-width:90vw}
+#toast.show{opacity:1}
+.pmodal .pic{border-radius:18px;overflow:hidden;aspect-ratio:4/5;max-height:46vh;margin:0 auto 12px}
+.pmodal .pic svg,.pmodal .pic img{width:100%;height:100%;display:block;object-fit:cover}
+footer{border-top:1px solid var(--line);padding:24px 0;color:var(--dim);font-size:14px}
+@media(max-width:860px){.hero .wrap,.disc,.two,.plans{grid-template-columns:minmax(0,1fr)}.fan{height:360px}.steps{grid-template-columns:minmax(0,1fr)}.stack{height:540px}
+.chat{grid-template-columns:minmax(0,1fr)}.chat.open .clist{display:none}.chat:not(.open) .conv{display:none}.back-btn{display:grid}}
+@media(max-width:600px){.grid2{grid-template-columns:minmax(0,1fr)}.logo{font-size:24px}table{font-size:13px}
+header{backdrop-filter:none;background:var(--bg)}.bell{margin-left:auto}#toast{bottom:84px}nav{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--card);border-top:1px solid var(--line);justify-content:space-around;gap:0;padding:4px 2px calc(4px + env(safe-area-inset-bottom))}
+nav a{flex:1 1 0;justify-content:center;padding:8px 2px;font-size:13px;border-radius:12px}body{padding-bottom:64px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <a class="logo" href="#discover" aria-label="Amara home"><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path fill="#e8355a" d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.2 4.3 2.6h2c.7-1.4 2.2-2.6 4.3-2.6 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg>Amara</a>
+  <nav id="nav" aria-label="Main"></nav>
+  <button id="bell" class="ghost bell" aria-label="Notifications" hidden><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.4-2h-4.8a2.5 2.5 0 0 0 2.4 2zm7-6V11a7 7 0 0 0-5.5-6.8V3a1.5 1.5 0 0 0-3 0v1.2A7 7 0 0 0 5 11v5l-2 2v1h18v-1z"/></svg><span id="bellN" class="badge" hidden></span></button>
+</div></header>
+<div class="note">Sample: the singles here are made up, and everything you do is saved only in this browser.</div>
+<main id="app"><p class="wrap" style="padding:40px 16px">Loading Amara…</p></main>
+<footer><div class="wrap row"><span>Amara dating sample</span><span class="grow"></span><span>18+ only · Be kind · Never send money to someone you haven't met</span></div></footer>
+<div id="modal" role="dialog" aria-modal="true"><div class="box" id="mbox"></div></div>
+<div id="toast" role="status"></div>
+<script>
+{
+const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const list = (a) => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
+const naira = (n) => "₦" + n.toLocaleString("en-NG");
+
+const CITIES = { Lagos: [6.52, 3.38], Abuja: [9.07, 7.48], "Port Harcourt": [4.82, 7.03], Ibadan: [7.38, 3.95], Enugu: [6.45, 7.51], Kano: [12.0, 8.52], Accra: [5.6, -0.19], London: [51.5, -0.12] };
+const INTERESTS = ["Afrobeats", "Cooking", "Travel", "Football", "Church", "Movies", "Fitness", "Reading", "Tech", "Fashion", "Art", "Dancing", "Business", "Photography", "Gaming", "Nature", "Food spots", "Comedy"];
+const GOALS = ["Serious relationship", "Marriage", "Friendship first", "Not sure yet"];
+const QUIZ = [
+  { q: "A perfect weekend is…", a: ["Out with friends", "Quiet at home", "Exploring somewhere new"] },
+  { q: "Faith in daily life is…", a: ["Very important", "Somewhat important", "Not for me"] },
+  { q: "Children someday?", a: ["Yes", "Maybe", "No"] },
+];
+const PLANS = {
+  free: { name: "Free", price: 0, likes: 10, items: ["Create a profile", "Browse profiles", "10 likes a day", "Receive matches", "Messaging with matches"] },
+  premium: { name: "Premium", price: 4500, likes: Infinity, items: ["Unlimited likes", "See who liked you", "Advanced filters (verified, online now)", "Rewind a pass", "Profile boosts"] },
+  vip: { name: "VIP", price: 9500, likes: Infinity, items: ["Everything in Premium", "Priority placement", "VIP badge", "Incognito browsing", "Travel mode"] },
+};
+const SKIN = ["#8d5524", "#a0662f", "#6b3e1f", "#c68642", "#5a3418", "#e0ac69", "#7b4a2a"];
+const BG = ["#ffd6cc", "#ffe9b3", "#cfe8ff", "#d8f3dc", "#f3d1ff", "#ffcfe0", "#c9f0ea", "#ffe0c2"];
+const SHIRT = ["#e8355a", "#2f6fdf", "#0f8a72", "#f5b53d", "#6c3fc4", "#1f2a44", "#d9541e", "#ffffff"];
+// [name, age, w/m, city, job, education, goal, interests, quiz answers, verified, online, likes you, wants age, look: skin, hair style, bg, shirt, extra]
+const RAW = [
+  ["Adaeze", 27, "w", "Lagos", "Product designer", "UNILAG", 0, ["Art", "Travel", "Afrobeats", "Food spots"], [2, 1, 0], 1, 1, 1, [26, 35], 1, 2, 0, 0, "ear"],
+  ["Zainab", 25, "w", "Abuja", "Doctor", "ABU Zaria", 1, ["Reading", "Cooking", "Nature"], [1, 0, 0], 1, 0, 1, [26, 34], 3, 3, 4, 1, "ear"],
+  ["Temi", 29, "w", "Lagos", "Lawyer", "OAU Ife", 0, ["Fitness", "Movies", "Comedy", "Food spots"], [0, 1, 1], 1, 1, 0, [28, 38], 0, 1, 1, 6, ""],
+  ["Chioma", 31, "w", "Enugu", "Teacher", "UNN", 1, ["Church", "Cooking", "Dancing"], [1, 0, 0], 0, 1, 1, [29, 40], 2, 2, 3, 2, "ear"],
+  ["Amaka", 24, "w", "Port Harcourt", "Fashion stylist", "UniPort", 2, ["Fashion", "Dancing", "Afrobeats", "Photography"], [0, 1, 1], 1, 1, 0, [23, 32], 3, 1, 5, 4, "ear"],
+  ["Funke", 33, "w", "Ibadan", "Banker", "UI Ibadan", 1, ["Business", "Church", "Travel"], [1, 0, 0], 1, 0, 1, [31, 42], 6, 3, 7, 5, ""],
+  ["Efua", 28, "w", "Accra", "Journalist", "University of Ghana", 0, ["Reading", "Travel", "Photography", "Art"], [2, 2, 1], 1, 1, 1, [26, 36], 1, 2, 2, 3, "ear"],
+  ["Ngozi", 35, "w", "London", "Nurse", "King's College", 0, ["Fitness", "Church", "Movies"], [1, 0, 0], 0, 0, 0, [32, 44], 4, 1, 6, 1, ""],
+  ["Tunde", 30, "m", "Lagos", "Software engineer", "UNILAG", 0, ["Tech", "Football", "Afrobeats", "Gaming"], [0, 1, 1], 1, 1, 1, [24, 32], 0, 0, 2, 5, "beard"],
+  ["Emeka", 32, "m", "Abuja", "Business owner", "UNN", 1, ["Business", "Football", "Church"], [0, 0, 0], 1, 0, 1, [25, 33], 2, 0, 7, 0, "beard"],
+  ["Kelechi", 28, "m", "Port Harcourt", "Chef", "UniPort", 2, ["Cooking", "Food spots", "Comedy", "Afrobeats"], [0, 1, 1], 0, 1, 0, [22, 30], 3, 1, 3, 3, ""],
+  ["Ibrahim", 34, "m", "Kano", "Architect", "BUK Kano", 1, ["Art", "Nature", "Reading"], [1, 0, 0], 1, 1, 1, [25, 34], 5, 0, 0, 2, "beard"],
+  ["Seun", 27, "m", "Ibadan", "Developer", "UI Ibadan", 0, ["Tech", "Gaming", "Movies", "Fitness"], [1, 1, 1], 1, 1, 0, [23, 30], 1, 0, 4, 1, ""],
+  ["Kwame", 31, "m", "Accra", "Photographer", "KNUST", 0, ["Photography", "Travel", "Art", "Afrobeats"], [2, 1, 1], 1, 0, 1, [25, 34], 2, 1, 1, 4, "beard"],
+  ["David", 36, "m", "London", "Accountant", "LSE", 1, ["Business", "Fitness", "Travel"], [1, 0, 0], 1, 1, 0, [28, 38], 4, 0, 5, 5, ""],
+  ["Obinna", 29, "m", "Enugu", "Doctor", "UNN", 0, ["Reading", "Football", "Church", "Cooking"], [1, 0, 0], 1, 1, 1, [24, 32], 6, 0, 6, 0, "beard"],
+];
+const BIOS = {
+  Adaeze: "I design apps by day and hunt for the best suya by night. Looking for someone curious who can laugh at themselves.",
+  Zainab: "Doctor, tea lover and slow reader. I like calm people with big hearts.",
+  Temi: "Lawyer who argues for a living, so please agree with me on Sunday brunch spots.",
+  Chioma: "Teacher, choir girl and jollof judge. I'm here for something real.",
+  Amaka: "I style people for a living. Dance first, talk later.",
+  Funke: "Banker who loves a good plan and an even better holiday.",
+  Efua: "I write stories about people. Tell me yours.",
+  Ngozi: "Nurse in London, Naija at heart. Gym, church and good films.",
+  Tunde: "I build software and play five-a-side badly. Looking for my person.",
+  Emeka: "Running my own business taught me patience. Ready to build something lasting.",
+  Kelechi: "Chef. I will cook for you on the second date, not the first.",
+  Ibrahim: "Architect. I notice buildings, light and kind people.",
+  Seun: "Developer, gamer, gym on good days. Let's swap film recommendations.",
+  Kwame: "I photograph people and places. Coffee or a walk on the beach?",
+  David: "Accountant in London. Family man in the making.",
+  Obinna: "Doctor who still finds time for football and my mum's cooking.",
+};
+const PEOPLE = RAW.map((r, i) => ({ id: "p" + i, name: r[0], age: r[1], g: r[2], city: r[3], job: r[4], edu: r[5], goal: GOALS[r[6]], ints: r[7], quiz: r[8], ver: !!r[9], online: !!r[10], likes: !!r[11], want: r[12], look: { skin: SKIN[r[13]], hs: r[14], bg: BG[r[15]], shirt: SHIRT[r[16]], extra: r[17], g: r[2] }, bio: BIOS[r[0]] }));
+const byId = (id) => PEOPLE.find((p) => p.id === id);
+
+// Drawn portraits (no photos): a face, hair and clothes from a few numbers.
+function portrait(l) {
+  const hair = "#1b1110";
+  const back = l.hs === 1 ? `<circle cx="100" cy="92" r="60" fill="${hair}"/>` : l.hs === 2 ? `<path d="M52 92c0-40 22-56 48-56s48 16 48 56v96H52z" fill="${hair}"/>` : "";
+  const top = l.hs === 0 ? `<path d="M58 106c-2-44 20-54 42-54s46 10 42 54c-6-22-22-30-42-30s-36 8-42 30z" fill="${hair}"/>`
+    : l.hs === 2 ? `<path d="M56 104c0-36 20-50 44-50s44 14 44 50c-12-18-28-26-44-26s-32 8-44 26z" fill="${hair}"/>`
+    : l.hs === 3 ? `<path d="M50 102c-14-58 114-58 100 0-16-26-84-26-100 0z" fill="${l.shirt === "#ffffff" ? "#e8355a" : l.shirt}"/><ellipse cx="134" cy="52" rx="20" ry="14" fill="${l.shirt === "#ffffff" ? "#e8355a" : l.shirt}"/>` : "";
+  const beard = l.extra === "beard" ? `<path d="M60 118c4 34 22 44 40 44s36-10 40-44c-6 14-16 20-40 20s-34-6-40-20z" fill="${hair}" opacity=".85"/>` : "";
+  const ear = l.extra === "ear" ? `<circle cx="58" cy="126" r="4" fill="#f5b53d"/><circle cx="142" cy="126" r="4" fill="#f5b53d"/>` : "";
+  return `<svg viewBox="0 0 200 250" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="200" height="250" fill="${l.bg}"/><circle cx="160" cy="40" r="46" fill="#fff" opacity=".35"/>${back}
+<path d="M18 250c8-52 44-74 82-74s74 22 82 74z" fill="${l.shirt}"/><rect x="86" y="140" width="28" height="44" rx="12" fill="${l.skin}" style="filter:brightness(.9)"/>
+<ellipse cx="100" cy="112" rx="42" ry="50" fill="${l.skin}"/>${top}${beard}${ear}
+<path d="M76 100q8-5 16 0M108 100q8-5 16 0" stroke="#1b1110" stroke-width="3" fill="none" stroke-linecap="round"/>
+<circle cx="84" cy="113" r="4.5" fill="#1b1110"/><circle cx="116" cy="113" r="4.5" fill="#1b1110"/>
+<path d="M86 136q14 12 28 0" stroke="#5a1f1f" stroke-width="3.5" fill="none" stroke-linecap="round"/></svg>`;
+}
+const pic = (p) => p.photo ? `<img src="${esc(p.photo)}" alt="">` : portrait(p.look);
+
+// ---------- state (this browser only) ----------
+const KEY = "amara-sample-v1";
+let S;
+const fresh = () => ({ me: null, plan: "free", draft: { step: 1, ints: [], quiz: [], goal: "" }, day: today(), used: 0, seen: {}, hist: [], matches: [], favs: [], chats: {}, blocked: [], suspended: [], reports: [], notes: [], log: [], verify: null, boostUntil: 0, filt: { min: 18, max: 60, city: "any", goal: "any", int: "any", ver: false, onl: false } });
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast("This browser is full, so the last change wasn't saved."); } }
+function load() { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } }
+function note(text) { S.notes.unshift({ text, at: Date.now(), read: false }); S.notes = S.notes.slice(0, 40); bell(); }
+function log(text) { S.log.unshift({ text, at: Date.now() }); S.log = S.log.slice(0, 60); }
+let typingFor = null, chatWith = null;
+
+function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("show"), 2600); }
+function modal(html) { $("#mbox").innerHTML = html; $("#modal").classList.add("show"); $("#mbox").querySelector("button,input,textarea")?.focus(); }
+function closeModal() { $("#modal").classList.remove("show"); }
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" || e.target.closest("[data-close]")) closeModal(); });
+addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+
+// ---------- helpers ----------
+const meAge = () => { if (!S.me) return 0; const b = new Date(S.me.birth + "T00:00:00"), n = new Date(); let a = n.getFullYear() - b.getFullYear(); if (n < new Date(n.getFullYear(), b.getMonth(), b.getDate())) a--; return a; };
+const myCity = () => S.me.travel || S.me.city;
+function km(p) { const [a, b] = CITIES[myCity()], [c, d] = CITIES[p.city], R = 6371, r = Math.PI / 180;
+  const x = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2; return Math.round(2 * R * Math.asin(Math.sqrt(x))); }
+function compat(p) {
+  const me = S.me, why = []; let s = 20;
+  const shared = p.ints.filter((i) => me.ints.includes(i));
+  s += Math.min(36, shared.length * 12); if (shared.length) why.push("You both like " + list(shared.slice(0, 3).map((x) => x.toLowerCase())));
+  if (p.goal === me.goal) { s += 22; why.push("You both want: " + p.goal.toLowerCase()); }
+  const a = meAge(), ok1 = p.age >= me.min && p.age <= me.max, ok2 = a >= p.want[0] && a <= p.want[1];
+  if (ok1 && ok2) { s += 10; why.push("Your ages suit what you both want"); }
+  const same = p.quiz.filter((x, i) => me.quiz[i] === x).length; s += same * 4; if (same >= 2) why.push(`Same answers on ${same} of 3 quiz questions`);
+  const d = km(p); if (d < 40) { s += 4; why.push("Lives near you"); }
+  return { pct: Math.max(30, Math.min(99, s)), why, d };
+}
+const plan = () => PLANS[S.plan];
+const paid = () => S.plan !== "free";
+function likesLeft() { if (S.day !== today()) { S.day = today(); S.used = 0; } return plan().likes === Infinity ? Infinity : Math.max(0, plan().likes - S.used); }
+const wantsG = (p) => S.me.seek === "everyone" || (S.me.seek === "women" ? p.g === "w" : p.g === "m");
+const gone = (p) => S.blocked.includes(p.id) || S.suspended.includes(p.id);
+function pool() {
+  const f = S.filt;
+  return PEOPLE.filter((p) => wantsG(p) && !gone(p) && !S.seen[p.id] && p.age >= f.min && p.age <= f.max
+    && (f.city === "any" || (f.city === "near" ? km(p) < 40 : p.city === f.city)) && (f.goal === "any" || p.goal === f.goal) && (f.int === "any" || p.ints.includes(f.int))
+    && (!paid() || ((!f.ver || p.ver) && (!f.onl || p.online))))
+    .map((p) => ({ p, c: compat(p) })).sort((x, y) => (y.c.pct - x.c.pct) || (y.p.online - x.p.online));
+}
+const isMatch = (id) => S.matches.some((m) => m.id === id);
+const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
+const ICON = {
+  x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="#ff4d6d" stroke-width="3" stroke-linecap="round"/></svg>',
+  heart: '<svg viewBox="0 0 24 24"><path fill="#2ecc71" d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.2 4.3 2.6h2c.7-1.4 2.2-2.6 4.3-2.6 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path fill="#2f8cff" d="M12 2l3 6.6 7 .7-5.3 4.8 1.6 7L12 17.5 5.7 21l1.6-7L2 9.3l7-.7z"/></svg>',
+  undo: '<svg viewBox="0 0 24 24"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 0 1 0 12" stroke="#f5b53d" stroke-width="2.6" fill="none" stroke-linecap="round" transform="translate(0 -3)"/></svg>',
+  chat: '<svg viewBox="0 0 24 24"><path fill="#e8355a" d="M4 4h16v12H8l-4 4z"/></svg>',
+  img: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="10" r="2" fill="currentColor"/><path d="M5 17l5-5 4 4 2-2 3 3" stroke="currentColor" stroke-width="2" fill="none"/></svg>',
+  gift: '<svg viewBox="0 0 24 24"><rect x="3" y="9" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 9v12M3 13h18M12 9C9 9 7 4 10 4s2 5 2 5 0-5 2-5 1 5-2 5" stroke="currentColor" stroke-width="2" fill="none"/></svg>',
+  send: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 20l18-8L3 4v6l12 2-12 2z"/></svg>',
+};
+
+// ---------- navigation ----------
+const VIEWS = [["discover", "Discover"], ["matches", "Matches"], ["chats", "Chats"], ["plans", "Plans"], ["profile", "Profile"], ["admin", "Admin"]];
+function navDraw(v) {
+  const unread = Object.entries(S.chats).filter(([id, m]) => !gone(byId(id)) && m.some((x) => x.from === "them" && !x.read)).length;
+  $("#nav").innerHTML = S.me ? VIEWS.map(([k, t]) => `<a href="#${k}" class="${v === k ? "on" : ""}"><span class="w">${t}</span>${k === "chats" && unread ? ` <span class="badge">${unread}</span>` : ""}</a>`).join("") : "";
+  $("#bell").hidden = !S.me; bell();
+}
+function bell() { const n = S.notes.filter((x) => !x.read).length; $("#bellN").hidden = !n; $("#bellN").textContent = n; }
+$("#bell").onclick = () => {
+  modal(`<h3>Notifications</h3>${S.notes.length ? S.notes.map((n) => `<p>${n.read ? "" : "<b>"}${esc(n.text)}${n.read ? "" : "</b>"} <span class="muted small">· ${ago(n.at)}</span></p>`).join("") : '<p class="muted">Nothing yet.</p>'}<div class="row" style="margin-top:12px"><span class="grow"></span><button class="main" data-close>Close</button></div>`);
+  S.notes.forEach((n) => (n.read = true)); bell(); save();
+};
+function route() {
+  let v = location.hash.slice(1);
+  if (!S.me) v = "welcome"; else if (!VIEWS.some(([k]) => k === v)) v = "discover";
+  navDraw(v);
+  const was = S.view;
+  ({ welcome, discover, matches, chats, plans: plansView, profile, admin })[v]();
+  S.view = v; if (was !== v) scrollTo(0, 0);
+}
+addEventListener("hashchange", route);
+
+// ---------- welcome + sign-up ----------
+function welcome() {
+  const d = S.draft, fan = [PEOPLE[0], PEOPLE[8], PEOPLE[6]];
+  $("#app").innerHTML = `
+<section class="hero"><div class="wrap">
+  <div><h1>Meet someone who truly gets you.</h1>
+  <p>Amara matches you on what matters: your values, your goals and the things you love doing. Like each other and the chat opens.</p>
+  <p class="row" style="margin-top:18px"><button class="main" id="go">Create your free profile</button><span class="small">Free to join · 18+ only</span></p></div>
+  <div class="fan" aria-hidden="true">${fan.map((p, i) => `<div class="pc" style="transform:translateX(-50%) translateX(${(i - 1) * 120}px) rotate(${(i - 1) * 9}deg) translateY(${i === 1 ? 0 : 24}px);z-index:${i === 1 ? 3 : 1}">${pic(p)}<b>${p.name}, ${p.age}</b></div>`).join("")}</div>
+</div></section>
+<div class="wrap"><div class="steps">
+  ${[["1", "Tell us about you", "Your goal, your interests and three quick questions."], ["2", "Swipe your matches", "See how well you match and why, then like or pass."], ["3", "Chat when it's mutual", "Only people who like each other can message."]].map(([n, t, s]) => `<div class="step"><i>${n}</i><div><b>${t}</b><p class="muted">${s}</p></div></div>`).join("")}
+</div>
+<form class="join" id="join" novalidate>
+  <h2 id="jt">Create your profile</h2>
+  <div class="prog"><i style="width:${d.step * 33.3}%"></i></div>
+  <p class="muted small">Step ${d.step} of 3</p>
+  <div id="jstep"></div>
+  <p class="err" id="jerr"></p>
+  <div class="row">${d.step > 1 ? '<button type="button" class="ghost" id="jback">Back</button>' : ""}<span class="grow"></span><button class="main">${d.step < 3 ? "Next" : "Start matching"}</button></div>
+</form></div>`;
+  const opt = (arr, v) => arr.map((x) => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("");
+  const st = $("#jstep");
+  if (d.step === 1) st.innerHTML = `<div class="grid2">
+    <div><label for="f-name">First name</label><input id="f-name" value="${esc(d.name)}" autocomplete="given-name"></div>
+    <div><label for="f-email">Email</label><input id="f-email" type="email" value="${esc(d.email)}" autocomplete="email"></div>
+    <div><label for="f-phone">Phone (optional)</label><input id="f-phone" type="tel" value="${esc(d.phone)}" placeholder="0803 000 0000"></div>
+    <div><label for="f-birth">Date of birth</label><input id="f-birth" type="date" value="${esc(d.birth)}"></div>
+    <div><label for="f-g">I am a</label><select id="f-g">${opt(["Woman", "Man"], d.g)}</select></div>
+    <div><label for="f-seek">Show me</label><select id="f-seek">${["men", "women", "everyone"].map((x) => `<option value="${x}" ${x === d.seek ? "selected" : ""}>${x[0].toUpperCase() + x.slice(1)}</option>`).join("")}</select></div>
+    <div><label for="f-city">City</label><select id="f-city">${opt(Object.keys(CITIES), d.city)}</select></div></div>`;
+  if (d.step === 2) st.innerHTML = `<label>Pick at least 3 interests</label><div class="chips">${INTERESTS.map((x) => `<button type="button" class="chip" data-int="${x}" aria-pressed="${d.ints.includes(x)}">${x}</button>`).join("")}</div>
+    <label>What are you looking for?</label><div class="chips">${GOALS.map((x) => `<button type="button" class="chip" data-goal="${x}" aria-pressed="${d.goal === x}">${x}</button>`).join("")}</div>
+    <div class="grid2"><div><label for="f-job">Job</label><input id="f-job" value="${esc(d.job)}"></div><div><label for="f-edu">Education</label><input id="f-edu" value="${esc(d.edu)}"></div></div>
+    <label for="f-bio">About you</label><textarea id="f-bio" maxlength="300" placeholder="A few lines about you and what makes you smile">${esc(d.bio)}</textarea>`;
+  if (d.step === 3) st.innerHTML = QUIZ.map((q, i) => `<label>${q.q}</label><div class="chips">${q.a.map((a, j) => `<button type="button" class="chip" data-q="${i}" data-a="${j}" aria-pressed="${d.quiz[i] === j}">${a}</button>`).join("")}</div>`).join("")
+    + `<div class="grid2"><div><label for="f-min">Show ages from</label><input id="f-min" type="number" min="18" max="80" value="${d.min ?? 22}"></div><div><label for="f-max">to</label><input id="f-max" type="number" min="18" max="80" value="${d.max ?? 40}"></div></div>
+    <label class="tog" style="font-weight:600"><input type="checkbox" id="f-ok" ${d.ok ? "checked" : ""}> I'm 18 or older and I agree to treat people with respect.</label>`;
+  $("#go").onclick = () => $("#join").scrollIntoView({ behavior: "smooth" });
+  $("#jback") && ($("#jback").onclick = () => { d.step--; save(); welcome(); });
+  st.oninput = (e) => { const id = e.target.id?.slice(2); if (id) { d[id] = e.target.type === "checkbox" ? e.target.checked : e.target.value; save(); } };
+  st.onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.int) { const i = d.ints.indexOf(b.dataset.int); i < 0 ? d.ints.push(b.dataset.int) : d.ints.splice(i, 1); b.setAttribute("aria-pressed", i < 0); }
+    if (b.dataset.goal) { d.goal = b.dataset.goal; $$("[data-goal]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }
+    if (b.dataset.q) { d.quiz[+b.dataset.q] = +b.dataset.a; $$(`[data-q="${b.dataset.q}"]`).forEach((x) => x.setAttribute("aria-pressed", x === b)); }
+    save();
+  };
+  $("#join").onsubmit = (e) => {
+    e.preventDefault(); const err = (t) => ($("#jerr").textContent = t);
+    $$("#jstep input,#jstep select,#jstep textarea").forEach((x) => { const id = x.id.slice(2); d[id] = x.type === "checkbox" ? x.checked : x.value; });
+    if (d.step === 1) {
+      d.g = d.g || "Woman"; d.seek = d.seek || "men"; d.city = d.city || "Lagos";
+      if ((d.name || "").trim().length < 2) return err("Please type your first name.");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(d.email || "")) return err("Please type a real email address.");
+      if (d.phone && !/^\+?[\d\s-]{10,16}$/.test(d.phone)) return err("That phone number doesn't look right.");
+      if (!d.birth) return err("Please add your date of birth.");
+      const b = new Date(d.birth + "T00:00:00"), n = new Date(); let a = n.getFullYear() - b.getFullYear(); if (n < new Date(n.getFullYear(), b.getMonth(), b.getDate())) a--;
+      if (a < 18) return err("Amara is only for people aged 18 and over.");
+      if (a > 100) return err("Please check your date of birth.");
+    }
+    if (d.step === 2) { if (d.ints.length < 3) return err("Please pick at least 3 interests."); if (!d.goal) return err("Please choose what you're looking for."); }
+    if (d.step === 3) {
+      if (d.quiz.filter((x) => x != null).length < 3) return err("Please answer the three questions.");
+      const mn = +d.min, mx = +d.max; if (!(mn >= 18 && mx <= 80 && mn <= mx)) return err("Please choose an age range between 18 and 80.");
+      if (!d.ok) return err("Please confirm you're 18 or older.");
+      S.me = { name: d.name.trim(), email: d.email.trim(), phone: d.phone || "", birth: d.birth, g: d.g, seek: d.seek, city: d.city, ints: d.ints, goal: d.goal, job: d.job || "", edu: d.edu || "", bio: d.bio || "", quiz: d.quiz, min: mn, max: mx, travel: "", incog: false, showDist: true, receipts: true, photo: "", verified: false, joined: Date.now() };
+      S.filt.min = mn; S.filt.max = mx; S.draft = fresh().draft;
+      note(`Welcome to Amara, ${S.me.name}! Your first matches are ready.`); log(`New member signed up: ${S.me.name}`);
+      save(); location.hash = "discover"; return route();
+    }
+    d.step++; save(); welcome(); $("#join").scrollIntoView();
+  };
+}
+
+// ---------- discover ----------
+function discover() {
+  const items = pool(), f = S.filt, left = likesLeft();
+  const online = PEOPLE.filter((p) => wantsG(p) && !gone(p) && p.online).slice(0, 8);
+  const picks = PEOPLE.filter((p) => wantsG(p) && !gone(p)).map((p) => ({ p, c: compat(p) })).sort((a, b) => b.c.pct - a.c.pct).slice(0, 3);
+  const opt = (v, arr) => arr.map(([k, t]) => `<option value="${esc(k)}" ${k === v ? "selected" : ""}>${esc(t)}</option>`).join("");
+  $("#app").innerHTML = `<div class="wrap disc">
+  <div>
+    <div class="row" style="justify-content:center;margin-bottom:12px"><h2>Discover</h2><span class="muted">${myCity()}${S.me.travel ? " · travel mode" : ""}</span></div>
+    <div class="stack" id="stack">${items.length ? items.slice(0, 2).reverse().map(({ p, c }, i, a) => cardHtml(p, c, i === a.length - 1)).join("") : `<div class="empty panel"><h3>You've seen everyone for now</h3><p class="muted">Widen your filters, or come back later for new people.</p><button class="ghost" id="reset">Clear filters</button></div>`}</div>
+    <div class="acts">
+      <button id="aRew" aria-label="Rewind the last pass" title="Rewind (Premium)">${ICON.undo}</button>
+      <button id="aPass" class="big" aria-label="Pass">${ICON.x}</button>
+      <button id="aSup" aria-label="Super like">${ICON.star}</button>
+      <button id="aLike" class="big" aria-label="Like">${ICON.heart}</button>
+      <button id="aComp" aria-label="Send a compliment">${ICON.chat}</button>
+    </div>
+    <p class="muted small" style="text-align:center">Drag the card right to like, left to pass, up to super like. Tap it to see the full profile.<br>${left === Infinity ? plan().name + ": unlimited likes" : `${left} of ${plan().likes} likes left today`}</p>
+  </div>
+  <aside class="side">
+    <div class="panel"><h3>Filters</h3>
+      <div class="grid2"><div><label for="fmin">Age from</label><input id="fmin" type="number" min="18" max="80" value="${f.min}"></div><div><label for="fmax">to</label><input id="fmax" type="number" min="18" max="80" value="${f.max}"></div></div>
+      <label for="fcity">Location</label><select id="fcity">${opt(f.city, [["any", "Anywhere"], ["near", "Near me (under 40 km)"], ...Object.keys(CITIES).map((c) => [c, c])])}</select>
+      <label for="fgoal">Looking for</label><select id="fgoal">${opt(f.goal, [["any", "Any goal"], ...GOALS.map((g) => [g, g])])}</select>
+      <label for="fint">Interest</label><select id="fint">${opt(f.int, [["any", "Any interest"], ...INTERESTS.map((g) => [g, g])])}</select>
+      <label class="tog"><input type="checkbox" id="fver" ${f.ver ? "checked" : ""} ${paid() ? "" : "disabled"}> Verified only</label>
+      <label class="tog"><input type="checkbox" id="fonl" ${f.onl ? "checked" : ""} ${paid() ? "" : "disabled"}> Online now</label>
+      ${paid() ? "" : '<p class="lock">Verified only and Online now come with Premium.</p>'}
+    </div>
+    <div class="panel"><h3>Today's top picks</h3>${picks.map(({ p, c }) => `<button class="ci" data-open="${p.id}" style="border-radius:12px"><span class="face">${pic(p)}</span><span>${esc(p.name)}, ${p.age}<span class="l">${c.pct}% match · ${esc(p.city)}</span></span></button>`).join("")}</div>
+    <div class="panel"><h3>Recently active</h3><div class="faces">${online.map((p) => `<button class="face" data-open="${p.id}" aria-label="${esc(p.name)}" title="${esc(p.name)}">${pic(p)}</button>`).join("")}</div></div>
+  </aside></div>`;
+  const top = $("#stack .card.top"); if (top) drag(top);
+  const cur = () => items[0]?.p;
+  $("#aPass").onclick = () => cur() && fly("pass");
+  $("#aLike").onclick = () => cur() && fly("like");
+  $("#aSup").onclick = () => cur() && fly("super");
+  $("#aComp").onclick = () => cur() && compliment(cur());
+  $("#aRew").onclick = rewind;
+  $("#reset") && ($("#reset").onclick = () => { S.filt = { ...fresh().filt, min: S.me.min, max: S.me.max }; save(); discover(); });
+  const fil = (id, k, num) => ($(id).onchange = (e) => { S.filt[k] = e.target.type === "checkbox" ? e.target.checked : num ? Math.max(18, Math.min(80, +e.target.value || 18)) : e.target.value; save(); discover(); });
+  fil("#fmin", "min", 1); fil("#fmax", "max", 1); fil("#fcity", "city"); fil("#fgoal", "goal"); fil("#fint", "int"); fil("#fver", "ver"); fil("#fonl", "onl");
+  $("#app").querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => openProfile(byId(b.dataset.open))));
+}
+function cardHtml(p, c, isTop) {
+  return `<div class="card ${isTop ? "top" : "back"}" data-id="${p.id}" tabindex="${isTop ? 0 : -1}" aria-label="${esc(p.name)}, ${p.age}. ${c.pct}% match.">
+  <div class="ph">${pic(p)}<span class="stamp yes">LIKE</span><span class="stamp no">NOPE</span><span class="stamp sup">SUPER</span>
+  <div class="info"><span class="pct">${c.pct}% match</span><h3>${esc(p.name)}, ${p.age} ${p.ver ? '<span class="ver" title="Verified">✓</span>' : ""}</h3>
+  <div class="small">${p.online ? '<span class="onl"></span>Online · ' : ""}${esc(p.job)} · ${esc(p.city)}${S.me.showDist ? ` · ${c.d < 5 ? "under 5" : c.d.toLocaleString()} km away` : ""}</div>
+  <ul class="why" style="color:#fff">${c.why.slice(0, 2).map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div></div></div>`;
+}
+function drag(el) {
+  let x0 = 0, y0 = 0, dx = 0, dy = 0, on = false;
+  const st = (k) => el.querySelector(".stamp." + k);
+  el.onpointerdown = (e) => { on = true; x0 = e.clientX; y0 = e.clientY; dx = dy = 0; el.setPointerCapture(e.pointerId); el.style.transition = "none"; };
+  el.onpointermove = (e) => { if (!on) return; dx = e.clientX - x0; dy = e.clientY - y0; el.style.transform = `translate(${dx}px,${dy}px) rotate(${dx / 18}deg)`;
+    st("yes").style.opacity = Math.max(0, dx / 110); st("no").style.opacity = Math.max(0, -dx / 110); st("sup").style.opacity = Math.abs(dx) < 70 ? Math.max(0, -dy / 120) : 0; };
+  el.onpointerup = el.onpointercancel = () => { if (!on) return; on = false; el.style.transition = "";
+    if (Math.abs(dx) < 6 && Math.abs(dy) < 6) { el.style.transform = ""; return openProfile(byId(el.dataset.id)); }
+    if (dx > 110) fly("like"); else if (dx < -110) fly("pass"); else if (dy < -120 && Math.abs(dx) < 80) fly("super");
+    else { el.style.transform = ""; ["yes", "no", "sup"].forEach((k) => (st(k).style.opacity = 0)); } };
+  el.onkeydown = (e) => { if (e.key === "ArrowRight") fly("like"); if (e.key === "ArrowLeft") fly("pass"); if (e.key === "ArrowUp") fly("super"); if (e.key === "Enter") openProfile(byId(el.dataset.id)); };
+}
+function fly(kind, extra) {
+  const el = $("#stack .card.top"); if (!el) return;
+  const p = byId(el.dataset.id);
+  if (kind !== "pass" && likesLeft() <= 0) return modal(`<h3>You've used today's 10 likes</h3><p>Likes come back tomorrow. Premium gives you unlimited likes.</p><div class="row" style="margin-top:14px"><button class="ghost" data-close>Not now</button><span class="grow"></span><a href="#plans"><button class="main" data-close>See Premium</button></a></div>`);
+  el.style.transform = kind === "pass" ? "translate(-140%,40px) rotate(-24deg)" : kind === "super" ? "translate(0,-140%)" : "translate(140%,40px) rotate(24deg)";
+  el.querySelector(".stamp." + (kind === "pass" ? "no" : kind === "super" ? "sup" : "yes")).style.opacity = 1;
+  setTimeout(() => decide(p, kind, extra), 260);
+}
+function decide(p, kind, extra) {
+  S.seen[p.id] = kind; S.hist.push(p.id); S.hist = S.hist.slice(-20);
+  if (kind !== "pass") S.used++;
+  if (extra) { S.chats[p.id] = [{ from: "me", text: extra, at: Date.now(), comp: true }]; }
+  // A match needs both people to like each other. (In this sample, each made-up person has already decided about you.)
+  if (kind !== "pass" && p.likes) {
+    S.matches.push({ id: p.id, at: Date.now() }); note(`It's a match with ${p.name}!`); log(`New match: ${S.me.name} and ${p.name}`);
+    save(); discover();
+    modal(`<div class="matchbox"><h2>It's a match!</h2><p>You and ${esc(p.name)} like each other.</p><div class="pair"><span class="face">${S.me.photo ? `<img src="${esc(S.me.photo)}" alt="">` : portrait(myLook())}</span><span class="face">${pic(p)}</span></div>
+      <div class="row" style="justify-content:center"><button class="ghost" data-close>Keep swiping</button><button class="main" id="hello">Say hello</button></div></div>`);
+    $("#hello").onclick = () => { closeModal(); chatWith = p.id; location.hash = "chats"; };
+  } else { if (kind === "super") toast(`Super like sent to ${p.name}. They'll see you first.`); save(); discover(); }
+}
+function rewind() {
+  if (!paid()) return modal(`<h3>Rewind is a Premium feature</h3><p>Passed someone by mistake? Premium lets you bring them back.</p><div class="row" style="margin-top:14px"><button class="ghost" data-close>Not now</button><span class="grow"></span><a href="#plans"><button class="main" data-close>See Premium</button></a></div>`);
+  const id = [...S.hist].reverse().find((x) => S.seen[x] === "pass");
+  if (!id) return toast("There's no pass to rewind.");
+  delete S.seen[id]; S.hist = S.hist.filter((x) => x !== id); save(); discover(); toast(`${byId(id).name} is back.`);
+}
+function compliment(p) {
+  modal(`<h3>Send ${esc(p.name)} a compliment</h3><p class="muted">It goes with your like, so they see why you liked them.</p><label for="cmp">Your compliment</label><textarea id="cmp" maxlength="200" placeholder="Your smile in that photo made my day"></textarea><p class="err" id="cerr"></p>
+    <div class="row"><button class="ghost" data-close>Cancel</button><span class="grow"></span><button class="main" id="csend">Like with compliment</button></div>`);
+  $("#csend").onclick = () => { const t = $("#cmp").value.trim(); if (t.length < 3) return ($("#cerr").textContent = "Please write a few words."); closeModal(); fly("like", t); };
+}
+function openProfile(p) {
+  if (!p) return;
+  const c = compat(p), liked = S.seen[p.id], fav = S.favs.includes(p.id);
+  modal(`<div class="pmodal"><div class="pic">${pic(p)}</div>
+  <div class="row"><h3>${esc(p.name)}, ${p.age} ${p.ver ? '<span class="ver" title="Verified">✓</span>' : ""}</h3><span class="grow"></span><span class="pct">${c.pct}% match</span></div>
+  <p class="muted">${p.online ? '<span class="onl"></span>Online now · ' : ""}${esc(p.job)} · ${esc(p.edu)} · ${esc(p.city)}</p>
+  <p>${esc(p.bio)}</p>
+  <p><b>Looking for:</b> ${esc(p.goal)}</p>
+  <div class="chips">${p.ints.map((x) => `<span class="chip" style="display:inline-flex;align-items:center;${S.me.ints.includes(x) ? "border-color:var(--rose);color:var(--deep)" : ""}">${esc(x)}</span>`).join("")}</div>
+  <h3 style="font-size:18px;margin-top:14px">Why you might click</h3><ul class="why">${(c.why.length ? c.why : ["Different interests can be fun to share"]).map((w) => `<li>${esc(w)}</li>`).join("")}</ul>
+  <div class="row" style="margin-top:16px"><button class="ghost" id="pfav">${fav ? "★ In favourites" : "☆ Add to favourites"}</button><button class="ghost" id="prep">Report</button><span class="grow"></span>
+  ${isMatch(p.id) ? '<button class="main" id="pchat">Message</button>' : liked ? `<span class="muted">You ${liked === "pass" ? "passed" : "liked"} ${esc(p.name)}</span>` : '<button class="main" id="plike">Like</button>'}</div></div>`);
+  $("#pfav").onclick = () => { const i = S.favs.indexOf(p.id); i < 0 ? S.favs.push(p.id) : S.favs.splice(i, 1); save(); openProfile(p); };
+  $("#prep").onclick = () => report(p);
+  $("#pchat") && ($("#pchat").onclick = () => { closeModal(); chatWith = p.id; location.hash = "chats"; route(); });
+  $("#plike") && ($("#plike").onclick = () => { closeModal(); const top = $("#stack .card.top"); if (top && top.dataset.id === p.id) return fly("like");
+    if (likesLeft() <= 0) return toast("You've used today's likes."); decide(p, "like"); if (S.view !== "discover") route(); });
+}
+function myLook() { return { skin: SKIN[1], hs: S.me.g === "Woman" ? 2 : 0, bg: BG[2], shirt: SHIRT[0], extra: "", g: "" }; }
+
+// ---------- safety ----------
+function report(p) {
+  const R = ["Fake profile or photos", "Asking for money", "Rude or abusive", "Under 18", "Spam or scam links", "Something else"];
+  modal(`<h3>Report ${esc(p.name)}</h3><p class="muted">Reports are private. ${esc(p.name)} won't know it was you.</p>
+    <div class="chips" id="rr">${R.map((r) => `<button type="button" class="chip" data-r="${r}" aria-pressed="false">${r}</button>`).join("")}</div>
+    <label for="rdet">What happened? (optional)</label><textarea id="rdet" maxlength="400"></textarea>
+    <label class="tog"><input type="checkbox" id="rblock" checked> Also block ${esc(p.name)}</label><p class="err" id="rerr"></p>
+    <div class="row"><button class="ghost" data-close>Cancel</button><span class="grow"></span><button class="main" id="rsend">Send report</button></div>`);
+  let why = "";
+  $("#rr").onclick = (e) => { const b = e.target.closest("[data-r]"); if (!b) return; why = b.dataset.r; $$("#rr .chip").forEach((x) => x.setAttribute("aria-pressed", x === b)); };
+  $("#rsend").onclick = () => {
+    if (!why) return ($("#rerr").textContent = "Please choose a reason.");
+    S.reports.unshift({ id: p.id, why, detail: $("#rdet").value.trim(), at: Date.now(), status: "open" }); log(`Report about ${p.name}: ${why}`);
+    if ($("#rblock").checked) block(p, true);
+    save(); closeModal(); toast("Thank you. Our safety team will look at it."); route();
+  };
+}
+function block(p, quiet) {
+  if (!S.blocked.includes(p.id)) S.blocked.push(p.id);
+  S.matches = S.matches.filter((m) => m.id !== p.id); if (chatWith === p.id) chatWith = null;
+  log(`${S.me.name} blocked ${p.name}`); save(); if (!quiet) { closeModal(); toast(`${p.name} is blocked. They can't see or message you.`); route(); }
+}
+
+// ---------- matches ----------
+function matches() {
+  const mine = S.matches.map((m) => ({ ...m, p: byId(m.id) })).filter((m) => !gone(m.p)).reverse();
+  const likedMe = PEOPLE.filter((p) => p.likes && wantsG(p) && !gone(p) && !S.seen[p.id]);
+  const favs = S.favs.map(byId).filter((p) => p && !gone(p));
+  const left = (m) => { if ((S.chats[m.id] || []).length) return ""; const h = Math.round((m.at + 72 * 3600e3 - Date.now()) / 3600e3); return h > 0 ? `<span class="exp">Say hi · ${h > 24 ? Math.round(h / 24) + " days" : h + " h"} left</span>` : '<span class="exp">Expired: say hi to keep it</span>'; };
+  const tile = (p, extra = "", cls = "", attr = `data-chat="${p.id}"`) => `<button class="mc ${cls}" ${attr}><div class="pic">${pic(p)}</div><div class="t">${esc(p.name)}, ${p.age} ${p.ver ? '<span class="ver">✓</span>' : ""}<br><span class="muted small">${esc(p.city)}</span> ${extra}</div></button>`;
+  $("#app").innerHTML = `<div class="wrap">
+  <section class="pad"><h2>Your matches</h2><p class="muted">Matches expire after 3 days if nobody says hi.</p>
+  ${mine.length ? `<div class="mgrid">${mine.map((m) => tile(m.p, left(m))).join("")}</div>` : '<p class="panel">No matches yet. Like people on Discover. When they like you back, they show up here.</p>'}</section>
+  <section class="pad"><div class="row"><h2>Liked you</h2><span class="badge">${likedMe.length}</span></div>
+  ${paid() ? (likedMe.length ? `<div class="mgrid">${likedMe.map((p) => tile(p, "", "", `data-open="${p.id}"`)).join("")}</div>` : '<p class="muted">Nobody new right now.</p>')
+    : `<p class="muted">${likedMe.length} ${likedMe.length === 1 ? "person has" : "people have"} liked you. See who with Premium, or keep swiping to find them.</p><div class="mgrid">${likedMe.slice(0, 4).map((p) => `<div class="mc blur" aria-hidden="true"><div class="pic">${pic(p)}</div><div class="t">Someone, ${p.age}</div></div>`).join("")}</div><p style="margin-top:12px"><a href="#plans"><button class="main">See who liked you</button></a></p>`}</section>
+  <section class="pad"><h2>Favourites</h2>${favs.length ? `<div class="mgrid">${favs.map((p) => tile(p, "", "", `data-open="${p.id}"`)).join("")}</div>` : '<p class="muted">Press ☆ on a profile to keep it here.</p>'}</section></div>`;
+  $("#app").querySelectorAll("[data-chat]").forEach((b) => (b.onclick = () => { chatWith = b.dataset.chat; location.hash = "chats"; }));
+  $("#app").querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => openProfile(byId(b.dataset.open))));
+}
+
+// ---------- chats ----------
+const EMO = ["😊", "😂", "😍", "🥰", "👍", "🙏", "🔥", "🎉", "😎", "🤗", "🌹", "☕"];
+const GIFTS = [["🌹", "Rose"], ["☕", "Coffee date"], ["🍫", "Chocolate"], ["🎶", "A song"]];
+function chats() {
+  const mine = S.matches.map((m) => byId(m.id)).filter((p) => p && !gone(p)).reverse();
+  if (chatWith && !mine.some((p) => p.id === chatWith)) chatWith = null;
+  if (!chatWith && mine.length && innerWidth > 860) chatWith = mine[0].id;
+  const last = (id) => { const m = S.chats[id] || []; const x = m[m.length - 1]; return x ? (x.from === "me" ? "You: " : "") + (x.gift ? "sent a gift" : x.img ? "a photo" : x.text) : "Say hello"; };
+  const unread = (id) => (S.chats[id] || []).some((x) => x.from === "them" && !x.read);
+  $("#app").innerHTML = `<div class="wrap">${mine.length ? `<div class="chat ${chatWith ? "open" : ""}" id="chat">
+    <div class="clist">${mine.map((p) => `<button class="ci ${p.id === chatWith ? "on" : ""}" data-c="${p.id}"><span class="face">${pic(p)}</span><span class="grow">${esc(p.name)} ${unread(p.id) ? '<span class="badge">new</span>' : ""}<span class="l">${esc(last(p.id))}</span></span>${p.online ? '<span class="onl" title="Online"></span>' : ""}</button>`).join("")}</div>
+    <div class="conv" id="conv"></div></div>` : '<section class="pad"><h2>Chats</h2><p class="panel">You can message people once you match. Go to Discover and start liking.</p></section>'}</div>`;
+  $("#app").querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { chatWith = b.dataset.c; chats(); }));
+  if (chatWith) conv();
+}
+function conv() {
+  const p = byId(chatWith), msgs = S.chats[p.id] || (S.chats[p.id] = []);
+  msgs.forEach((m) => { if (m.from === "them") m.read = true; }); save(); navDraw("chats");
+  const lastMine = msgs.map((m) => m.from).lastIndexOf("me");
+  $("#conv").innerHTML = `<div class="ch"><button class="ghost ib back-btn" id="cback" aria-label="Back to chats">‹</button><button class="face" id="cprof" aria-label="View ${esc(p.name)}'s profile">${pic(p)}</button>
+    <div class="grow"><b>${esc(p.name)}</b><div class="small muted">${typingFor === p.id ? "typing…" : p.online ? "Online now" : "Active today"}</div></div>
+    <select id="cmenu" style="width:auto" aria-label="Chat options"><option value="">More</option><option value="report">Report</option><option value="block">Block</option><option value="del">Delete conversation</option></select></div>
+  <div class="msgs" id="msgs">${msgs.length ? "" : `<p class="muted" style="text-align:center">You matched with ${esc(p.name)}. Say something nice!</p>`}
+    ${msgs.map((m, i) => `<div class="b ${m.from === "me" ? "me" : ""}">${m.gift ? `<span class="gift">${m.gift}</span> ${esc(m.text)}` : m.img ? `<img src="${esc(m.img)}" alt="Photo">` : esc(m.text)}
+      ${m.comp ? '<span class="s">Compliment with your like</span>' : ""}${m.demo ? '<span class="s">Sample reply</span>' : ""}${i === lastMine && S.me.receipts ? `<span class="s">${m.seen ? "Seen" : "Sent"}</span>` : ""}</div>`).join("")}
+    ${typingFor === p.id ? `<div class="typing">${esc(p.name)} is typing…</div>` : ""}</div>
+  <div class="compose"><div class="emo">${EMO.map((e) => `<button type="button" data-e="${e}" aria-label="Add ${e}">${e}</button>`).join("")}</div>
+    <form id="cform"><label class="ib ghost" style="margin:0;border-radius:50%;cursor:pointer;display:grid;border:1.5px solid var(--line)" title="Send a photo">${ICON.img}<input type="file" id="cimg" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label>
+    <button type="button" class="ib ghost" id="cgift" title="Send a gift" aria-label="Send a gift">${ICON.gift}</button>
+    <input type="text" id="ctext" maxlength="1000" placeholder="Message ${esc(p.name)}" autocomplete="off" aria-label="Message">
+    <button class="main ib" aria-label="Send">${ICON.send}</button></form>
+    <p class="muted small" style="margin:6px 2px 0">Voice notes, audio and video calls need the full build with a server, so they aren't in this sample.</p></div>`;
+  const box = $("#msgs"); box.scrollTop = box.scrollHeight;
+  $("#cback").onclick = () => { chatWith = null; chats(); };
+  $("#cprof").onclick = () => openProfile(p);
+  $("#cmenu").onchange = (e) => { const v = e.target.value; e.target.value = "";
+    if (v === "report") report(p);
+    if (v === "block") modal(`<h3>Block ${esc(p.name)}?</h3><p>They won't see you or be able to message you, and this chat closes.</p><div class="row"><button class="ghost" data-close>Cancel</button><span class="grow"></span><button class="main" id="bk">Block</button></div>`), ($("#bk").onclick = () => block(p));
+    if (v === "del") modal(`<h3>Delete this conversation?</h3><p>The messages go from your side. You stay matched.</p><div class="row"><button class="ghost" data-close>Cancel</button><span class="grow"></span><button class="main" id="dl">Delete</button></div>`), ($("#dl").onclick = () => { S.chats[p.id] = []; save(); closeModal(); conv(); }); };
+  $(".emo").onclick = (e) => { const b = e.target.closest("[data-e]"); if (!b) return; const t = $("#ctext"); t.value += b.dataset.e; t.focus(); };
+  $("#cgift").onclick = () => { modal(`<h3>Send ${esc(p.name)} a gift</h3><div class="chips">${GIFTS.map(([g, n]) => `<button class="chip" data-g="${g}" data-n="${n}" style="font-size:18px">${g} ${n}</button>`).join("")}</div><p class="muted small">Gifts are free in this sample.</p><div class="row"><span class="grow"></span><button class="ghost" data-close>Close</button></div>`);
+    $("#mbox").querySelectorAll("[data-g]").forEach((b) => (b.onclick = () => { closeModal(); send({ gift: b.dataset.g, text: b.dataset.n }); })); };
+  $("#cimg").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) return toast("Please choose a JPG, PNG, WebP or GIF picture.");
+    if (f.size > 5 * 1024 * 1024) return toast("That picture is over 5 MB. Please choose a smaller one.");
+    shrink(f, 640).then((img) => send({ img })).catch(() => toast("That picture couldn't be opened.")); };
+  $("#cform").onsubmit = (e) => { e.preventDefault(); const t = $("#ctext").value.trim(); if (!t) return; send({ text: t }); };
+  $("#ctext").focus();
+}
+function send(m) {
+  const p = byId(chatWith); S.chats[p.id].push({ from: "me", at: Date.now(), ...m }); log(`Message sent to ${p.name}`); save(); chats();
+  // Sample replies so the chat can be tried. In the full build the other person answers in real time.
+  const id = p.id;
+  setTimeout(() => { S.chats[id]?.forEach((x) => x.from === "me" && (x.seen = true)); typingFor = id; save(); if (chatWith === id && $("#conv")) conv(); }, 900);
+  setTimeout(() => { typingFor = null; if (!S.chats[id] || gone(p)) return;
+    S.chats[id].push({ from: "them", text: reply(p, m), at: Date.now(), demo: true, read: false });
+    if (chatWith !== id || S.view !== "chats") note(`New message from ${p.name}`);
+    save(); if (S.view === "chats") chats(); else navDraw(S.view); }, 2600);
+}
+function reply(p, m) {
+  const t = (m.text || "").toLowerCase(), n = (S.chats[p.id] || []).filter((x) => x.from === "them").length;
+  if (m.gift) return `Aww, thank you for the ${m.text.toLowerCase()}! You just made me smile.`;
+  if (m.img) return "Nice picture! Where was that?";
+  if (/\b(hi|hello|hey|good (morning|afternoon|evening))\b/.test(t) && n === 0) return `Hi ${S.me.name}! So nice to match with you. How's your day going?`;
+  const shared = p.ints.find((i) => S.me.ints.includes(i));
+  const lines = [shared ? `I saw you like ${shared.toLowerCase()} too. What got you into it?` : `Tell me something about you that isn't on your profile.`,
+    `Haha, I like that. I'm in ${p.city}, what's your favourite spot around you?`, `That's lovely. What does a perfect weekend look like for you?`, `I'd like to keep talking. Maybe a coffee sometime?`];
+  return t.includes("?") && n > 0 ? "Good question! " + lines[(n + 1) % lines.length] : lines[n % lines.length];
+}
+function shrink(file, max) {
+  return new Promise((ok, bad) => { const r = new FileReader(); r.onerror = bad; r.onload = () => { const im = new Image(); im.onerror = bad; im.onload = () => {
+    const k = Math.min(1, max / Math.max(im.width, im.height)), c = document.createElement("canvas"); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+    c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); ok(c.toDataURL("image/jpeg", 0.82)); }; im.src = r.result; }; r.readAsDataURL(file); });
+}
+
+// ---------- plans ----------
+function plansView() {
+  $("#app").innerHTML = `<div class="wrap"><section class="pad" style="padding-bottom:0"><h2>Choose your plan</h2><p class="muted">Prices are monthly, in naira. You're on <b>${plan().name}</b>.</p></section>
+  <div class="plans">${Object.entries(PLANS).map(([k, pl]) => `<div class="plan ${k === "premium" ? "hot" : ""}">${k === "premium" ? '<span class="tag" style="align-self:flex-start;background:var(--rose);color:#fff">Most popular</span>' : ""}
+    <h3>${pl.name}</h3><div class="price">${pl.price ? naira(pl.price) : "Free"}<span class="small muted" style="font-family:Manrope">${pl.price ? " / month" : ""}</span></div>
+    <ul>${pl.items.map((i) => `<li>${i}</li>`).join("")}</ul>
+    ${S.plan === k ? '<button disabled>Your plan</button>' : `<button class="${k === "free" ? "ghost" : "main"}" data-plan="${k}">${k === "free" ? "Switch to Free" : "Try " + pl.name + " in this sample"}</button>`}</div>`).join("")}</div>
+  <p class="muted small" style="padding-bottom:32px">Sample prices. On the real site these buttons open a Paystack checkout (cards, bank transfer and USSD in Nigeria, cards abroad), and the plan starts only after the payment is checked with Paystack. This sample takes no money.</p></div>`;
+  $("#app").querySelectorAll("[data-plan]").forEach((b) => (b.onclick = () => { S.plan = b.dataset.plan; note(`You're now on ${plan().name} (sample, no payment).`); log(`${S.me.name} switched to ${plan().name} (sample)`); save(); plansView(); toast(`${plan().name} is on in this sample.`); }));
+}
+
+// ---------- profile ----------
+function profile() {
+  const m = S.me, fields = [m.photo, m.bio, m.job, m.edu, m.ints.length >= 3, m.goal, m.phone, m.verified], pct = Math.round(fields.filter(Boolean).length / fields.length * 100);
+  const boostOn = S.boostUntil > Date.now();
+  $("#app").innerHTML = `<div class="wrap two">
+  <div class="panel"><div class="row"><span class="face" style="width:84px;height:84px">${m.photo ? `<img src="${esc(m.photo)}" alt="">` : portrait(myLook())}</span><div class="grow"><h2>${esc(m.name)}, ${meAge()} ${m.verified ? '<span class="ver">✓</span>' : ""}</h2><p class="muted">${esc(m.city)} · ${plan().name}${S.plan === "vip" ? ' <span class="tag" style="background:var(--gold);color:#2a1017">VIP</span>' : ""}</p></div></div>
+    <p style="margin-top:14px"><b>Profile ${pct}% complete</b></p><div class="meter"><i style="width:${pct}%"></i></div>
+    <p class="muted small">${pct < 100 ? "Complete profiles get more matches. Missing: " + [["a photo", m.photo], ["a bio", m.bio], ["your job", m.job], ["education", m.edu], ["phone", m.phone], ["verification", m.verified]].filter((x) => !x[1]).map((x) => x[0]).join(", ") : "Your profile is complete."}</p>
+    <label for="pphoto">Profile photo</label><input type="file" id="pphoto" accept="image/png,image/jpeg,image/webp">
+    <form id="pform"><label for="p-bio">About you</label><textarea id="p-bio" maxlength="300">${esc(m.bio)}</textarea>
+    <div class="grid2"><div><label for="p-job">Job</label><input id="p-job" value="${esc(m.job)}"></div><div><label for="p-edu">Education</label><input id="p-edu" value="${esc(m.edu)}"></div>
+    <div><label for="p-phone">Phone</label><input id="p-phone" type="tel" value="${esc(m.phone)}"></div><div><label for="p-goal">Looking for</label><select id="p-goal">${GOALS.map((g) => `<option ${g === m.goal ? "selected" : ""}>${g}</option>`).join("")}</select></div>
+    <div><label for="p-min">Ages from</label><input id="p-min" type="number" min="18" max="80" value="${m.min}"></div><div><label for="p-max">to</label><input id="p-max" type="number" min="18" max="80" value="${m.max}"></div></div>
+    <label>Interests</label><div class="chips" id="pints">${INTERESTS.map((x) => `<button type="button" class="chip" data-int="${x}" aria-pressed="${m.ints.includes(x)}">${x}</button>`).join("")}</div>
+    <p class="err" id="perr"></p><button class="main">Save profile</button></form></div>
+  <div class="side">
+    <div class="panel"><h3>Get verified</h3>${m.verified ? '<p>Your profile has the blue tick. ✓</p>' : S.verify ? '<p>Your selfie is waiting for review. (In this sample you can approve it yourself on the Admin page.)</p>' : '<p class="muted">Take a selfie and upload it. Our team checks it matches your photos, then you get the blue tick.</p><label for="vself">Your selfie</label><input type="file" id="vself" accept="image/png,image/jpeg,image/webp">'}</div>
+    <div class="panel"><h3>Privacy and safety</h3>
+      <label class="tog"><input type="checkbox" id="t-incog" ${m.incog ? "checked" : ""}> <span>Incognito: only people you like can see you ${S.plan === "vip" ? "" : '<span class="lock">· VIP</span>'}</span></label>
+      <label class="tog"><input type="checkbox" id="t-dist" ${m.showDist ? "checked" : ""}> <span>Show distances</span></label>
+      <label class="tog"><input type="checkbox" id="t-rec" ${m.receipts ? "checked" : ""}> <span>Read receipts (Seen)</span></label>
+      <label for="t-travel" style="margin-top:12px">Travel mode: swipe in another city ${S.plan === "vip" ? "" : '<span class="lock">· VIP</span>'}</label><select id="t-travel"><option value="">Off (use ${esc(m.city)})</option>${Object.keys(CITIES).filter((c) => c !== m.city).map((c) => `<option ${c === m.travel ? "selected" : ""}>${c}</option>`).join("")}</select>
+      <p style="margin-top:12px"><button class="ghost" id="boost">${boostOn ? "Boost on until " + new Date(S.boostUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Boost my profile for 30 minutes"}</button></p>
+      <p class="muted small">In the full build, a boost shows your profile first to people nearby.</p></div>
+    <div class="panel"><h3>Dating safely</h3><ul class="why"><li>Meet in a busy public place for the first dates and tell a friend where you'll be.</li><li>Never send money, airtime or gift cards to someone you haven't met.</li><li>Keep chatting on Amara until you trust someone, and report anyone who pressures you.</li></ul></div>
+    <div class="panel"><h3>Delete my account</h3><p class="muted">Removes your profile, matches and messages from this browser.</p><button class="ghost" id="del">Delete my account</button></div>
+  </div></div>`;
+  $("#pphoto").onchange = (e) => pickImg(e, (img) => { S.me.photo = img; save(); profile(); toast("Photo saved."); });
+  $("#vself") && ($("#vself").onchange = (e) => pickImg(e, (img) => { S.verify = { img, at: Date.now() }; log(`${m.name} sent a selfie for verification`); save(); profile(); toast("Selfie sent for review."); }));
+  $("#pints").onclick = (e) => { const b = e.target.closest("[data-int]"); if (!b) return; b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); };
+  $("#pform").onsubmit = (e) => { e.preventDefault();
+    const ints = $$("#pints [aria-pressed=true]").map((b) => b.dataset.int), mn = +$("#p-min").value, mx = +$("#p-max").value, ph = $("#p-phone").value.trim();
+    if (ints.length < 3) return ($("#perr").textContent = "Please keep at least 3 interests.");
+    if (!(mn >= 18 && mx <= 80 && mn <= mx)) return ($("#perr").textContent = "Please choose an age range between 18 and 80.");
+    if (ph && !/^\+?[\d\s-]{10,16}$/.test(ph)) return ($("#perr").textContent = "That phone number doesn't look right.");
+    Object.assign(S.me, { bio: $("#p-bio").value.trim(), job: $("#p-job").value.trim(), edu: $("#p-edu").value.trim(), phone: ph, goal: $("#p-goal").value, min: mn, max: mx, ints });
+    save(); profile(); toast("Profile saved."); };
+  const vip = (el, fn) => (el.onchange = (e) => { if (S.plan !== "vip") { e.target.type === "checkbox" ? (e.target.checked = false) : (e.target.value = ""); return toast("That's a VIP feature. See Plans."); } fn(e); save(); profile(); });
+  vip($("#t-incog"), (e) => (S.me.incog = e.target.checked));
+  vip($("#t-travel"), (e) => { S.me.travel = e.target.value; toast(e.target.value ? `You're swiping in ${e.target.value}.` : "Travel mode is off."); });
+  $("#t-dist").onchange = (e) => { S.me.showDist = e.target.checked; save(); };
+  $("#t-rec").onchange = (e) => { S.me.receipts = e.target.checked; save(); };
+  $("#boost").onclick = () => { if (!paid()) return toast("Boosts come with Premium and VIP."); if (boostOn) return; S.boostUntil = Date.now() + 30 * 60e3; note("Your boost is on for 30 minutes."); save(); profile(); };
+  $("#del").onclick = () => { modal(`<h3>Delete your account?</h3><p>Your profile, matches and messages will be removed. This can't be undone.</p><div class="row"><button class="ghost" data-close>Keep my account</button><span class="grow"></span><button class="main" id="delok">Delete</button></div>`);
+    $("#delok").onclick = () => { S = fresh(); save(); closeModal(); location.hash = ""; route(); toast("Your account is deleted."); }; };
+}
+function pickImg(e, done) { const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  if (!/^image\/(png|jpeg|webp)$/.test(f.type)) return toast("Please choose a JPG, PNG or WebP picture.");
+  if (f.size > 5 * 1024 * 1024) return toast("That picture is over 5 MB.");
+  shrink(f, 480).then(done).catch(() => toast("That picture couldn't be opened.")); }
+
+// ---------- admin ----------
+function admin() {
+  const members = PEOPLE.length + 1, active = PEOPLE.filter((p) => p.online).length + 1, msgs = Object.values(S.chats).reduce((n, m) => n + m.length, 0);
+  const open = S.reports.filter((r) => r.status === "open");
+  const k = [["Members", members, "16 sample singles + you"], ["Active now", active, "online in the sample"], ["Matches", S.matches.length, "yours, from this browser"], ["Messages", msgs, "sent and received"], ["Paid members", paid() ? 1 : 0, "you, if you tried a plan"], ["Revenue", "₦0", "the sample takes no payments"]];
+  $("#app").innerHTML = `<div class="wrap"><section class="pad" style="padding-bottom:0"><h2>Admin dashboard</h2><p class="muted">Everything here is counted from this browser's sample data. The real dashboard is only for staff, with their own logins and roles.</p></section>
+  <div class="kpis">${k.map(([t, v, s]) => `<div class="kpi"><span class="muted small">${t}</span><b>${v}</b><span class="small muted">${s}</span></div>`).join("")}</div>
+  <div class="two" style="padding-top:0">
+  <div class="panel"><h3>Reports to review ${open.length ? `<span class="badge">${open.length}</span>` : ""}</h3>${S.reports.length ? `<table class="stack"><thead><tr><th>Member</th><th>Reason</th><th>When</th><th>Action</th></tr></thead><tbody>${S.reports.map((r, i) => `<tr><td>${esc(byId(r.id).name)}</td><td>${esc(r.why)}${r.detail ? `<br><span class="muted small">${esc(r.detail)}</span>` : ""}</td><td>${ago(r.at)}</td><td>${r.status === "open" ? `<div class="row"><button class="ghost" data-dis="${i}">Dismiss</button><button class="main" data-sus="${i}">Suspend</button></div>` : `<span class="tag">${r.status}</span>`}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">No reports. To try it, report a profile from Discover or a chat.</p>'}</div>
+  <div class="panel"><h3>Selfie verification</h3>${S.verify ? `<div class="row"><img src="${esc(S.verify.img)}" alt="Selfie" style="width:90px;height:90px;object-fit:cover;border-radius:14px"><div class="grow"><b>${esc(S.me.name)}</b><br><span class="muted small">sent ${ago(S.verify.at)}</span></div></div><div class="row" style="margin-top:10px"><button class="ghost" id="vno">Reject</button><button class="main" id="vok">Approve</button></div>` : '<p class="muted">No selfies waiting. Members send one from Profile → Get verified.</p>'}
+    <h3 style="margin-top:18px">Suspended</h3>${S.suspended.length ? S.suspended.map((id) => `<div class="row" style="margin:6px 0"><span class="grow">${esc(byId(id).name)}</span><button class="ghost" data-res="${id}">Restore</button></div>`).join("") : '<p class="muted">Nobody is suspended.</p>'}</div>
+  <div class="panel" style="grid-column:1/-1"><h3>Activity log</h3>${S.log.length ? `<table><tbody>${S.log.slice(0, 15).map((l) => `<tr><td>${esc(l.text)}</td><td class="muted" style="white-space:nowrap">${ago(l.at)}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">Nothing yet.</p>'}</div></div></div>`;
+  $("#app").querySelectorAll("[data-dis]").forEach((b) => (b.onclick = () => { const r = S.reports[+b.dataset.dis]; r.status = "dismissed"; log(`Admin dismissed a report about ${byId(r.id).name}`); save(); admin(); }));
+  $("#app").querySelectorAll("[data-sus]").forEach((b) => (b.onclick = () => { const r = S.reports[+b.dataset.sus]; r.status = "suspended"; if (!S.suspended.includes(r.id)) S.suspended.push(r.id); log(`Admin suspended ${byId(r.id).name}`); save(); admin(); }));
+  $("#app").querySelectorAll("[data-res]").forEach((b) => (b.onclick = () => { S.suspended = S.suspended.filter((x) => x !== b.dataset.res); S.reports.forEach((r) => r.id === b.dataset.res && r.status === "suspended" && (r.status = "restored")); log(`Admin restored ${byId(b.dataset.res).name}`); save(); admin(); }));
+  $("#vok") && ($("#vok").onclick = () => { S.me.verified = true; S.verify = null; note("You're verified! The blue tick is on your profile."); log(`Admin approved ${S.me.name}'s selfie`); save(); admin(); });
+  $("#vno") && ($("#vno").onclick = () => { S.verify = null; note("Your selfie couldn't be matched to your photos. Please try again with a clear face picture."); log(`Admin rejected ${S.me.name}'s selfie`); save(); admin(); });
+}
+
+// ---------- start ----------
+function start(d) {
+  S = d?.state || load() || fresh();
+  const base = fresh(); for (const k in base) if (S[k] === undefined) S[k] = base[k];
+  window.claude?.hot?.snapshot?.(() => ({ state: S }));
+  route();
+}
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
