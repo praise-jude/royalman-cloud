@@ -35,7 +35,7 @@ export function OfferBar() {
   const close = () => { setOffer(null); try { localStorage.setItem(CLOSED, "1"); } catch { /* private mode */ } };
   return (
     <div role="region" aria-label="Welcome offer" style={{ background: "var(--gold-tint)", borderBottom: "1px solid var(--border)" }}>
-      <div className="wrap" style={{ display: "flex", alignItems: "center", gap: 12, padding: "9px 0", flexWrap: "wrap" }}>
+      <div className="wrap" style={{ display: "flex", alignItems: "center", gap: 12, paddingTop: 9, paddingBottom: 9, flexWrap: "wrap" }}>
         <span style={{ flex: "1 1 240px" }} className="small">
           <b>New here?</b> {offer.percent}% off your first order{offer.maxOff ? `, up to ${naira(offer.maxOff)}` : ""}. The code <b>{offer.code}</b> is already in your cart.
         </span>
