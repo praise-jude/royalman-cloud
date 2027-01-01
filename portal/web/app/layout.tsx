@@ -3,7 +3,7 @@ import "./globals.css";
 import "./backdrop.css";
 import { Footer, Header, ToastProvider } from "@/components/site";
 import { Backdrop } from "@/components/backdrop";
-import { WhatsAppButton } from "@/components/whatsapp-button";
+import { DiscordButton, WhatsAppButton } from "@/components/whatsapp-button";
 import { ChatWidget } from "@/components/chat-widget";
 import { VisitTracker } from "@/components/visit-tracker";
 import { OfferBar } from "@/components/offer-bar";
@@ -51,6 +51,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <main id="main">{children}</main>
           <Footer />
           <WhatsAppButton />
+          <DiscordButton />
           <ChatWidget />
           <SeasonGreeting />
           <VoiceWelcome />

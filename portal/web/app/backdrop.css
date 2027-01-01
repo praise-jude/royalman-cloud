@@ -125,12 +125,22 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
 @media (prefers-reduced-motion: reduce) { .nav a, .side a, .hdr .icon-btn, .hdr .btn, .side .btn { transition: none; } }
 
 /* Floating WhatsApp button (components/whatsapp-button.tsx) */
-.wa-fab { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: inline-flex; align-items: center; gap: 8px; height: 52px; padding: 0 18px 0 14px;
-  border-radius: 999px; background: #25D366; color: #fff !important; font-weight: 700; font-size: 14px; text-decoration: none !important;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, .35) inset, 0 4px 0 -1px #128C4B, 0 12px 24px -10px rgba(37, 211, 102, .8); transition: transform .18s ease; }
+.wa-fab { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: inline-flex; align-items: center; gap: 7px; height: 42px; padding: 0 14px 0 11px;
+  border-radius: 999px; background: #25D366; color: #fff !important; font-weight: 700; font-size: 13px; text-decoration: none !important;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .35) inset, 0 3px 0 -1px #128C4B, 0 10px 20px -10px rgba(37, 211, 102, .8); transition: transform .18s ease; }
 .wa-fab:hover { transform: translateY(-2px); }
-@media (max-width: 560px) { .wa-fab { right: 16px; bottom: 16px; width: 52px; padding: 0; justify-content: center; } .wa-fab .wa-label { display: none; } }
+@media (max-width: 560px) { .wa-fab { right: 16px; bottom: 16px; width: 44px; height: 44px; padding: 0; justify-content: center; } .wa-fab .wa-label { display: none; } }
 @media print { .wa-fab { display: none; } }
+
+/* Floating Discord button (components/whatsapp-button.tsx): the top of the stack, above "Ask us". */
+.dc-fab { position: fixed; right: 20px; bottom: 132px; z-index: 51; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px 0 12px;
+  border-radius: 999px; background: #5865F2; color: #fff !important; font-weight: 700; font-size: 13px; text-decoration: none !important;
+  box-shadow: 0 10px 24px -10px rgba(88, 101, 242, .8); transition: transform .15s; }
+.dc-fab:hover { transform: translateY(-2px); }
+.dc-fab:focus-visible, .wa-fab:focus-visible { outline: 2px solid var(--gold-strong); outline-offset: 3px; }
+@media (max-width: 560px) { .dc-fab { right: 16px; bottom: 128px; width: 44px; padding: 0; justify-content: center; } .dc-fab .dc-label { display: none; } }
+@media print { .dc-fab { display: none; } }
+@media (prefers-reduced-motion: reduce) { .wa-fab, .dc-fab { transition: none; } }
 
 /* Header: Sign up must never be pushed off the screen. The row may run wider than the page,
    mid-size screens show the logo without its name, and narrower ones switch to the ☰ menu. */
@@ -152,7 +162,7 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
 @media (min-width: 521px) and (max-width: 1240px) { .hdr .brand-name { display: inline; } }
 
 /* "Ask us" AI chat bubble (components/chat-widget.tsx): sits above the WhatsApp button. */
-.chat-fab { position: fixed; right: 20px; bottom: 92px; z-index: 51; display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 16px 0 12px; border-radius: 999px;
+.chat-fab { position: fixed; right: 20px; bottom: 74px; z-index: 51; display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 16px 0 12px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--gold-strong); color: var(--on-gold); font: 700 14px/1 inherit; cursor: pointer; box-shadow: 0 10px 24px -10px rgba(0,0,0,.5); transition: transform .15s; }
 .chat-fab:hover { transform: translateY(-2px); }
 /* My account's Help button (components/chat.tsx): no WhatsApp button there, so it sits in the corner. */
@@ -175,7 +185,7 @@ a.card:hover, .grid > .card:hover { transform: translateY(-3px); box-shadow: 0 1
 .chat-human { display: grid; gap: 6px; padding: 10px; border-top: 1px solid var(--border); }
 .chat-err { color: var(--bad); font-size: 12px; padding: 0 10px; }
 @media (max-width: 560px) {
-  .chat-fab { right: 16px; bottom: 82px; width: 48px; padding: 0; justify-content: center; } .chat-fab-label { display: none; }
+  .chat-fab { right: 16px; bottom: 70px; width: 48px; padding: 0; justify-content: center; } .chat-fab-label { display: none; }
   .chat-fab.btn { bottom: 16px; width: auto; padding: 0 14px; }
   .chat-panel { right: 8px; bottom: 8px; width: calc(100vw - 16px); height: calc(100vh - 16px); }
 }
