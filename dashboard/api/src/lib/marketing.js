@@ -47,13 +47,22 @@ export function nextSlot(times, now = lagosNow()) {
   return later ? `today ${later}` : `tomorrow ${sorted[0]}`;
 }
 
+// Betting cards never go where the platform forbids promoting gambling. TikTok does: the owner's account was nearly
+// suspended over Wealthora cards sent as TikTok reminders (1 Jan 2027). WhatsApp/TikTok reminders don't use the card's
+// Autopilot tick, so this list is the guard: such a card is never offered, reminded, posted or recorded there.
+export const BETTING_BRANDS = ["wealthora"];
+const NO_BETTING = new Set(["tiktok"]);
+export const bettingBlocked = (platform, brand) => NO_BETTING.has(platform) && BETTING_BRANDS.includes(String(brand ?? "").toLowerCase());
+const BLOCKED_BRANDS = (platform) => (NO_BETTING.has(platform) ? BETTING_BRANDS : []);
+const blockedMessage = (platform) => `Betting cards can't go to ${PLATFORMS[platform]?.name ?? platform}: it doesn't allow gambling promotion and can suspend the account.`;
+
 export async function nextCard(db, platform, brands = null) {
   const { rows: [last] } = await db.query("SELECT c.brand FROM marketing_posts p JOIN marketing_cards c ON c.id = p.card_id WHERE p.platform = $1 AND p.status = 'posted' ORDER BY p.at DESC LIMIT 1", [platform]);
   const { rows: [c] } = await db.query(`SELECT c.id, c.brand, c.title, c.caption, c.position, COALESCE(s.n, 0) AS posted FROM marketing_cards c
     LEFT JOIN LATERAL (SELECT count(*)::int AS n, max(at) AS last FROM marketing_posts p WHERE p.card_id = c.id AND p.platform = $1 AND p.status = 'posted') s ON true
-    WHERE c.active AND ($2::text[] IS NULL OR c.brand = ANY($2)) AND (NOT $4 OR c.auto)
+    WHERE c.active AND ($2::text[] IS NULL OR c.brand = ANY($2)) AND (NOT $4 OR c.auto) AND NOT (lower(c.brand) = ANY($5::text[]))
     ORDER BY COALESCE(s.n, 0), (c.brand = $3), s.last NULLS FIRST, c.position, c.created_at LIMIT 1`,
-  [platform, brands, last?.brand ?? "", PLATFORMS[platform].auto]);
+  [platform, brands, last?.brand ?? "", PLATFORMS[platform].auto, BLOCKED_BRANDS(platform)]);
   return c ?? null;
 }
 
@@ -411,8 +420,9 @@ export async function postNow(ctx, platform, cardId, { slot = null } = {}) {
   if (!PLATFORMS[platform]?.auto) throw new Error("This one is posted by hand.");
   const { rows: [acct] } = await db.query("SELECT * FROM marketing_accounts WHERE platform = $1", [platform]);
   if (!acct) throw new Error(`${PLATFORMS[platform].name} isn't connected yet.`);
-  const { rows: [card] } = await db.query("SELECT id, title, caption, image, mime FROM marketing_cards WHERE id = $1", [cardId]);
+  const { rows: [card] } = await db.query("SELECT id, brand, title, caption, image, mime FROM marketing_cards WHERE id = $1", [cardId]);
   if (!card) throw new Error("Card not found.");
+  if (bettingBlocked(platform, card.brand)) throw new Error(blockedMessage(platform));
   card.caption = tagLinks(card.caption, platform, card.title);
   const { rows: [row] } = await db.query("INSERT INTO marketing_posts (card_id, platform, how, status, slot) VALUES ($1, $2, $3, 'posting', $4) ON CONFLICT DO NOTHING RETURNING id",
     [cardId, platform, slot ? "auto" : "manual", slot]);
@@ -446,8 +456,9 @@ export async function remindNow(ctx, platform, cardId, { slot = null } = {}) {
   const { db } = ctx, t = ctx.cfg?.telegram;
   if (!REMINDED.includes(platform)) throw new Error("No reminder for this one.");
   if (!t?.token || !t?.chatId) throw new Error("Telegram alerts aren't set up on the server (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID).");
-  const { rows: [card] } = await db.query("SELECT id, title, caption, image, mime FROM marketing_cards WHERE id = $1", [cardId]);
+  const { rows: [card] } = await db.query("SELECT id, brand, title, caption, image, mime FROM marketing_cards WHERE id = $1", [cardId]);
   if (!card) throw new Error("Card not found.");
+  if (bettingBlocked(platform, card.brand)) throw new Error(blockedMessage(platform));
   card.caption = tagLinks(card.caption, platform, card.title);
   const { rows: [row] } = await db.query("INSERT INTO marketing_posts (card_id, platform, how, status, slot) VALUES ($1, $2, $3, 'posting', $4) ON CONFLICT DO NOTHING RETURNING id",
     [cardId, platform, slot ? "auto" : "manual", slot]);
@@ -469,6 +480,8 @@ export async function remindNow(ctx, platform, cardId, { slot = null } = {}) {
 
 // WhatsApp / TikTok: the owner posted it by hand on the phone.
 export async function markPosted(db, platform, cardId) {
+  const { rows: [c] } = await db.query("SELECT brand FROM marketing_cards WHERE id = $1", [cardId]);
+  if (c && bettingBlocked(platform, c.brand)) throw new Error(blockedMessage(platform));
   const { rowCount } = await db.query("INSERT INTO marketing_posts (card_id, platform, how, status) SELECT id, $1, 'manual', 'posted' FROM marketing_cards WHERE id = $2", [platform, cardId]);
   if (!rowCount) throw new Error("Card not found.");
 }

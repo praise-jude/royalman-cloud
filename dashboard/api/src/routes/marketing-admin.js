@@ -127,7 +127,7 @@ export default async function marketingAdminRoutes(app, { ctx }) {
   app.post("/api/marketing/post", WRITE, async (req, reply) => {
     const b = z.object({ cardId: z.string().uuid(), platform }).parse(req.body);
     if (!PLATFORMS[b.platform].auto) {
-      try { await markPosted(db, b.platform, b.cardId); } catch (e) { return reply.code(404).send({ error: e.message }); }
+      try { await markPosted(db, b.platform, b.cardId); } catch (e) { return reply.code(e.message === "Card not found." ? 404 : 400).send({ error: e.message }); }
       return { ok: true };
     }
     let r;

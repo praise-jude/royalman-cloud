@@ -104,3 +104,18 @@ test("Discord: settings take times and brands like the others", async () => {
   assert.ok(m.nextAt.discord);
   assert.equal(m.accounts.discord.id, "555");
 });
+
+test("TikTok never gets a betting card: not offered, not reminded, not recorded; WhatsApp still can", async () => {
+  await admin.ctx.db.query("UPDATE marketing_cards SET active = false");
+  const bet = (await staff("POST", "/api/marketing/cards", { brand: "wealthora", title: "Match tips", caption: "Today's tips", image: PNG, auto: false })).json().id;
+  const m = (await staff("GET", "/api/marketing")).json();
+  assert.equal(m.next.tiktok, null, "the only card is a betting card, so TikTok has nothing to offer");
+  assert.equal(m.next.whatsapp?.id, bet);
+  const r = await staff("POST", "/api/marketing/post", { cardId: bet, platform: "tiktok" });
+  assert.equal(r.statusCode, 400);
+  assert.match(r.json().error, /Betting cards can't go to TikTok/);
+  assert.equal((await admin.ctx.db.query("SELECT 1 FROM marketing_posts WHERE card_id = $1 AND platform = 'tiktok'", [bet])).rowCount, 0);
+  assert.equal((await staff("POST", "/api/marketing/post", { cardId: bet, platform: "whatsapp" })).statusCode, 200);
+  const ok = (await staff("POST", "/api/marketing/cards", { brand: "royalman", title: "Hosting", caption: "Host with us", image: PNG })).json().id;
+  assert.equal((await staff("GET", "/api/marketing")).json().next.tiktok?.id, ok);
+});
