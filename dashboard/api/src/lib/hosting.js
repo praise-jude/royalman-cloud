@@ -306,6 +306,11 @@ export function createHosting({ db, cfg, queue, mailer, log, domains = null, sea
   async function lifecycle() {
     const at = new Date(now()).toISOString();
     const page = `${cfg.portalUrl || ""}/account/hosting`;
+    // The owner's own account (owner_free) never pays: its hosting renews itself a year ahead whenever less than 30
+    // days are left, so it gets no reminders and is never paused (paused before this rule: it comes back just below).
+    await db.query(`UPDATE hosting_services s SET paid_until = greatest(s.paid_until, $1::timestamptz) + interval '1 year'
+      FROM customers c WHERE c.id = s.customer_id AND c.owner_free AND s.status IN ('active', 'suspended') AND s.account IS NOT NULL
+      AND (s.status = 'active' OR s.suspend_reason = 'unpaid') AND s.paid_until < $1::timestamptz + interval '30 days'`, [at]);
     const { rows: due } = await db.query("SELECT * FROM hosting_services WHERE status = 'active' AND paid_until > $1::timestamptz AND paid_until <= $1::timestamptz + interval '7 days'", [at]);
     for (const s of due) await notify(s.customer_id, "hosting_due", `Your hosting ends on ${fmt(s.paid_until)}`,
       `Your hosting (${s.account}) is paid until ${fmt(s.paid_until)}. Renew it to keep your websites online: ${page}

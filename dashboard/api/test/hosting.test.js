@@ -180,6 +180,23 @@ test("H2: customer panel — passwords shown once, databases, own domain with HT
     assert.deepEqual(s3, { status: "active", suspend_reason: null });
     assert.deepEqual((await kinds()).filter((k) => k === "hosting_due" || k === "hosting_paused" || k === "hosting_back"), ["hosting_due", "hosting_paused", "hosting_back"]);
 
+    // The owner's own account never pays: paused hosting (from before this rule) comes back by itself with a year
+    // added, and later it renews itself instead of being paused. Someone else's late hosting is still paused.
+    t += 60 * 86400000;
+    await db.query("UPDATE customers SET owner_free = true WHERE id = $1", [svc.customer_id]);
+    await db.query("UPDATE hosting_services SET status = 'suspended', suspend_reason = 'unpaid', paid_until = $2::timestamptz - interval '13 days' WHERE id = $1", [svc.id, new Date(t).toISOString()]);
+    await hosting.lifecycle();
+    let { rows: [mine] } = await db.query("SELECT status, suspend_reason, paid_until FROM hosting_services WHERE id = $1", [svc.id]);
+    assert.equal(mine.status, "active", "the owner's paused hosting is back");
+    let ahead = (new Date(mine.paid_until) - t) / 86400000;
+    assert.ok(ahead > 360 && ahead < 367, `a year ahead (${ahead})`);
+    t += 340 * 86400000; await hosting.lifecycle();
+    ({ rows: [mine] } = await db.query("SELECT status, paid_until FROM hosting_services WHERE id = $1", [svc.id]));
+    ahead = (new Date(mine.paid_until) - t) / 86400000;
+    assert.equal(mine.status, "active"); assert.ok(ahead > 360, `renewed itself before the end (${ahead} days ahead)`);
+    assert.equal(jobs.filter((j) => j.action === "suspend" && j.user === "hpanel1").length, 1, "never paused again");
+    await db.query("UPDATE customers SET owner_free = false WHERE id = $1", [svc.customer_id]);
+
     // Admin: the switch refuses while the server isn't ready, unless overridden; the list shows the account.
     const staff = await login(admin, "praise@royalman.ng");
     const info = (await staff("GET", "/api/hosting")).json();
