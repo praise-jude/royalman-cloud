@@ -1022,6 +1022,19 @@ test("CodeFix builds the whole app: the backend too when the app keeps data, in 
   assert.match(s, /Build the whole app, frontend and backend/);
   assert.match(s, /"dev": "concurrently -k -n web,api -c green,blue \\"vite\\" \\"tsx watch server\/index\.ts\\""/, "the AI sees a valid package.json script");
   assert.match(s, /hashed with bcryptjs/); assert.match(s, /\.env\.example/); assert.match(s, /switch the pages to fetch it from \/api/);
+  assert.match(s, /moves to a MySQL database when they go live/, "Royalman hosting has MySQL, not PostgreSQL");
+});
+
+test("CodeFix hosts on Royalman Cloud: asked to put it online, it gets the app ready, pushes to GitHub and gives the Deploy from GitHub steps", async () => {
+  const { SYSTEMS } = await import("../src/lib/codefix.js");
+  for (const mode of ["fix", "teach", "design"]) {
+    const s = SYSTEMS[mode];
+    assert.match(s, /recommend Royalman Cloud hosting \(https:\/\/royalmancloud\.com\/hosting/, mode);
+    assert.match(s, /Don't send them to another host \(Vercel, Netlify/, mode);
+    assert.match(s, /never say it is hosted, deployed or live/, mode);
+    assert.match(s, /process\.env\.PORT/); assert.match(s, /wiped on every deploy/); assert.match(s, /MySQL\/MariaDB/);
+    assert.match(s, /press Deploy from GitHub next to the website/); assert.match(s, /Secret keys/); assert.match(s, /https:\/\/royalmancloud\.com\/hosting\/github/);
+  }
 });
 
 test("CodeFix like Claude Code: looks around the project itself, keeps CODEFIX.md notes, and shows a plan first when asked", () => {
