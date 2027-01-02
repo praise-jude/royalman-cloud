@@ -1069,6 +1069,26 @@ test("CodeFix runs checks itself while it works (run: tests, type check, git dif
   assert.doesNotMatch(seen.at(-1).messages.at(-1).content, /CHECKING LIKE/);
 });
 
+test("CODEFIX.md open with lines selected (VS Code 0.8.4 and older): the request is read as typed, never 'edit these lines of the notes'", async () => {
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 50, \"hosting_daily\": 50}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const v = await customer("notes-picked@example.com");
+  const { token } = (await v.me("POST", "/api/account/codefix/tokens", { name: "Laptop" })).json();
+  const notes = "## Done\n- Shop works\n## Next\n- Host it\n";
+  const r = await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", headers: { authorization: `Bearer ${token}` },
+    payload: { question: "This is lines 3–4 of CODEFIX.md; return only these lines, corrected. update the notes only", files: [{ path: "CODEFIX.md", code: "## Next\n- Host it" }], notes, features: ["look", "runs", "notes"] } });
+  assert.equal(r.statusCode, 200, r.body);
+  const sent = seen.at(-1).messages.at(-1).content;
+  assert.doesNotMatch(sent, /return only these lines/, "the selection order is gone");
+  assert.doesNotMatch(sent, /=== FILE: CODEFIX\.md ===/, "the notes aren't sent as the file to fix");
+  assert.match(sent, /WHAT SHOULD HAPPEN \/ THE QUESTION:\nupdate the notes only/); assert.match(sent, /PROJECT NOTES \(CODEFIX\.md/);
+  assert.ok(!r.json().answer.files.some((f) => /CODEFIX\.md$/.test(f.path)), "no notes file handed back to be poured into the selection");
+  // Lines selected in any other file still work as before.
+  const other = await portal.inject({ method: "POST", url: "/api/codefix/v1/fix", headers: { authorization: `Bearer ${token}` },
+    payload: { question: "This is lines 4–6 of cart.php; return only these lines, corrected. fix it", files: [{ path: "cart.php", code: BUGGY }] } });
+  assert.match(seen.at(-1).messages.at(-1).content, /This is lines 4–6 of cart\.php; return only these lines/);
+  assert.equal(other.statusCode, 200);
+});
+
 test("CodeFix results page: live counts across everyone (repairs, people, answers marked worked, languages), never code or names", async () => {
   await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 50, \"hosting_daily\": 50}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
   const before = (await portal.inject({ method: "GET", url: "/api/public/codefix/results" })).json();

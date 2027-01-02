@@ -401,7 +401,9 @@ class Chat {
     const attachedAtStart = [...(this.attached ?? [])];
     let retry = 0;
     if (!key) return this.post({ type: "auth", signedIn: false });
-    const ed = !opts.noOpen && this.useOpenFile && this.editor && !this.editor.document.isClosed ? this.editor : null;
+    // CODEFIX.md open in the editor is never "the file to fix": it already goes along as the project notes, and sending
+    // it (or lines selected in it) turned "host it" into "edit these lines of CODEFIX.md".
+    const ed = !opts.noOpen && this.useOpenFile && this.editor && !this.editor.document.isClosed && !/(^|[\\/])CODEFIX\.md$/i.test(this.editor.document.fileName) ? this.editor : null;
     const images = opts.images ?? [];
     if (!ed && !this.attached.length && !text.trim() && !images.length) return this.post({ type: "error", text: "Open the file with the problem, add files with +, or type your question." });
     let files = [], error = opts.error ?? "", where = "", target = null, fixAgain = null;
@@ -419,8 +421,8 @@ class Chat {
       if (SECRET_FILE.test(name)) this.post({ type: "secretSkipped", path: name });
       else if (code.trim()) {
         files = [{ path: name, code }];
-        target = { uri: doc.uri, start: doc.offsetAt(range.start), end: doc.offsetAt(range.end), original: code, path: name };
-        if (!whole) where = `This is lines ${range.start.line + 1}–${range.end.line + 1} of ${name}; return only these lines, corrected. `;
+        target = { uri: doc.uri, start: doc.offsetAt(range.start), end: doc.offsetAt(range.end), original: code, path: name, partial: !whole };
+        if (!whole) where = `They selected lines ${range.start.line + 1}–${range.end.line + 1} of ${name} (sent below). When the request is about these lines, return only these lines, corrected, as FILE: ${name}. When it's about something else, leave these lines out of your answer and do what they ask. `;
         // The editor's own errors for this code come along, so "fix it" is enough.
         error = [error, vscode.languages.getDiagnostics(doc.uri).filter((d) => d.severity === vscode.DiagnosticSeverity.Error && range.intersection(d.range))
           .map((d) => `line ${d.range.start.line + 1}: ${d.message}`).slice(0, 8).join("\n")].filter(Boolean).join("\n");
@@ -480,7 +482,14 @@ class Chat {
         // else the same file in the project, else a new file in the project folder (created when applied). A new name is
         // never written into the open file.
         const sent = [...targets.entries()];
-        const t = targets.get(f.path) ?? sent.find(([p]) => sameFile(p, f.path))?.[1] ?? (f.path === "snippet" && targets.size === 1 ? sent[0][1] : null) ?? await this.projectTarget(f.path);
+        let t = targets.get(f.path) ?? sent.find(([p]) => sameFile(p, f.path))?.[1] ?? (f.path === "snippet" && targets.size === 1 ? sent[0][1] : null) ?? await this.projectTarget(f.path);
+        // Asked for selected lines but given the whole file (it has the lines around the selection too): it replaces
+        // the whole file, never goes into the selection (that would put the file inside itself).
+        if (t?.partial) try {
+          const all = (await vscode.workspace.openTextDocument(t.uri)).getText();
+          const head = all.slice(0, t.start).trim().slice(0, 120), tail = all.slice(t.end).trim().slice(-120);
+          if ((head && f.code.includes(head)) || (tail && f.code.includes(tail))) t = { ...t, start: 0, end: all.length, original: all, partial: false };
+        } catch { /* closed: keep the selection */ }
         this.fixes.set(id, { ...(t ?? {}), code: f.code, path: t?.path ?? f.path, canApply: !!t });
         fixes.push({ id, path: t ? t.path : f.path, code: f.code, canApply: !!t, isNew: !!t?.isNew });
       }
@@ -759,6 +768,9 @@ class Chat {
   // start script (dev, else start) runs if the app isn't running yet (npm install first when its packages are missing),
   // and the preview opens when it's ready. Nothing happens in a project without one.
   async finishJob() {
+    // Only notes changed (CODEFIX.md, a README): nothing to build or start.
+    const changed = [...(this.job?.files?.values() ?? [])].map((x) => x.path);
+    if (changed.length && changed.every((p) => /\.(?:md|markdown|txt)$/i.test(p))) return this.post({ type: "ranAll", ok: true });
     const apps = await this.findApps(), app = apps[0];
     if (app && (this.verifyRounds ?? 0) < 3) {
       this.verifyRounds = (this.verifyRounds ?? 0) + 1;

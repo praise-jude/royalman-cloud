@@ -23,6 +23,7 @@ const TOKEN_RE = /^cfx_[A-Za-z0-9]{40}$/;
 const BODY = 12 * 1024 * 1024;
 const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const FILE = z.object({ path: z.string().trim().min(1).max(200).regex(/^[^\0]+$/), code: z.string().max(200_000) });
+const NOTES_FILE = /(^|[\\/])CODEFIX\.md$/i;
 const ASK = z.object({
   mode: z.enum(MODES).default("fix"), chatId: z.string().uuid().optional(), language: z.enum(LANGUAGES).default("auto"), reply: z.enum(REPLY_LANGS).default("auto"), kind: z.enum(Object.keys(DESIGN_KINDS)).optional(),
   question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""),
@@ -166,6 +167,13 @@ export default async function codefixRoutes(app, { ctx }) {
   // The repair itself, the same for the website, VS Code and GitHub.
   async function runFix(customer, b, source, reply, github = null, onWords = null) {
     const images = b.images ?? [];
+    // VS Code 0.8.4 and older send CodeFix's own notes (CODEFIX.md) as "selected lines" when it's open with lines
+    // selected, which turned every message ("host it on royalmancloud.com") into "edit these lines of CODEFIX.md". The
+    // notes already come as PROJECT NOTES, so the request is read as typed, and the notes file isn't handed back (that
+    // editor would pour a whole file into the selection).
+    const picked = /^This is lines \d+–\d+ of ([^;\n]+); return only these lines, corrected\. ?/.exec(b.question ?? "");
+    const notesPicked = !!picked && NOTES_FILE.test(picked[1].trim());
+    if (notesPicked) { b.question = b.question.slice(picked[0].length); b.files = (b.files ?? []).filter((f) => !NOTES_FILE.test(f.path)); }
     const s = await codefixSettings(db);
     if (!s.on_sale) return bad(reply, 503, "CodeFix isn't open yet");
     if (!customer.email_verified_at) return bad(reply, 403, "confirm your account email first");
@@ -285,6 +293,7 @@ export default async function codefixRoutes(app, { ctx }) {
       }
       answer.edited = (answer.edits ?? []).filter((e) => !unapplied.includes(e.path)).map((e) => ({ path: e.path, changes: e.blocks.length }));
       delete answer.edits;
+      if (notesPicked) { answer.files = answer.files.filter((f) => !NOTES_FILE.test(f.path)); answer.edited = answer.edited.filter((e) => !NOTES_FILE.test(e.path)); }
       answer.files = answer.files.slice(0, 40).map((f) => {
         // A file named like one that was sent is that file; for one pasted snippet, the one answer is that snippet. Any
         // other name is a new file, never poured into the open one (that overwrote schema.prisma with a React screen).
