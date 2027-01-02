@@ -37,6 +37,7 @@ before(async () => {
       : /SEARCH RESULTS: the search couldn't run/.test(last) ? "=== PROBLEM ===\nI couldn't check online, but from what I know: use Node 22."
       : "=== PROBLEM ===\nLet me check what's new in Expo SDK 99.\n=== SEARCH ===\n- expo sdk 99 node version\n- __SECRET_1__ deploy key help";
     if (/update the notes only/.test(last)) return "=== PROBLEM ===\nAll errors are fixed.\n=== FILE: CODEFIX.md ===\n## Done\n- Shop works\n=== CONFIDENCE ===\nhigh: everything is resolved";
+    if (/run the tests first/.test(last)) return "=== PROBLEM ===\nLet me run the tests to see what fails.\n=== LOOK ===\n- run: `npm test`\n- read: src/cart.ts";
     if (/say nothing/.test(last)) return "=== REMEMBER ===\n- nothing";
     if (/plan two files/.test(last)) return "=== PROBLEM ===\nI'll build it in two files.\n=== PLAN ===\n- app/src/api.ts — the API calls\n- app/src/screens/Shop.tsx — the shop screen\n=== FILE: app/src/api.ts ===\nexport const api = 1;\n=== REMEMBER ===\n- The app lives in app/ and starts with npm run dev\n- General: prefers TypeScript";
     if (/a vague marketplace/.test(last)) return "=== PROBLEM ===\nQuick question first.\n=== QUESTION ===\nWho sells on it?\n- Many sellers\n- Only you";
@@ -1032,6 +1033,27 @@ test("CodeFix like Claude Code: looks around the project itself, keeps CODEFIX.m
   assert.match(requestText({ mode: "fix", question: "x", keepsNotes: true }), /has no CODEFIX\.md yet/);
   assert.doesNotMatch(requestText({ mode: "fix", question: "x" }), /LOOKING AROUND|CODEFIX\.md|PLAN FIRST/, "older editors get none of it");
   assert.match(requestText({ mode: "fix", question: "build a shop", planFirst: true }), /PLAN FIRST[\s\S]*Shall I build it\?/);
+});
+
+test("CodeFix runs checks itself while it works (run: tests, type check, git diff), only in VS Code that asks for it", async () => {
+  const a = parseAnswer("=== PROBLEM ===\nChecking.\n=== LOOK ===\n- run: npx tsc --noEmit\n- search: total\n");
+  assert.deepEqual(a.look, [{ op: "run", arg: "npx tsc --noEmit" }, { op: "search", arg: "total" }]);
+  const on = requestText({ mode: "fix", question: "x", look: true, runs: true, checks: true });
+  assert.match(on, /- run: <a check command>/); assert.match(on, /CHECKING LIKE A DEVELOPER/); assert.match(on, /up to 6 times in a row/);
+  assert.match(on, /Never installs, starts the app/); assert.match(on, /the project's build and tests by itself when the job ends/);
+  const off = requestText({ mode: "fix", question: "x", look: true, runs: true });
+  assert.doesNotMatch(off, /run: <a check|CHECKING LIKE/, "older editors can't run checks"); assert.match(off, /up to 4 times in a row/);
+  await db.query("INSERT INTO settings (key, value) VALUES ('codefix', '{\"on_sale\": true, \"free_daily\": 50, \"hosting_daily\": 50}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  const v = await customer("checks@example.com");
+  const { token } = (await v.me("POST", "/api/account/codefix/tokens", { name: "Laptop" })).json();
+  const ask = (features, headers = {}) => portal.inject({ method: "POST", url: "/api/codefix/v1/fix", payload: { question: "run the tests first", features }, headers: { authorization: `Bearer ${token}`, ...headers } }).then((x) => x.json());
+  const vs = await ask(["look", "runs", "checks"]);
+  assert.deepEqual(vs.answer.look, [{ op: "run", arg: "npm test" }, { op: "read", arg: "src/cart.ts" }]);
+  assert.match(seen.at(-1).messages.at(-1).content, /CHECKING LIKE A DEVELOPER/);
+  assert.deepEqual((await ask(["look", "runs"])).answer.look, [{ op: "read", arg: "src/cart.ts" }], "VS Code 0.8.3 and older never get a check to run");
+  const chrome = await ask(["look", "runs", "checks"], { origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop", "x-codefix-client": "chrome" });
+  assert.ok(!chrome.answer.look.some((x) => x.op === "run"), "Chrome never runs commands");
+  assert.doesNotMatch(seen.at(-1).messages.at(-1).content, /CHECKING LIKE/);
 });
 
 test("CodeFix results page: live counts across everyone (repairs, people, answers marked worked, languages), never code or names", async () => {

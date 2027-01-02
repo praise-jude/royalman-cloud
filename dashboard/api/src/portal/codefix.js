@@ -27,7 +27,7 @@ const ASK = z.object({
   mode: z.enum(MODES).default("fix"), chatId: z.string().uuid().optional(), language: z.enum(LANGUAGES).default("auto"), reply: z.enum(REPLY_LANGS).default("auto"), kind: z.enum(Object.keys(DESIGN_KINDS)).optional(),
   question: z.string().trim().max(4000).default(""), error: z.string().trim().max(8000).default(""),
   files: z.array(FILE).max(40).default([]), project: z.string().max(8000).default(""), projectName: z.string().trim().max(120).regex(/^[^\0\r\n]*$/).default(""),
-  features: z.array(z.enum(["question", "tasks", "recommend", "runs", "look", "notes", "planFirst"])).max(9).default([]),
+  features: z.array(z.enum(["question", "tasks", "recommend", "runs", "look", "notes", "planFirst", "checks"])).max(9).default([]),
   // CODEFIX.md, the project's notes (VS Code reads it from the project), and what CodeFix looked at in the project just now.
   notes: z.string().max(12_000).regex(/^[^\0]*$/).default(""),
   looked: z.string().max(80_000).regex(/^[^\0]*$/).default(""),
@@ -208,7 +208,7 @@ export default async function codefixRoutes(app, { ctx }) {
       // Secret files never reach the AI, even from an editor that didn't leave them out.
       const secretsLeft = b.files.filter((f) => SECRET_FILE.test(f.path)).map((f) => f.path);
       if (secretsLeft.length) b.files = b.files.filter((f) => !SECRET_FILE.test(f.path));
-      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, lessons, reply: b.reply, kind: b.kind, pictures: images.length, runs: (b.features ?? []).includes("runs"), running: b.running ?? "", git: b.git ?? "", look: (b.features ?? []).includes("look"), keepsNotes: (b.features ?? []).includes("notes"), notes: hide(b.notes ?? ""), looked: hide(b.looked ?? ""), planFirst: (b.features ?? []).includes("planFirst"), client: source === "chrome" ? ((b.features ?? []).includes("tasks") ? "chrome-agent" : "chrome-old") : source };
+      const now = { mode: b.mode, language: b.language, question: hide(b.question), error: hide(b.error), files: b.files.map((f) => ({ path: f.path, code: hide(f.code) })), project: b.project, projectName, site, memory, lessons, reply: b.reply, kind: b.kind, pictures: images.length, runs: (b.features ?? []).includes("runs"), running: b.running ?? "", git: b.git ?? "", look: (b.features ?? []).includes("look"), keepsNotes: (b.features ?? []).includes("notes"), notes: hide(b.notes ?? ""), looked: hide(b.looked ?? ""), planFirst: (b.features ?? []).includes("planFirst"), checks: source === "vscode" && (b.features ?? []).includes("checks"), client: source === "chrome" ? ((b.features ?? []).includes("tasks") ? "chrome-agent" : "chrome-old") : source };
       // Earlier turns of this conversation (the last three), so "still not working" is understood.
       const history = [];
       for (const m of (chat?.messages ?? carried).slice(-6)) {
@@ -262,6 +262,8 @@ export default async function codefixRoutes(app, { ctx }) {
       // Asking for files isn't a repair: that use is given back (the editor sends the files and asks again).
       // A look around the project (LOOK) only counts when CodeFix asked for it; an editor that can't look never gets one.
       if (!(b.features ?? []).includes("look")) answer.look = [];
+      // A check command (run:) only goes to an editor that runs checks itself (VS Code 0.8.4+), never Chrome or the website (it can only search, read and list).
+      if (source !== "vscode" || !(b.features ?? []).includes("checks")) answer.look = answer.look.filter((x) => x.op !== "run");
       if ((answer.need.length || answer.look.length || answer.question) && !answer.files.length) await notARepair(useId);
       await spend(customer.id, useId, spent, plan);
       // Each corrected file next to what was sent: a before/after of only the changed lines.

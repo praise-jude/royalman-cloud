@@ -282,7 +282,7 @@ ${REMEMBER}`,
 };
 
 /** The customer's request as one message. files: [{ path, code }]. */
-export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "", projectName = "", memory = [], lessons = [], reply = "auto", kind = "", pictures = 0, runs = false, running = "", git = "", client = "", look = false, keepsNotes = false, notes: projectNotes = "", looked = "", planFirst = false }) {
+export function requestText({ mode, language = "auto", question = "", error = "", files = [], site = null, project = "", projectName = "", memory = [], lessons = [], reply = "auto", kind = "", pictures = 0, runs = false, running = "", git = "", client = "", look = false, keepsNotes = false, notes: projectNotes = "", looked = "", planFirst = false, checks = false }) {
   // Notes are about the customer in general, or about one project (by its folder name).
   const notes = memory.map((n) => (typeof n === "string" ? { note: n, project: null } : n));
   const general = notes.filter((n) => !n.project), here = notes.filter((n) => n.project);
@@ -322,8 +322,14 @@ plus a PROBLEM of one short sentence saying what you're checking ("Let me find t
   else if (look && mode !== "site") parts.push(`LOOKING AROUND THE PROJECT: you can look at their project yourself before you answer, like a developer reading the code. Reply with a LOOK section of up to 6 lines, each one of:
 - search: <words or code to find> (every line in the project that has it, with its file and line number)
 - read: <path> (the whole file; or read: <path>:120-220 for those lines)
-- list: <folder> (the files and folders in it; list: . for the top)
-plus a PROBLEM of one short sentence saying what you're checking ("Let me find where the cart total is worked out."), and nothing else in that answer. Their editor does it at once and sends you the results under WHAT YOU LOOKED AT. Look as often as you need (up to 4 times in a row), then answer. Look instead of guessing names, paths, props or how something works; don't look again at files already sent or read. When you have what you need, answer normally.`);
+- list: <folder> (the files and folders in it; list: . for the top)${checks ? `
+- run: <a check command> (their editor runs it in the project's folder and sends you its output and exit code)` : ""}
+plus a PROBLEM of one short sentence saying what you're checking ("Let me find where the cart total is worked out."), and nothing else in that answer. Their editor does it at once and sends you the results under WHAT YOU LOOKED AT. Look as often as you need (up to ${checks ? 6 : 4} times in a row), then answer. Look instead of guessing names, paths, props or how something works; don't look again at files already sent or read. When you have what you need, answer normally.${checks ? `
+CHECKING LIKE A DEVELOPER (run:): work in a loop like Claude Code: look, change, check. run: is only for checks that change no files and finish by themselves: the tests (npm test, npx vitest run, pytest, go test…), the type check or build (npm run typecheck, npx tsc --noEmit, npm run build), the linter, git status, git diff, git log -5 --oneline, and --version. At most 2 run: lines in one LOOK. Never installs, starts the app (npm run dev: it never ends), watch mode, git add/commit/push, or anything with | or >; put those in code blocks in your answer as usual. The only && allowed is a first cd into a subfolder (cd client && npm test) for a project kept in its own folder.
+- Before you fix a failing build or test and its output isn't in this message, run it first and fix the real errors it prints, not a guess.
+- In a big job, when your last step changed files that the next step builds on, start the next step by running the type check or the tests, and fix what they show before going on.
+- Only say something builds or passes when a check you ran (or output they sent) shows it; quote the key line ("12 tests passed").
+- The files in your FILE and EDIT sections go in after your answer, so a check can't see them in the same answer: their editor runs the project's build and tests by itself when the job ends and sends you any failure.` : ""}`);
   // CODEFIX.md: the project's notes that CodeFix keeps, like Claude Code's CLAUDE.md, read at the start of every chat.
   if (keepsNotes && mode !== "site") parts.push(projectNotes.trim()
     ? `PROJECT NOTES (CODEFIX.md in their project, which you keep):\n${projectNotes.slice(0, 10_000)}\n\nKeep CODEFIX.md true: when this job changes how the project is run, built or organized, adds or finishes a feature, or they tell you a rule for this project, write the whole updated file in a FILE: CODEFIX.md section (under 60 lines, plain words). Keep what is still true. Never put passwords, keys or personal details in it.`
@@ -444,7 +450,7 @@ export function parseAnswer(text) {
     else if (m[2] !== undefined) out.files.push({ path: m[2].trim().slice(0, 200), code: body.replace(/^```[\w+-]*\r?\n/, "").replace(/\r?\n```$/, "") });
     else if (m[1] === "NEED FILES") out.need = body.split(/\r?\n/).map((l) => l.replace(/^[\s*•\-\d.)]+/, "").replace(/[`"']/g, "").trim()).filter((l) => l && l.length <= 300 && !/\s{2,}/.test(l)).slice(0, 6);
     // What CodeFix wants to look at in the project: search, read or list (the editor does it and sends the results back).
-    else if (m[1] === "LOOK") out.look = body.split(/\r?\n/).map((l) => /^[\s*•\-\d.)]*(search|read|list)\s*:\s*(.+?)\s*$/i.exec(l.replace(/`/g, ""))).filter(Boolean).map((x) => ({ op: x[1].toLowerCase(), arg: x[2].replace(/^["']|["']$/g, "").slice(0, 200) })).filter((x) => x.arg).slice(0, 6);
+    else if (m[1] === "LOOK") out.look = body.split(/\r?\n/).map((l) => /^[\s*•\-\d.)]*(search|read|list|run)\s*:\s*(.+?)\s*$/i.exec(l.replace(/`/g, ""))).filter(Boolean).map((x) => ({ op: x[1].toLowerCase(), arg: x[2].replace(/^["']|["']$/g, "").slice(0, 200) })).filter((x) => x.arg).slice(0, 6);
     else if (m[1] === "SEARCH") out.search = body.split(/\r?\n/).map((l) => l.replace(/^[\s*•\-\d.)]+/, "").replace(/^["'`]|["'`]$/g, "").trim()).filter((l) => l.length >= 3 && l.length <= 150).slice(0, 2);
     else if (m[1] === "SOURCES") out.sources = body.split(/\r?\n/).map((l) => { const u = /(https?:\/\/[^\s<>()"']+)/.exec(l); if (!u) return null; const title = l.replace(u[0], "").replace(/\]\(\)|\(\)/g, "").replace(/^[\s*•\-\d.)\[]+|[\s—–:|(\-\]]+$/g, "").trim(); return { title: (title || new URL(u[1]).hostname).slice(0, 150), url: u[1].replace(/[.,;]+$/, "").slice(0, 400) }; }).filter(Boolean).slice(0, 6);
     else if (m[1] === "PLAN") out.plan = body.split(/\r?\n/).map((l) => l.replace(/^[\s*•\-\d.)]+/, "").trim()).filter(Boolean).map((l) => { const [p, ...w] = l.split(/\s+[—–-]\s+|:\s+/); return { path: p.replace(/[`"']/g, "").trim().slice(0, 200), what: w.join(" — ").trim().slice(0, 200) }; }).filter((x) => x.path && !/\s{2,}/.test(x.path) && /[./]/.test(x.path)).slice(0, 40);

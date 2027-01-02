@@ -66,6 +66,29 @@ const everyday = (cmd) => {
     return !!re && re.test((m[2] ?? "").trim());
   });
 };
+// Checks CodeFix may run by itself while it works (run: in LOOK), like a developer running the tests before and after a
+// change: tests, type check, build, lint, git status/diff/log, --version. Nothing that installs, starts the app,
+// watches, commits or pushes. Each must also be an everyday command (no pipes or redirects); one leading cd is allowed.
+const CHECKS = [
+  /^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|typecheck|type-check|check-types|tsc|lint|build|check)(?::[\w-]+)?$/i,
+  /^npx\s+(?:-y\s+|--yes\s+)?(?:tsc(?:\s+--noEmit|\s+-p\s+[\w./-]+|\s+--pretty(?:\s+false)?)*|vitest\s+run(?:\s+[\w./=-]+)*|jest(?:\s+[\w./=-]+)*|eslint(?:\s+[\w./=-]+)*|next\s+lint|playwright\s+test(?:\s+[\w./=-]+)*)$/i,
+  /^tsc(?:\s+--noEmit|\s+-p\s+[\w./-]+)*$/i,
+  /^(?:python3?|py)\s+-m\s+(?:pytest|unittest)(?:\s+[\w./:=-]+)*$/i, /^pytest(?:\s+[\w./:=-]+)*$/i,
+  /^(?:python3?|py)\s+manage\.py\s+(?:check|test)(?:\s+[\w./=-]+)*$/i,
+  /^go\s+(?:test|vet|build)(?:\s+[\w./=-]+)*$/i, /^cargo\s+(?:test|check|clippy|build)(?:\s+[\w./=-]+)*$/i,
+  /^dotnet\s+(?:build|test)(?:\s+[\w./=-]+)*$/i, /^(?:flutter|dart)\s+(?:test|analyze)(?:\s+[\w./=-]+)*$/i,
+  /^php\s+artisan\s+test(?:\s+[\w./=-]+)*$/i, /^node\s+--test(?:\s+[\w./-]+)*$/i,
+  /^git\s+(?:status|diff|log|show|branch|rev-parse)(?:\s+(?:"[^"]*"|[\w./:=@~^-]+))*$/i,
+  /^(?:node|npm|npx|pnpm|yarn|bun|python3?|py|pip3?|go|cargo|dotnet|flutter|dart|php|composer|git|tsc)\s+(?:--version|-v|-V|version)$/i,
+];
+const isCheck = (cmd) => {
+  const c = String(cmd).trim(), rest = c.replace(/^cd\s+(?:"[^"]+"|'[^']+'|[^\s;&|]+)\s*&&\s*/, "");
+  if (!rest || /&&|;|\|\||--watch\b|\s-w\b|\bwatch\b|\bdev\b|\bstart\b|\bserve\b/i.test(rest)) return false;
+  return CHECKS.some((re) => re.test(rest)) && everyday(c);
+};
+// A test runner that went into watch mode (vitest or jest from "npm test") waits for file changes for ever: CodeFix
+// stops it once its results are printed.
+const WATCHING = /Waiting for file changes|press h to show help|Watch Usage|Watching for file changes/i;
 const cleanTerm = (t) => String(t)
   .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, "").replace(/\x1b[@-Z\\-_]/g, "")
   .replace(/\r\n/g, "\n").split("\n").map((l) => l.split("\r").filter(Boolean).pop() ?? "").join("\n").replace(/\n{3,}/g, "\n\n");
@@ -75,7 +98,7 @@ const runText = (r) => {
 };
 // A command that failed (ended with an error code), or one still running that printed an error (npm run dev crashing
 // on a TransformError and waiting): the newest such run in the last 15 minutes.
-const lastFailed = () => [...terminalRuns].reverse().find((r) => (r.code != null && r.code !== 0 && Date.now() - r.end < 15 * 60_000) || (r.code == null && r.broken && Date.now() - r.broken < 15 * 60_000)) ?? null;
+const lastFailed = () => [...terminalRuns].reverse().find((r) => !r.check && ((r.code != null && r.code !== 0 && Date.now() - r.end < 15 * 60_000) || (r.code == null && r.broken && Date.now() - r.broken < 15 * 60_000))) ?? null;
 // Error lines from dev servers and tools (Node, Vite, Next, TypeScript, Python, PHP, npm); and lines that say it recovered.
 const RUN_ERROR = /(?:^|\s)(?:(?:[A-Z]\w*)?Error(?::|\s\[)|ERROR:|name: '\w*Error'|Error \[ERR_|npm ERR!|Cannot find module|Module not found|Failed to compile|EADDRINUSE|Internal server error|Traceback \(most recent call last\)|error TS\d{4}|✘ \[ERROR\]|\[ERROR\]|UnhandledPromiseRejection|Uncaught \w+|PHP (?:Parse|Fatal) error|Fatal error:|app crashed - waiting)/m;
 const RUN_OK = /listening on|ready in \d|compiled successfully|server (?:is )?running|Local:\s+https?:\/\/|started server on|Watching for file changes/i;
@@ -427,15 +450,15 @@ class Chat {
     this.busy = true;
     this.post({ type: "thinking", on: true });
     try {
-      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", reply: this.ctx.globalState.get("codefix.reply") ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question", "tasks", "recommend", "runs", "look", "notes", ...(this.ctx.globalState.get("codefix.planFirst") ? ["planFirst"] : [])], notes: await this.projectNotes(), looked: opts.looked ?? "", running: this.runningNow(), git: this.gitState().text, ...(images.length ? { images } : {}) }, (q) => (this.req = q), (o) => {
+      const r = await call("POST", "/api/codefix/v1/fix", key, { mode, ...(mode === "design" && this.kind ? { kind: this.kind } : {}), chatId: this.chatId ?? undefined, language: LANG[ed?.document.languageId] ?? "auto", reply: this.ctx.globalState.get("codefix.reply") ?? "auto", error: error.slice(0, 7900), question: ((where + text).trim() + ((opts.round ?? 0) > 0 ? "\n(These are the files you asked for. Answer now with what you have; don't ask for the same files again.)" : "")).trim(), files, project, projectName: (vscode.workspace.workspaceFolders ?? []).map((w) => w.name).join(" + ").slice(0, 120), features: ["question", "tasks", "recommend", "runs", "look", "notes", "checks", ...(this.ctx.globalState.get("codefix.planFirst") ? ["planFirst"] : [])], notes: await this.projectNotes(), looked: opts.looked ?? "", running: this.runningNow(), git: this.gitState().text, ...(images.length ? { images } : {}) }, (q) => (this.req = q), (o) => {
         if (o.text) this.post({ type: "stream", text: o.text });
         else if (o.reset) this.post({ type: "streamReset" });
         else if (o.searched) for (const q of o.searched) this.post({ type: "searching", q: q.q, n: q.n });
       });
       this.chatId = r.chatId; this.ctx.workspaceState.update("codefix.chatId", r.chatId);
       if (r.tokens) this.post({ type: "spent", tokens: r.tokens });
-      // CodeFix looks around the project itself (search, read, list), like Claude Code, then answers (4 looks in a row at most).
-      if (r.answer.look?.length && !r.answer.files?.length && (opts.lookRound ?? 0) < 4) {
+      // CodeFix looks around the project itself (search, read, list, run a check), like Claude Code, then answers (6 looks in a row at most).
+      if (r.answer.look?.length && !r.answer.files?.length && (opts.lookRound ?? 0) < 6) {
         const seen = await this.look(r.answer.look);
         const looked = ((opts.looked ? opts.looked + "\n\n" : "") + seen).slice(-70_000);
         again = { attached: sentAttached, opts: { ...opts, lookRound: (opts.lookRound ?? 0) + 1, looked, silent: true } };
@@ -512,9 +535,11 @@ class Chat {
     const roots = vscode.workspace.workspaceFolders ?? [];
     const inside = (u) => roots.some((w) => u.path.toLowerCase().startsWith(w.uri.path.toLowerCase().replace(/\/?$/, "/")) || u.path.toLowerCase() === w.uri.path.toLowerCase());
     const where = (p) => { const clean = p.replace(/\\/g, "/").replace(/^\.?\//, "").replace(/\/$/, ""); const w = roots.find((r) => clean === r.name || clean.startsWith(r.name + "/")); const base = w ?? roots[0]; if (!base) return null; const restPath = w ? clean.slice(w.name.length).replace(/^\//, "") : clean; const u = restPath && restPath !== "." ? vscode.Uri.joinPath(base.uri, ...restPath.split("/")) : base.uri; return inside(u) && !restPath.split("/").includes("..") ? u : null; };
+    let runs = 0;
     for (const a of asks.slice(0, 6)) {
       try {
-        if (a.op === "search") {
+        if (a.op === "run") { const got = await this.check(a.arg, runs + 1); if (!/^run: [^\n]*\n\(not run/.test(got)) runs++; out.push(got); } // only checks that really ran count
+        else if (a.op === "search") {
           const q = a.arg.slice(0, 120), low = q.toLowerCase();
           const files = await vscode.workspace.findFiles("**/*", SKIP, 1500).catch(() => []);
           const hits = []; let n = 0;
@@ -549,6 +574,23 @@ class Chat {
     return out.join("\n\n");
   }
 
+  // A check CodeFix asked to run while it works (run: in LOOK): only tests, type check, build, lint and git's read-only
+  // commands, 2 per look, each shown as a card. Its output (the last lines) and exit code go back to the AI, never as a
+  // "failed command" banner; one that hangs is stopped after 3 minutes, a test runner in watch mode once it has printed.
+  async check(cmd, n) {
+    const c = String(cmd ?? "").replace(/^\s*[$>]\s+/, "").trim().slice(0, 300);
+    if (n > 2) return `run: ${c}\n(not run: at most 2 checks per look)`;
+    if (!(vscode.workspace.workspaceFolders ?? []).length) return `run: ${c}\n(not run: no project folder is open)`;
+    if (!isCheck(c)) { this.post({ type: "looked", what: `Didn't run ${c.slice(0, 60)} (only checks that change nothing run by themselves)`, n: 0, miss: true }); return `run: ${c}\n(not run: only checks that change no files can run while you look: tests, type check, build, lint, git status/diff/log. Put other commands in code blocks in your answer.)`; }
+    const r = await this.runCommand(c, { auto: true, check: true, maxMs: 180_000 });
+    if (!r || r.cancelled) return `run: ${c}\n(not run)`;
+    if (r.stopped) return `run: ${c}\n(they stopped it)`;
+    if (r.untracked || !r.run) { this.post({ type: "looked", what: `Ran ${c.slice(0, 60)}, but this terminal doesn't show CodeFix what it printed`, n: 0, miss: true }); return `run: ${c}\n(it ran in their terminal, but this terminal doesn't tell CodeFix what it printed, so you can't see the result: ask them what it shows, or go on without it)`; }
+    r.run.sentWith = true;
+    if (r.timeout || r.watching) try { r.run.terminal.sendText("\x03", false); } catch { /* closed */ }
+    return `run: ${c}\n${runText(r.run)}${r.watching ? "\n(it went into watch mode, so CodeFix stopped it after the results above)" : r.timeout ? "\n(still going after 3 minutes, so CodeFix stopped it; the lines above are what it printed)" : ""}`;
+  }
+
   // Paths CodeFix asked for → files in the open folder (exact path first, else the one file that ends with it).
   async findProjectFiles(paths) {
     const out = [];
@@ -575,7 +617,7 @@ class Chat {
     if (!c || c.length > 1000) return;
     // Git in a folder that isn't a repository yet: set one up first (git init -b main). A push with no remote can't
     // work, so it isn't run: CodeFix says how to put the project on GitHub instead. Works for ▶ Run and Run all alike.
-    if (/(?:^|&&\s*)git\s+(?!init\b|clone\b|--version\b|config\b)/.test(c) && !opts.gitSetup) {
+    if (/(?:^|&&\s*)git\s+(?!init\b|clone\b|--version\b|config\b)/.test(c) && !opts.gitSetup && !opts.check) {
       let g = this.gitState();
       if (!g.repo) {
         this.post({ type: "gitInit" });
@@ -655,10 +697,10 @@ class Chat {
     let card = null;
     const done = new Promise((resolve) => {
       if (!c) return resolve({ code: 0 });
-      card = { id, terminal: t, at: Date.now(), run: null, start, resolve: (x) => { if (card.over) return; card.over = true; clearTimeout(card.timer); resolve(x); } };
+      card = { id, terminal: t, at: Date.now(), run: null, start, check: !!opts.check, resolve: (x) => { if (card.over) return; card.over = true; clearTimeout(card.timer); resolve(x); } };
       card.timer = setTimeout(() => {
         if (!card.run) return card.resolve({ untracked: true });
-        card.timer = setTimeout(() => card.resolve({ timeout: true, run: card.run }), start ? 120_000 : 15 * 60_000);
+        card.timer = setTimeout(() => card.resolve({ timeout: true, run: card.run }), opts.maxMs ?? (start ? 120_000 : 15 * 60_000));
       }, 4000);
       this.runCards.push(card); if (this.runCards.length > 20) this.runCards.shift();
     });
@@ -1956,7 +1998,7 @@ function activate(ctx) {
         terminalRuns.push(run); if (terminalRuns.length > TERM_KEEP) terminalRuns.shift();
         // The command CodeFix sent to this terminal (▶ Run) gets its card updated as it runs.
         const card = (chat.runCards ?? []).find((x) => !x.run && x.terminal === e.terminal && Date.now() - x.at < 60_000);
-        if (card) { card.run = run; run.cardId = card.id; run.card = card; chat.post({ type: "runStart", id: card.id }); }
+        if (card) { card.run = run; run.cardId = card.id; run.card = card; run.check = card.check; chat.post({ type: "runStart", id: card.id }); }
         let lastPush = 0;
         const pushOut = (force) => { if (!run.cardId || (!force && Date.now() - lastPush < 700)) return; lastPush = Date.now(); chat.post({ type: "runOut", id: run.cardId, out: run.out.slice(-4000), state: run.broken ? "error" : run.okAt != null ? "ready" : "running" }); };
         try {
@@ -1966,7 +2008,8 @@ function activate(ctx) {
             // a "ready"/"listening" line after it means it recovered. Text before that point isn't looked at again.
             const from = Math.max(0, Math.min(was, run.out.length) - 200, Math.min(run.okAt ?? 0, run.out.length));
             const fresh = run.out.slice(from);
-            if (!run.broken) {
+            if (run.check) { if (WATCHING.test(fresh)) run.card?.resolve?.({ watching: true, run }); }
+            else if (!run.broken) {
               if (RUN_ERROR.test(fresh)) { run.broken = Date.now(); run.card?.resolve?.({ broken: true, run }); setTimeout(() => { chat.pushTerminal(); chat.autoTerm(run); }, 1500); }
             } else {
               const i = fresh.search(RUN_OK);
