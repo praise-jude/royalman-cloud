@@ -4,7 +4,19 @@
 //  - nobody who replied, paid or said no (Find clients / SEO scans), and nobody who is already a customer;
 //  - at most PER_PRESS emails a press, one every GAP_MS, in the background; a second press can't start another run;
 //  - it stops by itself if the email service fails three times in a row.
-import { emailProvider } from "./email-send.js";
+import { sender } from "./leadfinder-autopilot.js";
+
+// Cold email to people about their website goes out from the separate LeadFinder address (leads.royalmancloud.com,
+// through Mailgun), never from the main address that carries receipts, sign-in codes and customer emails, so spam
+// reports from prospects can't hurt those. Replies still come back to the business inbox (Reply-To). If that address
+// isn't set up, nothing is sent: { ready: false, why }.
+export function outreachMail(ctx) {
+  const s = sender(ctx.cfg);
+  if (!s.ready && !(ctx.sendMail && s.address)) return { ready: false, why: `Outreach emails go out from the separate prospecting address, and it isn't ready: ${s.why}.` };
+  const from = `Royalman Cloud <${s.address}>`;
+  const base = ctx.sendMail ?? s.provider.send;
+  return { ready: true, from, address: s.address, send: (m) => base({ ...m, from, replyTo: ctx.cfg.mail?.contactAddress }) };
+}
 
 export const MIN_DAYS = 3;
 export const MAX_EMAILS = 3;
@@ -44,6 +56,8 @@ export const followUpBody = (at, domain) => [
 // but never someone who replied, said no or is a customer.
 export async function startFollowUps(ctx, { audit, only = null } = {}) {
   if (ctx.outreachRun?.running) return { already: true, ...ctx.outreachRun };
+  const out = outreachMail(ctx);
+  if (!out.ready) return { queued: 0, error: out.why };
   let due;
   if (only) {
     const want = new Set(only.map((p) => `${String(p.email).toLowerCase()}|${p.domain ?? ""}`));
@@ -55,7 +69,7 @@ export async function startFollowUps(ctx, { audit, only = null } = {}) {
   if (!due.length) return { queued: 0 };
   const run = (ctx.outreachRun = { running: true, queued: due.length, sent: 0, failed: 0, startedAt: new Date().toISOString(), finishedAt: null, error: null });
   await audit?.(due.length);
-  const send = ctx.sendMail ?? emailProvider(ctx.cfg.mail).send;
+  const send = out.send;
   const wait = ctx.cfg.env === "test" ? 0 : GAP_MS;
   const job = (async () => {
     let inARow = 0;

@@ -9,6 +9,7 @@ before(async () => {
   ({ app: admin } = await makeApp());
   await seedCatalog(admin.ctx.db);
   admin.ctx.sendMail = async (m) => { sent.push(m); return { ok: true }; };
+  admin.ctx.cfg.leadfinder = { mailFrom: "LeadFinder <hello@leads.example.test>", mailgunDomain: "" };
   staff = await login(admin, "praise@royalman.ng");
 });
 after(async () => { await admin.close(); });

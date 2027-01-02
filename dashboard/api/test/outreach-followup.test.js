@@ -9,6 +9,7 @@ before(async () => {
   ({ app: admin } = await makeApp());
   await seedCatalog(admin.ctx.db);
   admin.ctx.sendMail = async (m) => { sent.push(m); return { ok: true }; };
+  admin.ctx.cfg.leadfinder = { mailFrom: "LeadFinder <hello@leads.example.test>", mailgunDomain: "" };
   staff = await login(admin, "praise@royalman.ng");
 });
 after(async () => { await admin.close(); });
@@ -82,4 +83,27 @@ test("follow up selected: the people you tick get it now, but never someone who 
   assert.equal(r.statusCode, 200, r.body);
   assert.equal(r.json().queued, 2);
   assert.deepEqual(sent.map((m) => m.to).sort(), ["pick@one.test", "pick@two.test"]);
+});
+
+test("outreach goes out from the separate prospecting address, never the main one; without it nothing is sent", async () => {
+  sent.length = 0;
+  const r = await staff("POST", "/api/outreach/email", { to: "owner@prospect-a.example", subject: "Your website prospect-a.example", body: "Hello", domain: "prospect-a.example" });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal(sent.at(-1).from, "Royalman Cloud <hello@leads.example.test>");
+  assert.equal(sent.at(-1).replyTo, admin.ctx.cfg.mail?.contactAddress, "replies still come to the business inbox");
+
+  const keep = admin.ctx.cfg.leadfinder;
+  admin.ctx.cfg.leadfinder = { mailFrom: "", mailgunDomain: "" };
+  const before = sent.length;
+  const no = await staff("POST", "/api/outreach/email", { to: "owner@prospect-b.example", subject: "Your website prospect-b.example", body: "Hello", domain: "prospect-b.example" });
+  assert.equal(no.statusCode, 409);
+  assert.match(no.json().error, /separate prospecting address/);
+  await admin.ctx.db.query("INSERT INTO outreach_emails (to_email, domain, subject, body, sent_at) VALUES ('due@prospect-c.example', 'prospect-c.example', 'Your website prospect-c.example', 'Hello', now() - interval '5 days')");
+  const all = await staff("POST", "/api/outreach/follow-up-all", {});
+  assert.equal(all.statusCode, 409);
+  assert.match(all.json().error, /separate prospecting address/);
+  assert.equal(sent.length, before, "nothing sent from the main address");
+  assert.equal((await admin.ctx.db.query("SELECT 1 FROM outreach_emails WHERE to_email = 'owner@prospect-b.example'")).rowCount, 0);
+  admin.ctx.cfg.leadfinder = keep;
+  assert.ok(!admin.ctx.outreachRun?.running, "a refused press doesn't leave a run stuck as sending");
 });

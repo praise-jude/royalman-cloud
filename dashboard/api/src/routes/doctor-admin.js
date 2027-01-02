@@ -2,8 +2,7 @@
 // cancel), which repairs may run by themselves, quotas, the worker's health, the AI provider, and the audit trail.
 import { z } from "zod";
 import { audit } from "../lib/audit.js";
-import { emailProvider } from "../lib/email-send.js";
-import { followUpSummary, startFollowUps, MIN_DAYS, MAX_EMAILS } from "../lib/outreach-followup.js";
+import { followUpSummary, outreachMail, startFollowUps, MIN_DAYS, MAX_EMAILS } from "../lib/outreach-followup.js";
 import { REPAIRS, REPAIR_CODES } from "../lib/doctor/repairs.js";
 
 export default async function doctorAdminRoutes(app, { ctx }) {
@@ -25,10 +24,13 @@ export default async function doctorAdminRoutes(app, { ctx }) {
       settings: await doc().settings(), catalog: Object.fromEntries(REPAIR_CODES.map((k) => [k, { title: REPAIRS[k].title, risk: REPAIRS[k].risk, plan: REPAIRS[k].plan, defaultMode: REPAIRS[k].mode }])) };
   });
   // The owner writes to a client about their website, at any address they type (a prospect needn't have an account).
-  // Sent from MAIL_FROM, so replies come back to the business address.
+  // Sent from the separate prospecting address (lib/outreach-followup.js outreachMail); replies come back to the
+  // business address.
   app.post("/api/outreach/email", { config: { perm: "billing.manage" } }, async (req, reply) => {
     const b = z.object({ to: z.string().trim().email().max(200), subject: z.string().trim().min(2).max(150), body: z.string().trim().min(1).max(5000), domain: z.string().trim().max(253).default("") }).parse(req.body);
-    const r = await (ctx.sendMail ?? emailProvider(ctx.cfg.mail).send)({ to: b.to, subject: b.subject, text: b.body, replyTo: ctx.cfg.mail?.contactAddress });
+    const out = outreachMail(ctx);
+    if (!out.ready) return reply.code(409).send({ error: out.why });
+    const r = await out.send({ to: b.to, subject: b.subject, text: b.body });
     if (!r.ok) return reply.code(502).send({ error: `The email wasn't sent: ${r.error}` });
     await db.query("INSERT INTO outreach_emails (to_email, domain, subject, body) VALUES (lower($1), $2, $3, $4)", [b.to, b.domain.toLowerCase().replace(/^www\./, ""), b.subject, b.body]);
     await audit(db, req, "outreach.email", "email", { to: b.to, subject: b.subject });
@@ -40,6 +42,7 @@ export default async function doctorAdminRoutes(app, { ctx }) {
     const only = z.object({ people: z.array(z.object({ email: z.string().max(200), domain: z.string().max(200).optional() })).min(1).max(200).optional() }).parse(req.body ?? {}).people ?? null;
     const r = await startFollowUps(ctx, { only, audit: (n) => audit(db, req, "outreach.follow_up_all", "email", { queued: n, picked: !!only }) });
     if (r.already) return reply.code(409).send({ error: "A follow-up run is already sending. Wait for it to finish." });
+    if (r.error) return reply.code(409).send({ error: r.error });
     if (!r.queued) return reply.code(409).send({ error: `Nobody is due. People are only written to again ${MIN_DAYS} days after the last email, up to ${MAX_EMAILS} emails each, and never after they reply or become a customer.` });
     return { ok: true, queued: r.queued };
   });

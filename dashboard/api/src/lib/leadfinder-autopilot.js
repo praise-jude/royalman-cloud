@@ -30,7 +30,7 @@ export function sender(cfg) {
   const lfDomain = cfg.leadfinder?.mailgunDomain || "";
   const mail = { ...cfg.mail, ...(lfDomain ? { provider: "mailgun" } : {}), mailgun: { ...(cfg.mail?.mailgun ?? {}), domain: lfDomain || cfg.mail?.mailgun?.domain || "" } };
   const provider = emailProvider(mail);
-  if (!provider.configured) return { ready: false, why: `the email service isn't set up (${provider.missing})` };
+  if (!provider.configured) return { ready: false, why: `the email service isn't set up (${provider.missing})`, address: addr };
   return { ready: true, address: addr, provider };
 }
 
